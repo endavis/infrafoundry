@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795817633610,
+  "lastUpdate": 1795867137796,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -7756,6 +7756,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000009433588801037231",
             "extra": "mean: 93.2993655121635 usec\nrounds: 12213"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fabdbd1f103a5b3dc6d56aad75c7bbce6af461e6",
+          "message": "feat: install let's encrypt certificates on netapp ontap clusters (merges PR #1719, addresses #1684)\n\nImplement the certificate install hook for ONTAP cluster and SVM targets.\nThe installer posts the server certificate, key and intermediate chain to\n/api/security/certificates, binds it with PATCH /api/cluster/web or\n/api/svm/svms/{uuid}/web, verifies the served chain and deletes the\nsuperseded InfraFoundry-installed certificate. ONTAP 9.18 has no\n/api/security/ssl, so the binding uses the web service endpoints.\n\nServerNameAdapter and served_chain_validates move to shared core modules\nso the ONTAP client can switch from the fingerprint pin to CA validation\nonce a target carries a certificate, as the MikroTik client does.\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-28T11:57:32Z",
+          "tree_id": "fa9e0d42d58da0054e8c2c9c8c62ef1d0737e7a3",
+          "url": "https://github.com/endavis/infrafoundry/commit/fabdbd1f103a5b3dc6d56aad75c7bbce6af461e6"
+        },
+        "date": 1795867136827,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 45.228874106298036,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0014597623436529165",
+            "extra": "mean: 22.109769914894958 msec\nrounds: 47"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 7425.629789343625,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000018047391209925313",
+            "extra": "mean: 134.66871206467636 usec\nrounds: 8297"
           }
         ]
       }
