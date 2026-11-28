@@ -403,6 +403,18 @@ def test_certificate_calls_send_the_expected_requests(
     assert session.calls == [("DELETE", "https://192.0.2.1/api/security/certificates/c2", None)]
 
 
+def test_trust_anchors_query_the_cluster_scope_server_ca_certificates(
+    spec_file: Path, session: FakeSession
+) -> None:
+    service = _certs(_params(spec_file), session=session)
+    session.responses = [(200, {"records": [{"uuid": "r1", "public_certificate": "ROOT"}]})]
+
+    assert service.list_trust_anchors() == [{"uuid": "r1", "public_certificate": "ROOT"}]
+
+    url = session.calls[0][1]
+    assert "type=server_ca" in url and "scope=cluster" in url and "public_certificate" in url
+
+
 def test_a_cluster_install_omits_the_svm_and_an_empty_chain(
     spec_file: Path, session: FakeSession
 ) -> None:

@@ -151,13 +151,15 @@ certificate:
 - `verify.server_name` defaults to the first plain name and is required when every name is a wildcard (for `svm`, `address` can stand in). It is the name the served certificate is checked against.
 - **Names.** The certificate is stored as `infrafoundry-cluster-<sha12>` or `infrafoundry-svm-<svm>-<sha12>`, where `<sha12>` is the first 12 hex digits of the leaf's SHA-256. ONTAP needs a common name; InfraFoundry sends the subject's, or else the first DNS name.
 
+**The chain.** ONTAP verifies the chain only within the install request, so the intermediates alone are refused. Before installing, InfraFoundry looks at the top of the chain. When it is not self-signed, the installer appends the self-signed root from the cluster's `server_ca` store whose subject is the top certificate's issuer and whose key verifies its signature. The same cluster-scope store is used for SVM targets. When no such root exists the install fails before anything changes, and the error names the missing issuer.
+
 **Order.** The order is chosen so a failure cannot lock InfraFoundry out: install the certificate, bind it (`PATCH /api/cluster/web` or `/api/svm/svms/{svm.uuid}/web`), wait until the cluster answers on the new leaf, check what the management address serves, and only then delete the superseded certificates. Binding the cluster web service restarts it and drops the pinned session, so everything after the bind runs through a client pinned to the new leaf's SHA-256. If the check fails, the previous certificate is bound again and the new one deleted; if even that fails, the error names both certificates and says to restore a working one on the cluster console. A bind the cluster rejects deletes the new certificate. A bind that never takes effect within two minutes deletes it too, when the previous certificate is still in use.
 
 **What is never deleted.** Only `type: server` certificates of the same scope that follow the name scheme above and are not bound are removed. Trust anchors (`server_ca`), certificates you installed yourself, other SVMs' certificates and the certificate that is bound are never touched.
 
 **The client switch.** Once an installed, unexpired Let's Encrypt production certificate is recorded for a `cluster` target, every ONTAP client (plan, apply, doctor and the installer) validates the CA chain and that host name instead of `tls_fingerprint`, `ca_bundle` or `verify_ssl`. An `svm` certificate never changes the cluster client. A failed validation says to restore a working certificate on the console.
 
-**Staging.** A staging or custom-directory certificate cannot pass CA validation, so the client does not switch and a configured `tls_fingerprint` goes stale. After such an install the installer logs a warning: re-pin `tls_fingerprint` to the new certificate's SHA-256 fingerprint before the next plan or apply.
+**Staging.** A Let's Encrypt staging certificate cannot be installed on ONTAP: its roots are not in the cluster's trust store, so the install fails before anything changes (see the chain note above). A custom directory whose chain ends at a root the cluster trusts installs, but cannot pass CA validation of the client, so the client does not switch and a configured `tls_fingerprint` goes stale. After such an install the installer logs a warning: re-pin `tls_fingerprint` to the new certificate's SHA-256 fingerprint before the next plan or apply.
 
 **SVM targets.** The SVM binding does not touch the cluster management TLS, and the installer waits for the REST job. The SVM's own management LIF must carry the `management_https` service for the served-certificate check to reach it; a lab cluster with no such LIF can exercise this path in unit tests only.
 
@@ -176,4 +178,10 @@ The request paths and bodies are checked in unit tests against the real pynetapp
 - An `auto_revert` change planned as one update, and `infra apply` set it on the cluster.
 - A second apply was a no-op, and `infra drift detect` reported no drift.
 
-Not yet run live: the home port and node PATCH bodies, `absent` deletes, and the pin-mismatch message.
+**Live-verified** certificate install on a `cluster` target, same simulator (#1684, #1720):
+
+- A Let's Encrypt staging certificate was refused before anything was installed: its roots are not in the cluster's store.
+- A production certificate was installed with the chain completed by the cluster's own ISRG Root X1, bound to the cluster web service, and served with a chain that validates against a public CA bundle.
+- `infra doctor` then validated the CA chain and the certificate's name, with `tls_fingerprint` still pinned to the old certificate.
+
+Not yet run live: the home port and node PATCH bodies, `absent` deletes, the pin-mismatch message, an `svm` certificate target and a renewal that replaces an installed certificate.

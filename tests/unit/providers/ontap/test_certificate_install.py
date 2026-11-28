@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import logging
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 
 from infrafoundry.core.certs.install import CertificateTarget
 from infrafoundry.core.certs.keys import describe
@@ -16,7 +21,7 @@ from infrafoundry.providers._netapp.ontap import OntapAPIError
 from infrafoundry.providers.ontap.components.certificate import OntapCertificateInstaller
 from infrafoundry.providers.ontap.settings import OntapSettings
 
-from .certificate_fake import FakeCluster, make_cert
+from .certificate_fake import NOW, FakeCluster, make_cert
 
 pytestmark = pytest.mark.unit
 
@@ -334,3 +339,96 @@ def test_no_error_carries_pem_text() -> None:
     text = str(caught.value)
     assert "BEGIN" not in text
     assert KEY.splitlines()[1] not in text
+
+
+# -- the chain is completed with the cluster's root (#1720) -------------------------------
+
+
+def _issued(
+    subject: str, issuer: str, issuer_key: ec.EllipticCurvePrivateKey | None = None
+) -> tuple[x509.Certificate, ec.EllipticCurvePrivateKey]:
+    """A throwaway certificate called ``subject``; self-signed when no issuer key is given."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    builder = (
+        x509.CertificateBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, subject)]))
+        .issuer_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, issuer)]))
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(NOW)
+        .not_valid_after(NOW + dt.timedelta(days=90))
+    )
+    return builder.sign(issuer_key or key, hashes.SHA256()), key
+
+
+def _pem(cert: x509.Certificate) -> str:
+    return cert.public_bytes(serialization.Encoding.PEM).decode("ascii")
+
+
+class Pki:
+    """A root, an intermediate and a leaf, all with documentation names."""
+
+    def __init__(self) -> None:
+        self.root, root_key = _issued("Example Root", "Example Root")
+        self.inter, inter_key = _issued("Example Intermediate CA", "Example Root", root_key)
+        self.leaf, _ = _issued("cluster1.example.com", "Example Intermediate CA", inter_key)
+        self.root_pem = _pem(self.root).strip()
+        self.inter_pem = _pem(self.inter).strip()
+        self.leaf_pem = _pem(self.leaf)
+
+
+def _install_pki(r: Rig, pki: Pki, chain: str, target: CertificateTarget = TARGET) -> None:
+    r.installer().install(target, pki.leaf_pem, chain, KEY)
+
+
+def test_the_root_from_the_trust_store_completes_the_chain() -> None:
+    r, pki = Rig(), Pki()
+    r.cluster.add("other-root", OLD, svm=None, type="server_ca")
+    r.cluster.add("example-root", pki.root_pem, svm=None, type="server_ca")
+
+    _install_pki(r, pki, pki.inter_pem)
+
+    install = r.verbs("install")[0]
+    assert install[2]["intermediates"] == [pki.inter_pem, pki.root_pem]
+
+
+def test_the_root_completes_the_chain_for_an_svm_target() -> None:
+    r, pki = Rig(), Pki()
+    r.cluster.add("example-root", pki.root_pem, svm=None, type="server_ca")
+
+    _install_pki(r, pki, pki.inter_pem, SVM_TARGET)
+
+    assert r.verbs("install")[0][2]["intermediates"] == [pki.inter_pem, pki.root_pem]
+
+
+def test_a_chain_that_ends_at_a_self_signed_root_is_sent_unchanged() -> None:
+    r, pki = Rig(), Pki()
+    chain = f"{pki.inter_pem}\n{pki.root_pem}\n"
+
+    _install_pki(r, pki, chain)
+
+    assert r.verbs("install")[0][2]["intermediates"] == [pki.inter_pem, pki.root_pem]
+    assert r.verbs("anchors") == []
+
+
+def test_a_subject_match_with_the_wrong_key_is_not_used() -> None:
+    r, pki = Rig(), Pki()
+    impostor, _ = _issued("Example Root", "Example Root")
+    r.cluster.add("impostor", _pem(impostor), svm=None, type="server_ca")
+
+    with pytest.raises(CertificateInstallError, match="Example Root"):
+        _install_pki(r, pki, pki.inter_pem)
+
+    assert r.verbs("install", "bind") == []
+
+
+def test_a_missing_root_fails_before_anything_is_installed() -> None:
+    r, pki = Rig(), Pki()
+
+    with pytest.raises(CertificateInstallError) as caught:
+        _install_pki(r, pki, pki.inter_pem)
+
+    assert "Example Root" in str(caught.value)
+    assert "BEGIN" not in str(caught.value)
+    assert r.verbs("install", "bind", "delete") == []
+    assert r.cluster.names() == {"manual-old"}
