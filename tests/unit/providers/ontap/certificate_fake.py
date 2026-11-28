@@ -155,6 +155,14 @@ class FakeClient:
             if _svm_of(c) == svm and c["type"] == "server"
         ]
 
+    def list_trust_anchors(self) -> list[dict[str, Any]]:
+        self._enter("anchors")
+        return [
+            dict(c)
+            for c in self.cluster.certs.values()
+            if _svm_of(c) is None and c["type"] == "server_ca"
+        ]
+
     def install_certificate(
         self,
         *,

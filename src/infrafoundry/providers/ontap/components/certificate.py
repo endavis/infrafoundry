@@ -14,11 +14,14 @@ from __future__ import annotations
 import logging
 import re
 import time
+import warnings
 from collections.abc import Callable
 from dataclasses import replace
 from typing import cast
 
 from cryptography import x509
+from cryptography.exceptions import InvalidSignature
+from cryptography.utils import CryptographyDeprecationWarning
 from cryptography.x509.oid import NameOID
 
 from infrafoundry.core.certs.install import (
@@ -187,10 +190,43 @@ class OntapCertificateInstaller:
             common_name=common_name,
             public_certificate=cert_pem,
             private_key=key_pem,
-            intermediates=_CERT_RE.findall(chain_pem),
+            intermediates=self._complete_chain(cert_pem, chain_pem),
             svm=svm,
         )
         return uuid, True
+
+    def _complete_chain(self, cert_pem: str, chain_pem: str) -> list[str]:
+        """Return the chain ending at a self-signed root found in the cluster's trust store.
+
+        ONTAP verifies the chain only within the request, so a chain that stops at an
+        intermediate is refused. The root is taken from the cluster's ``server_ca``
+        certificates; when none issued the top certificate, nothing is installed.
+        """
+        chain = _CERT_RE.findall(chain_pem)
+        try:
+            top = x509.load_pem_x509_certificate((chain[-1] if chain else cert_pem).encode())
+        except (ValueError, UnicodeEncodeError):
+            raise CertificateInstallError("the certificate chain is not valid PEM") from None
+        if _issued_by(top, top):
+            return chain
+        for row in self._service.list_trust_anchors():
+            pem = str(row.get("public_certificate", "")).strip()
+            try:
+                # ONTAP's bundled store holds CAs with non-positive serials; cryptography warns
+                # about them today and will refuse them later, which the except already skips.
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", CryptographyDeprecationWarning)
+                    anchor = x509.load_pem_x509_certificate(pem.encode())
+            except (ValueError, UnicodeEncodeError):
+                continue
+            if _issued_by(anchor, anchor) and _issued_by(top, anchor):
+                return [*chain, pem]
+        raise CertificateInstallError(
+            f"the cluster's trust store has no root certificate for the issuer "
+            f"'{top.issuer.rfc4514_string()}'; ONTAP only accepts a chain that ends at a root "
+            "it already trusts, so this certificate cannot be installed (a Let's Encrypt "
+            "staging certificate, for example). Nothing was installed"
+        )
 
     def _bind(
         self, new_uuid: str, created: bool, previous: str | None, svm_uuid: str | None, sha: str
@@ -406,6 +442,15 @@ class OntapCertificateInstaller:
             self._service.delete_certificate(uuid)
         except InfraFoundryError:
             logger.warning("could not delete the new certificate %s", uuid)
+
+
+def _issued_by(cert: x509.Certificate, issuer: x509.Certificate) -> bool:
+    """Tell whether ``issuer`` issued ``cert``: same name and a verifying signature."""
+    try:
+        cert.verify_directly_issued_by(issuer)
+    except (ValueError, TypeError, InvalidSignature):
+        return False
+    return True
 
 
 def _pinned_params(params: ConnectionParams, sha: str) -> ConnectionParams:

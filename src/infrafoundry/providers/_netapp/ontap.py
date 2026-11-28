@@ -109,6 +109,11 @@ class OntapCertificateService(Protocol):
         """Return the ``type: server`` certificates of the cluster scope or of ``svm``."""
         ...
 
+    def list_trust_anchors(self) -> list[dict[str, Any]]:
+        """Return the cluster-scope ``type: server_ca`` certificates (``uuid``, ``name``,
+        ``common_name``, ``public_certificate``)."""
+        ...
+
     def install_certificate(
         self,
         *,
@@ -315,6 +320,19 @@ class PynetappOntapService:
     def list_server_certificates(self, svm: str | None) -> list[dict[str, Any]]:
         """Return the ``type: server`` certificates of the cluster scope or of ``svm``."""
         return self._certificates(**self._scope_filter(svm))
+
+    def list_trust_anchors(self) -> list[dict[str, Any]]:
+        """Return the cluster-scope ``type: server_ca`` certificates."""
+        query = {
+            "fields": "uuid,name,common_name,public_certificate",
+            "type": "server_ca",
+            "scope": "cluster",
+        }
+        try:
+            response = self._client.get_all_records("/security/certificates", query_params=query)
+        except Exception as exc:
+            raise self._translate(exc) from None
+        return [r for r in response.get("records", []) if isinstance(r, dict)]
 
     def install_certificate(
         self,
