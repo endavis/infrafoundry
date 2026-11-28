@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795867137796,
+  "lastUpdate": 1795869633556,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -7794,6 +7794,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000018047391209925313",
             "extra": "mean: 134.66871206467636 usec\nrounds: 8297"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "49b8dbe7a3023831efaad865646207c89bf8886e",
+          "message": "fix: complete the ontap certificate chain with the cluster's trusted root (merges PR #1721, addresses #1720)\n\nONTAP verifies intermediate_certificates only within the request, so a\nLet's Encrypt chain that ends at a cross-signed certificate was refused\nwith \"unable to get issuer certificate\". Before the POST, the installer\nnow appends the self-signed server_ca certificate from the cluster's own\nstore that issued the top of the chain (subject match and a verifying\nsignature). When none matches, it fails before installing anything and\nnames the missing issuer; a staging certificate hits that error.\n\nLive-verified on an ONTAP 9.18.1 simulator: the production certificate\ninstalled, the served chain validates, and the client switched to CA\nvalidation.\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-28T12:39:12Z",
+          "tree_id": "c15c3d2a4db799d19a65466c23ac626a668546c8",
+          "url": "https://github.com/endavis/infrafoundry/commit/49b8dbe7a3023831efaad865646207c89bf8886e"
+        },
+        "date": 1795869632675,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 46.98249254773017,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00036039149120562104",
+            "extra": "mean: 21.284524208333266 msec\nrounds: 48"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 7936.661044412808,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000010854692120000866",
+            "extra": "mean: 125.99756930579422 usec\nrounds: 8412"
           }
         ]
       }
