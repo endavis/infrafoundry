@@ -427,6 +427,29 @@ class InstallsCertificate(Protocol):
 
 
 @runtime_checkable
+class ChecksServedCertificate(Protocol):
+    """Protocol for providers that can tell whether a device serves the installed certificate.
+
+    Optional (#1687): ``foundry certs issue`` and ``renew`` call it for a certificate whose
+    store entry says it is installed, and reinstall the certificate when the device serves
+    another one (for example after a firmware upgrade replaced the files).
+    """
+
+    def serves_certificate(self, target: "CertificateTarget", expected_sha256: str) -> bool:
+        """Return whether the device serves the certificate with this SHA-256.
+
+        Args:
+            target: The resolved install target (``env`` is set).
+            expected_sha256: SHA-256 of the installed leaf certificate's DER.
+
+        Raises:
+            OSError: If the device cannot be reached.
+            InfraFoundryError: If the device's settings are unusable.
+        """
+        ...
+
+
+@runtime_checkable
 class DriftDetectable(Protocol):
     """Protocol for runners that can detect configuration drift.
 

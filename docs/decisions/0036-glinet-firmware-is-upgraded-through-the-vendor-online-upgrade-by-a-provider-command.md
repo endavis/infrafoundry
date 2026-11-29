@@ -30,6 +30,10 @@ A `glinet.firmware` resource marks a device whose firmware follows the vendor's 
 - **Pure-Python crypt.** The login challenge names MD5-crypt, SHA-256-crypt or SHA-512-crypt. The standard library's `crypt` is gone in Python 3.13 and no declared dependency provides them, so they are implemented from the published algorithms rather than adding a dependency. An unknown algorithm raises before `login` is sent, so it costs no login attempt.
 - **`Orchestrator.environment_lock`** is a new public context manager over the existing lock, so a command outside apply and destroy can exclude them.
 
+### Amendment (#1687): CA validation replaces the pin once a certificate is installed
+
+When InfraFoundry has installed an unexpired Let's Encrypt production certificate on the router ([ADR-0040](0040-per-device-lets-encrypt-certificates-are-issued-by-infrafoundry-over-acme-with-cloudflare-dns-01-and-installed-through-an-optional-provider-hook.md)), the web client validates the CA chain and the certificate's host name instead of the pin, the way the MikroTik client does. `tls_fingerprint` stays required as the fallback while no such certificate is installed, and a staging certificate leaves the pin in use. The pin and `verify_ssl` rules above hold otherwise.
+
 ### Choices not fixed by the issue
 
 - **`empty_result` also covers destroy.** The provider skips the ansible pass whenever a run has no items, no forgotten rows and no forgotten items, in apply and in destroy mode, so a firmware-only device never needs SSH for either.
@@ -50,10 +54,12 @@ Alternatives rejected:
 
 - Issue #1655: keep GL.iNet firmware at the vendor's latest release
 - Issue #1656: several OpenWrt devices per environment (ADR-0035)
+- Issue #1687: install Let's Encrypt certificates on GL.iNet routers
 
 ## Related Documentation
 
 - [OpenWrt provider: GL.iNet firmware](../providers/openwrt.md#glinet-firmware)
+- [OpenWrt provider: install target for certificates](../providers/openwrt.md#install-target-for-certificates)
 - [ADR-0005: Provider CLI extensibility](0005-provider-cli-extensibility.md)
 - [ADR-0028: OpenWrt devices are managed through generated playbooks](0028-openwrt-devices-are-managed-through-generated-communityopenwrt-playbooks-with-ubus-apply-rollback.md)
 - [ADR-0035: OpenWrt devices are provider instances](0035-openwrt-devices-are-provider-instances-several-per-environment.md)

@@ -4,6 +4,8 @@ It processes what ``issue`` would without ``--force``: certificates that are due
 issued, declared differently from what is stored, or stored but not installed. It differs
 from ``issue`` on purpose: there is no ``--force``, nothing is printed and no lock is taken
 when nothing is due, and ``--dry-run`` reports the plan without any lock or network call.
+Without ``--dry-run`` it also asks each device that can tell (GL.iNet) whether it still
+serves the installed certificate, and installs it again when not (#1687).
 """
 
 from __future__ import annotations
@@ -74,7 +76,13 @@ def renew(
         command="certs renew",
     )
     try:
-        plans = service.plan(resources, directory=settings.directory, only=names)
+        # A device that replaced its certificate is only found by asking it: never in a dry run.
+        reinstall: dict[str, str] = (
+            {} if dry_run else service.served_mismatches(resources, only=names)
+        )
+        plans = service.plan(
+            resources, directory=settings.directory, only=names, reinstall=reinstall
+        )
     except CertificateError as exc:
         raise click.UsageError(str(exc)) from None
     if dry_run:
@@ -99,6 +107,7 @@ def renew(
                 directory=settings.directory,
                 directory_id=settings.directory_id,
                 only=names,
+                reinstall=reinstall,
             )
     except LockAcquisitionError as exc:
         click.echo(f"Environment '{env}' is locked by {exc.locked_by}; try again later.", err=True)

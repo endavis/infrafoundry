@@ -198,7 +198,7 @@ provider_settings:
         tls_fingerprint: "AB:CD:EF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC"
 ```
 
-The pin is checked during the TLS handshake, before any request is sent. `verify_ssl: false` logs a warning on every connection.
+The pin is checked during the TLS handshake, before any request is sent. `verify_ssl: false` logs a warning on every connection. Once InfraFoundry has installed a Let's Encrypt production certificate on the router, the client checks the CA chain and the certificate's host name instead of the pin, see [Install target for certificates](#install-target-for-certificates).
 
 ### Plan and upgrade
 
@@ -215,7 +215,7 @@ The command holds the environment lock, checks every selected device read-only, 
 - A flash cannot be rolled back automatically.
 - The router locks out after repeated failed logins, so a failed login is never retried. Fix `web_password` before running again.
 - `verify_ssl: false` lets anyone on the path read the password. Pin the certificate instead.
-- A new certificate after an upgrade fails the pin ("re-pin `tls_fingerprint`").
+- A new certificate after an upgrade fails the pin ("re-pin `tls_fingerprint`"). A router that serves an installed production certificate is not affected: the client validates it instead of pinning, but a firmware upgrade may replace that certificate, see [Install target for certificates](#install-target-for-certificates).
 - A device whose only resource is `glinet.firmware` needs no SSH for apply, but the upgrade still needs SSH for the post-reboot host-key check, which uses no credential, so password-only SSH is enough.
 
 ### Choices and unverified details
@@ -253,6 +253,52 @@ A `glinet.host_allowlist` resource declares the whole `oui-httpd.main.allowed_ho
 
   Not run live: a router with `ucode` running the allowlist together with another UCI type in one run.
 - Destroy only forgets the resource; the list stays on the device.
+
+## Install target for certificates
+
+A `certificate` resource of the [ACME provider](acme.md) can target a GL.iNet router, so the admin page and the RPC API serve a Let's Encrypt certificate instead of the self-signed one (issue #1687). GL.iNet firmware serves both from nginx, which reads `/etc/nginx/nginx.cer` (the leaf and the intermediates) and `/etc/nginx/nginx.key`.
+
+```yaml
+# envs/dev/acme/router/certificate.yaml
+certificate:
+  - name: router-a-cert
+    names: [router-a.example.com]
+    target:
+      provider: openwrt
+      device: router-a                              # optional; the primary device when omitted
+      verify: {server_name: router-a.example.com}   # optional; port defaults to web_port
+```
+
+The target takes only `provider`, `device` and `verify` (`port`, `server_name`). The paths, owner, modes and reload are fixed, so `resource`, `fullchain_path`, `key_path`, `owner`, `sudo` and `reload` are rejected. `device` is a key of `provider_settings.openwrt.devices` and is refused when no `devices:` map exists. `server_name` is required when every name is a wildcard. The check connects to the device's `address` and sends this name.
+
+The files go in over SSH with the settings the playbooks already use (`address`, `ssh_user`, `ssh_port`, `ssh_private_key_file`), strict about host keys and never prompting. The key travels on stdin, never on a command line. The install needs neither `ucode` nor `openssl` on the router, only busybox `sh`. Order:
+
+1. Refuse a device without `/etc/nginx/conf.d/gl.conf` (stock OpenWrt, or a firmware that is not GL.iNet) and copy both files to `*.infrafoundry-prev`.
+2. Write both files as `*.infrafoundry-new` under `umask 077`, set `root:root` and the modes `0644` (certificate) and `0600` (key), move them in and run `nginx -t && /etc/init.d/nginx reload`. A failed move or reload restores the previous pair.
+3. Check that the router serves the new certificate. For a production chain, also complete one TLS handshake with the validating RPC client.
+4. A failed check moves the `*.infrafoundry-prev` files back and reloads nginx. The error says the previous certificate was restored, or, when that failed too, names the `*.infrafoundry-prev` files left on the router. Otherwise the `*.infrafoundry-prev` files are removed.
+
+Error messages never carry PEM text.
+
+### From the pin to CA validation
+
+Once the router holds an installed Let's Encrypt production certificate that InfraFoundry put there, and it has not expired, the web client validates the CA chain (the system trust store) and the certificate's host name (`verify.server_name`, or the first plain name), whatever `tls_fingerprint` or `verify_ssl` say. The router is still reached at its `address`, which may be an IP literal. This applies to the device the certificate names, not to other devices of the environment. `tls_fingerprint` stays required: it is the fallback while no such certificate is installed. A certificate from the staging directory or a custom directory cannot pass CA validation, so the pin stays in use and a router that serves one fails the pin check until you re-pin or install a production certificate.
+
+A failed validation says so and points at `foundry certs renew`.
+
+### Replaced certificates
+
+A firmware upgrade, or a factory reset, can replace `/etc/nginx/nginx.cer` and `/etc/nginx/nginx.key`. Whether a normal upgrade keeps the pair (through a `keep.d/nginx-ssl` list) is not verified against a real router yet, so InfraFoundry does not rely on it:
+
+- `foundry infra plan` makes one TLS handshake per certificate installed on the device and prints a warning when the router serves another certificate than the installed one, naming `foundry certs renew --env <env>`. A failed check is a warning too, and never fails the plan. Drift runs and targeted runs do not contact the router.
+- `foundry certs renew` and `foundry certs issue` do the same check before they plan, and install the stored certificate again, without a new order, when the router serves another one.
+- `foundry certs status` and `foundry certs renew --dry-run` stay offline: they report what the encrypted store says and never contact the router.
+
+A router that cannot be reached is logged and skipped by that check; it does not fail the run.
+
+### Out of scope
+
+The WebDAV/Samba PEM that some firmware builds keep elsewhere is not touched.
 
 ## Matching and adoption
 
@@ -302,6 +348,7 @@ InfraFoundry deletes an undeclared object only when it applied that object befor
 
 - Wireless, system, and any config other than `network`, `dhcp`, `firewall` and the `oui-httpd` allowlist.
 - Pinning a firmware version and flashing a local image: `glinet.firmware` installs the vendor's latest release only.
+- Certificates other than the nginx pair: see [Install target for certificates](#install-target-for-certificates).
 - Terraform.
 
 ## Stock OpenWrt and GL.iNet

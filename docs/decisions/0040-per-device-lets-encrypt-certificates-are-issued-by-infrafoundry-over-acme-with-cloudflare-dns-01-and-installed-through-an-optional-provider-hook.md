@@ -39,7 +39,11 @@ InfraFoundry already stores per-package secrets in SOPS files ([ADR-0032](0032-b
 
     A NetApp ONTAP cluster or SVM is an install target too (`provider: ontap`, `kind: cluster|svm`, #1684). The certificate, key and chain go in through `POST /api/security/certificates` and are bound through `PATCH /api/cluster/web` or `/api/svm/svms/{svm.uuid}/web`. Binding the cluster restarts its web service, so the installer finishes with a client pinned to the new leaf, rolls back to the previous certificate when the check fails, and deletes only the superseded certificates it named itself. The operator documentation is in [ONTAP: Install Target for Certificates](../providers/ontap.md#install-target-for-certificates).
 
-    The operator documentation is in [Proxmox: Install Target for Certificates](../providers/proxmox.md#install-target-for-certificates) and [OCI: Install Target for Certificates](../providers/oci.md#install-target-for-certificates).
+    A GL.iNet router is an install target too (`provider: openwrt`, optional `device:`, #1687). The files go in over SSH through the shared installer into the fixed nginx paths, with `nginx -t` before the reload and a restore of the previous pair when the served-certificate check fails. It amends decision 8 twice:
+    - A provider may implement the optional `ChecksServedCertificate` (`serves_certificate(target, sha256)`). `foundry certs renew` (without `--dry-run`) and `foundry certs issue` ask it for each certificate whose entry says it is installed, and install the stored certificate again, without a new order, when the device serves another one. So a `renew` makes one TLS handshake per GL.iNet target even when nothing is due, which this ADR's item 8 ("contacts nothing when nothing is due") did not allow. `certs status` and `renew --dry-run` stay offline.
+    - `infra plan` warns about such a mismatch through the OpenWrt provider's `certificate_plan_lines` hook.
+
+    The operator documentation is in [OpenWrt: Install Target for Certificates](../providers/openwrt.md#install-target-for-certificates), [Proxmox: Install Target for Certificates](../providers/proxmox.md#install-target-for-certificates) and [OCI: Install Target for Certificates](../providers/oci.md#install-target-for-certificates).
 
 ## Rationale
 
@@ -56,6 +60,7 @@ InfraFoundry already stores per-package secrets in SOPS files ([ADR-0032](0032-b
 - [#1682](https://github.com/endavis/infrafoundry/issues/1682) issue and renew per-device Let's Encrypt certificates with Cloudflare DNS-01
 - [#1683](https://github.com/endavis/infrafoundry/issues/1683) install let's encrypt certificates on mikrotik routeros devices
 - [#1684](https://github.com/endavis/infrafoundry/issues/1684) install let's encrypt certificates on netapp ontap clusters
+- [#1687](https://github.com/endavis/infrafoundry/issues/1687) install let's encrypt certificates on gl.inet routers
 - [#1727](https://github.com/endavis/infrafoundry/issues/1727) keep host-name tls validation while a renewed certificate awaits install
 
 ## Related Documentation
@@ -64,4 +69,5 @@ InfraFoundry already stores per-package secrets in SOPS files ([ADR-0032](0032-b
 - [Host provider](../providers/host.md)
 - [MikroTik provider](../providers/mikrotik.md#install-target-for-certificates)
 - [ONTAP provider](../providers/ontap.md#install-target-for-certificates)
+- [OpenWrt provider (GL.iNet)](../providers/openwrt.md#install-target-for-certificates)
 - [CLI reference](../usage/cli-reference.md)

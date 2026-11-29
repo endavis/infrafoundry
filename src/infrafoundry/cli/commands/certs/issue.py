@@ -64,6 +64,10 @@ def issue(
     )
     issuer = _common.build_issuer(settings, deps)
     try:
+        reinstall = service.served_mismatches(resources, only=names)
+    except CertificateError as exc:
+        raise click.UsageError(str(exc)) from None
+    try:
         with orchestrator.environment_lock(env, timeout=lock_timeout, ttl=LOCK_TTL):
             try:
                 outcomes = service.issue(
@@ -74,6 +78,7 @@ def issue(
                     directory_id=settings.directory_id,
                     only=names,
                     force=force,
+                    reinstall=reinstall,
                 )
             except CertificateError as exc:
                 raise click.UsageError(str(exc)) from None

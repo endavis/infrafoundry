@@ -36,7 +36,7 @@ from infrafoundry.core.certs.schema import parse_spec
 from infrafoundry.core.certs.store import SecretsWriter
 from infrafoundry.core.events.types import EventType
 from infrafoundry.core.exceptions import InfraFoundryError
-from infrafoundry.core.protocols import InstallsCertificate
+from infrafoundry.core.protocols import ChecksServedCertificate, InstallsCertificate
 from infrafoundry.core.provider import ResourceConfig
 
 logger = logging.getLogger(__name__)
@@ -144,11 +144,19 @@ class CertificateService:
         *,
         directory: str,
         only: Sequence[str] = (),
+        reinstall: Mapping[str, str] | None = None,
     ) -> list[CertPlan]:
         """List what ``renew`` would do: certificates that are missing, due or not installed.
 
         Reads only: no lock, no CA, no DNS, no target. Certificates that need nothing are
         left out.
+
+        Args:
+            resources: Every resource of the environment.
+            directory: The ACME directory URL.
+            only: Certificate names to consider; all when empty.
+            reinstall: Certificate names to install again, with the reason (from
+                :meth:`served_mismatches`).
 
         Raises:
             CertificateError: If a name in ``only`` is not declared.
@@ -167,7 +175,51 @@ class CertificateService:
                 plans.append(CertPlan(resource.name, "issue", reason))
             elif entry is not None and entry.get("installed_sha256") != entry.get("sha256"):
                 plans.append(CertPlan(resource.name, "install", "stored but not installed"))
+            elif entry is not None and reinstall and resource.name in reinstall:
+                plans.append(CertPlan(resource.name, "install", reinstall[resource.name]))
         return plans
+
+    def served_mismatches(
+        self, resources: Sequence[ResourceConfig], only: Sequence[str] = ()
+    ) -> dict[str, str]:
+        """Find installed certificates whose device serves a different certificate (#1687).
+
+        Only a provider that implements ``ChecksServedCertificate`` is asked, and only for a
+        certificate whose entry says it is installed. This reaches the device: callers that
+        must stay offline (``status``, ``renew --dry-run``) do not call it. A device that
+        cannot be reached or checked is logged and skipped.
+
+        Args:
+            resources: Every resource of the environment.
+            only: Certificate names to check; all when empty.
+
+        Returns:
+            ``{name: reason}`` for each certificate to install again.
+
+        Raises:
+            CertificateError: If a name in ``only`` is not declared.
+        """
+        mismatches: dict[str, str] = {}
+        for resource in self._choose(resources, only):
+            entry = _stored_entry(resource)
+            sha = str(entry.get("sha256", "")) if entry else ""
+            if not sha or entry is None or entry.get("installed_sha256") != sha:
+                continue
+            try:
+                spec = parse_spec(resource)
+                target = replace(resolve_target(spec.target, spec.names, resources), env=self._env)
+                provider = self._providers.get(target.provider)
+                if not isinstance(provider, ChecksServedCertificate):
+                    continue
+                served = provider.serves_certificate(target, sha)
+            except (InfraFoundryError, OSError) as exc:
+                logger.warning(
+                    "could not check what '%s' serves: %s", resource.name, exc.__class__.__name__
+                )
+                continue
+            if not served:
+                mismatches[resource.name] = "the target serves a different certificate"
+        return mismatches
 
     def renew(
         self,
@@ -178,6 +230,7 @@ class CertificateService:
         directory: str,
         directory_id: str,
         only: Sequence[str] = (),
+        reinstall: Mapping[str, str] | None = None,
     ) -> list[CertOutcome]:
         """Process what is due, never issued or not installed; the unattended entry point.
 
@@ -192,6 +245,7 @@ class CertificateService:
             directory_id=directory_id,
             only=only,
             force=False,
+            reinstall=reinstall,
         )
 
     # -- issue --------------------------------------------------------------------------
@@ -206,6 +260,7 @@ class CertificateService:
         directory_id: str,
         only: Sequence[str] = (),
         force: bool = False,
+        reinstall: Mapping[str, str] | None = None,
     ) -> list[CertOutcome]:
         """Issue and install the certificates that need it, one at a time.
 
@@ -217,6 +272,8 @@ class CertificateService:
             directory_id: Name of the account's slot under ``acme.accounts``.
             only: Certificate names to process; all when empty.
             force: Issue again even when the stored certificate is current.
+            reinstall: Names whose installed certificate must be installed again without a
+                new order (see :meth:`served_mismatches`).
 
         Returns:
             One outcome per processed certificate.
@@ -235,7 +292,15 @@ class CertificateService:
                 if needs_issue:
                     current_account = self._ensure_account(issuer, current_account, directory_id)
                 outcomes.append(
-                    self._process(resource, spec, entry, needs_issue, issuer, resources)
+                    self._process(
+                        resource,
+                        spec,
+                        entry,
+                        needs_issue,
+                        issuer,
+                        resources,
+                        reinstall=bool(reinstall and resource.name in reinstall),
+                    )
                 )
             except (InfraFoundryError, OSError) as exc:
                 logger.warning("certificate '%s' failed: %s", resource.name, exc)
@@ -324,6 +389,8 @@ class CertificateService:
         needs_issue: bool,
         issuer: CertificateIssuer,
         resources: Sequence[ResourceConfig],
+        *,
+        reinstall: bool = False,
     ) -> CertOutcome:
         target = replace(resolve_target(spec.target, spec.names, resources), env=self._env)
         action: Action = "skipped"
@@ -335,7 +402,7 @@ class CertificateService:
             self._emit(EventType.CERTIFICATE_ISSUED, _event_data(resource, entry))
         assert entry is not None  # set above or present
         sha = str(entry.get("sha256", ""))
-        if entry.get("installed_sha256") != sha:
+        if reinstall or entry.get("installed_sha256") != sha:
             try:
                 self._install(target, entry)
             except CertificateInstallError as exc:
@@ -386,6 +453,8 @@ class CertificateService:
             target["kind"] = spec.target["kind"]
         if spec.target.get("svm"):
             target["svm"] = spec.target["svm"]
+        if spec.target.get("device"):
+            target["device"] = spec.target["device"]
         self._record_state(
             resource,
             {
