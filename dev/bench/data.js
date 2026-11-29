@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795982214254,
+  "lastUpdate": 1795983168806,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -7946,6 +7946,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.0000054657289415706705",
             "extra": "mean: 92.62113571829944 usec\nrounds: 12327"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8080b0203b5ebcbfc6d726c40a55fa43b9023fe7",
+          "message": "feat: install let's encrypt certificates on gl.inet routers (merges PR #1726, addresses #1687)\n\n* feat: install let's encrypt certificates on gl.inet routers\n\nAdd an openwrt install target for GL.iNet routers through the\nInstallsCertificate hook (#1687). The pair goes in over SSH to the fixed\nnginx paths with the core SshCertificateInstaller, so neither ucode nor\nopenssl is needed on the router. The previous pair is backed up and\nrestored when the served certificate does not match or the RPC client\ncannot validate it.\n\nA new ChecksServedCertificate protocol lets certs renew (not --dry-run)\nand certs issue detect a router that serves another certificate, for\nexample after a firmware upgrade, and reinstall it without a new order.\ninfra plan warns about it. The GL.iNet RPC client switches from the\nfingerprint pin to CA and host-name validation once a production\ncertificate is installed on the device.\n\nDocs, ADR-0040 and ADR-0036 are updated. Addresses #1687.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\n* test: assert the gl.inet validation hint with a regex match\n\nAddresses #1687.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\n* fix: reload gl.inet nginx with a signal to the running master\n\nThe GL.iNet init script defines no reload_service, and procd restarts\nthe nginx instance only when nginx.conf itself changed, so\n/etc/init.d/nginx reload left the old pair loaded and the served check\nrestored the previous certificate. nginx -s reload signals the master\nthrough its pid file. Found in the live test.\n\nAddresses #1687.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T20:11:31Z",
+          "tree_id": "2b15a404cfb62326fcb245a32007e400e474de45",
+          "url": "https://github.com/endavis/infrafoundry/commit/8080b0203b5ebcbfc6d726c40a55fa43b9023fe7"
+        },
+        "date": 1795983168069,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 47.659987264416124,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00010170544589010417",
+            "extra": "mean: 20.98196112500054 msec\nrounds: 48"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 7248.673687415437,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000024528798939283027",
+            "extra": "mean: 137.95627215722504 usec\nrounds: 8451"
           }
         ]
       }
