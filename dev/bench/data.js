@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795869633556,
+  "lastUpdate": 1795953637494,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -7832,6 +7832,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000010854692120000866",
             "extra": "mean: 125.99756930579422 usec\nrounds: 8412"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c963823a989fa841e9d5864a823abaad3a1ff08d",
+          "message": "fix: copy docs into the mutmut workspace so the stats run passes (merges PR #1723, addresses #1722)\n\nThe scheduled mutation run has checked no mutant since 2026-11-15. mutmut\nruns the selected tests inside mutants/, which held no docs/, and the\ndocs-example tests added since #804 read their examples from there. The\nfirst such read stopped pytest (-x) and with it the stats run.\n\nAddresses #1722.\n\n- Add docs/ to [tool.mutmut] also_copy, and docs to the data directories\n  tests/test_mutmut_project_paths.py checks, so a new docs read cannot\n  regress this unseen.\n- Deselect the OPNsense endpoint-literal guard in pytest_add_cli_args. It\n  parses the package source, which in mutants/ holds mutmut's generated\n  variants, so it was the next test to stop the stats run. A new test\n  keeps every deselected node id pointing at an existing test.\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T11:59:42Z",
+          "tree_id": "79fca13804173d99c578344a64b3b17db75ffaec",
+          "url": "https://github.com/endavis/infrafoundry/commit/c963823a989fa841e9d5864a823abaad3a1ff08d"
+        },
+        "date": 1795953636763,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 78.51948982179394,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0005428374890819461",
+            "extra": "mean: 12.735691511363324 msec\nrounds: 88"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 15105.487132560766,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000030812104739052826",
+            "extra": "mean: 66.20110898935799 usec\nrounds: 16286"
           }
         ]
       }
