@@ -19,17 +19,20 @@ Messages name keys, never values.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from infrafoundry.core.certs.target_lookup import installed_server_name
 from infrafoundry.core.config import ConfigManager
+from infrafoundry.core.exceptions import InfraFoundryError
 from infrafoundry.core.provider_instances import split_provider_id
 from infrafoundry.core.tls_pin import FINGERPRINT_HEX_LENGTH, normalize_fingerprint
 from infrafoundry.providers.openwrt.devices import (
     device_settings,
     validate_devices_settings,
 )
+from infrafoundry.providers.openwrt.glinet.targets import target_matches_device
 from infrafoundry.providers.openwrt.settings import (
     PROVIDER_NAME,
     OpenWrtSettingsError,
@@ -57,6 +60,9 @@ class GlinetWebSettings:
     verify_ssl: bool = True
     upgrade_timeout: int = DEFAULT_UPGRADE_TIMEOUT
     connect_timeout: int = 10
+    tls_server_name: str | None = None
+    """Set once the router serves an installed Let's Encrypt production certificate: the
+    client then validates the chain and this host name instead of the fingerprint (#1687)."""
 
 
 def _int_problem(raw: dict[str, Any], key: str, low: int, high: int, where: str) -> str | None:
@@ -160,4 +166,14 @@ def load_web_settings(
         raise OpenWrtSettingsError(
             f"openwrt device '{device}' is not declared under provider_settings.openwrt.devices"
         )
-    return web_settings_from_mapping(merged, device_where(raw, provider_name))
+    settings = web_settings_from_mapping(merged, device_where(raw, provider_name))
+    try:
+        resources = ConfigManager(config_dir).get_all_resources_all_providers(env_name)
+    except InfraFoundryError:
+        return settings  # resource errors surface where resources are loaded; keep the pin
+    server_name = installed_server_name(
+        resources,
+        PROVIDER_NAME,
+        match=lambda target: target_matches_device(target, raw, provider_name),
+    )
+    return replace(settings, tls_server_name=server_name) if server_name else settings

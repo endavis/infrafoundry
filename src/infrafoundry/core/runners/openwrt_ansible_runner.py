@@ -358,6 +358,25 @@ class OpenWrtAnsibleRunner(BaseRunner):
             style = "yellow" if warning else "dim"
             self.console.print(f"  [{style}]{label}: {escape(line)}[/{style}]")
 
+    def _print_certificates(self, provider: ProviderBase, kwargs: dict[str, Any]) -> None:
+        """Print a warning per installed certificate the router no longer serves (#1687).
+
+        Skipped for add-only (drift) runs and targeted runs, so scheduled drift runs never
+        contact the router's web port. A failing check never fails the plan.
+        """
+        hook = getattr(provider, "certificate_plan_lines", None)
+        if not callable(hook) or kwargs.get("add_only") or kwargs.get("target_resources"):
+            return
+        try:
+            lines = hook(self._env_name(provider, kwargs))
+        except Exception as exc:  # a certificate check must never fail the plan
+            logger.warning("openwrt_ansible certificate check failed: %s", type(exc).__name__)
+            return
+        label = self._label(provider)
+        for line, warning in lines:
+            style = "yellow" if warning else "dim"
+            self.console.print(f"  [{style}]{label}: {escape(line)}[/{style}]")
+
     def plan(self, provider: ProviderBase, **kwargs: Any) -> PlanResult:
         """Diff the YAML against the device with a check-mode run; writes nothing.
 
@@ -385,6 +404,7 @@ class OpenWrtAnsibleRunner(BaseRunner):
         for line in lines:
             self.console.print(f"  [dim]{self._label(provider)}: {escape(line)}[/dim]")
         self._print_firmware(provider, kwargs, resources)
+        self._print_certificates(provider, kwargs)
         return PlanResult(
             success=True,
             has_changes=result.has_changes,

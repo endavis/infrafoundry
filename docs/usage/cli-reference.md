@@ -925,7 +925,7 @@ foundry certs issue --env prod --force
 
 ### `certs renew`
 
-The unattended run for a systemd timer or cron. Processes the certificates that are due, never issued, declared differently from the stored one, or stored but not installed (an install-only retry). Unlike `issue` it has no `--force`, and when nothing is due it prints nothing, takes no lock and exits `0`. `--dry-run` reports what would be done without taking the lock or contacting the CA, DNS host or target. See [Renewing unattended](../providers/acme.md#renewing-unattended) for timer units.
+The unattended run for a systemd timer or cron. Processes the certificates that are due, never issued, declared differently from the stored one, or stored but not installed (an install-only retry). Unlike `issue` it has no `--force`, and when nothing is due it prints nothing, takes no lock and exits `0`. Without `--dry-run` it asks each target that can tell what the device serves (a GL.iNet router) once per certificate, and installs the stored certificate again when the device serves another one. `--dry-run` reports what would be done without taking the lock or contacting the CA, DNS host or target. See [Renewing unattended](../providers/acme.md#renewing-unattended) for timer units.
 
 ```bash
 foundry certs renew --env prod

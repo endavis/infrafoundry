@@ -13,6 +13,9 @@ A ``glinet.firmware`` resource keeps a GL.iNet router's firmware at the vendor's
 release (ADR-0036). ``plan`` reports whether an update is offered; ``apply`` never
 installs one. ``foundry provider openwrt upgrade`` does.
 
+A ``certificate`` target of ``provider: openwrt`` installs a Let's Encrypt certificate on a
+GL.iNet router's nginx over SSH (#1687); ``plan`` warns when the router serves another one.
+
 A ``glinet.host_allowlist`` resource declares the whole ``oui-httpd.main.allowed_host`` list
 (the host names the admin page answers to) of a GL.iNet device (#1724).
 """
@@ -20,12 +23,15 @@ A ``glinet.host_allowlist`` resource declares the whole ``oui-httpd.main.allowed
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, Self, override
 
 import yaml
 
+from infrafoundry.core.certs.install import CertificateTarget
+from infrafoundry.core.certs.models import CertificateInstallError
+from infrafoundry.core.certs.target_lookup import installed_certificates
 from infrafoundry.core.config.models import EnvironmentConfig
 from infrafoundry.core.exceptions import InfraFoundryError, SchemaValidationError
 from infrafoundry.core.provider import ProviderBase, ResourceConfig
@@ -46,7 +52,8 @@ from .components.results import (
     interpret,
     parse_output,
 )
-from .devices import device_label
+from .devices import device_label, device_settings
+from .glinet.certificate import GlinetCertificateInstaller, served_sha256
 from .glinet.firmware import (
     FIRMWARE_ADDRESS_PREFIX,
     FIRMWARE_TYPE,
@@ -54,7 +61,8 @@ from .glinet.firmware import (
     plan_line,
 )
 from .glinet.rpc import GlinetRpcClient
-from .glinet.settings import load_web_settings
+from .glinet.settings import DEFAULT_WEB_PORT, load_web_settings
+from .glinet.targets import device_provider_id, target_matches_device
 from .schema import SPECS, Desired, check_resources, desired_from_resources
 from .settings import PROVIDER_NAME, OpenWrtSettings, load_settings
 from .validator import COLLECTION, OpenWrtValidator
@@ -337,6 +345,123 @@ class OpenWrtProvider(
         except (InfraFoundryError, OSError) as exc:
             return [(f"{FIRMWARE_TYPE} '{name}': firmware check failed: {exc}", True)]
         return [(plan_line(name, status, env_name), False)]
+
+    def _device_context(self, env_name: str, device: str | None) -> tuple[OpenWrtSettings, int]:
+        """Return the SSH settings and the web port of the device a certificate target names.
+
+        Raises:
+            CertificateInstallError: If the device is not declared or its settings are unusable.
+        """
+        from infrafoundry.core.config import ConfigManager
+
+        try:
+            env_config = ConfigManager(self.config_dir).load_environment(env_name)
+            raw = env_config.provider_settings.get(PROVIDER_NAME) if env_config else None
+            provider_id = device_provider_id(raw, device)
+            settings = load_settings(self.config_dir, env_name, provider_id)
+        except CertificateInstallError:
+            raise
+        except InfraFoundryError as exc:
+            raise CertificateInstallError(f"openwrt settings are unusable: {exc}") from None
+        merged = device_settings(raw, provider_id) or {}
+        port = merged.get("web_port", DEFAULT_WEB_PORT)
+        web_port = (
+            port if isinstance(port, int) and not isinstance(port, bool) else DEFAULT_WEB_PORT
+        )
+        return settings, web_port
+
+    def install_certificate(
+        self, target: CertificateTarget, cert_pem: str, chain_pem: str, key_pem: str
+    ) -> None:
+        """Install an ACME certificate on a GL.iNet router over SSH and verify it (#1687).
+
+        Args:
+            target: The resolved install target; ``env`` names the environment whose
+                ``provider_settings.openwrt`` reach the router, ``device`` the entry.
+            cert_pem: The leaf certificate.
+            chain_pem: The intermediate chain (may be empty).
+            key_pem: The private key. Never logged.
+
+        Raises:
+            CertificateInstallError: If the install fails, the device is not declared, or
+                the router is not a GL.iNet firmware. The message holds no key material.
+        """
+        if not target.env:
+            raise CertificateInstallError("the install target carries no environment name")
+        settings, web_port = self._device_context(target.env, target.device)
+        GlinetCertificateInstaller(settings, web_port).install(target, cert_pem, chain_pem, key_pem)
+
+    def serves_certificate(self, target: CertificateTarget, expected_sha256: str) -> bool:
+        """Return whether the router serves the certificate with this SHA-256 (#1687).
+
+        Reads only: one TLS handshake, no login and no SSH.
+
+        Args:
+            target: The resolved install target (``env`` is set).
+            expected_sha256: SHA-256 of the installed leaf certificate's DER.
+
+        Raises:
+            CertificateInstallError: If the device's settings are unusable.
+            OSError: If the router cannot be reached.
+        """
+        if not target.env:
+            raise CertificateInstallError("the install target carries no environment name")
+        settings, web_port = self._device_context(target.env, target.device)
+        server_name = target.verify_server_name
+        if not server_name:
+            return True
+        port = target.verify_port or web_port
+        return served_sha256(settings.address, port, server_name) == expected_sha256
+
+    def certificate_plan_lines(self, env_name: str) -> list[tuple[str, bool]]:
+        """Warn when this router serves another certificate than the installed one (#1687).
+
+        Duck-typed hook read by ``OpenWrtAnsibleRunner.plan``. One TLS handshake per
+        certificate installed on this device; it never raises.
+
+        Args:
+            env_name: Environment name.
+
+        Returns:
+            ``(line, True)`` pairs for a mismatch or a failed check; empty when all match.
+        """
+        from infrafoundry.core.config import ConfigManager
+
+        try:
+            manager = ConfigManager(self.config_dir)
+            env_config = manager.load_environment(env_name)
+            raw = env_config.provider_settings.get(PROVIDER_NAME) if env_config else None
+            installed = installed_certificates(
+                manager.get_all_resources_all_providers(env_name),
+                PROVIDER_NAME,
+                match=lambda t: target_matches_device(t, raw, self.name),
+            )
+        except (InfraFoundryError, OSError) as exc:
+            return [(f"certificate check failed: {exc}", True)]
+        lines: list[tuple[str, bool]] = []
+        for item in installed:
+            target = replace(item.target, env=env_name)
+            try:
+                served = self.serves_certificate(target, item.sha256)
+            except (InfraFoundryError, OSError) as exc:
+                lines.append(
+                    (
+                        f"certificate '{item.name}': could not check what the router serves: "
+                        f"{exc.__class__.__name__}",
+                        True,
+                    )
+                )
+                continue
+            if not served:
+                lines.append(
+                    (
+                        f"certificate '{item.name}': the router serves a different certificate "
+                        f"than the installed one; run 'foundry certs renew --env {env_name}' "
+                        "to install it again",
+                        True,
+                    )
+                )
+        return lines
 
     @staticmethod
     def _run_spec(mode: Mode, selected: list[Desired], index: Any, add_only: bool) -> RunSpec:

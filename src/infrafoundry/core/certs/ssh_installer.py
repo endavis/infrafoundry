@@ -89,6 +89,23 @@ class SshCertificateInstaller:
                 self._remove_new(endpoint, target, [p for p, _, _ in files], key_pem, known_hosts)
                 raise
 
+    def run_script(self, target: CertificateTarget, script: str, what: str) -> None:
+        """Run one remote ``sh`` script over the strict SSH connection; no stdin, no key.
+
+        Args:
+            target: A resolved target (with an endpoint).
+            script: The script text, passed to ``sh -c``.
+            what: What the script does, for the error message.
+
+        Raises:
+            CertificateInstallError: If ssh fails or the script exits non-zero.
+        """
+        endpoint = target.endpoint
+        if endpoint is None:
+            raise CertificateInstallError(f"target '{target.resource}' has no SSH endpoint")
+        with _known_hosts_file(endpoint) as known_hosts:
+            self._ssh(endpoint, target, script, None, what, "", known_hosts)
+
     def _remove_new(
         self,
         endpoint: TargetEndpoint,

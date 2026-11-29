@@ -17,12 +17,14 @@ import hashlib
 import http.client
 import json
 import logging
+import ssl
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from typing import Any
 
 from infrafoundry.core.exceptions import InfraFoundryError
 from infrafoundry.core.tls_pin import PinnedHTTPSConnection, make_tls_context
+from infrafoundry.core.tls_server_name import ServerNameHTTPSConnection
 from infrafoundry.providers.openwrt.glinet.crypt import UnsupportedCryptError, crypt
 from infrafoundry.providers.openwrt.glinet.settings import GlinetWebSettings
 
@@ -45,6 +47,10 @@ class GlinetTlsPinError(GlinetRpcError):
     """The router's certificate does not match the configured fingerprint."""
 
 
+class GlinetTlsValidationError(GlinetTlsPinError):
+    """The router's certificate failed validation against the CA and the host name."""
+
+
 class GlinetApiDriftError(GlinetRpcError):
     """The router's reply does not have the shape this client expects."""
 
@@ -57,6 +63,13 @@ ConnectionFactory = Callable[[GlinetWebSettings], http.client.HTTPSConnection]
 
 
 def _default_factory(settings: GlinetWebSettings) -> http.client.HTTPSConnection:
+    if settings.tls_server_name:
+        return ServerNameHTTPSConnection(
+            settings.address,
+            settings.port,
+            server_name=settings.tls_server_name,
+            timeout=settings.connect_timeout,
+        )
     if settings.fingerprint is None:
         logger.warning("verify_ssl is false for the router web API: its certificate is not checked")
     return PinnedHTTPSConnection(
@@ -68,6 +81,14 @@ def _default_factory(settings: GlinetWebSettings) -> http.client.HTTPSConnection
             "the router's certificate does not match tls_fingerprint; if the router "
             "was upgraded or reset, re-pin tls_fingerprint"
         ),
+    )
+
+
+def _validation_error(settings: GlinetWebSettings) -> GlinetTlsValidationError:
+    name = settings.tls_server_name or settings.address
+    return GlinetTlsValidationError(
+        f"the router's certificate does not validate for '{name}'; run "
+        "'foundry certs renew' to install it again"
     )
 
 
@@ -105,6 +126,8 @@ class GlinetRpcClient:
             raw = response.read()
         except GlinetRpcError:
             raise
+        except ssl.SSLCertVerificationError as exc:
+            raise _validation_error(self._settings) from exc
         except (OSError, http.client.HTTPException) as exc:
             raise GlinetUnreachableError(
                 f"the router at {self._settings.address} could not be reached: {type(exc).__name__}"
@@ -133,12 +156,15 @@ class GlinetRpcClient:
         Raises:
             GlinetUnreachableError: If the router does not answer.
             GlinetTlsPinError: If the certificate does not match the pin.
+            GlinetTlsValidationError: If it does not validate for ``tls_server_name``.
         """
         connection = self._factory(self._settings)
         try:
             connection.connect()
         except GlinetRpcError:
             raise
+        except ssl.SSLCertVerificationError as exc:
+            raise _validation_error(self._settings) from exc
         except (OSError, http.client.HTTPException) as exc:
             raise GlinetUnreachableError(
                 f"the router at {self._settings.address} could not be reached: {type(exc).__name__}"
@@ -210,6 +236,7 @@ __all__ = [
     "GlinetRpcClient",
     "GlinetRpcError",
     "GlinetTlsPinError",
+    "GlinetTlsValidationError",
     "GlinetUnreachableError",
     "PinnedHTTPSConnection",
     "make_tls_context",

@@ -8,11 +8,12 @@ encrypted entries; it makes no network call and never touches key material.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from infrafoundry.core.certs.install import parse_target
+from infrafoundry.core.certs.install import CertificateTarget, parse_target
 from infrafoundry.core.certs.models import (
     CERTIFICATE_TYPE,
     CERTS_VARIABLE,
@@ -21,6 +22,71 @@ from infrafoundry.core.certs.models import (
 )
 from infrafoundry.core.provider import ResourceConfig
 
+TargetMatch = Callable[[dict[str, Any]], bool]
+"""Tells whether a raw ``config.target`` mapping belongs to the device being asked about."""
+
+
+@dataclass(frozen=True)
+class InstalledCertificate:
+    """A certificate whose stored entry is installed on a provider's device."""
+
+    name: str
+    target: CertificateTarget
+    sha256: str
+
+
+def installed_certificates(
+    resources: Iterable[ResourceConfig],
+    provider: str,
+    *,
+    match: TargetMatch | None = None,
+) -> list[InstalledCertificate]:
+    """List the certificates installed on ``provider`` (``installed_sha256 == sha256``).
+
+    Args:
+        resources: Every resource of the environment.
+        provider: The target provider's name.
+        match: When set, only a raw target this accepts counts.
+
+    Returns:
+        One entry per declared ``certificate`` resource that targets ``provider`` and whose
+        stored entry is installed. Expiry and directory do not matter. No network call.
+    """
+    found: list[InstalledCertificate] = []
+    for resource in resources:
+        raw = _provider_target(resource, provider)
+        if raw is None or (match is not None and not match(raw)):
+            continue
+        sha = _installed_sha(resource)
+        if sha is None:
+            continue
+        try:
+            parsed = parse_target(raw, (resource.config or {}).get("names") or ())
+        except CertificateSchemaError:
+            continue
+        found.append(InstalledCertificate(resource.name, parsed, sha))
+    return found
+
+
+def _provider_target(resource: ResourceConfig, provider: str) -> dict[str, Any] | None:
+    if resource.provider != "acme" or resource.type != CERTIFICATE_TYPE:
+        return None
+    target = (resource.config or {}).get("target")
+    if not isinstance(target, dict) or target.get("provider") != provider:
+        return None
+    return target
+
+
+def _installed_sha(resource: ResourceConfig) -> str | None:
+    certs = (resource.package_secrets or {}).get(CERTS_VARIABLE)
+    entry: Any = certs.get(resource.name) if isinstance(certs, dict) else None
+    if not isinstance(entry, dict):
+        return None
+    sha = entry.get("sha256")
+    if not sha or entry.get("installed_sha256") != sha:
+        return None
+    return str(sha)
+
 
 def installed_server_name(
     resources: Iterable[ResourceConfig],
@@ -28,6 +94,7 @@ def installed_server_name(
     now: datetime | None = None,
     *,
     kind: str | None = None,
+    match: TargetMatch | None = None,
 ) -> str | None:
     """Return the host name of an installed, unexpired production certificate for ``provider``.
 
@@ -37,6 +104,8 @@ def installed_server_name(
         now: The current time; defaults to the wall clock.
         kind: When set, only a target of this ``target.kind`` counts (an ONTAP SVM certificate
             must not switch the cluster client).
+        match: When set, only a raw target this accepts counts (one GL.iNet device's
+            certificate must not switch another device's client).
 
     Returns:
         The ``verify.server_name`` (or first plain name) of the first ``certificate`` resource
@@ -50,6 +119,8 @@ def installed_server_name(
         config = resource.config or {}
         target = config.get("target")
         if not isinstance(target, dict) or target.get("provider") != provider:
+            continue
+        if match is not None and not match(target):
             continue
         try:
             parsed = parse_target(target, config.get("names") or ())
