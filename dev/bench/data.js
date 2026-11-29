@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795962021637,
+  "lastUpdate": 1795982214254,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -7908,6 +7908,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00001009896251656271",
             "extra": "mean: 127.14834545243049 usec\nrounds: 8444"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "75e8346f29089f08df0e2cb7ab723ff17ac63f60",
+          "message": "fix: keep host-name tls validation while a renewed certificate awaits install (merges PR #1728, addresses #1727)\n\nA reissued certificate is stored before it is installed, and the fresh\nentry reset installed_sha256 to \"\". Until the install finished, the\nMikroTik and ONTAP clients lost their host-name TLS validation and the\ninstall's own connection failed, although the device still served the\nprevious production certificate.\n\nA reissue now carries the install record of the entry it replaces:\ninstalled_sha256, installed_directory, installed_not_after and\ninstalled_names. An installed entry written before this change counts\nas describing itself. During the renewal window the entry counts as in\nservice when the installed and new certificates are both production,\nthe installed one has not expired, and it covers the target's server\nname. A production-to-staging reissue still falls back, before any\ndevice change. Status and the renewal plan keep reporting the new\ncertificate as not installed.\n\nAddresses #1727.\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T19:55:25Z",
+          "tree_id": "2bdbf497a0f7e4911c93fdecbc2a3dc79c5dab8d",
+          "url": "https://github.com/endavis/infrafoundry/commit/75e8346f29089f08df0e2cb7ab723ff17ac63f60"
+        },
+        "date": 1795982213818,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 56.695687936053496,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0007126212674480894",
+            "extra": "mean: 17.638025684208827 msec\nrounds: 57"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10796.671755801273,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000054657289415706705",
+            "extra": "mean: 92.62113571829944 usec\nrounds: 12327"
           }
         ]
       }
