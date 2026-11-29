@@ -34,6 +34,7 @@ For a read-only backup of a device InfraFoundry does not manage, see [Device con
 - Key-based SSH to the device as a user that can run `uci` and `ubus` (normally `root`). Host-key checking is always on, even when `ANSIBLE_HOST_KEY_CHECKING=False` is set in the environment. Every connection checks the key under the settings `address` (ssh `HostKeyAlias`), whatever address it reaches the device at, so the reconnect after a management-address change is checked against the key you already trust. Add the key under the plain `address`, without a port, even when `ssh_port` is not 22; for example, `ssh -o HostKeyAlias=<address> -p <port> <user>@<address>` once. After you change `address` in the settings, add the key under the new address the same way.
 - No Python on the device. The collection's modules run in `ucode`, which `infra doctor` checks for at `/usr/bin/ucode`.
 - On the device, `ubus call uci apply` must accept `rollback` and `uci confirm` must exist. `infra doctor` checks both.
+- Both apply to every UCI type except `glinet.host_allowlist`, which uses the plain `uci` CLI. `infra doctor` checks them only when a declared resource needs them (it reports them as not needed for a device that declares only an allowlist) and, when an allowlist is declared, checks that `oui-httpd.main` exists.
 
 ## Settings
 
@@ -237,15 +238,18 @@ A `glinet.host_allowlist` resource declares the whole `oui-httpd.main.allowed_ho
 ```
 
 - `hosts` is a non-empty list. Each entry is a DNS name (labels of letters, digits and `-`, an optional trailing dot) or a dotted IPv4 address. Schemes, ports, paths, whitespace, `_` and IPv6 are rejected, and so are duplicates, compared case-insensitively.
-- The list is replaced as a whole, in the declared order. UCI compares lists in order, so a reorder is a change. A device that stores the value as a single option, not a list, plans one change that converts it.
-- The playbook never creates the section. Before the preflight, a `uci get oui-httpd.main` check refuses a device without it (not a GL.iNet firmware), at plan time too.
+- The list is replaced as a whole, in the declared order. UCI compares lists in order, so a reorder is a change. `uci get` prints a single-value option and a one-item list the same way, so a single value equal to a one-item declaration plans clean.
+- It runs over the plain `uci` CLI (`ansible.builtin.raw`), not the `community.openwrt` modules, so it works on GL.iNet firmware without `ucode` (on 21.02-based firmware the modules fail with `ucode: not found`). A run with only an allowlist calls no `community.openwrt` module.
+- There is no ubus rollback: `allowed_host` only changes which names the web admin page answers to and cannot cut the SSH management connection. The edit is committed with `uci commit oui-httpd`, and a failure before the commit reverts it.
+- The allowlist tasks form their own block, ahead of the generic preflight, with their own preflight: `uci -q changes oui-httpd` must be empty, or the run stops.
+- The playbook never creates the section. A `uci -q get oui-httpd.main` guard runs at plan time too and stops the run with "device has no oui-httpd.main section (not a GL.iNet firmware)" when the section is missing, or with "could not run uci on the device (rc N)" for any other failure.
 - `infra plan` lists the names that would be added and removed, for example `glinet.host_allowlist|router-admin-names: add router-a.example.com`.
-- Whether the admin service needs a reload after the change is to be verified live. The playbook can reload a service after the confirm when its config was staged; it does not for this type yet.
+- Whether the admin service needs a reload after the change is to be verified live. The playbook can run `/etc/init.d/<service> reload` after the commit; it does not for this type yet.
 - Destroy only forgets the resource; the list stays on the device.
 
 ## Matching and adoption
 
-Every write uses `community.openwrt.uci` with `command: section` and `replace: false`, so options you set in the vendor UI and do not declare survive.
+Every write uses `community.openwrt.uci` with `command: section` and `replace: false`, so options you set in the vendor UI and do not declare survive. The exception is `glinet.host_allowlist`, which replaces the whole `allowed_host` option over the plain `uci` CLI.
 
 - `network.interface` is a named section (`network.lan`).
 - A lease is matched by `mac` and created anonymous. A lease made in the vendor UI is adopted, never renamed.
@@ -263,7 +267,7 @@ An unchanged resource that InfraFoundry does not manage yet is adopted into stat
 
 ## Apply and rollback
 
-`infra apply` runs the check pass first and refuses a plan that could cut the management connection (see below). Then it runs the playbook for real:
+`infra apply` runs the check pass first and refuses a plan that could cut the management connection (see below). Then it runs the playbook for real. A `glinet.host_allowlist` resource is the exception: its own block runs first with the plain `uci` CLI and has no ubus rollback (see above). The steps below cover every other type:
 
 1. A preflight fails the run when UCI changes are already pending on the device, so InfraFoundry never commits someone else's staged edits.
 2. The `uci` tasks stage the changes without committing.

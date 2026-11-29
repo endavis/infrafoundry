@@ -199,6 +199,21 @@ class OpenWrtProvider(
         """Check the controller tools and probe the device read-only."""
         self._run_labelled(env_config, report, lambda v: v.validate_connectivity())
 
+    def validate_connectivity_for_resources(
+        self,
+        resources: list[ResourceConfig],
+        env_config: EnvironmentConfig,
+        report: ValidationReport,
+    ) -> None:
+        """Check the controller tools and probe the device, needing only what *resources* do.
+
+        Args:
+            resources: The provider's resources in scope.
+            env_config: Environment configuration.
+            report: Report to add results to.
+        """
+        self._run_labelled(env_config, report, lambda v: v.validate_connectivity(resources))
+
     @override
     def validate_references(
         self,

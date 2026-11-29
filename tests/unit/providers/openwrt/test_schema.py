@@ -15,6 +15,7 @@ from infrafoundry.providers.openwrt.schema import (
     covers_port,
     desired_from_resources,
     mac_variants,
+    needs_generic_uci,
     normalize_hosts,
     normalize_uci_value,
 )
@@ -248,3 +249,21 @@ def test_host_allowlist_rejects_unknown_fields_absent_and_a_second_one() -> None
         "only one glinet.host_allowlist per device" in m
         for m in _messages(_allow("router-a"), second)
     )
+
+
+def test_only_the_allowlist_is_plain_uci() -> None:
+    assert [name for name, spec in SPECS.items() if spec.plain_uci] == ["glinet.host_allowlist"]
+
+
+@pytest.mark.parametrize(
+    ("types", "expected"),
+    [
+        ([], True),
+        (["glinet.host_allowlist"], False),
+        (["glinet.host_allowlist", "glinet.firmware"], False),
+        (["glinet.host_allowlist", "network.interface"], True),
+        (["dhcp.host"], True),
+    ],
+)
+def test_needs_generic_uci(types: list[str], expected: bool) -> None:
+    assert needs_generic_uci(types) is expected

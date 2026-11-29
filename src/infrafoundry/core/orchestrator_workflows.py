@@ -40,6 +40,7 @@ from infrafoundry.core.protocols import (
     DispatchesManagedSet,
     ForgetsKeptOnDestroy,
     Plannable,
+    ValidatesConnectivityForResources,
     ValidatesOffline,
     ValidatesReferencesInContext,
     VerifiesDestroy,
@@ -507,7 +508,14 @@ class ValidationOrchestrator:
                 resources, for providers that resolve references against them.
         """
         try:
-            provider.validate_connectivity(env_config, report)
+            if isinstance(provider, ValidatesConnectivityForResources):
+                provider.validate_connectivity_for_resources(
+                    reference_resources if reference_resources is not None else resources,
+                    env_config,
+                    report,
+                )
+            else:
+                provider.validate_connectivity(env_config, report)
         except Exception as exc:
             self.console.print(f"[red]✗ Connectivity validation failed: {exc}[/red]")
             self.console.print(traceback.format_exc(), style="dim red")  # Log full traceback

@@ -446,6 +446,55 @@ def test_unfiltered_validation_uses_validate_references(console: Console) -> Non
     assert provider.validate_references.call_args.args[0] == env_resources
 
 
+class _ScopedConnectivityProvider:
+    """Defines the protocol method on the class, as ``isinstance`` requires."""
+
+    def __init__(self, fail: bool = False) -> None:
+        self.validate_connectivity = MagicMock()
+        self.validate_references = MagicMock()
+        self.scoped = MagicMock(side_effect=RuntimeError("boom") if fail else None)
+
+    def validate_connectivity_for_resources(self, *args: Any) -> None:
+        self.scoped(*args)
+
+
+def test_connectivity_is_scoped_to_the_resources_when_the_provider_supports_it(
+    console: Console,
+) -> None:
+    provider = _ScopedConnectivityProvider()
+
+    env_resources = _validate_with(provider, console, None)
+
+    provider.validate_connectivity.assert_not_called()
+    assert provider.scoped.call_args.args[0] == env_resources
+
+
+def test_filtered_connectivity_is_scoped_to_all_the_provider_resources(console: Console) -> None:
+    provider = _ScopedConnectivityProvider()
+
+    env_resources = _validate_with(provider, console, ["res-dhcp"])
+
+    assert provider.scoped.call_args.args[0] == env_resources
+
+
+def test_connectivity_falls_back_for_providers_without_the_scoped_hook(console: Console) -> None:
+    provider = MagicMock(spec=["validate_connectivity", "validate_references"])
+
+    _validate_with(provider, console, None)
+
+    provider.validate_connectivity.assert_called_once()
+
+
+def test_a_scoped_connectivity_failure_is_caught_and_references_still_run(
+    console: Console,
+) -> None:
+    provider = _ScopedConnectivityProvider(fail=True)
+
+    _validate_with(provider, console, None)
+
+    provider.validate_references.assert_called_once()
+
+
 def _validate_two_providers(
     console: Console, provider_filter: list[str] | None
 ) -> tuple[MagicMock, MagicMock, dict[str, Any]]:

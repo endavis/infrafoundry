@@ -71,7 +71,8 @@ class ResourceSpec:
     section: str | None = None
     """Fixed section name; the resource name does not default the key."""
     list_option: str | None = None
-    """UCI list option a ``KIND_HOSTS`` field is written to with ``set`` (no section command)."""
+    """UCI list option a ``KIND_HOSTS`` field is written to; such a type runs over the plain
+    ``uci`` CLI (no ucode, no ubus rollback), never through ``community.openwrt``."""
     list_field: str | None = None
     """The YAML field that holds the list."""
     reload_service: str | None = None
@@ -86,6 +87,11 @@ class ResourceSpec:
     def find_option(self) -> str:
         """The UCI option a section is found by."""
         return self.uci_key or self.key_field
+
+    @property
+    def plain_uci(self) -> bool:
+        """True when the type runs over the plain ``uci`` CLI instead of the modules."""
+        return self.list_option is not None
 
 
 _FLAGS: dict[str, str] = {FLAG_CONFIRM: KIND_FLAG}
@@ -168,6 +174,21 @@ SPECS: dict[str, ResourceSpec] = {
         list_field="hosts",
     ),
 }
+
+
+def needs_generic_uci(resource_types: list[str]) -> bool:
+    """Return True when a run needs ucode and the ubus rollback.
+
+    Args:
+        resource_types: Type names of the run's resources.
+
+    Returns:
+        False only when at least one resource type is a SPECS type and every one of them
+        is plain-uci (the host allowlist); no types at all counts as needing them.
+    """
+    specs = [SPECS[t] for t in resource_types if t in SPECS]
+    return not specs or any(not spec.plain_uci for spec in specs)
+
 
 _UCI_RENAMES = {"hostname": "name"}
 

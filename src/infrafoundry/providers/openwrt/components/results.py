@@ -16,7 +16,7 @@ from infrafoundry.core.types import ResourceOutcome
 
 from ..schema import Desired
 from .management import management_refusals
-from .playbook import ROLLBACK_MARKER, TASK_PREFIX, task_name
+from .playbook import DIFF_KEY, ROLLBACK_MARKER, TASK_PREFIX, task_name
 
 _NO_DIFF: dict[str, Any] = {}
 
@@ -89,12 +89,14 @@ class OpenWrtRunResult:
 
 
 def _as_list(sides: dict[str, Any] | None, option: str) -> list[str]:
-    """Return a list option from a diff side; a scalar is a one-item list, none is empty."""
+    """Return a list option from a diff side: a string splits on whitespace, none is empty."""
     value = (sides or {}).get(option)
     if value in (None, ""):
         return []
     if isinstance(value, list):
         return [str(v) for v in value]
+    if isinstance(value, str):
+        return value.split()
     return [str(value)]
 
 
@@ -153,6 +155,12 @@ def parse_output(raw: str) -> list[TaskResult]:
             name = str(task.get("task", {}).get("name", ""))
             for host in (task.get("hosts") or {}).values():
                 before, after = _diff_sides(host.get("diff")) if host.get("diff") else (None, None)
+                message = host.get("msg", "")
+                if isinstance(message, dict):
+                    reported = message.get(DIFF_KEY)
+                    if before is None and after is None and reported is not None:
+                        before, after = _diff_sides(reported)
+                    message = ""
                 results.append(
                     TaskResult(
                         name=name,
@@ -160,7 +168,7 @@ def parse_output(raw: str) -> list[TaskResult]:
                         failed=bool(host.get("failed", False)),
                         unreachable=bool(host.get("unreachable", False)),
                         skipped=bool(host.get("skipped", False)),
-                        msg=str(host.get("msg", "") or ""),
+                        msg=str(message or ""),
                         before=before,
                         after=after,
                     )

@@ -1,6 +1,7 @@
 """Tests for the generated OpenWrt playbook."""
 
 import dataclasses
+import shlex
 from typing import Any
 
 import yaml
@@ -11,11 +12,10 @@ from infrafoundry.providers.openwrt.components.playbook import (
     build_playbook,
     commit_tail,
     dump_playbook,
+    host_allowlist_tasks,
     lease_guard_tasks,
     preflight_tasks,
     rescue_tasks,
-    run_configs,
-    section_guard_tasks,
     staging_task,
     task_name,
 )
@@ -313,63 +313,139 @@ def _allow() -> Desired:
     return _item(res("glinet.host_allowlist", "router-admin-names", hosts=["router-b", "router-a"]))
 
 
-def test_host_allowlist_stages_a_full_list_set_in_declared_order() -> None:
-    task = staging_task(_allow())
-    assert task == {
-        "name": "infrafoundry|glinet.host_allowlist|router-admin-names",
-        UCI: {
-            "command": "set",
-            "key": "oui-httpd.main.allowed_host",
-            "value": ["router-b", "router-a"],
-        },
-        "tags": ["router-admin-names"],
-    }
+def _allow_tasks(item: Desired | None = None) -> list[dict[str, Any]]:
+    return host_allowlist_tasks(item or _allow(), 0)
 
 
-def test_section_guard_comes_before_the_preflight_with_always_tags() -> None:
-    play = build_playbook(SETTINGS, [_allow()])[0]["tasks"]
-    names = [t["name"] for t in play]
-    assert names[:2] == [
-        "infrafoundry|guard|router-admin-names|section",
-        "infrafoundry|guard|router-admin-names|section-fail",
+def _step(tasks: list[dict[str, Any]], suffix: str) -> dict[str, Any]:
+    return next(t for t in tasks if t["name"].endswith(f"|{suffix}"))
+
+
+def test_allowlist_only_run_has_no_module_task_and_no_generic_block() -> None:
+    tasks = build_playbook(SETTINGS, [_allow()])[0]["tasks"]
+    assert [t["name"] for t in tasks] == ["infrafoundry|host-allowlist|router-admin-names"]
+    text = dump_playbook(build_playbook(SETTINGS, [_allow()]))
+    assert "community.openwrt" not in text
+    assert "ucode" not in text
+    assert "infrafoundry|preflight|" not in text
+    assert "infrafoundry|commit|" not in text
+
+
+def test_allowlist_block_order_and_tags() -> None:
+    inner = _allow_tasks()
+    assert [t["name"] for t in inner] == [
+        "infrafoundry|host-allowlist|router-admin-names|guard",
+        "infrafoundry|host-allowlist|router-admin-names|guard-missing",
+        "infrafoundry|host-allowlist|router-admin-names|guard-error",
+        "infrafoundry|host-allowlist|router-admin-names|preflight",
+        "infrafoundry|host-allowlist|router-admin-names|preflight-fail",
+        "infrafoundry|host-allowlist|router-admin-names|read",
+        "infrafoundry|glinet.host_allowlist|router-admin-names",
+        "infrafoundry|host-allowlist|router-admin-names|apply",
     ]
-    assert names[2] == "infrafoundry|preflight|network"
-    guard, fail = section_guard_tasks(_allow())
-    assert guard[UCI] == {"command": "get", "key": "oui-httpd.main"}
-    assert "always" in guard["tags"] and "always" in fail["tags"]
-    assert "not a GL.iNet firmware" in fail["ansible.builtin.fail"]["msg"]
+    assert all(t["tags"] == ["router-admin-names"] for t in inner)
+    block = build_playbook(SETTINGS, [_allow()])[0]["tasks"][0]
+    assert block["tags"] == ["router-admin-names"]
 
 
-def test_configs_include_oui_httpd_only_when_the_type_is_present() -> None:
-    assert run_configs([_item(lan())]) == ("network", "dhcp", "firewall")
-    assert run_configs([_allow(), _item(lan())]) == ("network", "dhcp", "firewall", "oui-httpd")
-    with_type = dump_playbook(build_playbook(SETTINGS, [_allow()]))
-    assert "infrafoundry|preflight|oui-httpd" in with_type
-    without = dump_playbook(build_playbook(SETTINGS, [_item(lan())]))
-    assert "oui-httpd" not in without
-    assert "guard" not in without
-
-
-def _tail_block(item: Desired) -> list[dict[str, Any]]:
-    run = build_playbook(SETTINGS, [item])[0]["tasks"][-1]["block"]
-    block: list[dict[str, Any]] = next(t for t in run if t["name"].endswith("|commit|tail"))[
-        "block"
+def test_allowlist_read_tasks_run_in_check_mode_and_never_change() -> None:
+    inner = _allow_tasks()
+    for suffix in ("guard", "preflight", "read"):
+        task = _step(inner, suffix)
+        assert task["check_mode"] is False and task["changed_when"] is False
+    assert _step(inner, "guard")["failed_when"] is False
+    assert shlex.split(_step(inner, "guard")["ansible.builtin.raw"]) == [
+        "uci",
+        "-q",
+        "get",
+        "oui-httpd.main",
     ]
-    return block
+    assert shlex.split(_step(inner, "preflight")["ansible.builtin.raw"]) == [
+        "uci",
+        "-q",
+        "changes",
+        "oui-httpd",
+    ]
+    assert _step(inner, "read")["ansible.builtin.raw"].endswith("|| [ $? -eq 1 ]")
 
 
-def test_reload_task_only_when_the_spec_sets_a_service() -> None:
+def test_allowlist_guard_messages_and_conditions() -> None:
+    inner = _allow_tasks()
+    missing, error = _step(inner, "guard-missing"), _step(inner, "guard-error")
+    assert missing["when"].endswith("| default(0) == 1")
+    assert "not a GL.iNet firmware" in missing["ansible.builtin.fail"]["msg"]
+    assert "not in [0, 1]" in error["when"]
+    assert "could not run uci on the device (rc" in error["ansible.builtin.fail"]["msg"]
+    fail = _step(inner, "preflight-fail")
+    assert "already pending" in fail["ansible.builtin.fail"]["msg"]
+    assert "length > 0" in fail["when"]
+
+
+def test_allowlist_report_carries_the_diff_and_the_ordered_change_test() -> None:
+    report = _step(_allow_tasks(), "router-admin-names")
+    diff = report["ansible.builtin.debug"]["msg"]["infrafoundry_diff"]
+    assert diff["after"] == {"allowed_host": "router-b router-a"}
+    assert "infrafoundry_allowlist_0_current.stdout" in diff["before"]["allowed_host"]
+    assert report["changed_when"].endswith('.split() != ["router-b", "router-a"]')
+    assert "check_mode" not in report
+
+
+def test_allowlist_apply_deletes_adds_in_order_commits_and_reverts() -> None:
+    apply_task = _step(_allow_tasks(), "apply")
+    assert apply_task["when"].startswith("not ansible_check_mode and (")
+    words = shlex.split(apply_task["ansible.builtin.raw"])
+    adds = [w for w in words if w.startswith("oui-httpd.main.allowed_host=")]
+    assert adds == [
+        "oui-httpd.main.allowed_host=router-b",
+        "oui-httpd.main.allowed_host=router-a",
+    ]
+    assert words[:6] == ["{", "uci", "-q", "delete", "oui-httpd.main.allowed_host", "||"]
+    assert words.index("commit") > max(i for i, w in enumerate(words) if w == "add_list")
+    tail = words[words.index("commit") :]
+    assert tail[:3] == ["commit", "oui-httpd", "||"]
+    assert tail[3:] == ["{", "rc=$?;", "uci", "-q", "revert", "oui-httpd;", "exit", "$rc;", "}"]
+
+
+def test_allowlist_values_are_shell_quoted() -> None:
+    item = dataclasses.replace(_allow(), entries=("a.example.com; reboot",))
+    command = _step(_allow_tasks(item), "apply")["ansible.builtin.raw"]
+    assert "'oui-httpd.main.allowed_host=a.example.com; reboot'" in command
+    assert "oui-httpd.main.allowed_host=a.example.com; reboot" in shlex.split(command)
+
+
+def test_allowlist_reload_task_only_when_the_spec_sets_a_service() -> None:
     item = _allow()
-    assert not any("|reload-" in t["name"] for t in _tail_block(item))
+    assert not any(t["name"].endswith("|reload") for t in _allow_tasks(item))
     spec = dataclasses.replace(item.spec, reload_service="oui-httpd")
-    inner = _tail_block(dataclasses.replace(item, spec=spec))
-    reload = [t for t in inner if t["name"].endswith("|commit|reload-oui-httpd")]
-    assert len(reload) == 1
-    assert reload[0]["when"] == "'oui-httpd' in infrafoundry_staged"
-    names = [t["name"] for t in inner]
-    assert names.index(reload[0]["name"]) > names.index("infrafoundry|commit|confirm")
+    inner = _allow_tasks(dataclasses.replace(item, spec=spec))
+    reload = _step(inner, "reload")
+    assert reload["ansible.builtin.raw"] == "/etc/init.d/oui-httpd reload"
+    assert reload["when"] == _step(inner, "apply")["when"]
+    assert inner[-1] is reload
+
+
+def test_mixed_run_puts_the_allowlist_first_and_leaves_the_generic_block_unchanged() -> None:
+    mixed = build_playbook(SETTINGS, [_allow(), _item(lan())])[0]["tasks"]
+    plain = build_playbook(SETTINGS, [_item(lan())])[0]["tasks"]
+    assert mixed[0]["name"] == "infrafoundry|host-allowlist|router-admin-names"
+    assert mixed[1:] == plain
+    assert "oui-httpd" not in dump_playbook([{"tasks": mixed[1:]}])
+
+
+def test_run_without_the_allowlist_has_no_allowlist_task() -> None:
+    text = dump_playbook(build_playbook(SETTINGS, [_item(lan())]))
+    assert "oui-httpd" not in text and "host-allowlist" not in text
 
 
 def test_host_allowlist_playbook_round_trips_through_yaml() -> None:
-    play = build_playbook(SETTINGS, [_allow(), _item(lan())])
-    assert yaml.safe_load(dump_playbook(play)) == play
+    for items in ([_allow()], [_allow(), _item(lan())]):
+        play = build_playbook(SETTINGS, items)
+        assert yaml.safe_load(dump_playbook(play)) == play
+
+
+def test_an_absent_plain_uci_item_is_never_rendered() -> None:
+    """The schema forbids ``absent`` on the allowlist; the renderer refuses it too."""
+    import pytest
+
+    with pytest.raises(ValueError, match="cannot be absent"):
+        build_playbook(SETTINGS, [dataclasses.replace(_allow(), absent=True)])
