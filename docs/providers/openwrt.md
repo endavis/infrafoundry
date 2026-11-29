@@ -244,7 +244,14 @@ A `glinet.host_allowlist` resource declares the whole `oui-httpd.main.allowed_ho
 - The allowlist tasks form their own block, ahead of the generic preflight, with their own preflight: `uci -q changes oui-httpd` must be empty, or the run stops.
 - The playbook never creates the section. A `uci -q get oui-httpd.main` guard runs at plan time too and stops the run with "device has no oui-httpd.main section (not a GL.iNet firmware)" when the section is missing, or with "could not run uci on the device (rc N)" for any other failure.
 - `infra plan` lists the names that would be added and removed, for example `glinet.host_allowlist|router-admin-names: add router-a.example.com`.
-- Whether the admin service needs a reload after the change is to be verified live. The playbook can run `/etc/init.d/<service> reload` after the commit; it does not for this type yet.
+- The admin service needs no reload: the web server reads the list on each request. The playbook can run `/etc/init.d/<service> reload` after the commit for a type that needs one; this type does not.
+- **Live-verified (#1724)** on a GL.iNet router running firmware 4.11 on an OpenWrt 21.02 base, without `ucode`:
+  - `infra doctor` passed, with the `ucode` and ubus rollback checks reported as not needed.
+  - `infra plan` listed the two names to add, and `infra apply` committed them.
+  - A second plan was clean.
+  - The admin page then answered both new names with 200, and a name not on the list still got 403.
+
+  Not run live: a router with `ucode` running the allowlist together with another UCI type in one run.
 - Destroy only forgets the resource; the list stays on the device.
 
 ## Matching and adoption
