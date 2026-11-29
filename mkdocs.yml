@@ -232,6 +232,7 @@ nav:
     - Kubernetes: providers/kubernetes.md
     - MikroTik: providers/mikrotik.md
     - ONTAP: providers/ontap.md
+    - OpenMediaVault: providers/omv.md
     - OpenWrt: providers/openwrt.md
     - OPNsense: providers/opnsense.md
     - Proxmox: providers/proxmox.md

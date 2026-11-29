@@ -1,0 +1,77 @@
+---
+title: "OpenMediaVault Provider"
+description: "Install Let's Encrypt certificates on an OpenMediaVault NAS through its web UI's JSON-RPC API"
+audience:
+  - users
+tags:
+  - providers
+---
+
+# OpenMediaVault Provider
+
+The `omv` provider is certificate-only. It declares no resource types, so `infra plan`, `infra apply` and `infra doctor` never touch the NAS. `foundry certs` uses it to install a [Let's Encrypt certificate](acme.md) on an OpenMediaVault NAS through the web UI's JSON-RPC endpoint (`POST /rpc.php`), the same API the web UI uses. The hook is described in [ADR-0040](../decisions/0040-per-device-lets-encrypt-certificates-are-issued-by-infrafoundry-over-acme-with-cloudflare-dns-01-and-installed-through-an-optional-provider-hook.md).
+
+## Settings
+
+One NAS per environment, under `provider_settings.omv` in `envs/<env>/settings.yaml`:
+
+```yaml
+provider_settings:
+  omv:
+    api_url: http://192.0.2.10
+    username: secret://env_secrets/omv/username
+    password: secret://env_secrets/omv/password
+    allow_http: true          # first install only
+```
+
+| Key | Default | Meaning |
+| :--- | :--- | :--- |
+| `api_url` | required | The web UI's base URL. |
+| `username`, `password` | required | `secret://` references. The user must be a member of the `openmediavault-admin` group: an SSH root password is not a web login. |
+| `allow_http` | `false` | Allow an `http://` `api_url`. |
+| `verify_ssl` | `true` | Check the NAS's certificate while no installed production certificate is known. |
+| `timeout` | `10` | Seconds per RPC call (1-300). |
+| `apply_timeout` | `180` | Seconds for `Config.applyChanges` (30-1800). |
+| `https_port` | the port of an `https` `api_url`, else `443` | The web UI's TLS port. It must equal the web UI's `sslport`, or the install stops before it changes anything. |
+
+A fresh OpenMediaVault web UI serves plain HTTP only, so the first install needs `api_url: http://...` with `allow_http: true`. The login and the private key then travel in plaintext: run it on a trusted network segment only. After the install, remove `allow_http` and switch `api_url` to `https://`.
+
+Once the NAS holds an installed, unexpired Let's Encrypt production certificate, the client always uses `https://<host>:<https_port>` and validates the CA chain and the certificate's host name, whatever `api_url` and `verify_ssl` say. The key never travels over HTTP again.
+
+## Install target for certificates
+
+```yaml
+resources:
+  - name: nas-a-cert
+    provider: acme
+    type: certificate
+    config:
+      names: [nas-a.example.com]
+      target:
+        provider: omv
+        force_ssl_only: false      # optional, default false
+        verify:                    # optional
+          port: 443
+          server_name: nas-a.example.com
+```
+
+The target takes no `resource` or `device` key: the NAS comes from `provider_settings.omv`. `verify.server_name` defaults to the first name without a wildcard and is required when every name is a wildcard. `verify.port` defaults to the web UI's `sslport`.
+
+The installer:
+
+1. logs in and lists the certificates;
+2. finds the object whose comment is exactly `infrafoundry-acme`. With none it creates one, with one it updates it, so a renewal keeps the object and its uuid. More than one is an error before any write. Other certificates are never touched;
+3. sends the leaf plus the chain and the private key in the JSON body of `CertificateMgmt.set`;
+4. sets the web UI to the certificate (`enablessl` on, `forcesslonly` from `force_ssl_only`, port and timeout kept);
+5. runs `Config.applyChanges`. nginx restarts and may drop the session, which is expected;
+6. checks that the NAS serves the new leaf and, for a production certificate, that a validating client can log in.
+
+Errors carry only OpenMediaVault's `error.message`, never its trace, the key or the credentials.
+
+## Caveats
+
+- `Config.applyChanges` deploys every pending OpenMediaVault change, not only this one. Apply or revert other pending changes first.
+- A failure before the apply leaves pending changes: revert them from the pending-changes banner in the web UI.
+- There is no automatic rollback after the apply. A failed served check names the certificate object and the previous `enablessl` and `sslcertificateref`; restore them in the web UI (System > Workbench).
+- With `force_ssl_only: true`, plain HTTP redirects to HTTPS once the certificate is set.
+- `foundry certs renew` asks the NAS with one TLS handshake whether it still serves the installed certificate, and installs it again when it does not.

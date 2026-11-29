@@ -11,7 +11,7 @@ tags:
 
 The `acme` provider declares certificates for your devices. `foundry certs issue` orders each one from Let's Encrypt with the DNS-01 challenge on Cloudflare, keeps the certificate and its key SOPS-encrypted in the package that declares it, installs it on the target and checks that the target serves it. Nothing is exposed to the internet: DNS-01 needs only a DNS record, not an inbound connection. The decisions and the rejected alternatives are in [ADR-0040](../decisions/0040-per-device-lets-encrypt-certificates-are-issued-by-infrafoundry-over-acme-with-cloudflare-dns-01-and-installed-through-an-optional-provider-hook.md).
 
-`infra apply` never issues a certificate. The provider writes an empty `terraform {}` block; only `foundry certs` talks to the CA and rewrites the encrypted files. What is covered today: issue, install and unattended renewal on a [`host`](host.md#install-target-for-certificates), a [Proxmox `vm` or `node`](proxmox.md#install-target-for-certificates), a [MikroTik device](mikrotik.md#install-target-for-certificates), a [GL.iNet router](openwrt.md#install-target-for-certificates), a [NetApp ONTAP `cluster` or `svm`](ontap.md#install-target-for-certificates) and an [OCI `instance`](oci.md#install-target-for-certificates).
+`infra apply` never issues a certificate. The provider writes an empty `terraform {}` block; only `foundry certs` talks to the CA and rewrites the encrypted files. What is covered today: issue, install and unattended renewal on a [`host`](host.md#install-target-for-certificates), a [Proxmox `vm` or `node`](proxmox.md#install-target-for-certificates), a [MikroTik device](mikrotik.md#install-target-for-certificates), a [GL.iNet router](openwrt.md#install-target-for-certificates), a [NetApp ONTAP `cluster` or `svm`](ontap.md#install-target-for-certificates), an [OpenMediaVault NAS](omv.md#install-target-for-certificates) and an [OCI `instance`](oci.md#install-target-for-certificates).
 
 A VM target names the VM instead of a host. Its SSH host key must be pinned first with `foundry secrets host-keys`:
 
@@ -125,7 +125,7 @@ The encrypted store changes in your config repo: commit it after a run.
 
 - There is no `--force`: an unattended run never orders a certificate that is current.
 - When nothing is due it prints nothing, takes no lock, contacts nothing and exits `0`, so a daily timer is cheap and quiet. Only certificates that were acted on or failed are printed.
-- Without `--dry-run`, a target that can tell what the device serves (a [GL.iNet router](openwrt.md#install-target-for-certificates)) is asked once per certificate, with one TLS handshake, even when nothing is due. A certificate the device no longer serves is installed again without a new order. `issue` does the same check.
+- Without `--dry-run`, a target that can tell what the device serves (a [GL.iNet router](openwrt.md#install-target-for-certificates) or an [OpenMediaVault NAS](omv.md#install-target-for-certificates)) is asked once per certificate, with one TLS handshake, even when nothing is due. A certificate the device no longer serves is installed again without a new order. `issue` does the same check.
 - `--dry-run` prints what would be done (`would issue` or `would install`, with the reason), takes no lock and contacts no CA, DNS host or target, so it never finds a replaced certificate; `certs status` is offline too. It exits `1` only when a declaration is invalid.
 - A held lock exits `75` instead of waiting (unless `--lock-timeout` is set), so the next run retries.
 
@@ -182,7 +182,7 @@ The unit needs the SOPS age key and SSH access to the targets, as an interactive
 
 Each entry also records what the device serves, in `installed_sha256`, `installed_directory`, `installed_not_after` and `installed_names`. A reissue derives that record from the entry it replaces (an installed entry written before these keys existed describes itself), so while a renewed certificate waits to be installed the record still describes the certificate the device serves. A successful install sets all four from the new certificate. `certs status` and the renewal plan still call the renewal "not installed" during that window.
 
-A provider that switches its client to host-name validation (MikroTik, ONTAP) keeps it during the renewal window when all of these hold: the installed certificate came from the production directory, the new entry is production too, the installed certificate has not expired, and the target's `verify.server_name` matches one of `installed_names` (an exact name, or a `*.zone` name covering exactly one leading label). Otherwise the client falls back to its `verify_ssl` setting. Known limitation: a production to staging reissue falls back before any device change, so such an install needs `verify_ssl: false`.
+A provider that switches its client to host-name validation (MikroTik, ONTAP, OpenMediaVault) keeps it during the renewal window when all of these hold: the installed certificate came from the production directory, the new entry is production too, the installed certificate has not expired, and the target's `verify.server_name` matches one of `installed_names` (an exact name, or a `*.zone` name covering exactly one leading label). Otherwise the client falls back to its `verify_ssl` setting. Known limitation: a production to staging reissue falls back before any device change, so such an install needs `verify_ssl: false`.
 
 Writes are atomic (`sops set` on a copy, then a rename), and no plaintext key ever touches disk or a command line. `acme_certificates` never reaches package variables, script environments or templates.
 
@@ -194,6 +194,7 @@ Writes are atomic (`sops set` on a copy, then a rename), and no plaintext key ev
 - [MikroTik provider](mikrotik.md#install-target-for-certificates)
 - [ONTAP provider](ontap.md#install-target-for-certificates)
 - [OpenWrt provider (GL.iNet)](openwrt.md#install-target-for-certificates)
+- [OpenMediaVault provider](omv.md#install-target-for-certificates)
 - [Reverse Proxy for Device Web UIs](../guides/reverse-proxy.md): the first consumer, a Caddy VM that serves device UIs with this certificate
 - [ADR-0040](../decisions/0040-per-device-lets-encrypt-certificates-are-issued-by-infrafoundry-over-acme-with-cloudflare-dns-01-and-installed-through-an-optional-provider-hook.md)
 - [CLI reference: certs](../usage/cli-reference.md#certs-group-foundry-certs)

@@ -239,6 +239,18 @@ def _get_orchestrator(
         pass
 
     try:
+        from infrafoundry.providers.omv import OmvProvider
+
+        orchestrator.register_provider(
+            OmvProvider(
+                config_dir=config_manager.base_dir,
+                output_dir=root,
+            )
+        )
+    except ImportError:
+        pass
+
+    try:
         from infrafoundry.providers.acme import AcmeProvider
 
         orchestrator.register_provider(
