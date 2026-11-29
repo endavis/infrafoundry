@@ -12,13 +12,14 @@ from infrafoundry.providers.openwrt.settings import (
     settings_from_mapping,
 )
 from infrafoundry.providers.openwrt.validator import (
+    OUI_HTTPD_OK,
     PROBE_COMMAND,
     UCODE_OK,
     OpenWrtValidator,
     ssh_argv,
 )
 
-from .conftest import SETTINGS, lan, make_env, web
+from .conftest import SETTINGS, lan, make_env, res, web
 
 UBUS_LISTING = (
     "'uci' @1a2b3c4d\n"
@@ -200,3 +201,47 @@ def test_no_config_dir_fails_connectivity_cleanly() -> None:
 
 def test_settings_from_mapping_round_trips_for_the_validator() -> None:
     assert settings_from_mapping({"address": "192.0.2.2"}).address == "192.0.2.2"
+
+
+def _scoped(report: ValidationReport, stdout: str, resources: list[Any]) -> None:
+    validator = _validator(report, run=lambda argv: _completed(stdout))
+    with patch("infrafoundry.providers.openwrt.validator.load_settings", return_value=SETTINGS):
+        validator.validate_connectivity(resources)
+
+
+def _allowlist() -> Any:
+    return res("glinet.host_allowlist", "names", hosts=["router-a.example.com"])
+
+
+def test_an_allowlist_only_device_needs_neither_ucode_nor_the_ubus_rollback() -> None:
+    report = ValidationReport()
+    _scoped(report, OUI_HTTPD_OK + "\n", [_allowlist()])
+    assert _failed(report) == {}
+    names = {r.check_name for r in report.results}
+    assert {"openwrt_ucode", "openwrt_ubus_rollback", "openwrt_oui_httpd"} <= names
+    assert all("not needed" in r.message for r in report.results if r.check_name == "openwrt_ucode")
+
+
+def test_an_interface_still_needs_ucode_and_the_ubus_rollback() -> None:
+    report = ValidationReport()
+    _scoped(report, "", [lan()])
+    assert {"openwrt_ucode", "openwrt_ubus_rollback"} <= set(_failed(report))
+    assert "openwrt_oui_httpd" not in {r.check_name for r in report.results}
+
+
+def test_an_allowlist_without_the_oui_httpd_section_is_an_error() -> None:
+    report = ValidationReport()
+    _scoped(report, UBUS_LISTING + UCODE_OK + "\n", [_allowlist()])
+    assert "not a GL.iNet firmware" in _failed(report)["openwrt_oui_httpd"]
+
+
+def test_an_allowlist_beside_an_interface_requires_ucode_and_checks_the_section() -> None:
+    report = ValidationReport()
+    _scoped(report, UBUS_LISTING + UCODE_OK + "\n" + OUI_HTTPD_OK, [_allowlist(), lan()])
+    assert _failed(report) == {}
+
+
+def test_the_probe_stays_read_only_with_the_oui_httpd_check() -> None:
+    assert "uci -q get oui-httpd.main" in PROBE_COMMAND
+    for verb in ("uci set", "uci add", "uci commit", "uci delete", "uci revert"):
+        assert verb not in PROBE_COMMAND

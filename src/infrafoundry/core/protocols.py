@@ -345,6 +345,30 @@ class ValidatesReferencesInContext(Protocol):
 
 
 @runtime_checkable
+class ValidatesConnectivityForResources(Protocol):
+    """Protocol for providers whose connectivity checks depend on the resources declared.
+
+    A provider implementing this gets the resources in scope with the connectivity check,
+    so it can skip the device prerequisites no declared resource needs. Providers without
+    it get ``validate_connectivity``, as before.
+    """
+
+    def validate_connectivity_for_resources(
+        self,
+        resources: list["ResourceConfig"],
+        env_config: "EnvironmentConfig",
+        report: "ValidationReport",
+    ) -> None:
+        """Validate connectivity, scoped to *resources*.
+
+        Args:
+            resources: The provider's resources the check covers
+            env_config: Environment configuration including credentials
+            report: ValidationReport to add results to
+        """
+
+
+@runtime_checkable
 class ValidatesOffline(Protocol):
     """Protocol for providers that validate configuration without the network.
 

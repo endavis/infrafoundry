@@ -17,7 +17,7 @@ from infrafoundry.core.validation import ValidationReport
 from .devices import device_settings, validate_devices_settings
 from .glinet.firmware import FIRMWARE_TYPE, check_firmware_resources
 from .glinet.settings import web_settings_problems
-from .schema import check_resources
+from .schema import SPECS, check_resources, needs_generic_uci
 from .settings import (
     PROVIDER_NAME,
     OpenWrtSettings,
@@ -30,8 +30,13 @@ from .settings import (
 COLLECTION = CollectionRequirement("community.openwrt", ">=1.11.0")
 ANSIBLE_BINARY = "ansible-playbook"
 UCODE_OK = "INFRAFOUNDRY_UCODE_OK"
-PROBE_COMMAND = f"ubus -v list uci; if test -x /usr/bin/ucode; then echo {UCODE_OK}; fi"
-"""Read-only: lists the ``uci`` ubus object and checks for ``ucode`` (the modules need it)."""
+OUI_HTTPD_OK = "INFRAFOUNDRY_OUI_HTTPD_OK"
+PROBE_COMMAND = (
+    f"ubus -v list uci; if test -x /usr/bin/ucode; then echo {UCODE_OK}; fi; "
+    f"if uci -q get oui-httpd.main >/dev/null 2>&1; then echo {OUI_HTTPD_OK}; fi"
+)
+"""Read-only: lists the ``uci`` ubus object, checks for ``ucode`` (the modules need it) and
+for the GL.iNet ``oui-httpd.main`` section."""
 
 Runner = Callable[[list[str]], "subprocess.CompletedProcess[str]"]
 Which = Callable[[str], str | None]
@@ -176,8 +181,19 @@ class OpenWrtValidator:
         """Run the offline checks; the provider has no cross-resource references to resolve."""
         self.validate_offline(resources)
 
-    def validate_connectivity(self) -> None:
-        """Check the tools on the controller, then probe the device read-only."""
+    def validate_connectivity(self, resources: list[ResourceConfig] | None = None) -> None:
+        """Check the tools on the controller, then probe the device read-only.
+
+        Args:
+            resources: The resources in scope. Without them ucode and the ubus rollback are
+                always required; with them only when a resource needs the modules.
+        """
+        generic = True
+        allowlist = False
+        if resources is not None:
+            types = [r.type for r in resources]
+            generic = needs_generic_uci(types)
+            allowlist = any(t in SPECS and SPECS[t].plain_uci for t in types)
         if self._which(ANSIBLE_BINARY) is None:
             self.report.add_check(
                 "openwrt_ansible", False, f"{ANSIBLE_BINARY} is not on PATH; install ansible"
@@ -209,21 +225,38 @@ class OpenWrtValidator:
             return
         self.report.add_check("openwrt_connectivity", True, "device reachable over ssh")
         listing = result.stdout
-        has_apply = "apply" in listing and "rollback" in listing
-        self.report.add_check(
-            "openwrt_ubus_rollback",
-            has_apply and "confirm" in listing,
-            "ubus uci apply with rollback and confirm available"
-            if has_apply and "confirm" in listing
-            else "the device's ubus uci object lacks apply with rollback or confirm",
-        )
-        self.report.add_check(
-            "openwrt_ucode",
-            UCODE_OK in listing,
-            "ucode present"
-            if UCODE_OK in listing
-            else "/usr/bin/ucode is missing; the community.openwrt modules need it",
-        )
+        has_apply = "apply" in listing and "rollback" in listing and "confirm" in listing
+        if generic:
+            self.report.add_check(
+                "openwrt_ubus_rollback",
+                has_apply,
+                "ubus uci apply with rollback and confirm available"
+                if has_apply
+                else "the device's ubus uci object lacks apply with rollback or confirm",
+            )
+            self.report.add_check(
+                "openwrt_ucode",
+                UCODE_OK in listing,
+                "ucode present"
+                if UCODE_OK in listing
+                else "/usr/bin/ucode is missing; the community.openwrt modules need it",
+            )
+        else:
+            self.report.add_check(
+                "openwrt_ubus_rollback", True, "not needed: only plain uci resources are declared"
+            )
+            self.report.add_check(
+                "openwrt_ucode", True, "not needed: only plain uci resources are declared"
+            )
+        if allowlist:
+            self.report.add_check(
+                "openwrt_oui_httpd",
+                OUI_HTTPD_OK in listing,
+                "oui-httpd.main present"
+                if OUI_HTTPD_OK in listing
+                else "the device has no oui-httpd.main section (not a GL.iNet firmware); "
+                "glinet.host_allowlist needs it",
+            )
 
     def _load(self) -> OpenWrtSettings:
         if self.config_dir is None:

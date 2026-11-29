@@ -7,7 +7,7 @@ import pytest
 import yaml
 
 from infrafoundry.core.exceptions import SchemaValidationError
-from infrafoundry.core.protocols import ValidatesOffline
+from infrafoundry.core.protocols import ValidatesConnectivityForResources, ValidatesOffline
 from infrafoundry.core.requirements.models import CollectionRequirement
 from infrafoundry.core.validation import ValidationReport
 from infrafoundry.providers.openwrt import OpenWrtProvider
@@ -187,3 +187,24 @@ def test_parse_run_interprets_the_output_against_the_run(tmp_path: Path) -> None
         fixture_text("check_changed"), run, check=True, resolve=lambda host: host
     )
     assert result.counts == {"create": 2, "update": 0, "delete": 0}
+
+
+def test_host_allowlist_is_listed_and_rendered(tmp_path: Path) -> None:
+    provider = _provider(tmp_path)
+    assert "glinet.host_allowlist" in provider.get_resource_types()
+    assert provider.get_terraform_resource_types()["glinet.host_allowlist"] == [
+        "openwrt_glinet_host_allowlist"
+    ]
+    _render(provider, res("glinet.host_allowlist", "names", hosts=["router-a"]))
+    text = (provider.ansible_dir / "openwrt.yml").read_text()
+    assert "oui-httpd.main.allowed_host" in text
+    assert "infrafoundry|glinet.host_allowlist|names" in text
+
+
+def test_provider_passes_the_resources_to_the_scoped_connectivity_check(tmp_path: Path) -> None:
+    provider = _provider(tmp_path)
+    assert isinstance(provider, ValidatesConnectivityForResources)
+    resources = [res("glinet.host_allowlist", "names", hosts=["router-a"])]
+    with patch("infrafoundry.providers.openwrt.OpenWrtValidator") as validator:
+        provider.validate_connectivity_for_resources(resources, make_env({}), ValidationReport())
+    validator.return_value.validate_connectivity.assert_called_once_with(resources)

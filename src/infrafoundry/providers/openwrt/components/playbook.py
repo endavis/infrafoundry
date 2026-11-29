@@ -16,6 +16,13 @@ Shape of a run (one play against the inventory's single device):
 4. A rescue that reverts the staging when the apply was not reached and otherwise
    reports ``INFRAFOUNDRY_ROLLBACK_PENDING``.
 
+A ``glinet.host_allowlist`` resource does not take this path. Its tasks go in a block of
+their own, ahead of the preflight, and use the plain ``uci`` CLI over ``ansible.builtin.raw``:
+a read, a ``debug`` task that reports the before/after (it also plans in check mode), and,
+outside check mode and only when the list differs, a delete, ``add_list`` per host and
+``uci commit`` that reverts itself on failure. It needs neither ucode nor the ubus rollback.
+A run with only such resources renders no generic block at all.
+
 A CLI call has no ubus session, so the tail creates one, grants it the uci scope and
 replays the CLI-staged changes into it with a ucode helper (``files/handover.uc``)
 through the ubus ``uci`` API, then applies in that session. Copying the staged files into
@@ -25,6 +32,8 @@ directory after the session id and does not expose it.
 
 from __future__ import annotations
 
+import json
+import shlex
 from importlib import resources
 from typing import Any
 
@@ -37,6 +46,8 @@ TASK_PREFIX = "infrafoundry"
 ROLLBACK_MARKER = "INFRAFOUNDRY_ROLLBACK_PENDING"
 PLAYBOOK_NAME = "openwrt.yml"
 CONFIGS = ("network", "dhcp", "firewall")
+DIFF_KEY = "infrafoundry_diff"
+"""Key of the ``debug`` message that carries a plain-uci resource's before/after."""
 SESSION_GRACE = 300
 """Seconds the rpcd session outlives the rollback timeout."""
 
@@ -136,28 +147,35 @@ def lease_guard_tasks(item: Desired, index: int) -> list[dict[str, Any]]:
     return guards
 
 
-def preflight_tasks() -> list[dict[str, Any]]:
+def _pending_var(config: str) -> str:
+    """The Ansible variable holding ``config``'s pending changes.
+
+    Ansible variable names take no ``-``, and GL.iNet's ``oui-httpd`` config has one.
+    """
+    return f"infrafoundry_pending_{config.replace('-', '_')}"
+
+
+def preflight_tasks(configs: tuple[str, ...] = CONFIGS) -> list[dict[str, Any]]:
     """Return the tasks that refuse to run when UCI changes are already pending."""
     tasks: list[dict[str, Any]] = [
         {
             "name": f"{TASK_PREFIX}|preflight|{config}",
             UCI: {"command": "changes", "config": config},
-            "register": f"infrafoundry_pending_{config}",
+            "register": _pending_var(config),
             "changed_when": False,
             "tags": list(_ALWAYS),
         }
-        for config in CONFIGS
+        for config in configs
     ]
     pending = " or ".join(
-        f"((infrafoundry_pending_{config}.changes | default({{}})) | length > 0)"
-        for config in CONFIGS
+        f"(({_pending_var(config)}.changes | default({{}})) | length > 0)" for config in configs
     )
     tasks.append(
         {
             "name": f"{TASK_PREFIX}|preflight|fail",
             "ansible.builtin.fail": {
                 "msg": "UCI changes are already pending on the device "
-                f"({', '.join(CONFIGS)}); commit or revert them before this run"
+                f"({', '.join(configs)}); commit or revert them before this run"
             },
             "when": pending,
             "tags": list(_ALWAYS),
@@ -368,6 +386,130 @@ def rescue_tasks(settings: OpenWrtSettings) -> list[dict[str, Any]]:
     ]
 
 
+def _allowlist_changed(register: str, entries: tuple[str, ...]) -> str:
+    """Return the Jinja condition that is true when the device's list differs from ``entries``.
+
+    ``uci get`` prints a list option as one space-separated line, so the comparison splits
+    on whitespace (which also drops carriage returns) and is sensitive to order.
+    """
+    return f"(({register}.stdout | default('')) | trim).split() != {json.dumps(list(entries))}"
+
+
+def _allow_raw(item: Desired, step: str, command: str, **extra: Any) -> dict[str, Any]:
+    task: dict[str, Any] = {
+        "name": f"{TASK_PREFIX}|host-allowlist|{item.name}|{step}",
+        RAW: command,
+        "tags": [item.name],
+    }
+    task.update(extra)
+    return task
+
+
+def host_allowlist_tasks(item: Desired, index: int) -> list[dict[str, Any]]:
+    """Return the block that sets a device's admin page host allowlist with the ``uci`` CLI.
+
+    The tasks use ``ansible.builtin.raw``, so they need neither ucode nor the ubus rollback
+    (GL.iNet firmware based on OpenWrt 21.02 has no ucode). The change cannot cut the
+    management connection, so a failed edit is reverted inline instead.
+
+    Args:
+        item: The ``glinet.host_allowlist`` resource.
+        index: Its position in the run, to make the register names unique.
+    """
+    spec = item.spec
+    config = spec.config
+    option = f"{config}.{item.key}.{spec.list_option}"
+    guard = f"infrafoundry_allowlist_{index}_guard"
+    pending = f"infrafoundry_allowlist_{index}_pending"
+    current = f"infrafoundry_allowlist_{index}_current"
+    read_only: dict[str, Any] = {"check_mode": False, "changed_when": False}
+    changed = _allowlist_changed(current, item.entries)
+    apply_when = f"{_NOT_CHECK} and ({changed})"
+    adds = " && ".join(f"uci add_list {shlex.quote(f'{option}={host}')}" for host in item.entries)
+    apply_command = (
+        f"{{ uci -q delete {shlex.quote(option)} || [ $? -eq 1 ]; }} && {adds} "
+        f"&& uci commit {shlex.quote(config)} "
+        f"|| {{ rc=$?; uci -q revert {shlex.quote(config)}; exit $rc; }}"
+    )
+    tasks: list[dict[str, Any]] = [
+        _allow_raw(
+            item,
+            "guard",
+            f"uci -q get {shlex.quote(f'{config}.{item.key}')}",
+            register=guard,
+            failed_when=False,
+            **read_only,
+        ),
+        {
+            "name": f"{TASK_PREFIX}|host-allowlist|{item.name}|guard-missing",
+            "ansible.builtin.fail": {
+                "msg": f"device has no {config}.{item.key} section (not a GL.iNet firmware); "
+                f"{spec.type_name} needs it"
+            },
+            "when": f"{guard}.rc | default(0) == 1",
+            "tags": [item.name],
+        },
+        {
+            "name": f"{TASK_PREFIX}|host-allowlist|{item.name}|guard-error",
+            "ansible.builtin.fail": {
+                "msg": f"could not run uci on the device (rc {{{{ {guard}.rc }}}}): "
+                f"{{{{ {guard}.stderr | default('') | trim }}}}"
+            },
+            "when": f"{guard}.rc | default(0) not in [0, 1]",
+            "tags": [item.name],
+        },
+        _allow_raw(
+            item,
+            "preflight",
+            f"uci -q changes {shlex.quote(config)}",
+            register=pending,
+            **read_only,
+        ),
+        {
+            "name": f"{TASK_PREFIX}|host-allowlist|{item.name}|preflight-fail",
+            "ansible.builtin.fail": {
+                "msg": f"UCI changes are already pending on the device ({config}); "
+                "commit or revert them before this run"
+            },
+            "when": f"({pending}.stdout | default('') | trim) | length > 0",
+            "tags": [item.name],
+        },
+        _allow_raw(
+            item,
+            "read",
+            f"uci -q get {shlex.quote(option)} || [ $? -eq 1 ]",
+            register=current,
+            **read_only,
+        ),
+        {
+            "name": task_name(item),
+            "ansible.builtin.debug": {
+                "msg": {
+                    DIFF_KEY: {
+                        "before": {
+                            spec.list_option: f"{{{{ {current}.stdout | default('') | trim }}}}"
+                        },
+                        "after": {spec.list_option: " ".join(item.entries)},
+                    }
+                }
+            },
+            "changed_when": changed,
+            "tags": [item.name],
+        },
+        _allow_raw(item, "apply", apply_command, when=apply_when),
+    ]
+    if spec.reload_service is not None:
+        tasks.append(
+            _allow_raw(
+                item,
+                "reload",
+                f"/etc/init.d/{shlex.quote(spec.reload_service)} reload",
+                when=apply_when,
+            )
+        )
+    return tasks
+
+
 def build_playbook(settings: OpenWrtSettings, items: list[Desired]) -> list[dict[str, Any]]:
     """Return the play for one run.
 
@@ -377,25 +519,44 @@ def build_playbook(settings: OpenWrtSettings, items: list[Desired]) -> list[dict
     """
     order = {name: index for index, name in enumerate(SPECS)}
     ordered = sorted(items, key=lambda i: (i.absent, order[i.type_name]))
-    staging: list[dict[str, Any]] = []
-    for index, item in enumerate(ordered):
-        if item.absent:
-            staging.append(absent_task(item))
-            continue
-        if item.type_name == "dhcp.host":
-            staging.extend(lease_guard_tasks(item, index))
-        staging.append(staging_task(item))
-    block: dict[str, Any] = {
-        "name": f"{TASK_PREFIX}|run",
-        "block": [*staging, *commit_tail(settings)],
-        "rescue": rescue_tasks(settings),
-    }
+    plain = [item for item in ordered if item.spec.plain_uci]
+    generic = [item for item in ordered if not item.spec.plain_uci]
+    if any(item.absent for item in plain):
+        # The schema rejects ``absent`` on these types; never render a delete for one.
+        raise ValueError("a plain-uci item cannot be absent")
+    allowlist_blocks: list[dict[str, Any]] = [
+        {
+            "name": f"{TASK_PREFIX}|host-allowlist|{item.name}",
+            "block": host_allowlist_tasks(item, index),
+            "tags": [item.name],
+        }
+        for index, item in enumerate(ordered)
+        if item.spec.plain_uci
+    ]
+    tasks: list[dict[str, Any]] = list(allowlist_blocks)
+    if generic or not plain:
+        staging: list[dict[str, Any]] = []
+        for index, item in enumerate(ordered):
+            if item.spec.plain_uci:
+                continue
+            if item.absent:
+                staging.append(absent_task(item))
+                continue
+            if item.type_name == "dhcp.host":
+                staging.extend(lease_guard_tasks(item, index))
+            staging.append(staging_task(item))
+        block: dict[str, Any] = {
+            "name": f"{TASK_PREFIX}|run",
+            "block": [*staging, *commit_tail(settings)],
+            "rescue": rescue_tasks(settings),
+        }
+        tasks.extend([*preflight_tasks(), block])
     return [
         {
             "name": "infrafoundry openwrt",
             "hosts": "all",
             "gather_facts": False,
-            "tasks": [*preflight_tasks(), block],
+            "tasks": tasks,
         }
     ]
 

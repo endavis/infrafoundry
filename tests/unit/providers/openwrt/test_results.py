@@ -256,3 +256,81 @@ def test_a_recorded_interface_change_is_refused_without_the_flag() -> None:
     allowed = interpret(tasks, flagged, address="192.0.2.1", check=True, resolve=lambda h: h)
     assert allowed.refusals == []
     assert allowed.reconnect_host == "192.0.2.3"
+
+
+def _allow_spec() -> RunSpec:
+    return _spec(res("glinet.host_allowlist", "names", hosts=["router-a", "router-b"]))
+
+
+_ALLOW_TASK = "infrafoundry|glinet.host_allowlist|names"
+
+
+def _report(before: str, after: str, **extra: Any) -> dict[str, Any]:
+    """A plain-uci report task: the ``debug`` result that carries the before/after."""
+    msg = {
+        "infrafoundry_diff": {"before": {"allowed_host": before}, "after": {"allowed_host": after}}
+    }
+    return task(_ALLOW_TASK, changed=True, msg=msg, **extra)
+
+
+def _allow_result(before: str, after: str) -> Any:
+    return interpret(
+        parse_output(doc(_report(before, after))), _allow_spec(), address=MGMT_IP, check=True
+    )
+
+
+def test_host_allowlist_plan_lists_added_and_removed_names() -> None:
+    result = _allow_result("router-a old", "router-a router-b")
+    assert result.details == [
+        "glinet.host_allowlist|names: add router-b",
+        "glinet.host_allowlist|names: remove old",
+    ]
+    assert result.summary_lines()[-2:] == result.details
+    assert result.counts["create"] == 1
+
+
+def test_host_allowlist_dict_msg_is_not_kept_as_message_text() -> None:
+    (parsed,) = parse_output(doc(_report("a", "b")))
+    assert parsed.msg == ""
+    assert parsed.before == {"allowed_host": "a"}
+    assert parsed.after == {"allowed_host": "b"}
+
+
+def test_host_allowlist_from_an_empty_device_adds_every_name() -> None:
+    result = _allow_result("", "router-a router-b")
+    assert result.details == [
+        "glinet.host_allowlist|names: add router-a",
+        "glinet.host_allowlist|names: add router-b",
+    ]
+
+
+def test_host_allowlist_reorder_only() -> None:
+    result = _allow_result("router-b router-a", "router-a router-b")
+    assert result.details == ["glinet.host_allowlist|names: reorder"]
+
+
+def test_host_allowlist_converged_device_plans_clean() -> None:
+    output = doc(task(_ALLOW_TASK, changed=False, msg={"infrafoundry_diff": {}}))
+    result = interpret(parse_output(output), _allow_spec(), address=MGMT_IP, check=True)
+    assert not result.has_changes
+    assert result.details == []
+
+
+def test_a_dict_msg_without_the_diff_key_is_ignored() -> None:
+    (parsed,) = parse_output(doc(task("infrafoundry|x", changed=True, msg={"other": 1})))
+    assert parsed.msg == ""
+    assert parsed.before is None and parsed.after is None
+
+
+def test_failed_guard_surfaces_a_clear_error() -> None:
+    output = doc(
+        task(
+            "infrafoundry|host-allowlist|names|guard-missing",
+            failed=True,
+            msg="device has no oui-httpd.main section (not a GL.iNet firmware); "
+            "glinet.host_allowlist needs it",
+        )
+    )
+    result = interpret(parse_output(output), _allow_spec(), address=MGMT_IP, check=True)
+    assert not result.success
+    assert "not a GL.iNet firmware" in (result.error or "")

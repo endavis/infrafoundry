@@ -15,6 +15,8 @@ from infrafoundry.providers.openwrt.schema import (
     covers_port,
     desired_from_resources,
     mac_variants,
+    needs_generic_uci,
+    normalize_hosts,
     normalize_uci_value,
 )
 
@@ -181,6 +183,87 @@ def test_mac_variants() -> None:
     assert mac_variants("02:00:00:00:00:0a") == ("02:00:00:00:00:0A", "02:00:00:00:00:0a")
 
 
-def test_specs_cover_the_four_types_and_only_two_are_deletable() -> None:
-    assert list(SPECS) == ["network.interface", "dhcp.pool", "dhcp.host", "firewall.redirect"]
+def test_specs_cover_the_uci_types_and_only_two_are_deletable() -> None:
+    assert list(SPECS) == [
+        "network.interface",
+        "dhcp.pool",
+        "dhcp.host",
+        "firewall.redirect",
+        "glinet.host_allowlist",
+    ]
     assert {n for n, s in SPECS.items() if s.deletable} == {"dhcp.host", "firewall.redirect"}
+
+
+def _allow(*hosts: Any, **config: Any) -> ResourceConfig:
+    return res("glinet.host_allowlist", "router-admin-names", hosts=list(hosts), **config)
+
+
+def test_host_allowlist_keeps_declared_order_under_the_fixed_section() -> None:
+    [item] = desired_from_resources([_allow("router-a", "router-a.example.com", "192.0.2.1")])
+    assert item.key == "main"
+    assert item.entries == ("router-a", "router-a.example.com", "192.0.2.1")
+    assert item.values == {}
+    assert _messages(_allow("router-a", "router-a.example.com.")) == []
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "http://router-a",
+        "router-a:8080",
+        "router-a/path",
+        "router a",
+        "router\x01a",
+        "-router",
+        "router-",
+        "a..example.com",
+        "a" * 64,
+        "router_a",
+        "{{ x }}",
+        "999.0.2.1",
+        "",
+        "::1",
+    ],
+)
+def test_host_allowlist_rejects_bad_entries(bad: str) -> None:
+    assert _messages(_allow("router-a", bad))
+
+
+@pytest.mark.parametrize("value", [[], "router-a", None, [1]])
+def test_host_allowlist_rejects_non_lists_and_empty(value: Any) -> None:
+    resource = res("glinet.host_allowlist", "x", hosts=value)
+    assert _messages(resource)
+
+
+def test_host_allowlist_rejects_duplicates_case_insensitively() -> None:
+    assert any("more than once" in m for m in _messages(_allow("Router-A", "router-a")))
+    with pytest.raises(ValueError, match="more than once"):
+        normalize_hosts(["a.example.com", "A.example.com"])
+
+
+def test_host_allowlist_rejects_unknown_fields_absent_and_a_second_one() -> None:
+    assert any("unknown field" in m for m in _messages(_allow("router-a", extra=1)))
+    assert any("'absent' is not allowed" in m for m in _messages(_allow("router-a", absent=True)))
+    second = res("glinet.host_allowlist", "other", hosts=["router-b"])
+    assert any(
+        "only one glinet.host_allowlist per device" in m
+        for m in _messages(_allow("router-a"), second)
+    )
+
+
+def test_only_the_allowlist_is_plain_uci() -> None:
+    assert [name for name, spec in SPECS.items() if spec.plain_uci] == ["glinet.host_allowlist"]
+
+
+@pytest.mark.parametrize(
+    ("types", "expected"),
+    [
+        ([], True),
+        (["glinet.host_allowlist"], False),
+        (["glinet.host_allowlist", "glinet.firmware"], False),
+        (["glinet.host_allowlist", "network.interface"], True),
+        (["dhcp.host"], True),
+    ],
+)
+def test_needs_generic_uci(types: list[str], expected: bool) -> None:
+    assert needs_generic_uci(types) is expected

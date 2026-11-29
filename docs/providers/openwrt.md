@@ -34,6 +34,7 @@ For a read-only backup of a device InfraFoundry does not manage, see [Device con
 - Key-based SSH to the device as a user that can run `uci` and `ubus` (normally `root`). Host-key checking is always on, even when `ANSIBLE_HOST_KEY_CHECKING=False` is set in the environment. Every connection checks the key under the settings `address` (ssh `HostKeyAlias`), whatever address it reaches the device at, so the reconnect after a management-address change is checked against the key you already trust. Add the key under the plain `address`, without a port, even when `ssh_port` is not 22; for example, `ssh -o HostKeyAlias=<address> -p <port> <user>@<address>` once. After you change `address` in the settings, add the key under the new address the same way.
 - No Python on the device. The collection's modules run in `ucode`, which `infra doctor` checks for at `/usr/bin/ucode`.
 - On the device, `ubus call uci apply` must accept `rollback` and `uci confirm` must exist. `infra doctor` checks both.
+- Both apply to every UCI type except `glinet.host_allowlist`, which uses the plain `uci` CLI. `infra doctor` checks them only when a declared resource needs them (it reports them as not needed for a device that declares only an allowlist) and, when an allowlist is declared, checks that `oui-httpd.main` exists.
 
 ## Settings
 
@@ -108,6 +109,7 @@ Declare resources in the resource-centric format. Field names are the UCI option
 | `dhcp.pool` | `dhcp` section of type `dhcp` | `interface`, default the resource name | no |
 | `dhcp.host` | `dhcp` section of type `host` (a static lease) | `mac` | yes |
 | `firewall.redirect` | `firewall` section of type `redirect` (a port forward) | `name`, default the resource name | yes |
+| `glinet.host_allowlist` | `oui-httpd.main`, option `allowed_host` (a list; [GL.iNet admin host allowlist](#glinet-admin-host-allowlist)) | none; one per device | no |
 | `glinet.firmware` | none; keeps a GL.iNet router's firmware at the vendor's latest release ([GL.iNet firmware](#glinet-firmware)) | the resource name | no |
 
 ```yaml
@@ -222,9 +224,39 @@ The command holds the environment lock, checks every selected device read-only, 
 - The login hash is `sha256(user:cipher:nonce)`. If the challenge carries a `hash-method` (`md5`, `sha256` or `sha512`) that method is used instead; an unknown one stops before `login` is sent.
 - **Unverified against a real router:** the `hash-method` field, the shape of the `logout` request (`{"method": "logout", "params": {"sid": ...}}`; logout errors are ignored), and the exact reply of `check_firmware_online` when an update is offered (read from the web UI's code, `version_new`).
 
+## GL.iNet admin host allowlist
+
+A `glinet.host_allowlist` resource declares the whole `oui-httpd.main.allowed_host` list of one GL.iNet device: the host names the admin page answers to (issue #1724). It takes one field, `hosts`, and a device may have at most one.
+
+```yaml
+- name: router-admin-names
+  provider: openwrt
+  type: glinet.host_allowlist
+  device: router-a
+  config:
+    hosts: [router-a, router-a.example.com, 192.0.2.1]
+```
+
+- `hosts` is a non-empty list. Each entry is a DNS name (labels of letters, digits and `-`, an optional trailing dot) or a dotted IPv4 address. Schemes, ports, paths, whitespace, `_` and IPv6 are rejected, and so are duplicates, compared case-insensitively.
+- The list is replaced as a whole, in the declared order. UCI compares lists in order, so a reorder is a change. `uci get` prints a single-value option and a one-item list the same way, so a single value equal to a one-item declaration plans clean.
+- It runs over the plain `uci` CLI (`ansible.builtin.raw`), not the `community.openwrt` modules, so it works on GL.iNet firmware without `ucode` (on 21.02-based firmware the modules fail with `ucode: not found`). A run with only an allowlist calls no `community.openwrt` module.
+- There is no ubus rollback: `allowed_host` only changes which names the web admin page answers to and cannot cut the SSH management connection. The edit is committed with `uci commit oui-httpd`, and a failure before the commit reverts it.
+- The allowlist tasks form their own block, ahead of the generic preflight, with their own preflight: `uci -q changes oui-httpd` must be empty, or the run stops.
+- The playbook never creates the section. A `uci -q get oui-httpd.main` guard runs at plan time too and stops the run with "device has no oui-httpd.main section (not a GL.iNet firmware)" when the section is missing, or with "could not run uci on the device (rc N)" for any other failure.
+- `infra plan` lists the names that would be added and removed, for example `glinet.host_allowlist|router-admin-names: add router-a.example.com`.
+- The admin service needs no reload: the web server reads the list on each request. The playbook can run `/etc/init.d/<service> reload` after the commit for a type that needs one; this type does not.
+- **Live-verified (#1724)** on a GL.iNet router running firmware 4.11 on an OpenWrt 21.02 base, without `ucode`:
+  - `infra doctor` passed, with the `ucode` and ubus rollback checks reported as not needed.
+  - `infra plan` listed the two names to add, and `infra apply` committed them.
+  - A second plan was clean.
+  - The admin page then answered both new names with 200, and a name not on the list still got 403.
+
+  Not run live: a router with `ucode` running the allowlist together with another UCI type in one run.
+- Destroy only forgets the resource; the list stays on the device.
+
 ## Matching and adoption
 
-Every write uses `community.openwrt.uci` with `command: section` and `replace: false`, so options you set in the vendor UI and do not declare survive.
+Every write uses `community.openwrt.uci` with `command: section` and `replace: false`, so options you set in the vendor UI and do not declare survive. The exception is `glinet.host_allowlist`, which replaces the whole `allowed_host` option over the plain `uci` CLI.
 
 - `network.interface` is a named section (`network.lan`).
 - A lease is matched by `mac` and created anonymous. A lease made in the vendor UI is adopted, never renamed.
@@ -242,7 +274,7 @@ An unchanged resource that InfraFoundry does not manage yet is adopted into stat
 
 ## Apply and rollback
 
-`infra apply` runs the check pass first and refuses a plan that could cut the management connection (see below). Then it runs the playbook for real:
+`infra apply` runs the check pass first and refuses a plan that could cut the management connection (see below). Then it runs the playbook for real. A `glinet.host_allowlist` resource is the exception: its own block runs first with the plain `uci` CLI and has no ubus rollback (see above). The steps below cover every other type:
 
 1. A preflight fails the run when UCI changes are already pending on the device, so InfraFoundry never commits someone else's staged edits.
 2. The `uci` tasks stage the changes without committing.
@@ -262,13 +294,13 @@ A `firewall.redirect` whose `src_dport` covers the settings `ssh_port` on the `w
 
 ## Destroy and the managed set
 
-`infra destroy` deletes the declared `dhcp.host` and `firewall.redirect` objects and only forgets `network.interface` and `dhcp.pool` (the sections stay on the device).
+`infra destroy` deletes the declared `dhcp.host` and `firewall.redirect` objects and only forgets `network.interface`, `dhcp.pool` and `glinet.host_allowlist` (the sections stay on the device).
 
 InfraFoundry deletes an undeclared object only when it applied that object before ([ADR-0018](../decisions/0018-opnsense-direct-api-deletes-are-limited-to-the-managed-set.md)). A managed lease or port forward that is no longer in the YAML is deleted; a managed interface or pool is only forgotten. Both are skipped under `--add-only` and when `-r` narrows the run. Objects you made on the device stay untouched.
 
 ## Out of scope
 
-- Wireless, system, and any config other than `network`, `dhcp` and `firewall`.
+- Wireless, system, and any config other than `network`, `dhcp`, `firewall` and the `oui-httpd` allowlist.
 - Pinning a firmware version and flashing a local image: `glinet.firmware` installs the vendor's latest release only.
 - Terraform.
 
