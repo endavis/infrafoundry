@@ -1,15 +1,19 @@
 """InfraFoundry checks on ``[tool.mutmut]`` that the template's tests cannot know (#1108).
 
 ``tests/test_mutmut_config.py`` (from the template) keeps the test selection to
-what ``mutants/`` can import. Two more things stopped the stats run here, and so
+what ``mutants/`` can import. Three more things stopped the stats run here, and so
 every mutant went unchecked:
 
-- Blueprint and example-config tests read files under ``blueprints/`` and
-  ``example-config/``. mutmut copies neither into ``mutants/`` unless
-  ``also_copy`` lists it.
+- Blueprint, docs-example and example-config tests read files under
+  ``blueprints/``, ``docs/`` and ``example-config/``. mutmut copies none of them
+  into ``mutants/`` unless ``also_copy`` lists it (``docs/``: #1722).
 - Mutating a method of a ``runtime_checkable`` Protocol adds mutmut's
   trampoline attributes to the protocol. ``isinstance()`` then fails for every
   real implementation, so those modules go in ``do_not_mutate``.
+- A test that parses the package source sees mutmut's generated variants in
+  ``mutants/`` and fails there, so it is deselected in ``pytest_add_cli_args``
+  (#1722). A deselect naming a test that no longer exists hides nothing, but
+  it is checked here so the list stays true.
 
 These are structural asserts on the parsed TOML and the source. They do not run mutmut.
 """
@@ -25,7 +29,7 @@ from typing import Any
 REPO_ROOT = Path(__file__).parent.parent
 
 # Repository directories that tests read data from (not import).
-DATA_DIRS = ("blueprints", "example-config")
+DATA_DIRS = ("blueprints", "docs", "example-config")
 
 
 def _mutmut_config() -> dict[str, Any]:
@@ -110,6 +114,32 @@ def test_also_copy_holds_the_data_dirs_selected_tests_read() -> None:
     )
 
 
+def _deselected(config: dict[str, Any]) -> list[str]:
+    """Return the node ids ``pytest_add_cli_args`` deselects."""
+    prefix = "--deselect="
+    return [a[len(prefix) :] for a in config.get("pytest_add_cli_args", []) if a.startswith(prefix)]
+
+
+def _defines_test(source: str, name: str) -> bool:
+    """Return True if *source* defines a function called *name* at any depth."""
+    return any(
+        isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name == name
+        for node in ast.walk(ast.parse(source))
+    )
+
+
+def test_every_deselected_test_exists() -> None:
+    stale = []
+    for node_id in _deselected(_mutmut_config()):
+        path, _, name = node_id.partition("::")
+        module = REPO_ROOT / path
+        test_name = name.split("::")[-1].split("[")[0]
+        if not module.is_file() or not _defines_test(module.read_text(encoding="utf-8"), test_name):
+            stale.append(node_id)
+
+    assert not stale, f"pytest_add_cli_args deselects tests that do not exist: {stale}"
+
+
 def test_runtime_protocol_modules_are_not_mutated() -> None:
     config = _mutmut_config()
     patterns = config.get("do_not_mutate", [])
@@ -134,6 +164,7 @@ def test_the_scanners_see_what_they_look_for() -> None:
         "blueprints",
         "example-config",
     }
+    assert _data_dirs_named('DOC = ROOT / "docs" / "development" / "x.md"\n') == {"docs"}
     assert _data_dirs_named('x = "scripts"\n') == set()
     stub = 'class P(Protocol):\n    def f(self, x: int) -> None:\n        """Doc."""\n        ...\n'
     defaulted = "class P(Protocol):\n    def f(self, x: bool = True) -> None: ...\n"
@@ -141,3 +172,6 @@ def test_the_scanners_see_what_they_look_for() -> None:
     assert _defines_mutable_runtime_protocol("@runtime_checkable\n" + defaulted)
     assert _defines_mutable_runtime_protocol("@typing.runtime_checkable\n" + defaulted)
     assert not _defines_mutable_runtime_protocol(defaulted)
+    assert _deselected({"pytest_add_cli_args": ["-q", "--deselect=a.py::t"]}) == ["a.py::t"]
+    assert _defines_test("class T:\n    def test_x(self): ...\n", "test_x")
+    assert not _defines_test("def test_y(): ...\n", "test_x")

@@ -381,9 +381,10 @@ ignore_decorators = [
 
 [tool.mutmut]
 source_paths = ["src/"]
-# Blueprint and example-config tests read these from the repository, and
-# mutants/ holds neither unless they are copied in (#1108).
-also_copy = ["blueprints/", "example-config/"]
+# Blueprint, docs-example and example-config tests read these from the
+# repository, and mutants/ holds none of them unless they are copied in
+# (#1108, docs/: #1722).
+also_copy = ["blueprints/", "docs/", "example-config/"]
 # Mutating a method of a runtime_checkable Protocol adds mutmut's trampoline
 # attributes to the protocol, so isinstance() then fails for every real
 # implementation and the stats run stops. The stub bodies hold nothing to kill.
@@ -571,7 +572,13 @@ pytest_add_cli_args_test_selection = [
 ]
 # mutmut passes -x to pytest itself. --assert=plain skips assertion rewriting,
 # which mutmut has no use for: it reads only whether the tests pass.
-pytest_add_cli_args = ["--assert=plain"]
+# The endpoint-literal guard parses the package source, which inside mutants/
+# holds mutmut's generated variants with mutated path strings, so it fails on
+# every stats run and can kill no mutant (#1722).
+pytest_add_cli_args = [
+    "--assert=plain",
+    "--deselect=tests/unit/providers/opnsense/test_endpoint_literal_guard.py::test_requests_take_registry_paths",
+]
 
 [tool.pyright]
 # LSP support for Claude Code - provides fast code navigation and type checking
