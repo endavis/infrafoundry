@@ -51,11 +51,11 @@ def installed_server_name(
         target = config.get("target")
         if not isinstance(target, dict) or target.get("provider") != provider:
             continue
-        if not _entry_in_service(resource, moment):
-            continue
         try:
             parsed = parse_target(target, config.get("names") or ())
         except CertificateSchemaError:
+            continue
+        if not _entry_in_service(resource, moment, parsed.verify_server_name):
             continue
         if kind is not None and parsed.kind != kind:
             continue
@@ -64,20 +64,53 @@ def installed_server_name(
     return None
 
 
-def _entry_in_service(resource: ResourceConfig, now: datetime) -> bool:
+def _entry_in_service(resource: ResourceConfig, now: datetime, server_name: str | None) -> bool:
+    """Tell whether the device serves a production certificate that is still valid.
+
+    While the stored certificate waits to be installed (a renewal), the device still serves the
+    previous one, so the install record decides: ``installed_directory``, ``installed_not_after``
+    and ``installed_names``. Such a window counts only when the new entry is production too and
+    the previous certificate covers ``server_name``.
+    """
     certs = (resource.package_secrets or {}).get(CERTS_VARIABLE)
     entry: Any = certs.get(resource.name) if isinstance(certs, dict) else None
     if not isinstance(entry, dict):
         return False
     sha = entry.get("sha256")
-    if not sha or entry.get("installed_sha256") != sha:
+    installed = entry.get("installed_sha256")
+    if not sha or not installed:
         return False
     if entry.get("directory") != LETSENCRYPT_PRODUCTION:
         return False
+    if installed == sha:
+        return _unexpired(entry.get("not_after"), now)
+    if entry.get("installed_directory") != LETSENCRYPT_PRODUCTION:
+        return False
+    names = entry.get("installed_names")
+    if not server_name or not isinstance(names, list):
+        return False
+    if not any(_covers(str(name), server_name) for name in names):
+        return False
+    return _unexpired(entry.get("installed_not_after"), now)
+
+
+def _unexpired(value: Any, now: datetime) -> bool:
     try:
-        not_after = datetime.fromisoformat(str(entry.get("not_after")))
+        not_after = datetime.fromisoformat(str(value))
     except ValueError:
         return False
     if not_after.tzinfo is None:
         not_after = not_after.replace(tzinfo=UTC)
     return not_after > now
+
+
+def _covers(name: str, server_name: str) -> bool:
+    """Match ``server_name`` against a certificate name; ``*.zone`` covers one leading label."""
+    name = name.lower().rstrip(".")
+    host = server_name.lower().rstrip(".")
+    if name == host:
+        return True
+    if not name.startswith("*."):
+        return False
+    label, _, rest = host.partition(".")
+    return bool(label) and rest == name[2:]

@@ -329,7 +329,7 @@ class CertificateService:
         action: Action = "skipped"
         if needs_issue:
             issued = issuer.issue(spec)
-            entry = _entry_from(issued)
+            entry = _entry_from(issued, entry)
             self._write_entry(resource, entry)
             action = "issued"
             self._emit(EventType.CERTIFICATE_ISSUED, _event_data(resource, entry))
@@ -343,7 +343,13 @@ class CertificateService:
                 raise CertificateInstallError(
                     f"{prefix}the install failed: {exc}; run 'foundry certs issue' again to retry"
                 ) from None
-            entry = {**entry, "installed_sha256": sha}
+            entry = {
+                **entry,
+                "installed_sha256": sha,
+                "installed_directory": entry["directory"],
+                "installed_not_after": entry["not_after"],
+                "installed_names": list(entry["names"]),
+            }
             self._write_entry(resource, entry)
             action = action if action == "issued" else "installed"
             self._emit(EventType.CERTIFICATE_INSTALLED, _event_data(resource, entry))
@@ -435,8 +441,45 @@ def certificate_statuses(
     return result
 
 
-def _entry_from(issued: IssuedCertificate) -> dict[str, Any]:
-    """Build the encrypted store entry for a freshly issued certificate."""
+def _install_record(previous: dict[str, Any] | None) -> dict[str, Any]:
+    """Derive what the device serves from the entry a reissue replaces.
+
+    An installed ``previous`` describes itself (this also covers entries written before the
+    ``installed_*`` keys existed); otherwise its own install record carries on unchanged.
+    """
+    if not isinstance(previous, dict):
+        return {
+            "installed_sha256": "",
+            "installed_directory": "",
+            "installed_not_after": "",
+            "installed_names": [],
+        }
+    installed = previous.get("installed_sha256") or ""
+    if installed and installed == previous.get("sha256"):
+        return {
+            "installed_sha256": installed,
+            "installed_directory": previous.get("directory", ""),
+            "installed_not_after": previous.get("not_after", ""),
+            "installed_names": list(previous.get("names") or []),
+        }
+    return {
+        "installed_sha256": installed,
+        "installed_directory": previous.get("installed_directory", ""),
+        "installed_not_after": previous.get("installed_not_after", ""),
+        "installed_names": list(previous.get("installed_names") or []),
+    }
+
+
+def _entry_from(
+    issued: IssuedCertificate, previous: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Build the encrypted store entry for a freshly issued certificate.
+
+    Args:
+        issued: The certificate the CA returned.
+        previous: The entry being replaced; its install record is carried forward so the
+            provider still knows what the device serves while the new certificate waits.
+    """
     info = issued.info
     return {
         "cert_pem": issued.cert_pem,
@@ -450,5 +493,5 @@ def _entry_from(issued: IssuedCertificate) -> dict[str, Any]:
         "key_type": issued.key_type,
         "directory": issued.directory,
         "issued_at": issued.issued_at.isoformat(),
-        "installed_sha256": "",
+        **_install_record(previous),
     }

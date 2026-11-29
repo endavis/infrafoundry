@@ -56,6 +56,7 @@ InfraFoundry already stores per-package secrets in SOPS files ([ADR-0032](0032-b
 - [#1682](https://github.com/endavis/infrafoundry/issues/1682) issue and renew per-device Let's Encrypt certificates with Cloudflare DNS-01
 - [#1683](https://github.com/endavis/infrafoundry/issues/1683) install let's encrypt certificates on mikrotik routeros devices
 - [#1684](https://github.com/endavis/infrafoundry/issues/1684) install let's encrypt certificates on netapp ontap clusters
+- [#1727](https://github.com/endavis/infrafoundry/issues/1727) keep host-name tls validation while a renewed certificate awaits install
 
 ## Related Documentation
 

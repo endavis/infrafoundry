@@ -100,3 +100,60 @@ def test_an_installed_cluster_target_needs_no_resource() -> None:
     resource = cert(provider="ontap")
     resource.config["target"] = {"provider": "ontap", "kind": "cluster"}
     assert installed_server_name([resource], "ontap", NOW, kind="cluster") == "router.example.com"
+
+
+OLD_SHA = "cd" * 32
+
+
+def waiting(**over: Any) -> dict[str, Any]:
+    """A renewal waiting to be installed over a production certificate still in service."""
+    entry: dict[str, Any] = {
+        "installed_sha256": OLD_SHA,
+        "installed_directory": LETSENCRYPT_PRODUCTION,
+        "installed_not_after": (NOW + dt.timedelta(days=5)).isoformat(),
+        "installed_names": ["router.example.com"],
+    }
+    entry.update(over)
+    return entry
+
+
+def test_a_renewal_waiting_to_install_keeps_the_server_name() -> None:
+    assert lookup(cert(**waiting())) == "router.example.com"
+
+
+def test_a_wildcard_installed_name_covers_exactly_one_label() -> None:
+    covered = waiting(installed_names=["*.example.com"])
+    assert lookup(cert(**covered)) == "router.example.com"
+    deep = cert(verify={"server_name": "a.b.example.com"}, **covered)
+    assert lookup(deep) is None
+    bare = cert(verify={"server_name": "example.com"}, **covered)
+    assert lookup(bare) is None
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        waiting(installed_not_after=(NOW - dt.timedelta(days=1)).isoformat()),
+        waiting(installed_not_after="garbage"),
+        waiting(installed_directory=LETSENCRYPT_STAGING),
+        waiting(installed_names=["other.example.com"]),
+        {"installed_sha256": OLD_SHA},
+        waiting(installed_names="router.example.com"),
+        {**waiting(), "directory": LETSENCRYPT_STAGING},
+    ],
+)
+def test_a_renewal_window_outside_the_rule_gives_nothing(entry: dict[str, Any]) -> None:
+    assert lookup(cert(**entry)) is None
+
+
+def test_a_changed_server_name_during_the_window_gives_nothing() -> None:
+    assert lookup(cert(verify={"server_name": "gw.example.com"}, **waiting())) is None
+
+
+def test_a_waiting_renewal_of_a_cluster_target_counts_and_an_svm_is_excluded() -> None:
+    resource = cert(provider="ontap", **waiting())
+    resource.config["target"] = {"provider": "ontap", "kind": "cluster"}
+    assert installed_server_name([resource], "ontap", NOW, kind="cluster") == "router.example.com"
+    svm = cert(provider="ontap", **waiting())
+    svm.config["target"] = {"provider": "ontap", "kind": "svm", "svm": "svm1"}
+    assert installed_server_name([svm], "ontap", NOW, kind="cluster") is None

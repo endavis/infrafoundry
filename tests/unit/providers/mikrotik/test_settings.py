@@ -162,6 +162,19 @@ def test_an_installed_production_certificate_sets_the_server_name() -> None:
     assert _load_with([_installed_cert()]).tls_server_name == "router.example.com"
 
 
+def test_a_renewal_waiting_to_install_keeps_the_server_name() -> None:
+    cert = _installed_cert()
+    assert cert.package_secrets is not None
+    entry = cert.package_secrets["acme_certificates"]["router-cert"]
+    entry.update(
+        installed_sha256="cd" * 32,
+        installed_directory=LETSENCRYPT_PRODUCTION,
+        installed_not_after=(datetime.now(UTC) + timedelta(days=5)).isoformat(),
+        installed_names=["router.example.com"],
+    )
+    assert _load_with([cert]).tls_server_name == "router.example.com"
+
+
 def test_a_staging_certificate_leaves_the_settings_unchanged() -> None:
     cert = _installed_cert()
     assert cert.package_secrets is not None

@@ -205,6 +205,29 @@ def test_an_installed_production_cluster_certificate_sets_the_server_name() -> N
     assert not settings.unverified
 
 
+def test_a_renewal_waiting_to_install_keeps_the_cluster_server_name() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from infrafoundry.core.certs.models import LETSENCRYPT_PRODUCTION
+
+    cert = _installed_cert()
+    cert.package_secrets["acme_certificates"]["cluster-cert"].update(
+        installed_sha256="cd" * 32,
+        installed_directory=LETSENCRYPT_PRODUCTION,
+        installed_not_after=(datetime.now(UTC) + timedelta(days=5)).isoformat(),
+        installed_names=["cluster1.example.com"],
+    )
+    assert _load_with([cert]).tls_server_name == "cluster1.example.com"
+    svm = _installed_cert(kind="svm", svm="svm1")
+    svm.package_secrets["acme_certificates"]["cluster-cert"].update(
+        installed_sha256="cd" * 32,
+        installed_directory=LETSENCRYPT_PRODUCTION,
+        installed_not_after=(datetime.now(UTC) + timedelta(days=5)).isoformat(),
+        installed_names=["cluster1.example.com"],
+    )
+    assert _load_with([svm]).tls_server_name is None
+
+
 def test_no_installed_certificate_leaves_the_settings_unchanged() -> None:
     assert _load_with([]).tls_server_name is None
 
