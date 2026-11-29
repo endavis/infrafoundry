@@ -44,7 +44,7 @@ def test_probe_maps_a_validation_failure_with_a_renew_hint(served_glinet: Served
     with pytest.raises(GlinetTlsValidationError, match="foundry certs renew") as raised:
         GlinetRpcClient(settings).probe_tls()
     assert isinstance(raised.value, GlinetTlsPinError)
-    assert "router-a.example.com" in str(raised.value)
+    assert raised.match(r"router-a\.example\.com")
 
 
 def test_a_request_maps_a_validation_failure_too(served_glinet: ServedGlinet) -> None:
