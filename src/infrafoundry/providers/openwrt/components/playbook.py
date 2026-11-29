@@ -183,21 +183,28 @@ def run_configs(items: list[Desired]) -> tuple[str, ...]:
     return tuple(configs)
 
 
+def _pending_var(config: str) -> str:
+    """The Ansible variable holding ``config``'s pending changes.
+
+    Ansible variable names take no ``-``, and GL.iNet's ``oui-httpd`` config has one.
+    """
+    return f"infrafoundry_pending_{config.replace('-', '_')}"
+
+
 def preflight_tasks(configs: tuple[str, ...] = CONFIGS) -> list[dict[str, Any]]:
     """Return the tasks that refuse to run when UCI changes are already pending."""
     tasks: list[dict[str, Any]] = [
         {
             "name": f"{TASK_PREFIX}|preflight|{config}",
             UCI: {"command": "changes", "config": config},
-            "register": f"infrafoundry_pending_{config}",
+            "register": _pending_var(config),
             "changed_when": False,
             "tags": list(_ALWAYS),
         }
         for config in configs
     ]
     pending = " or ".join(
-        f"((infrafoundry_pending_{config}.changes | default({{}})) | length > 0)"
-        for config in configs
+        f"(({_pending_var(config)}.changes | default({{}})) | length > 0)" for config in configs
     )
     tasks.append(
         {

@@ -133,6 +133,16 @@ def test_preflight_is_tagged_always_and_fails_on_pending_changes() -> None:
     assert all(f"infrafoundry_pending_{c}" in fail["when"] for c in ("network", "dhcp", "firewall"))
 
 
+def test_preflight_registers_take_only_identifier_characters() -> None:
+    """Ansible rejects a variable name with ``-``; ``oui-httpd`` has one (#1724)."""
+    tasks = preflight_tasks(("network", "oui-httpd"))
+    registers = [t["register"] for t in tasks if "register" in t]
+    assert registers == ["infrafoundry_pending_network", "infrafoundry_pending_oui_httpd"]
+    assert all(r.isidentifier() for r in registers)
+    assert "infrafoundry_pending_oui_httpd.changes" in tasks[-1]["when"]
+    assert "oui-httpd.changes" not in tasks[-1]["when"]
+
+
 def _tail() -> dict[str, Any]:
     tasks = commit_tail(SETTINGS)
     return next(t for t in tasks if t["name"].endswith("|commit|tail"))
