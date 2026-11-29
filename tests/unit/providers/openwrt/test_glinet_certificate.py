@@ -149,7 +149,7 @@ def test_the_core_install_gets_the_fixed_parameters() -> None:
     assert tgt.key_path == NGINX_KEY
     assert (tgt.owner, tgt.group, tgt.cert_mode, tgt.key_mode) == ("root", "root", "0644", "0600")
     assert tgt.sudo is False
-    assert tgt.reload == ("sh", "-c", "nginx -t && /etc/init.d/nginx reload")
+    assert tgt.reload == ("sh", "-c", "nginx -t && nginx -s reload")
     endpoint = tgt.endpoint
     assert endpoint is not None
     assert (endpoint.address, endpoint.port, endpoint.user) == ("192.0.2.2", 22, "root")
@@ -231,7 +231,7 @@ def test_a_failed_check_restores_the_previous_certificate(stage: str) -> None:
     script = dict(rig.ssh.scripts)[RESTORE]
     assert f"mv -f {NGINX_CERT}{PREV_SUFFIX} {NGINX_CERT}" in script
     assert f"mv -f {NGINX_KEY}{PREV_SUFFIX} {NGINX_KEY}" in script
-    assert script.endswith("nginx -t && /etc/init.d/nginx reload")
+    assert script.endswith("nginx -t && nginx -s reload")
     assert REMOVE not in dict(rig.ssh.scripts)
 
 

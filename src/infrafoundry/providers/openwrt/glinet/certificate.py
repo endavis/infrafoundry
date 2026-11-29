@@ -59,8 +59,14 @@ NGINX_CERT = "/etc/nginx/nginx.cer"
 NGINX_KEY = "/etc/nginx/nginx.key"
 NGINX_CONF = "/etc/nginx/conf.d/gl.conf"
 PREV_SUFFIX = ".infrafoundry-prev"
-RELOAD = ("sh", "-c", "nginx -t && /etc/init.d/nginx reload")
-"""``nginx -t`` runs after the files moved in, so the core script restores them if it fails."""
+RELOAD_COMMAND = "nginx -t && nginx -s reload"
+RELOAD = ("sh", "-c", RELOAD_COMMAND)
+"""``nginx -t`` runs after the files moved in, so the core script restores them if it fails.
+
+``nginx -s reload`` signals the running master. ``/etc/init.d/nginx reload`` does not: the
+GL.iNet init script defines no ``reload_service``, and procd restarts the instance only when
+``nginx.conf`` itself changed, so a new certificate pair would never be loaded.
+"""
 
 _PEM_RE = re.compile(r"-----BEGIN [A-Z ]+-----.*?-----END [A-Z ]+-----", re.DOTALL)
 _PREV_FILES = (NGINX_CERT + PREV_SUFFIX, NGINX_KEY + PREV_SUFFIX)
@@ -259,7 +265,7 @@ def _restore_script() -> str:
     return (
         f"mv -f {q(NGINX_CERT + PREV_SUFFIX)} {q(NGINX_CERT)} && "
         f"mv -f {q(NGINX_KEY + PREV_SUFFIX)} {q(NGINX_KEY)} && "
-        "nginx -t && /etc/init.d/nginx reload"
+        f"{RELOAD_COMMAND}"
     )
 
 

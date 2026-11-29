@@ -274,7 +274,7 @@ The target takes only `provider`, `device` and `verify` (`port`, `server_name`).
 The files go in over SSH with the settings the playbooks already use (`address`, `ssh_user`, `ssh_port`, `ssh_private_key_file`), strict about host keys and never prompting. The key travels on stdin, never on a command line. The install needs neither `ucode` nor `openssl` on the router, only busybox `sh`. Order:
 
 1. Refuse a device without `/etc/nginx/conf.d/gl.conf` (stock OpenWrt, or a firmware that is not GL.iNet) and copy both files to `*.infrafoundry-prev`.
-2. Write both files as `*.infrafoundry-new` under `umask 077`, set `root:root` and the modes `0644` (certificate) and `0600` (key), move them in and run `nginx -t && /etc/init.d/nginx reload`. A failed move or reload restores the previous pair.
+2. Write both files as `*.infrafoundry-new` under `umask 077`, set `root:root` and the modes `0644` (certificate) and `0600` (key), move them in and run `nginx -t && nginx -s reload`. A failed move or reload restores the previous pair. The reload signals the running nginx master directly: the GL.iNet init script has no reload action, so `/etc/init.d/nginx reload` leaves the old pair loaded.
 3. Check that the router serves the new certificate. For a production chain, also complete one TLS handshake with the validating RPC client.
 4. A failed check moves the `*.infrafoundry-prev` files back and reloads nginx. The error says the previous certificate was restored, or, when that failed too, names the `*.infrafoundry-prev` files left on the router. Otherwise the `*.infrafoundry-prev` files are removed.
 
