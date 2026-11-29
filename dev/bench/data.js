@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795953637494,
+  "lastUpdate": 1795962021637,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -7870,6 +7870,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.0000030812104739052826",
             "extra": "mean: 66.20110898935799 usec\nrounds: 16286"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e32ed9c211887d51408b9e67a4e79309970df1bb",
+          "message": "feat: manage the gl.inet admin page host allowlist (merges PR #1725, addresses #1724)\n\n* feat: manage the gl.inet admin page host allowlist\n\nGL.iNet's web server serves its admin page only for the host names in\noui-httpd.main.allowed_host. Add a glinet.host_allowlist resource type to\nthe openwrt provider that declares that whole list for a device.\n\n- The list is staged with a uci set of the option, so it is replaced as a\n  whole and the section is never created, then applied and confirmed with\n  the provider's usual rollback.\n- A guard refuses a device without oui-httpd config, at plan time too.\n- The run's config list now adds the configs of its items, so a run\n  without the new type renders as before.\n- The plan lists the added and removed names.\n- Host names are validated: no scheme, port, path or whitespace.\n\nAddresses #1724.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\n* fix: use identifier-safe register names for uci configs with a hyphen\n\nAddresses #1724.\n\n* feat: write the gl.inet host allowlist with the plain uci cli\n\ncommunity.openwrt runs in ucode, which GL.iNet firmware on an OpenWrt\n21.02 base does not ship, so the allowlist could not run there.\n\n- glinet.host_allowlist now always takes its own raw uci block: a\n  section guard that tells a missing section apart from a uci that\n  cannot run, a pending-changes preflight, a read, a report task\n  carrying the diff, and delete/add_list/commit on apply. It has no ubus\n  rollback: the list cannot cut the management connection.\n- A run whose only UCI item is the allowlist renders no community.openwrt\n  task; runs without it render as before.\n- infra doctor gets the resources through a new additive\n  ValidatesConnectivityForResources protocol, and the openwrt validator\n  skips the ucode and ubus rollback checks for an allowlist-only device\n  and checks for oui-httpd.main instead.\n\nAddresses #1724.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\n* docs: record the live verification of the gl.inet host allowlist\n\nAddresses #1724.\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-29T14:19:04Z",
+          "tree_id": "953c200715397723183619195eb99542e06f1044",
+          "url": "https://github.com/endavis/infrafoundry/commit/e32ed9c211887d51408b9e67a4e79309970df1bb"
+        },
+        "date": 1795962020849,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 47.30864149530979,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00012335682001905223",
+            "extra": "mean: 21.13778727083382 msec\nrounds: 48"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 7864.829042341931,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00001009896251656271",
+            "extra": "mean: 127.14834545243049 usec\nrounds: 8444"
           }
         ]
       }
