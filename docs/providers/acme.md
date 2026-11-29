@@ -179,6 +179,10 @@ The unit needs the SOPS age key and SSH access to the targets, as an interactive
 | ACME account key and URI | The environment's `secrets.yaml`, under `acme.accounts.<directory>` |
 | State row | `ACTIVE`, with names, expiry, fingerprint and target. No key material. |
 
+Each entry also records what the device serves, in `installed_sha256`, `installed_directory`, `installed_not_after` and `installed_names`. A reissue derives that record from the entry it replaces (an installed entry written before these keys existed describes itself), so while a renewed certificate waits to be installed the record still describes the certificate the device serves. A successful install sets all four from the new certificate. `certs status` and the renewal plan still call the renewal "not installed" during that window.
+
+A provider that switches its client to host-name validation (MikroTik, ONTAP) keeps it during the renewal window when all of these hold: the installed certificate came from the production directory, the new entry is production too, the installed certificate has not expired, and the target's `verify.server_name` matches one of `installed_names` (an exact name, or a `*.zone` name covering exactly one leading label). Otherwise the client falls back to its `verify_ssl` setting. Known limitation: a production to staging reissue falls back before any device change, so such an install needs `verify_ssl: false`.
+
 Writes are atomic (`sops set` on a copy, then a rename), and no plaintext key ever touches disk or a command line. `acme_certificates` never reaches package variables, script environments or templates.
 
 ## Related

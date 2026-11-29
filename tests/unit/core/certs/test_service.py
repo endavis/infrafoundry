@@ -10,8 +10,13 @@ import pytest
 
 from infrafoundry.core.certs.install import CertificateTarget
 from infrafoundry.core.certs.issuer import CertificateIssuer
-from infrafoundry.core.certs.models import AccountRecord, CertificateInstallError
+from infrafoundry.core.certs.models import (
+    LETSENCRYPT_PRODUCTION,
+    AccountRecord,
+    CertificateInstallError,
+)
 from infrafoundry.core.certs.service import CertificateService, _entry_from
+from infrafoundry.core.certs.target_lookup import installed_server_name
 from infrafoundry.core.provider import ResourceConfig
 
 from .fakes import (
@@ -409,3 +414,147 @@ def test_the_target_reaches_the_provider_with_the_environment_name() -> None:
     rig = Rig()
     rig.issue(resources(certificate_resource()))
     assert rig.host.installed[0][0].env == "prod"
+
+
+INSTALLED_KEYS = (
+    "installed_sha256",
+    "installed_directory",
+    "installed_not_after",
+    "installed_names",
+)
+STORE_KEYS = ("variables", "acme_certificates", "proxy-cert")
+
+
+class ReloadingHost:
+    """A provider that, like ``load_settings``, rebuilds the resources from what was stored."""
+
+    def __init__(self, rig: Rig) -> None:
+        self.rig = rig
+        self.seen: list[str | None] = []
+
+    def install_certificate(
+        self, target: CertificateTarget, cert_pem: str, chain_pem: str, key_pem: str
+    ) -> None:
+        stored = self.rig.writer.values[STORE_KEYS]
+        rebuilt = certificate_resource(stored=stored)
+        self.seen.append(installed_server_name([rebuilt], "host", NOW))
+
+
+def production_rig() -> tuple[Rig, ReloadingHost]:
+    rig = Rig()
+    rig.issuer = CertificateIssuer(
+        rig.acme,
+        rig.dns,
+        [rig.dns.resolver()],
+        settings(directory=LETSENCRYPT_PRODUCTION, directory_id="production"),
+        sleep=Clock().sleep,
+        monotonic=Clock().monotonic,
+        now=lambda: NOW,
+    )
+    return rig, ReloadingHost(rig)
+
+
+def production_issue(rig: Rig, host: ReloadingHost, cert: ResourceConfig, **kw: Any) -> Any:
+    return rig.service({"host": host}).issue(
+        resources(cert),
+        rig.issuer,
+        AccountRecord("KEY", rig.acme.account_uri),
+        directory=LETSENCRYPT_PRODUCTION,
+        directory_id="production",
+        **kw,
+    )
+
+
+def installed_production_entry(rig: Rig, *, legacy: bool = False) -> dict[str, Any]:
+    entry = stored_entry(rig, directory=LETSENCRYPT_PRODUCTION)
+    entry["installed_directory"] = LETSENCRYPT_PRODUCTION
+    entry["installed_not_after"] = entry["not_after"]
+    entry["installed_names"] = list(entry["names"])
+    if legacy:
+        for key in INSTALLED_KEYS[1:]:
+            del entry[key]
+    return entry
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_a_forced_reissue_keeps_host_name_validation_during_the_install(legacy: bool) -> None:
+    rig, host = production_rig()
+    old = installed_production_entry(rig, legacy=legacy)
+    cert = certificate_resource(stored=old)
+    assert [o.action for o in production_issue(rig, host, cert, force=True)] == ["issued"]
+    assert host.seen == ["proxy.example.com"]
+    first = next(v for k, v in rig.writer.history if k == STORE_KEYS)
+    assert first["installed_sha256"] == old["sha256"] != first["sha256"]
+    assert first["installed_directory"] == LETSENCRYPT_PRODUCTION
+    assert first["installed_not_after"] == old["not_after"]
+    assert first["installed_names"] == old["names"]
+    last = rig.writer.history[-1][1]
+    assert last["installed_sha256"] == last["sha256"]
+    assert last["installed_directory"] == last["directory"]
+    assert last["installed_not_after"] == last["not_after"]
+    assert last["installed_names"] == last["names"]
+
+
+def test_a_first_issue_has_an_empty_install_record_until_the_install() -> None:
+    rig, host = production_rig()
+    production_issue(rig, host, certificate_resource())
+    assert host.seen == [None]
+    first = next(v for k, v in rig.writer.history if k == STORE_KEYS)
+    assert [first[k] for k in INSTALLED_KEYS] == ["", "", "", []]
+    last = rig.writer.history[-1][1]
+    assert last["installed_sha256"] == last["sha256"]
+    assert last["installed_directory"] == LETSENCRYPT_PRODUCTION
+
+
+def test_a_retry_after_a_failed_install_keeps_the_record_and_orders_nothing() -> None:
+    rig, host = production_rig()
+    old = installed_production_entry(rig)
+    rig.host.error = CertificateInstallError("boom")
+    failing = rig.service({"host": rig.host}).issue(
+        resources(certificate_resource(stored=old)),
+        rig.issuer,
+        AccountRecord("KEY", rig.acme.account_uri),
+        directory=LETSENCRYPT_PRODUCTION,
+        directory_id="production",
+        force=True,
+    )
+    assert failing[0].action == "failed"
+    waiting = rig.writer.values[STORE_KEYS]
+    assert waiting["installed_sha256"] == old["sha256"] != waiting["sha256"]
+    rig.acme.calls.clear()
+    cert = certificate_resource(stored=waiting)
+    assert [o.action for o in production_issue(rig, host, cert)] == ["installed"]
+    assert rig.acme.calls == []
+    assert host.seen == ["proxy.example.com"]
+
+
+def test_a_second_forced_reissue_while_waiting_carries_the_same_record() -> None:
+    rig, _ = production_rig()
+    old = installed_production_entry(rig)
+    rig.host.error = CertificateInstallError("boom")
+    for _ in range(2):
+        rig.service({"host": rig.host}).issue(
+            resources(certificate_resource(stored=rig.writer.values.get(STORE_KEYS, old))),
+            rig.issuer,
+            AccountRecord("KEY", rig.acme.account_uri),
+            directory=LETSENCRYPT_PRODUCTION,
+            directory_id="production",
+            force=True,
+        )
+    waiting = rig.writer.values[STORE_KEYS]
+    assert waiting["installed_sha256"] == old["sha256"]
+    assert waiting["installed_not_after"] == old["not_after"]
+
+
+def test_status_still_reports_not_installed_during_the_renewal_window() -> None:
+    rig, _ = production_rig()
+    old = installed_production_entry(rig)
+    waiting = {**stored_entry(rig, directory=LETSENCRYPT_PRODUCTION, installed=False)}
+    waiting.update({k: old[k] for k in INSTALLED_KEYS})
+    status = rig.service().status([certificate_resource(stored=waiting)])
+    assert status[0].state == "not installed"
+    assert status[0].installed is False
+    plans = rig.service().plan(
+        [certificate_resource(stored=waiting)], directory=LETSENCRYPT_PRODUCTION
+    )
+    assert [(p.name, p.action) for p in plans] == [("proxy-cert", "install")]
