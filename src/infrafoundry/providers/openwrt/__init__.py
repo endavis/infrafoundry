@@ -12,6 +12,9 @@ Terraform has nothing to do here.
 A ``glinet.firmware`` resource keeps a GL.iNet router's firmware at the vendor's latest
 release (ADR-0036). ``plan`` reports whether an update is offered; ``apply`` never
 installs one. ``foundry provider openwrt upgrade`` does.
+
+A ``glinet.host_allowlist`` resource declares the whole ``oui-httpd.main.allowed_host`` list
+(the host names the admin page answers to) of a GL.iNet device (#1724).
 """
 
 from __future__ import annotations

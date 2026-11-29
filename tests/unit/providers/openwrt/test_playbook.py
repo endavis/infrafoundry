@@ -1,5 +1,6 @@
 """Tests for the generated OpenWrt playbook."""
 
+import dataclasses
 from typing import Any
 
 import yaml
@@ -13,6 +14,8 @@ from infrafoundry.providers.openwrt.components.playbook import (
     lease_guard_tasks,
     preflight_tasks,
     rescue_tasks,
+    run_configs,
+    section_guard_tasks,
     staging_task,
     task_name,
 )
@@ -294,3 +297,69 @@ def test_user_values_cannot_break_the_yaml() -> None:
     assert yaml.safe_load(dump_playbook(play)) == play
     stage = next(t for t in play[0]["tasks"][-1]["block"] if t["name"].endswith("|printer"))
     assert stage[UCI]["value"]["name"] == 'x: [y] # \'"quoted" & more'
+
+
+def _allow() -> Desired:
+    return _item(res("glinet.host_allowlist", "router-admin-names", hosts=["router-b", "router-a"]))
+
+
+def test_host_allowlist_stages_a_full_list_set_in_declared_order() -> None:
+    task = staging_task(_allow())
+    assert task == {
+        "name": "infrafoundry|glinet.host_allowlist|router-admin-names",
+        UCI: {
+            "command": "set",
+            "key": "oui-httpd.main.allowed_host",
+            "value": ["router-b", "router-a"],
+        },
+        "tags": ["router-admin-names"],
+    }
+
+
+def test_section_guard_comes_before_the_preflight_with_always_tags() -> None:
+    play = build_playbook(SETTINGS, [_allow()])[0]["tasks"]
+    names = [t["name"] for t in play]
+    assert names[:2] == [
+        "infrafoundry|guard|router-admin-names|section",
+        "infrafoundry|guard|router-admin-names|section-fail",
+    ]
+    assert names[2] == "infrafoundry|preflight|network"
+    guard, fail = section_guard_tasks(_allow())
+    assert guard[UCI] == {"command": "get", "key": "oui-httpd.main"}
+    assert "always" in guard["tags"] and "always" in fail["tags"]
+    assert "not a GL.iNet firmware" in fail["ansible.builtin.fail"]["msg"]
+
+
+def test_configs_include_oui_httpd_only_when_the_type_is_present() -> None:
+    assert run_configs([_item(lan())]) == ("network", "dhcp", "firewall")
+    assert run_configs([_allow(), _item(lan())]) == ("network", "dhcp", "firewall", "oui-httpd")
+    with_type = dump_playbook(build_playbook(SETTINGS, [_allow()]))
+    assert "infrafoundry|preflight|oui-httpd" in with_type
+    without = dump_playbook(build_playbook(SETTINGS, [_item(lan())]))
+    assert "oui-httpd" not in without
+    assert "guard" not in without
+
+
+def _tail_block(item: Desired) -> list[dict[str, Any]]:
+    run = build_playbook(SETTINGS, [item])[0]["tasks"][-1]["block"]
+    block: list[dict[str, Any]] = next(t for t in run if t["name"].endswith("|commit|tail"))[
+        "block"
+    ]
+    return block
+
+
+def test_reload_task_only_when_the_spec_sets_a_service() -> None:
+    item = _allow()
+    assert not any("|reload-" in t["name"] for t in _tail_block(item))
+    spec = dataclasses.replace(item.spec, reload_service="oui-httpd")
+    inner = _tail_block(dataclasses.replace(item, spec=spec))
+    reload = [t for t in inner if t["name"].endswith("|commit|reload-oui-httpd")]
+    assert len(reload) == 1
+    assert reload[0]["when"] == "'oui-httpd' in infrafoundry_staged"
+    names = [t["name"] for t in inner]
+    assert names.index(reload[0]["name"]) > names.index("infrafoundry|commit|confirm")
+
+
+def test_host_allowlist_playbook_round_trips_through_yaml() -> None:
+    play = build_playbook(SETTINGS, [_allow(), _item(lan())])
+    assert yaml.safe_load(dump_playbook(play)) == play

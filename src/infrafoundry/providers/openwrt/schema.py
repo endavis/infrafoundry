@@ -31,6 +31,8 @@ KIND_MAC = "mac"
 KIND_LEASETIME = "leasetime"
 KIND_PORTS = "ports"
 KIND_PROTO = "proto"
+KIND_HOSTS = "hosts"
+"""A list of host names or IPv4 literals, kept as a UCI list option."""
 KIND_FLAG = "flag"
 """A framework flag (``absent``, ``confirm_management_change``), never written to UCI."""
 
@@ -45,6 +47,8 @@ _TOKEN_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 _PORT_RE = re.compile(r"^(\d+)(?:[-:](\d+))?$")
 _UNSAFE_RE = re.compile(r"[\x00-\x1f\x7f]|\{[{%#]")
 _TARGETS = {"DNAT", "SNAT"}
+_LABEL_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+_DOTTED_QUAD_RE = re.compile(r"^\d+\.\d+\.\d+\.\d+$")
 
 
 @dataclass(frozen=True)
@@ -64,6 +68,14 @@ class ResourceSpec:
     """UCI option holding the key when matching by ``find``; defaults to ``key_field``."""
     defaults: tuple[tuple[str, str], ...] = ()
     """UCI values applied when the resource does not set them."""
+    section: str | None = None
+    """Fixed section name; the resource name does not default the key."""
+    list_option: str | None = None
+    """UCI list option a ``KIND_HOSTS`` field is written to with ``set`` (no section command)."""
+    list_field: str | None = None
+    """The YAML field that holds the list."""
+    reload_service: str | None = None
+    """Service reloaded after the confirm when this spec's config was staged."""
 
     @property
     def slug(self) -> str:
@@ -143,6 +155,18 @@ SPECS: dict[str, ResourceSpec] = {
         deletable=True,
         defaults=(("src", "wan"), ("dest", "lan"), ("proto", "tcp udp"), ("target", "DNAT")),
     ),
+    "glinet.host_allowlist": ResourceSpec(
+        "glinet.host_allowlist",
+        "oui-httpd",
+        "",
+        "hosts",
+        {"hosts": KIND_HOSTS},
+        required=("hosts",),
+        named=True,
+        section="main",
+        list_option="allowed_host",
+        list_field="hosts",
+    ),
 }
 
 _UCI_RENAMES = {"hostname": "name"}
@@ -167,6 +191,8 @@ class Desired:
     values: dict[str, str]
     absent: bool = False
     confirm: bool = False
+    entries: tuple[str, ...] = ()
+    """The list for a ``list_option`` spec, in declared order."""
 
     @property
     def type_name(self) -> str:
@@ -194,6 +220,47 @@ def _port_ranges(value: Any) -> list[tuple[int, int]]:
     if not ranges:
         raise ValueError("expected a port, a range (1000-2000) or a space-separated list")
     return ranges
+
+
+def _check_host(entry: Any, name: str) -> str:
+    """Return one allowlist entry, raising ``ValueError`` unless it is a DNS name or IPv4."""
+    if not isinstance(entry, str) or not entry:
+        raise ValueError(f"'{name}' entries must be non-empty strings")
+    if _DOTTED_QUAD_RE.match(entry):
+        try:
+            return str(ipaddress.IPv4Address(entry))
+        except ValueError as exc:
+            raise ValueError(f"'{name}' entry '{entry}' is not an IPv4 address") from exc
+    host = entry[:-1] if entry.endswith(".") else entry
+    if not host or len(host) > 253 or not all(_LABEL_RE.match(label) for label in host.split(".")):
+        raise ValueError(
+            f"'{name}' entry {entry!r} must be a DNS name or an IPv4 address, without "
+            "scheme, port, path, whitespace or '_'"
+        )
+    return entry
+
+
+def normalize_hosts(value: Any, name: str = "hosts") -> tuple[str, ...]:
+    """Return a host allowlist as a tuple, raising ``ValueError`` when it is invalid.
+
+    Args:
+        value: The YAML value; a non-empty list of DNS names or IPv4 literals.
+        name: Field name, for messages.
+
+    Raises:
+        ValueError: If the value is not a list, is empty, has an invalid entry or has
+            duplicates (compared case-insensitively).
+    """
+    if not isinstance(value, list) or not value:
+        raise ValueError(f"'{name}' must be a non-empty list of host names")
+    hosts = tuple(_check_host(entry, name) for entry in value)
+    seen: set[str] = set()
+    for host in hosts:
+        folded = host.lower()
+        if folded in seen:
+            raise ValueError(f"'{name}' lists '{host}' more than once")
+        seen.add(folded)
+    return hosts
 
 
 def normalize_uci_value(kind: str, value: Any, name: str = "value") -> str:
@@ -249,6 +316,8 @@ def normalize_uci_value(kind: str, value: Any, name: str = "value") -> str:
         if not _LEASETIME_RE.match(text):
             raise ValueError(f"'{name}' must be seconds, a number with s/m/h/d/w, or infinite")
         return text
+    if kind == KIND_HOSTS:
+        return " ".join(normalize_hosts(value, name))
     if kind == KIND_PORTS:
         _port_ranges(value)
         return str(value)
@@ -270,6 +339,9 @@ def _effective_config(spec: ResourceSpec, resource: ResourceConfig) -> dict[str,
     config = dict(resource.config or {})
     if spec.key_field != "name":
         config.pop("name", None)  # loaders copy the resource name into the config
+    if spec.section is not None:
+        config.pop("name", None)
+        return config
     if spec.key_field != "mac" and not config.get(spec.key_field):
         config[spec.key_field] = resource.name
     return config
@@ -292,6 +364,10 @@ def desired_from_resources(resources: list[ResourceConfig]) -> list[Desired]:
         config = _effective_config(spec, resource)
         absent = bool(config.pop(FLAG_ABSENT, False))
         confirm = bool(config.pop(FLAG_CONFIRM, False))
+        if spec.section is not None and spec.list_field is not None:
+            entries = normalize_hosts(config[spec.list_field], spec.list_field)
+            desired.append(Desired(spec, resource.name, spec.section, {}, False, confirm, entries))
+            continue
         key = normalize_uci_value(spec.fields[spec.key_field], config[spec.key_field])
         values: dict[str, str] = dict(spec.defaults)
         if not absent:
@@ -361,7 +437,10 @@ def check_resources(
         unknown = sorted(set(config) - set(spec.fields))
         if unknown:
             error(resource, "unknown field(s): " + ", ".join(unknown))
-        needed = (spec.key_field,) if absent else (spec.key_field, *spec.required)
+        if spec.section is not None:
+            needed: tuple[str, ...] = spec.required
+        else:
+            needed = (spec.key_field,) if absent else (spec.key_field, *spec.required)
         missing = [n for n in needed if config.get(n) in (None, "")]
         if missing:
             error(resource, "missing required field(s): " + ", ".join(missing))
@@ -379,14 +458,19 @@ def check_resources(
             except ValueError as exc:
                 error(resource, str(exc))
                 bad = True
-        key = config.get(spec.key_field)
-        if key and spec.named and not _SECTION_RE.match(str(key)):
+        key = spec.section if spec.section is not None else config.get(spec.key_field)
+        if key and spec.named and spec.section is None and not _SECTION_RE.match(str(key)):
             error(resource, f"'{spec.key_field}' may use only letters, digits and '_'")
             bad = True
         if spec.type_name == "firewall.redirect" and config.get("target", "DNAT") not in _TARGETS:
             error(resource, "'target' must be DNAT or SNAT")
             bad = True
         if bad or missing:
+            continue
+        if spec.section is not None:
+            keys[(resource.type, spec.section)] += 1
+            if keys[(resource.type, spec.section)] == 2:
+                error(resource, f"only one {spec.type_name} per device")
             continue
         identity = normalize_uci_value(spec.fields[spec.key_field], key, spec.key_field)
         if spec.key_field == "mac":

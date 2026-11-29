@@ -66,6 +66,18 @@ def task_name(item: Desired) -> str:
 def staging_task(item: Desired) -> dict[str, Any]:
     """Return the task that sets one resource's options without replacing the section."""
     spec = item.spec
+    if spec.list_option is not None:
+        # ``set`` with an array replaces the whole option and never creates the section,
+        # whose type on the device is not known (``section`` fails on a type mismatch).
+        return {
+            "name": task_name(item),
+            UCI: {
+                "command": "set",
+                "key": f"{spec.config}.{item.key}.{spec.list_option}",
+                "value": list(item.entries),
+            },
+            "tags": [item.name],
+        }
     args: dict[str, Any] = {
         "command": "section",
         "config": spec.config,
@@ -136,7 +148,42 @@ def lease_guard_tasks(item: Desired, index: int) -> list[dict[str, Any]]:
     return guards
 
 
-def preflight_tasks() -> list[dict[str, Any]]:
+def section_guard_tasks(item: Desired) -> list[dict[str, Any]]:
+    """Return the guard that fails the run when the device lacks the item's UCI section."""
+    spec = item.spec
+    register = f"infrafoundry_section_{spec.slug}"
+    key = f"{spec.config}.{item.key}"
+    return [
+        {
+            "name": f"{TASK_PREFIX}|guard|{item.name}|section",
+            UCI: {"command": "get", "key": key},
+            "register": register,
+            "failed_when": False,
+            "changed_when": False,
+            "tags": [item.name, *_ALWAYS],
+        },
+        {
+            "name": f"{TASK_PREFIX}|guard|{item.name}|section-fail",
+            "ansible.builtin.fail": {
+                "msg": f"device has no {spec.config} config (not a GL.iNet firmware); "
+                f"{spec.type_name} needs it"
+            },
+            "when": f"not ({register}.result | default(''))",
+            "tags": [item.name, *_ALWAYS],
+        },
+    ]
+
+
+def run_configs(items: list[Desired]) -> tuple[str, ...]:
+    """Return the UCI configs a run handles: the base ones plus its items' configs."""
+    configs = list(CONFIGS)
+    for item in items:
+        if item.spec.config not in configs:
+            configs.append(item.spec.config)
+    return tuple(configs)
+
+
+def preflight_tasks(configs: tuple[str, ...] = CONFIGS) -> list[dict[str, Any]]:
     """Return the tasks that refuse to run when UCI changes are already pending."""
     tasks: list[dict[str, Any]] = [
         {
@@ -146,18 +193,18 @@ def preflight_tasks() -> list[dict[str, Any]]:
             "changed_when": False,
             "tags": list(_ALWAYS),
         }
-        for config in CONFIGS
+        for config in configs
     ]
     pending = " or ".join(
         f"((infrafoundry_pending_{config}.changes | default({{}})) | length > 0)"
-        for config in CONFIGS
+        for config in configs
     )
     tasks.append(
         {
             "name": f"{TASK_PREFIX}|preflight|fail",
             "ansible.builtin.fail": {
                 "msg": "UCI changes are already pending on the device "
-                f"({', '.join(CONFIGS)}); commit or revert them before this run"
+                f"({', '.join(configs)}); commit or revert them before this run"
             },
             "when": pending,
             "tags": list(_ALWAYS),
@@ -200,11 +247,18 @@ def _raw(name: str, command: str, **extra: Any) -> dict[str, Any]:
     return task
 
 
-def commit_tail(settings: OpenWrtSettings) -> list[dict[str, Any]]:
+def commit_tail(
+    settings: OpenWrtSettings,
+    configs: tuple[str, ...] = CONFIGS,
+    reloads: tuple[tuple[str, str], ...] = (),
+) -> list[dict[str, Any]]:
     """Return the tasks that commit the staged changes with rollback and confirm them.
 
     Args:
         settings: Supplies the rollback timeout and the reconnect timeout.
+        configs: The UCI configs the run may have staged.
+        reloads: ``(config, service)`` pairs; the service is reloaded after the confirm
+            when the config was staged.
     """
     timeout = settings.rollback_timeout
     grant = (
@@ -239,7 +293,7 @@ def commit_tail(settings: OpenWrtSettings) -> list[dict[str, Any]]:
             "replay-staged",
             # The helper removes itself before the apply: once the apply runs the
             # device may be unreachable, so a later cleanup step may never run.
-            f"ucode {HELPER_PATH} {{{{ infrafoundry_session }}}} {','.join(CONFIGS)}; "
+            f"ucode {HELPER_PATH} {{{{ infrafoundry_session }}}} {','.join(configs)}; "
             f"rc=$?; rm -f {HELPER_PATH}; exit $rc",
         ),
         _raw(
@@ -281,6 +335,14 @@ def commit_tail(settings: OpenWrtSettings) -> list[dict[str, Any]]:
             },
         },
         _raw("confirm", _ubus("uci confirm", _session_payload())),
+        *[
+            _raw(
+                f"reload-{service}",
+                f"/etc/init.d/{service} reload",
+                when=f"'{config}' in infrafoundry_staged",
+            )
+            for config, service in reloads
+        ],
         _raw(
             "destroy-session",
             _ubus("session destroy", _session_payload()),
@@ -291,7 +353,7 @@ def commit_tail(settings: OpenWrtSettings) -> list[dict[str, Any]]:
     return [
         {
             "name": f"{TASK_PREFIX}|commit|detect-staged",
-            RAW: "for c in " + " ".join(CONFIGS) + "; do if [ -s /tmp/.uci/$c ]; then echo $c; fi; "
+            RAW: "for c in " + " ".join(configs) + "; do if [ -s /tmp/.uci/$c ]; then echo $c; fi; "
             "done; true",
             "register": "infrafoundry_staged_raw",
             "changed_when": False,
@@ -316,14 +378,16 @@ def commit_tail(settings: OpenWrtSettings) -> list[dict[str, Any]]:
     ]
 
 
-def rescue_tasks(settings: OpenWrtSettings) -> list[dict[str, Any]]:
+def rescue_tasks(
+    settings: OpenWrtSettings, configs: tuple[str, ...] = CONFIGS
+) -> list[dict[str, Any]]:
     """Return the rescue: revert unapplied staging, or report a pending rollback."""
     guard = f"{_NOT_CHECK} and not {_APPLIED}"
     return [
         {
             "name": f"{TASK_PREFIX}|rescue|revert-staged",
             UCI: {"command": "revert", "config": "{{ item }}"},
-            "loop": list(CONFIGS),
+            "loop": list(configs),
             "when": guard,
             "ignore_errors": True,
             "ignore_unreachable": True,
@@ -332,7 +396,7 @@ def rescue_tasks(settings: OpenWrtSettings) -> list[dict[str, Any]]:
         {
             "name": f"{TASK_PREFIX}|rescue|revert-session",
             RAW: _ubus("uci revert", _session_payload(',"config":"{{ item }}"')),
-            "loop": list(CONFIGS),
+            "loop": list(configs),
             "when": f"{guard} and infrafoundry_session is defined",
             "ignore_errors": True,
             "ignore_unreachable": True,
@@ -377,6 +441,21 @@ def build_playbook(settings: OpenWrtSettings, items: list[Desired]) -> list[dict
     """
     order = {name: index for index, name in enumerate(SPECS)}
     ordered = sorted(items, key=lambda i: (i.absent, order[i.type_name]))
+    configs = run_configs(ordered)
+    reload_pairs: list[tuple[str, str]] = []
+    for item in ordered:
+        service = item.spec.reload_service
+        if (
+            service is not None
+            and not item.absent
+            and (item.spec.config, service) not in reload_pairs
+        ):
+            reload_pairs.append((item.spec.config, service))
+    reloads = tuple(reload_pairs)
+    guards: list[dict[str, Any]] = []
+    for item in ordered:
+        if item.spec.list_option is not None:
+            guards.extend(section_guard_tasks(item))
     staging: list[dict[str, Any]] = []
     for index, item in enumerate(ordered):
         if item.absent:
@@ -387,15 +466,15 @@ def build_playbook(settings: OpenWrtSettings, items: list[Desired]) -> list[dict
         staging.append(staging_task(item))
     block: dict[str, Any] = {
         "name": f"{TASK_PREFIX}|run",
-        "block": [*staging, *commit_tail(settings)],
-        "rescue": rescue_tasks(settings),
+        "block": [*staging, *commit_tail(settings, configs, reloads)],
+        "rescue": rescue_tasks(settings, configs),
     }
     return [
         {
             "name": "infrafoundry openwrt",
             "hosts": "all",
             "gather_facts": False,
-            "tasks": [*preflight_tasks(), block],
+            "tasks": [*guards, *preflight_tasks(configs), block],
         }
     ]
 

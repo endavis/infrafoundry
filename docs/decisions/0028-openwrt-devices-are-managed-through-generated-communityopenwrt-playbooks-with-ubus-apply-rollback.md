@@ -45,6 +45,7 @@ Finding: handing the staged files to the session by copying them into rpcd's sav
 - Issue #1482: manage OpenWrt devices over SSH
 - Issue #1481: read-only collectors for unmanaged devices (ADR-0027)
 - Issue #1656: several devices per environment (see ADR-0035)
+- Issue #1724: `glinet.host_allowlist` reuses this mechanism for the GL.iNet admin host allowlist
 - Issue #1655: GL.iNet firmware upgrade (see ADR-0036); "the provider stores no password" no longer holds for the `glinet.firmware` resource, which takes a `secret://` web password
 
 ## Related Documentation

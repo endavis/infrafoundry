@@ -256,3 +256,64 @@ def test_a_recorded_interface_change_is_refused_without_the_flag() -> None:
     allowed = interpret(tasks, flagged, address="192.0.2.1", check=True, resolve=lambda h: h)
     assert allowed.refusals == []
     assert allowed.reconnect_host == "192.0.2.3"
+
+
+def _allow_spec() -> RunSpec:
+    return _spec(res("glinet.host_allowlist", "names", hosts=["router-a", "router-b"]))
+
+
+_ALLOW_TASK = "infrafoundry|glinet.host_allowlist|names"
+
+
+def _allow_result(before: Any, after: Any) -> Any:
+    output = doc(
+        task(
+            _ALLOW_TASK,
+            changed=True,
+            diff={
+                "before": {"allowed_host": before},
+                "after": {"allowed_host": after},
+            },
+        )
+    )
+    return interpret(parse_output(output), _allow_spec(), address=MGMT_IP, check=True)
+
+
+def test_host_allowlist_plan_lists_added_and_removed_names() -> None:
+    result = _allow_result(["router-a", "old"], ["router-a", "router-b"])
+    assert result.details == [
+        "glinet.host_allowlist|names: add router-b",
+        "glinet.host_allowlist|names: remove old",
+    ]
+    assert result.summary_lines()[-2:] == result.details
+
+
+def test_host_allowlist_scalar_before_is_a_one_item_list() -> None:
+    result = _allow_result("router-a", ["router-a", "router-b"])
+    assert result.details == ["glinet.host_allowlist|names: add router-b"]
+
+
+def test_host_allowlist_reorder_only() -> None:
+    result = _allow_result(["router-b", "router-a"], ["router-a", "router-b"])
+    assert result.details == ["glinet.host_allowlist|names: reorder"]
+
+
+def test_host_allowlist_converged_device_plans_clean() -> None:
+    output = doc(task(_ALLOW_TASK, changed=False))
+    result = interpret(parse_output(output), _allow_spec(), address=MGMT_IP, check=True)
+    assert not result.has_changes
+    assert result.details == []
+
+
+def test_failed_section_guard_surfaces_a_clear_error() -> None:
+    output = doc(
+        task(
+            "infrafoundry|guard|names|section-fail",
+            failed=True,
+            msg="device has no oui-httpd config (not a GL.iNet firmware); "
+            "glinet.host_allowlist needs it",
+        )
+    )
+    result = interpret(parse_output(output), _allow_spec(), address=MGMT_IP, check=True)
+    assert not result.success
+    assert "not a GL.iNet firmware" in (result.error or "")

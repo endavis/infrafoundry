@@ -108,6 +108,7 @@ Declare resources in the resource-centric format. Field names are the UCI option
 | `dhcp.pool` | `dhcp` section of type `dhcp` | `interface`, default the resource name | no |
 | `dhcp.host` | `dhcp` section of type `host` (a static lease) | `mac` | yes |
 | `firewall.redirect` | `firewall` section of type `redirect` (a port forward) | `name`, default the resource name | yes |
+| `glinet.host_allowlist` | `oui-httpd.main`, option `allowed_host` (a list; [GL.iNet admin host allowlist](#glinet-admin-host-allowlist)) | none; one per device | no |
 | `glinet.firmware` | none; keeps a GL.iNet router's firmware at the vendor's latest release ([GL.iNet firmware](#glinet-firmware)) | the resource name | no |
 
 ```yaml
@@ -222,6 +223,26 @@ The command holds the environment lock, checks every selected device read-only, 
 - The login hash is `sha256(user:cipher:nonce)`. If the challenge carries a `hash-method` (`md5`, `sha256` or `sha512`) that method is used instead; an unknown one stops before `login` is sent.
 - **Unverified against a real router:** the `hash-method` field, the shape of the `logout` request (`{"method": "logout", "params": {"sid": ...}}`; logout errors are ignored), and the exact reply of `check_firmware_online` when an update is offered (read from the web UI's code, `version_new`).
 
+## GL.iNet admin host allowlist
+
+A `glinet.host_allowlist` resource declares the whole `oui-httpd.main.allowed_host` list of one GL.iNet device: the host names the admin page answers to (issue #1724). It takes one field, `hosts`, and a device may have at most one.
+
+```yaml
+- name: router-admin-names
+  provider: openwrt
+  type: glinet.host_allowlist
+  device: router-a
+  config:
+    hosts: [router-a, router-a.example.com, 192.0.2.1]
+```
+
+- `hosts` is a non-empty list. Each entry is a DNS name (labels of letters, digits and `-`, an optional trailing dot) or a dotted IPv4 address. Schemes, ports, paths, whitespace, `_` and IPv6 are rejected, and so are duplicates, compared case-insensitively.
+- The list is replaced as a whole, in the declared order. UCI compares lists in order, so a reorder is a change. A device that stores the value as a single option, not a list, plans one change that converts it.
+- The playbook never creates the section. Before the preflight, a `uci get oui-httpd.main` check refuses a device without it (not a GL.iNet firmware), at plan time too.
+- `infra plan` lists the names that would be added and removed, for example `glinet.host_allowlist|router-admin-names: add router-a.example.com`.
+- Whether the admin service needs a reload after the change is to be verified live. The playbook can reload a service after the confirm when its config was staged; it does not for this type yet.
+- Destroy only forgets the resource; the list stays on the device.
+
 ## Matching and adoption
 
 Every write uses `community.openwrt.uci` with `command: section` and `replace: false`, so options you set in the vendor UI and do not declare survive.
@@ -262,13 +283,13 @@ A `firewall.redirect` whose `src_dport` covers the settings `ssh_port` on the `w
 
 ## Destroy and the managed set
 
-`infra destroy` deletes the declared `dhcp.host` and `firewall.redirect` objects and only forgets `network.interface` and `dhcp.pool` (the sections stay on the device).
+`infra destroy` deletes the declared `dhcp.host` and `firewall.redirect` objects and only forgets `network.interface`, `dhcp.pool` and `glinet.host_allowlist` (the sections stay on the device).
 
 InfraFoundry deletes an undeclared object only when it applied that object before ([ADR-0018](../decisions/0018-opnsense-direct-api-deletes-are-limited-to-the-managed-set.md)). A managed lease or port forward that is no longer in the YAML is deleted; a managed interface or pool is only forgotten. Both are skipped under `--add-only` and when `-r` narrows the run. Objects you made on the device stay untouched.
 
 ## Out of scope
 
-- Wireless, system, and any config other than `network`, `dhcp` and `firewall`.
+- Wireless, system, and any config other than `network`, `dhcp`, `firewall` and the `oui-httpd` allowlist.
 - Pinning a firmware version and flashing a local image: `glinet.firmware` installs the vendor's latest release only.
 - Terraform.
 

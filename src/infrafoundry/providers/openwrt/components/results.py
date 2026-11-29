@@ -72,6 +72,8 @@ class OpenWrtRunResult:
     changed: list[str] = field(default_factory=list)
     """Task names that changed (or would change) the device."""
     diffs: dict[str, dict[str, Any]] = field(default_factory=dict)
+    details: list[str] = field(default_factory=list)
+    """Per-entry lines for list options (``<type>|<name>: add <host>``)."""
 
     @property
     def has_changes(self) -> bool:
@@ -82,7 +84,32 @@ class OpenWrtRunResult:
         """Human-readable summary lines."""
         lines = [f"{kind}: {count}" for kind, count in self.counts.items() if count]
         lines.extend(f"change: {name.split('|', 1)[1]}" for name in self.changed)
+        lines.extend(self.details)
         return lines
+
+
+def _as_list(sides: dict[str, Any] | None, option: str) -> list[str]:
+    """Return a list option from a diff side; a scalar is a one-item list, none is empty."""
+    value = (sides or {}).get(option)
+    if value in (None, ""):
+        return []
+    if isinstance(value, list):
+        return [str(v) for v in value]
+    return [str(value)]
+
+
+def _list_details(
+    item: Desired, before: dict[str, Any] | None, after: dict[str, Any] | None
+) -> list[str]:
+    """Describe how a list option changes: added, removed, or only reordered entries."""
+    option = item.spec.list_option or ""
+    old, new = _as_list(before, option), _as_list(after, option)
+    prefix = f"{item.type_name}|{item.name}"
+    lines = [f"{prefix}: add {h}" for h in new if h not in old]
+    lines.extend(f"{prefix}: remove {h}" for h in old if h not in new)
+    if not lines and old != new:
+        lines.append(f"{prefix}: reorder")
+    return lines
 
 
 def _diff_sides(diff: Any) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
@@ -215,6 +242,8 @@ def interpret(
             result.outcomes.append(
                 ResourceOutcome(item.address, "update" if managed else "create", item.name)
             )
+            if item.spec.list_option is not None:
+                result.details.extend(_list_details(item, task.before, task.after))
             if item.type_name == "network.interface":
                 managed_changed.append((item, task.before, task.after))
         elif not managed:
