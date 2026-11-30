@@ -55,6 +55,9 @@ class Harness:
 
     def _factory(self, settings: OmvSettings) -> OmvRpc:
         self.factory_settings.append(settings)
+        # the validating client talks to the same NAS
+        self.validating.certs = self.fake.certs
+        self.validating.webgui = self.fake.webgui
         return self.validating
 
     def _verify(self, target: CertificateTarget, sha: str) -> None:
@@ -114,21 +117,35 @@ def test_an_empty_chain_sends_only_the_leaf() -> None:
     assert fake.params("CertificateMgmt.set")[0]["certificate"] == cert.strip() + "\n"
 
 
-def test_a_renewal_updates_the_same_object() -> None:
+def test_a_first_install_deletes_nothing() -> None:
+    cert, key = make_cert("nas-a.example.com")
+    fake = FakeOmv()
+    _install(Harness(fake), cert, key)
+    assert "CertificateMgmt.delete" not in fake.names()
+    assert fake.names().count("Config.applyChanges") == 1
+
+
+def test_a_renewal_creates_a_new_object_and_deletes_the_old_one() -> None:
     first, key1 = make_cert("nas-a.example.com")
     second, key2 = make_cert("nas-a.example.com")
     fake = FakeOmv()
-    harness = Harness(fake)
+    harness = Harness(fake, validates=False)
     _install(harness, first, key1)
+    fake.calls.clear()
     _install(harness, second, key2)
 
-    assert [c["uuid"] for c in fake.certs] == ["uuid-1"]
-    assert fake.params("CertificateMgmt.set")[1]["uuid"] == "uuid-1"
+    assert [c["uuid"] for c in fake.certs] == ["uuid-2"]
     assert fake.certs[0]["certificate"].startswith(second.strip())
-    assert fake.webgui["sslcertificateref"] == "uuid-1"
+    assert fake.webgui["sslcertificateref"] == "uuid-2"
+    assert fake.params("CertificateMgmt.set")[0]["uuid"] == NEW_OBJECT_UUID
+    assert fake.params("CertificateMgmt.delete") == [{"uuid": "uuid-1"}]
+    names = fake.names()
+    assert names.index("WebGui.setSettings") < names.index("CertificateMgmt.delete")
+    assert names[-2:] == ["CertificateMgmt.delete", "Config.applyChanges"]
+    assert names.count("Config.applyChanges") == 2
 
 
-def test_unmarked_certificates_are_never_touched() -> None:
+def test_unmarked_certificates_are_never_deleted() -> None:
     cert, key = make_cert("nas-a.example.com")
     fake = FakeOmv()
     fake.certs.append({"uuid": "manual-1", "comment": "my own", "certificate": "X"})
@@ -137,18 +154,62 @@ def test_unmarked_certificates_are_never_touched() -> None:
 
     assert fake.certs[0] == {"uuid": "manual-1", "comment": "my own", "certificate": "X"}
     assert fake.certs[1]["certificate"] == "Y"
-    assert fake.params("CertificateMgmt.set")[0]["uuid"] == NEW_OBJECT_UUID
+    assert "CertificateMgmt.delete" not in fake.names()
     assert len(fake.certs) == 3
 
 
-def test_two_marker_rows_fail_before_any_write() -> None:
+def test_two_previous_marker_rows_are_both_deleted() -> None:
     cert, key = make_cert("nas-a.example.com")
     fake = FakeOmv()
     fake.certs += [{"uuid": "a", "comment": COMMENT}, {"uuid": "b", "comment": COMMENT}]
-    with pytest.raises(CertificateInstallError, match="2 certificates carry"):
-        _install(Harness(fake), cert, key)
-    assert "CertificateMgmt.set" not in fake.names()
-    assert fake.logouts == 1
+    _install(Harness(fake, validates=False), cert, key)
+    assert fake.params("CertificateMgmt.delete") == [{"uuid": "a"}, {"uuid": "b"}]
+    assert [c["uuid"] for c in fake.certs] == ["uuid-1"]
+
+
+def test_a_failed_served_check_deletes_nothing_and_names_the_new_uuid() -> None:
+    cert, key = make_cert("nas-a.example.com")
+    fake = FakeOmv()
+    fake.certs.append({"uuid": "old-1", "comment": COMMENT})
+    fake.webgui.update(sslcertificateref="old-1")
+    harness = Harness(fake)
+    harness.verify_error = CertificateInstallError("it serves a different certificate")
+    with pytest.raises(CertificateInstallError) as caught:
+        _install(harness, cert, key)
+    assert "CertificateMgmt.delete" not in fake.names()
+    assert {c["uuid"] for c in fake.certs} == {"old-1", "uuid-1"}
+    assert "uuid-1" in str(caught.value) and "sslcertificateref='old-1'" in str(caught.value)
+
+
+def test_a_failed_delete_only_warns(caplog: pytest.LogCaptureFixture) -> None:
+    cert, key = make_cert("nas-a.example.com")
+    fake = FakeOmv()
+    fake.certs.append({"uuid": "old-1", "comment": COMMENT})
+    fake.errors[("CertificateMgmt", "delete")] = OmvRpcError("CertificateMgmt.delete failed: no")
+    with caplog.at_level(logging.WARNING):
+        _install(Harness(fake, validates=False), cert, key)
+    assert "old-1" in caplog.text
+    assert fake.webgui["sslcertificateref"] == "uuid-1"
+
+
+def test_the_fake_refuses_to_delete_a_referenced_object() -> None:
+    fake = FakeOmv()
+    fake.certs.append({"uuid": "in-use", "comment": COMMENT})
+    fake.webgui["sslcertificateref"] = "in-use"
+    with pytest.raises(OmvRpcError, match="still referenced"):
+        fake.call("CertificateMgmt", "delete", {"uuid": "in-use"})
+
+
+def test_the_cleanup_uses_the_validating_client_for_a_production_chain() -> None:
+    cert, key = make_cert("nas-a.example.com")
+    harness = Harness(FakeOmv())
+    harness.fake.certs.append({"uuid": "old-1", "comment": COMMENT})
+    _install(harness, cert, key)
+    assert harness.validating.names() == [
+        "WebGui.getSettings",
+        "CertificateMgmt.delete",
+        "Config.applyChanges",
+    ]
 
 
 def test_an_sslport_mismatch_fails_before_any_write() -> None:

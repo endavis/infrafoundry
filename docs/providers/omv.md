@@ -59,12 +59,14 @@ The target takes no `resource` or `device` key: the NAS comes from `provider_set
 
 The installer:
 
-1. logs in and lists the certificates;
-2. finds the object whose comment is exactly `infrafoundry-acme`. With none it creates one, with one it updates it, so a renewal keeps the object and its uuid. More than one is an error before any write. Other certificates are never touched;
-3. sends the leaf plus the chain and the private key in the JSON body of `CertificateMgmt.set`;
-4. sets the web UI to the certificate (`enablessl` on, `forcesslonly` from `force_ssl_only`, port and timeout kept);
-5. runs `Config.applyChanges`. nginx restarts and may drop the session, which is expected;
-6. checks that the NAS serves the new leaf and, for a production certificate, that a validating client can log in.
+1. logs in and lists the certificates. Those whose comment is exactly `infrafoundry-acme` are the previous objects; none, one or several are fine. Other certificates are never touched;
+2. creates a new certificate object marked `infrafoundry-acme`, sending the leaf plus the chain and the private key in the JSON body of `CertificateMgmt.set`, and takes its uuid from the response;
+3. sets the web UI to the new certificate (`enablessl` on, `forcesslonly` from `force_ssl_only`, port and timeout kept);
+4. runs `Config.applyChanges`. nginx restarts and may drop the session, which is expected;
+5. checks that the NAS serves the new leaf and, for a production certificate, that a validating client can log in;
+6. only after that succeeds, deletes every previous marked object (`CertificateMgmt.delete`) and runs `Config.applyChanges` again to remove their files. A failed delete is a warning naming the uuid and the install still succeeds. OpenMediaVault refuses to delete an object that is still referenced.
+
+Every install, a renewal included, creates a new object instead of updating the old one in place. OpenMediaVault's nginx deploy restarts nginx only when the site file changes, and that file names the certificate by uuid: an in-place update writes the new file to disk but nginx keeps serving the old certificate. A new uuid changes the site file, so nginx restarts. After a successful install exactly one InfraFoundry certificate object remains.
 
 Errors carry only OpenMediaVault's `error.message`, never its trace, the key or the credentials.
 
@@ -72,6 +74,6 @@ Errors carry only OpenMediaVault's `error.message`, never its trace, the key or 
 
 - `Config.applyChanges` deploys every pending OpenMediaVault change, not only this one. Apply or revert other pending changes first.
 - A failure before the apply leaves pending changes: revert them from the pending-changes banner in the web UI.
-- There is no automatic rollback after the apply. A failed served check names the certificate object and the previous `enablessl` and `sslcertificateref`; restore them in the web UI (System > Workbench).
+- There is no automatic rollback after the apply. A failed served check names the certificate object and the previous `enablessl` and `sslcertificateref`; restore them in the web UI (System > Workbench). The previous marked objects are kept in that case, and the message names the new uuid.
 - With `force_ssl_only: true`, plain HTTP redirects to HTTPS once the certificate is set.
 - `foundry certs renew` asks the NAS with one TLS handshake whether it still serves the installed certificate, and installs it again when it does not.
