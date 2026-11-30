@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796033246455,
+  "lastUpdate": 1796034832455,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -8022,6 +8022,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000012234081077096268",
             "extra": "mean: 126.72325188409884 usec\nrounds: 8492"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "dd8108b48c0a2ff3483150d287b5f212f793c088",
+          "message": "chore(deps): Bump ansible from 14.6.0 to 15.0.0 (merges PR #1733)\n\nBumps [ansible](https://github.com/ansible-community/ansible-build-data) from 14.6.0 to 15.0.0.\n- [Changelog](https://github.com/ansible-community/ansible-build-data/blob/main/docs/release-process.md)\n- [Commits](https://github.com/ansible-community/ansible-build-data/compare/14.6.0...15.0.0)\n\n---\nupdated-dependencies:\n- dependency-name: ansible\n  dependency-version: 15.0.0\n  dependency-type: direct:production\n  update-type: version-update:semver-major\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
+          "timestamp": "2026-11-30T10:26:10Z",
+          "tree_id": "7620879f02824e89782a0178a159b72ab75b6023",
+          "url": "https://github.com/endavis/infrafoundry/commit/dd8108b48c0a2ff3483150d287b5f212f793c088"
+        },
+        "date": 1796034831662,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 99.0411867981999,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00032774687550397565",
+            "extra": "mean: 10.09680954285753 msec\nrounds: 105"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 15486.953802811962,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000013878486271551302",
+            "extra": "mean: 64.57047736646766 usec\nrounds: 17209"
           }
         ]
       }
