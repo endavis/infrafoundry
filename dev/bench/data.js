@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796035718862,
+  "lastUpdate": 1796058445398,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -8098,6 +8098,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000005968158212669664",
             "extra": "mean: 93.78662244719523 usec\nrounds: 11262"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3cbdc83b235917b881d379ba44fa228d510084a8",
+          "message": "chore: synchronize with pyproject-template c414996 (merges PR #1737, addresses #1736)\n\nSyncs pyproject-template from ef82475 to c414996. Takes the following\ntemplate improvements:\n- endavis/pyproject-template#1254 (template update check no longer caches the head)\n- endavis/pyproject-template#1262 (CI jobs run on the Python setup-python installs)\n- endavis/pyproject-template#1263 (doit adr nav entries placed beside their series)\n- endavis/pyproject-template#1264 (coverage in its own CI job)\n- endavis/pyproject-template#1267 (setup-uv built-in cache)\n- endavis/pyproject-template#1271, #1276, #1279 (documented-path and doc scan fixes)\n- endavis/pyproject-template#1273, #1277, #1304 (mutmut config checks)\n- endavis/pyproject-template#1281, #1310, #1312, #1320 (dangerous-command hook fixes)\n- endavis/pyproject-template#1286 (portable-tests rule)\n- endavis/pyproject-template#1289, #1295, #1298, #1300, #1303 (doit tooling fixes)\n- endavis/pyproject-template#1290 (.gitattributes with LF)\n- endavis/pyproject-template#1294 (test git fixtures isolated from global config)\n- endavis/pyproject-template#1322, #1324 (faster test fixtures, hook_loader)\n- endavis/pyproject-template#1328 (implement-issue branch-update procedure)\n- endavis/pyproject-template#1331, #1332 (CI timeouts, JUnit, ci-triage, doit ci_timings)\n- endavis/pyproject-template#1338 (Dependabot schedule)\n- endavis/pyproject-template#1345, #1346, #1350 (xdist worker sizing, ADR-9032)\n- endavis/pyproject-template#1347 (template-sync dependency-bump guidance)\n- endavis/pyproject-template#1348, #1349 (ci_timings and coverage job fixes)\n- dependency floor bumps; uv.lock moves no package\n\nCI stays Linux-only (ADR-0001): no OS matrix, all_os input or Windows\ndoit steps, and their tests are left out. Bare test-helper imports are\nrewritten to tests.* because tests/ is a package here\n(endavis/pyproject-template#1351). Each local deviation is recorded in\ndocs/development/pyproject-template-divergences.md.\n\nAddresses #1736\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1seJg9hP5oAAH8MdRKN\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T17:06:31Z",
+          "tree_id": "99a964bf05a7d4d2c54e8b7a34f243682db8dda7",
+          "url": "https://github.com/endavis/infrafoundry/commit/3cbdc83b235917b881d379ba44fa228d510084a8"
+        },
+        "date": 1796058444224,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 67.12009807806635,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00018021250748550253",
+            "extra": "mean: 14.898667144927522 msec\nrounds: 69"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10763.930228198778,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000064367164637296704",
+            "extra": "mean: 92.90286900785111 usec\nrounds: 11390"
           }
         ]
       }
