@@ -145,6 +145,7 @@ The Issue contains the full discussion; the ADR summarizes the outcome.
 | [9029](9029-implement-issue-host-plan-and-coder-checking-budget.md) | implement-issue host plan and Coder checking budget | Accepted |
 | [9030](9030-cross-agent-roles-resolve-through-a-per-user-config.md) | Cross-agent roles resolve through a per-user config | Accepted |
 | [9031](9031-a-project-adds-rebuildable-names-for-worktree-removal-in-pyprojecttoml.md) | A project adds rebuildable names for worktree removal in pyproject.toml | Accepted |
+| [9032](9032-doit-test-divides-xdist-workers-among-the-users-live-test-runs.md) | doit test divides xdist workers among the user's live test runs | Accepted |
 
 ### Project-level ADRs (0001+)
 

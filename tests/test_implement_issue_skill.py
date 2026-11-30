@@ -160,6 +160,14 @@ def test_coder_brief_reads_from_the_plan_locations() -> None:
     assert "each read outside its pointers" in coder
 
 
+def test_coder_brief_points_at_portable_tests() -> None:
+    coder = _section(_skill_text(), "## Coder brief", "## Per-host subagent notes")
+    assert (
+        "Before writing an exact-value assertion, check it against the `portable-tests` rule."
+        in coder
+    )
+
+
 def test_implement_worker_starts_from_the_plan_locations() -> None:
     text = IMPLEMENT_WORKER.read_text(encoding="utf-8")
     assert "named symbols" in text
@@ -242,3 +250,11 @@ def test_implement_planner_also_runs_the_plan_review_brief() -> None:
     text = IMPLEMENT_PLANNER.read_text(encoding="utf-8")
     assert "Plan-review brief" in text
     assert _frontmatter(text)["model"] == "opus"
+
+
+def test_step_7_points_at_the_branch_update_procedure() -> None:
+    step7 = _section(_skill_text(), "### Step 7:", "### Step 8:")
+    assert "../implement-issues/SKILL.md" in step7
+    assert "--force-with-lease origin <branch>" in step7
+    assert "origin/main" in step7
+    assert "git merge origin/main" not in _skill_text()

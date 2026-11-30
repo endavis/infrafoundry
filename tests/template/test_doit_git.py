@@ -2,7 +2,8 @@
 
 Verifies that ``task_commit``, ``task_bump``, and ``task_changelog`` gate
 their ``cz`` invocations on an import probe of ``commitizen`` in the
-project venv (via ``install_check_or_skip``) so real failures — pre-commit hook rejections,
+project venv (via ``install_check_or_skip``, no POSIX shell: #1291) so real failures —
+pre-commit hook rejections,
 tag/version bump failures, changelog generation failures — propagate
 instead of being swallowed by the legacy ``|| echo 'not installed'`` pattern.
 
@@ -16,15 +17,18 @@ from __future__ import annotations
 import io
 import os
 import re
+import shutil
 import subprocess
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
 import yaml
 from rich.console import Console
 
+from tools.doit.base import _GuardedCmdAction
 from tools.doit.git import (
     _is_rebuildable,
     _link_shared,
@@ -65,30 +69,25 @@ class TestGitTaskGates:
     share the same gating package; the underlying ``cz`` subcommand differs.
     """
 
-    def test_commit_gates_on_commitizen_package(self) -> None:
-        action = task_commit()["actions"][0]
-        assert isinstance(action, str)
-        assert 'uv run --no-sync python -c "import commitizen"' in action
-        assert "commitizen not installed. Run: doit install_dev" in action
-        assert "uv run cz commit" in action
-        # Bug-fix invariant: the bare-swallow pattern must be gone.
-        assert "|| echo 'commitizen not installed" not in action
-
-    def test_bump_gates_on_commitizen_package(self) -> None:
-        action = task_bump()["actions"][0]
-        assert isinstance(action, str)
-        assert 'uv run --no-sync python -c "import commitizen"' in action
-        assert "commitizen not installed. Run: doit install_dev" in action
-        assert "uv run cz bump" in action
-        assert "|| echo 'commitizen not installed" not in action
-
-    def test_changelog_gates_on_commitizen_package(self) -> None:
-        action = task_changelog()["actions"][0]
-        assert isinstance(action, str)
-        assert 'uv run --no-sync python -c "import commitizen"' in action
-        assert "commitizen not installed. Run: doit install_dev" in action
-        assert "uv run cz changelog" in action
-        assert "|| echo 'commitizen not installed" not in action
+    @pytest.mark.parametrize(
+        ("task", "command"),
+        [
+            (task_commit, "uv run cz commit"),
+            (task_bump, "uv run cz bump"),
+            (task_changelog, "uv run cz changelog"),
+        ],
+    )
+    def test_gates_on_commitizen_package(
+        self, task: Callable[[], dict[str, Any]], command: str
+    ) -> None:
+        action = task()["actions"][0]
+        assert isinstance(action, _GuardedCmdAction)
+        assert action._module == "commitizen"
+        assert action._hint == "commitizen not installed. Run: doit install_dev"
+        assert action._action == command
+        # No POSIX-only syntax, so the task runs under cmd.exe (#1291).
+        for token in ("/dev/null", "||", "{ ", "'"):
+            assert token not in action._action
 
 
 class TestPreCommitInstall:
@@ -480,12 +479,21 @@ def _git(cwd: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
-@pytest.fixture
-def main_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A real repository to run from, ignoring what this one does for the tests below."""
-    repo = tmp_path / "repo"
+_TEMPLATE_BRANCHES = ("feat/1-add-export", "feat/1-x", "feat/2-other")
+
+
+@pytest.fixture(scope="session")
+def git_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Build the test repository once per session; each test copies it.
+
+    ``main`` holds one ``init`` commit. The branches in ``_TEMPLATE_BRANCHES`` sit one
+    commit ahead of it, that commit adding ``export.py``, so ``_add_worktree`` needs no
+    commit of its own. Copying the files costs far less than the git processes a fresh
+    ``git init``, ``add`` and ``commit`` spawn, a gap that is widest on Windows.
+    """
+    repo = tmp_path_factory.mktemp("git_template") / "repo"
     repo.mkdir()
-    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "init", "-q", "-b", "main", "--template=")
     (repo / ".gitignore").write_text(
         ".venv/\n__pycache__/\n.envrc.local\n/mutants/\n/worktrees/\ntmp/*\n!tmp/.gitkeep\n",
         encoding="utf-8",
@@ -494,17 +502,36 @@ def main_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (repo / "tmp" / ".gitkeep").touch()
     _git(repo, "add", ".gitignore", "tmp/.gitkeep")
     _git(repo, "commit", "-q", "-m", "init")
+    first, *others = _TEMPLATE_BRANCHES
+    _git(repo, "checkout", "-q", "-b", first)
+    (repo / "export.py").write_text("x = 1\n", encoding="utf-8")
+    _git(repo, "add", "export.py")
+    _git(repo, "commit", "-q", "-m", "feat: add export")
+    for branch in others:
+        _git(repo, "branch", branch)
+    _git(repo, "checkout", "-q", "main")
+    return repo
+
+
+@pytest.fixture
+def main_checkout(git_template: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A real repository to run from, ignoring what this one does for the tests below."""
+    repo = tmp_path / "repo"
+    shutil.copytree(git_template, repo, symlinks=True)
     monkeypatch.chdir(repo)
     return repo
 
 
 def _add_worktree(repo: Path, branch: str, path: Path | None = None) -> tuple[Path, str]:
-    """Create *branch* in a worktree with one commit; return its path and that commit."""
+    """Check out *branch* in a worktree; return its path and its commit.
+
+    The branch comes from ``git_template`` and holds one commit that adds ``export.py``.
+    """
+    assert branch in _TEMPLATE_BRANCHES, (
+        f"{branch!r} is not a git_template branch: {_TEMPLATE_BRANCHES}"
+    )
     path = path or repo / "worktrees" / branch
-    _git(repo, "worktree", "add", "-q", "-b", branch, str(path))
-    (path / "export.py").write_text("x = 1\n", encoding="utf-8")
-    _git(path, "add", "export.py")
-    _git(path, "commit", "-q", "-m", "feat: add export")
+    _git(repo, "worktree", "add", "-q", str(path), branch)
     return path, _git(path, "rev-parse", "HEAD")
 
 
@@ -1010,6 +1037,20 @@ class TestWorktreeMounts:
 SHARED = '[tool.pyproject-template.worktree]\nshared = ["generated"]\n'
 
 
+def _commit_ignore(repo: Path, line: str, branch: str) -> None:
+    """Commit *line* to ``.gitignore`` on ``main`` and rebase *branch* onto it.
+
+    ``git_template`` creates *branch* before the test runs, so without the rebase the
+    worktree checked out from it would not see the new ignore rule.
+    """
+    with (repo / ".gitignore").open("a", encoding="utf-8") as fh:
+        fh.write(line + "\n")
+    _git(repo, "add", ".gitignore")
+    _git(repo, "commit", "-q", "-m", "ignore")
+    _git(repo, "rebase", "-q", "main", branch)
+    _git(repo, "checkout", "-q", "main")
+
+
 class TestProjectShared:
     """`_project_shared` reads the names a worktree links to the main checkout (#1716)."""
 
@@ -1056,10 +1097,7 @@ class TestLinkShared:
 
     @staticmethod
     def _ignore(repo: Path, line: str) -> None:
-        with (repo / ".gitignore").open("a", encoding="utf-8") as fh:
-            fh.write(line + "\n")
-        _git(repo, "add", ".gitignore")
-        _git(repo, "commit", "-q", "-m", "ignore")
+        _commit_ignore(repo, line, TestLinkShared.BRANCH)
 
     def test_link_is_made_and_writes_reach_the_main_checkout(self, main_checkout: Path) -> None:
         (main_checkout / "pyproject.toml").write_text(SHARED, encoding="utf-8")
@@ -1139,10 +1177,7 @@ class TestRemoveMergedWorktreeShared:
     @pytest.fixture
     def shared_worktree(self, main_checkout: Path) -> tuple[Path, str]:
         (main_checkout / "pyproject.toml").write_text(SHARED, encoding="utf-8")
-        with (main_checkout / ".gitignore").open("a", encoding="utf-8") as fh:
-            fh.write("/generated\n")
-        _git(main_checkout, "add", ".gitignore")
-        _git(main_checkout, "commit", "-q", "-m", "ignore")
+        _commit_ignore(main_checkout, "/generated", self.BRANCH)
         path, head = _add_worktree(main_checkout, self.BRANCH)
         output = io.StringIO()
         _link_shared(main_checkout, path, Console(file=output, width=200))
