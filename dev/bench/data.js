@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795983168806,
+  "lastUpdate": 1796033246455,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -7984,6 +7984,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000024528798939283027",
             "extra": "mean: 137.95627215722504 usec\nrounds: 8451"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "82c76330b27175638db343c03326e009c0226e29",
+          "message": "feat: install let's encrypt certificates on openmediavault (merges PR #1730, addresses #1729)\n\n* feat: install let's encrypt certificates on openmediavault\n\nAdd a certificate-only omv provider. It installs an ACME certificate\nthrough OMV's web UI JSON-RPC endpoint with a cookie session:\nCertificateMgmt.set stores the full chain and the key under a fixed\nInfraFoundry comment (a renewal updates the same object),\nWebGui.setSettings enables SSL and points it at the certificate while\nkeeping the port and timeout settings, Config.applyChanges deploys the\nchange, and the served certificate is verified, reconnecting after the\nnginx restart.\n\nThe key goes only in the request body and is scrubbed from every\nmessage; the RPC error trace is never surfaced. A plain-HTTP api_url\nmust be allowed explicitly with allow_http for the first install. Once\na production certificate is installed the client uses HTTPS with CA\nand host-name validation. serves_certificate lets certs renew reinstall\na replaced certificate.\n\nDocs, mkdocs nav and ADR-0040 are updated. Addresses #1729.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\n* fix: create a new omv certificate object on every install\n\nOMV restarts nginx only when the web UI's site file changes, and the\nsite file names the certificate by uuid. An in-place update of the same\nobject wrote the new file to disk but nginx kept serving the old one,\nso a renewal failed its served check. Found in the live test.\n\nEvery install now creates a new marked object, points the web UI at it\n(the site file changes and nginx restarts), verifies the served\ncertificate, and only then deletes the previous marked objects and\napplies again. A failed delete only warns; a failed check deletes\nnothing.\n\nAddresses #1729.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T10:06:36Z",
+          "tree_id": "e1aa434295cdf177cb1b825c3158295732a62d76",
+          "url": "https://github.com/endavis/infrafoundry/commit/82c76330b27175638db343c03326e009c0226e29"
+        },
+        "date": 1796033245709,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 47.81618020768669,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00036227352406346366",
+            "extra": "mean: 20.91342293877429 msec\nrounds: 49"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 7891.211637423892,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000012234081077096268",
+            "extra": "mean: 126.72325188409884 usec\nrounds: 8492"
           }
         ]
       }
