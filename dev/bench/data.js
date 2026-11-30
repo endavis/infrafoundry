@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796034832455,
+  "lastUpdate": 1796035718862,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -8060,6 +8060,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000013878486271551302",
             "extra": "mean: 64.57047736646766 usec\nrounds: 17209"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6b54cc7d64f47e77d210be512da252724c0e0acf",
+          "message": "chore(deps): Bump cyclonedx-bom from 8.0.1 to 9.0.0 (merges PR #1735)\n\nBumps [cyclonedx-bom](https://github.com/CycloneDX/cyclonedx-python) from 8.0.1 to 9.0.0.\n- [Release notes](https://github.com/CycloneDX/cyclonedx-python/releases)\n- [Changelog](https://github.com/CycloneDX/cyclonedx-python/blob/main/CHANGELOG.md)\n- [Commits](https://github.com/CycloneDX/cyclonedx-python/compare/v8.0.1...v9.0.0)\n\n---\nupdated-dependencies:\n- dependency-name: cyclonedx-bom\n  dependency-version: 9.0.0\n  dependency-type: direct:production\n  update-type: version-update:semver-major\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
+          "timestamp": "2026-11-30T10:43:21Z",
+          "tree_id": "a58a96d99d2a3d1ad6a295bf36121cb172f6712c",
+          "url": "https://github.com/endavis/infrafoundry/commit/6b54cc7d64f47e77d210be512da252724c0e0acf"
+        },
+        "date": 1796035718270,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 57.182393838681676,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00045159893623207363",
+            "extra": "mean: 17.48790025862014 msec\nrounds: 58"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10662.50147309688,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000005968158212669664",
+            "extra": "mean: 93.78662244719523 usec\nrounds: 11262"
           }
         ]
       }
