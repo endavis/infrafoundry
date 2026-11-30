@@ -40,6 +40,7 @@ The hook uses Python's `shlex` module to properly parse shell quoting:
 4. **Check** for force push to protected branches (main/master) — including refspec forms (`HEAD:main`, `+main`) and commands preceded by git global options (`-C`, `-c`, `--git-dir`, …)
 5. **Check** for deletion of protected branches — also handles git global options
 6. **Check** for merge commits on protected branches (linear history)
+   - A bare `git push` and a `git merge` without `--ff-only` are judged on the branch checked out *where the command runs*: the payload's `cwd` (else the hook process's directory), with a leading `cd <path>` (joined by `&&` or `;`) and every git `-C <path>` applied in order (#1280). When that directory cannot be resolved — a `$`, backtick, glob or `~` in the path, `cd` with no path or `cd ..`, `pushd`/`popd`, a wrapper such as `env -C`, a `cd` inside a group or after `||`, `builtin cd` or `command cd`, a relative `cd` while `CDPATH` is set, `--git-dir`, `--work-tree`, `--namespace` or a `GIT_*` variable, or a directory that does not exist — the hook fails closed and blocks, since the branch is unknown. `git merge --ff-only` and a push that names its branch are not affected.
 7. **Recurse** into shell-wrapper payloads (`bash -c "..."`, `sh -c "..."`, `eval "..."`) — up to depth 3, so all checks above apply inside wrappers
 8. **Block** or **Allow** — Claude/Codex block via exit code 2; Copilot and Antigravity block via a stdout decision JSON (exit code 0)
 
@@ -139,13 +140,22 @@ argument. Four shapes, and they do not behave alike:
 
 The third row is why **commit messages go in a file**: a message describing `--admin` or
 `gh issue create` is refused as though it invoked one. That block names its alternative rather than
-giving the generic reason:
+giving the generic reason. The matched reason is kept and the hint is appended to it, so the
+agent still sees which pattern fired:
 
 ```
-Reason: A commit message passed by heredoc is scanned as command arguments, so a
-message naming a blocked pattern is refused. Write the message to
-tmp/agents/<agent-type>/ and pass it with `git commit -F <file>`.
+Reason: Releases must be run manually by the user, not by AI agents. A commit message
+passed by heredoc is scanned as command arguments, so a message naming a blocked
+pattern is refused. Write the message to tmp/agents/<agent-type>/ and pass it with
+`git commit -F <file>`.
 ```
+
+Any other data heredoc whose body alone trips a block (`cat > f.md <<EOF`) gets the same append
+with a general hint: the body is scanned as arguments, so write the file with the file-edit tool
+and pass it by path. That includes the #1234 shape below. The hint is detection only and runs after
+the verdict, so what is blocked does not change. It is withheld, leaving the plain reason, when
+something other than a data body is the cause: a body a shell executes (`bash <<EOF`), a command
+substitution in a body that really runs, or a blocked command outside the heredoc.
 
 See [Commit Guidelines — Passing the Message](../../../.github/CONTRIBUTING.md#commit-guidelines)
 for the convention, and

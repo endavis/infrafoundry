@@ -313,8 +313,8 @@ Dependabot is configured via `.github/dependabot.yml` with two ecosystems:
 
 | Ecosystem | Directory | Schedule | Labels |
 | :--- | :--- | :--- | :--- |
-| `uv` | `/` | Weekly (Monday 09:00 UTC) | `dependencies`, `automated` |
-| `github-actions` | `/` | Weekly (Monday 09:00 UTC) | `dependencies`, `automated` |
+| `uv` | `/` | Weekly (Monday 00:01 UTC) | `dependencies`, `automated` |
+| `github-actions` | `/` | Weekly (Monday 00:01 UTC) | `dependencies`, `automated` |
 
 ### Grouping
 

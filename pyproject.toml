@@ -10,7 +10,7 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
 ]
 dependencies = [
-    "click>=8.5.0",
+    "click>=8.5.1",
     "doit>=0.36.0",
     "jinja2>=3.1.0",
     "python-dotenv>=1.0.0",
@@ -34,35 +34,35 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "codespell>=2.4.3",
-    "commitizen>=4.19.3",
+    "commitizen>=4.20.0",
     "coverage-badge>=1.1.0",
     "doit>=0.36.0",
-    "hypothesis>=6.170.14",
-    "mkdocs-material>=9.8.0",
+    "hypothesis>=6.170.17",
+    "mkdocs-material>=9.8.2",
     "mkdocstrings[python]>=1.0.8",
     "mutmut>=3.8.1",
     "mypy>=2.4.1",
     "pre-commit>=4.7.0",
-    "pymdown-extensions>=12.3",
-    "pyproject-fmt>=2.30.3",
+    "pymdown-extensions>=13.1.2",
+    "pyproject-fmt>=2.31.2",
     "pyright>=1.1.414",
     "pytest>=9.2.0",
     "pytest-benchmark>=5.3.1",
     "pytest-cov>=5.0",
     "pytest-xdist>=3.5",
-    "pyyaml>=6.0",
+    "pyyaml>=6.0.4",
     "radon>=6.0",
-    "ruff>=0.17.3",
+    "ruff>=0.17.6",
     "types-boto3>=1.43.67",
     "types-defusedxml>=0.7.0.20260504",
-    "types-PyYAML>=6.0.12.20261030",
+    "types-PyYAML>=6.0.12.20261122",
     "types-requests>=2.33.0.20260712",
     "vulture>=2.11",
 ]
 security = [
     "bandit>=1.7",
-    "cyclonedx-bom>=7.6.0",
-    "pip>=26.2.2",
+    "cyclonedx-bom>=9.0.0",
+    "pip>=26.3",
     "pip-audit>=2.10.1",
     "pip-licenses>=4.0",
 ]
@@ -394,7 +394,10 @@ do_not_mutate = ["src/infrafoundry/core/protocols.py"]
 # the rest of the repository. One test there that imports tools or reads a repo
 # file stops the stats run, and no mutant gets checked (pyproject-template #873).
 # tests/test_mutmut_config.py fails when a test that imports the package is
-# missing from this list.
+# missing from this list, or when a listed one imports or reads (a static scan)
+# something mutmut does not copy; a data file it needs goes in also_copy as the narrowest
+# directory that holds it. A file entry under a subdirectory crashes mutmut 3.8, which
+# does not create its parent directory (a top-level file works) (#1275).
 pytest_add_cli_args_test_selection = [
     "tests/unit/cli/",
     "tests/unit/collectors/",

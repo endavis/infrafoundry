@@ -24,8 +24,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    env:
-      UV_CACHE_DIR: ${{ github.workspace }}/.uv-cache
     outputs:
       has-benchmarks: ${{ steps.check-benchmarks.outputs.exists }}
 
@@ -51,23 +49,34 @@ jobs:
         with:
           python-version: ${{ steps.pv.outputs.newest }}
 
+      - name: Point uv at the installed Python
+        if: steps.check-benchmarks.outputs.exists == 'true'
+        env:
+          PYTHON_VERSION: ${{ steps.pv.outputs.newest }}
+        run: echo "UV_PYTHON=${PYTHON_VERSION}" >> "$GITHUB_ENV"
+
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         if: steps.check-benchmarks.outputs.exists == 'true'
         with:
           version: "latest"
-
-      - name: Cache uv dependencies
-        if: steps.check-benchmarks.outputs.exists == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.UV_CACHE_DIR }}
-          key: ${{ runner.os }}-uv-${{ hashFiles('uv.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-uv-
+          enable-cache: true
+          cache-dependency-glob: uv.lock
 
       - name: Install dependencies
         if: steps.check-benchmarks.outputs.exists == 'true'
         run: uv sync --all-extras --dev
+
+      # Fails the job when uv runs another Python than the one requested
+      # above (#1261). Assumes the requested version is in X.Y form.
+      - name: Check the Python version
+        if: steps.check-benchmarks.outputs.exists == 'true'
+        shell: bash
+        run: >-
+          uv run python -c 'import os, sys;
+          v = "%d.%d" % sys.version_info[:2];
+          want = os.environ["UV_PYTHON"];
+          print("uv runs Python " + v + ", requested " + want);
+          sys.exit(0 if v == want else 1)'
 
       - name: Run benchmarks
         if: steps.check-benchmarks.outputs.exists == 'true'

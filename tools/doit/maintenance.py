@@ -2,8 +2,10 @@
 
 import os
 import shutil
+import stat
 import subprocess  # nosec B404  # subprocess is required for doit tasks
 import sys
+from collections.abc import Callable
 from typing import Any
 
 from doit.tools import title_with_actions
@@ -12,6 +14,32 @@ from rich.panel import Panel
 from rich.text import Text
 
 from .base import verbatim
+
+
+def _remove_readonly(func: Callable[[str], object], path: str, exc: BaseException) -> None:
+    """``shutil.rmtree`` ``onexc`` handler: clear the read-only bit and retry (#1342).
+
+    Windows refuses to delete a read-only file (git objects, files copied from a
+    read-only source). Any error other than ``PermissionError`` is re-raised.
+    """
+    if not isinstance(exc, PermissionError):
+        raise exc
+    os.chmod(path, stat.S_IWRITE)
+    func(path)
+
+
+def _rmtree(path: str) -> None:
+    """Remove a directory tree, including read-only entries."""
+    shutil.rmtree(path, onexc=_remove_readonly)
+
+
+def _force_remove(path: str) -> None:
+    """Remove a file, clearing the read-only bit first if the removal is refused."""
+    try:
+        os.remove(path)
+    except PermissionError:
+        os.chmod(path, stat.S_IWRITE)
+        os.remove(path)
 
 
 def task_default() -> dict[str, Any]:
@@ -63,15 +91,15 @@ def task_cleanup() -> dict[str, Any]:
             if os.path.exists(d):
                 console.print(f"  [dim]Removing {d}...[/dim]")
                 if os.path.isdir(d):
-                    shutil.rmtree(d)
+                    _rmtree(d)
                 else:
-                    os.remove(d)
+                    _force_remove(d)
 
         # Remove *.egg-info directories
         for item in os.listdir("."):
             if item.endswith(".egg-info") and os.path.isdir(item):
                 console.print(verbatim(f"  Removing {item}...", "dim"))
-                shutil.rmtree(item)
+                _rmtree(item)
 
         # Clear tmp/ directory but keep the directory and .gitkeep
         console.print("[cyan]Clearing tmp/ directory...[/cyan]")
@@ -80,9 +108,9 @@ def task_cleanup() -> dict[str, Any]:
                 if item != ".gitkeep":
                     path = os.path.join("tmp", item)
                     if os.path.isdir(path):
-                        shutil.rmtree(path)
+                        _rmtree(path)
                     else:
-                        os.remove(path)
+                        _force_remove(path)
         else:
             os.makedirs("tmp", exist_ok=True)
 
@@ -102,13 +130,13 @@ def task_cleanup() -> dict[str, Any]:
                 if d == "__pycache__":
                     full_path = os.path.join(root, d)
                     console.print(verbatim(f"  Removing {full_path}...", "dim"))
-                    shutil.rmtree(full_path)
+                    _rmtree(full_path)
 
             for f in files:
                 if f.endswith((".pyc", ".pyo")) or f.startswith(".coverage"):
                     full_path = os.path.join(root, f)
                     console.print(verbatim(f"  Removing {full_path}...", "dim"))
-                    os.remove(full_path)
+                    _force_remove(full_path)
 
         console.print()
         console.print(

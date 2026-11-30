@@ -28,6 +28,10 @@ but-not-ignored markdown -- rather than `rglob()` minus a hardcoded skip set. A
 downstream project can also silence a path it deliberately did not adopt via
 `.config/pyproject_template/sync-exclude.toml` (ADR-9026); upstream has no such
 file, so that skip is a no-op here.
+
+The repo-root `CHANGELOG.md` is not scanned (#1316): a changelog records paths as they
+were at each release, so a later rename or removal leaves it naming files that no
+longer exist. That holds for a hand-written changelog and a generated one alike.
 """
 
 from __future__ import annotations
@@ -36,7 +40,12 @@ import re
 import subprocess
 from pathlib import Path
 
-from tests.doc_scan import committed_markdown_files, is_excluded, load_sync_excludes
+from tests.doc_scan import (
+    committed_markdown_files,
+    is_excluded,
+    is_historical_record,
+    load_sync_excludes,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -114,6 +123,14 @@ ALLOWED_PATTERNS: dict[re.Pattern[str], str] = {
     re.compile(r"src/[A-Za-z0-9_]+/(?:cache|farewell|provider)\.py"): (
         "worked-example modules in the tutorials, in any package name"
     ),
+    # Built from two pieces: configuration rewrites the literal word, which would turn
+    # this pattern into one for the new package while the skill still names the old one.
+    re.compile(r"src/" + "package" + r"_name/(?:__init__|core)\.py"): (
+        "the deprecate-api skill's example paths; configuration renames the package (#1269)"
+    ),
+    re.compile(r"tests/template/test_(?:utils|utils_properties|check_template_updates)\.py"): (
+        "template-owned tests the ADRs name; configuration sheds them (ADR-9017, #1269)"
+    ),
 }
 
 
@@ -152,7 +169,9 @@ def _resolves(doc: Path, raw: str, root: Path = REPO_ROOT) -> bool:
 
 
 def _markdown_files(root: Path = REPO_ROOT) -> list[Path]:
-    return committed_markdown_files(root)
+    # The root CHANGELOG.md is a historical record of paths as they were at each
+    # release, so it is never scanned (#1316).
+    return [doc for doc in committed_markdown_files(root) if not is_historical_record(doc, root)]
 
 
 def _is_allowed(raw: str) -> bool:
@@ -256,6 +275,18 @@ def test_the_scanner_skips_worktrees(tmp_path: Path) -> None:
     assert _markdown_files(tmp_path) == [tmp_path / "docs" / "kept.md"]
 
 
+def test_changelog_naming_a_missing_path_is_not_reported(tmp_path: Path) -> None:
+    """The root CHANGELOG.md is skipped, but the same text elsewhere is still reported (#1316)."""
+    _init_repo(tmp_path)
+    entry = "- moved `query/__init__.py` away\n"
+    (tmp_path / "CHANGELOG.md").write_text(entry, encoding="utf-8")
+    (tmp_path / "notes.md").write_text(entry, encoding="utf-8")
+
+    pairs = _documented_paths(tmp_path)
+
+    assert _unallowed_missing(pairs, [], root=tmp_path) == {"notes.md: query/__init__.py"}
+
+
 def test_the_scanner_reads_something() -> None:
     """Guard against the assertion above passing on an empty scan.
 
@@ -319,3 +350,21 @@ def test_never_committed_entries_are_allowlisted() -> None:
     """
     for prefix in NEVER_COMMITTED:
         assert prefix in ALLOWED, f"{prefix} is exempt from staleness but not allowlisted"
+
+
+def test_paths_shed_or_renamed_by_configuration_are_allowed() -> None:
+    """A configured project lacks these, and the docs that ship still name them (#1269)."""
+    for raw in (
+        "src/package" + "_name/__init__.py",
+        "src/package" + "_name/core.py",
+        "tests/template/test_utils.py",
+        "tests/template/test_utils_properties.py",
+        "tests/template/test_check_template_updates.py",
+    ):
+        assert _is_allowed(raw), raw
+
+
+def test_other_template_paths_are_still_checked() -> None:
+    """The exemptions are exact, not a blanket over `tests/template/` or the placeholder package."""
+    assert not _is_allowed("tests/template/test_other.py")
+    assert not _is_allowed("src/package" + "_name/cli.py")

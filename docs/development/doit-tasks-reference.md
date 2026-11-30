@@ -36,7 +36,7 @@ doit <task_name>
 | [Security](#security-tasks) | `security`, `audit`, `licenses`, `sbom` | Security scanning and SBOM |
 | [Documentation](#documentation-tasks) | `docs_serve`, `docs_build`, `docs_deploy`, `docs_toc` | Documentation management |
 | [Dependencies](#dependency-tasks) | `install`, `install_dev`, `update_deps` | Package management |
-| [GitHub Workflow](#github-workflow-tasks) | `issue`, `pr`, `pr_merge`, `adr`, `labels_sync`, `delegation_context`, `agent_cmd`, `env_create`, `env_list`, `publish_setup` | Issue, PR, and environment management |
+| [GitHub Workflow](#github-workflow-tasks) | `issue`, `pr`, `pr_merge`, `adr`, `labels_sync`, `delegation_context`, `ci_timings`, `agent_cmd`, `env_create`, `env_list`, `publish_setup` | Issue, PR, and environment management |
 | [Release](#release-tasks) | `release`, `release_tag`, `publish` | Version and release management |
 | [Version](#version-tasks) | `bump`, `changelog` | Version bumping and changelog |
 | [Setup](#setup-tasks) | `pre_commit_install`, `completions`, `install_direnv`, `install_jq`, `worktree` | Development environment |
@@ -57,12 +57,14 @@ doit test
 
 **What it does:**
 - Depends on `env_check` first, which warns (without failing) if `uv.lock` has drifted (#1033)
-- Runs `pytest -n auto -q -rfE --tb=short` for parallel test execution with terse failure output: short tracebacks and a failure summary, no line per passing test (#1075)
-- Uses all available CPU cores
+- Runs `pytest -n <N> -q -rfE --tb=short` for parallel test execution with terse failure output: short tracebacks and a failure summary, no line per passing test (#1075)
+- `<N>` is the number of CPUs this process may use (`usable_cpu_count()` in `tools/doit/testing.py`), not `-n auto`: when psutil is installed, xdist's `auto` counts the host's physical cores, which in a CPU-limited container exceeds the CPUs the run may use (#1343)
+- When other pytest-xdist runs by the same user are live, `<N>` is `usable CPUs // (live xdist runs + 1)`, at least 1 (#1344). Runs are counted from live processes: `/proc` on Linux, `ps` on macOS; Windows and any failure count 0. Two runs that start in the same second can both see none. See [ADR-9032](../decisions/9032-doit-test-divides-xdist-workers-among-the-users-live-test-runs.md)
+- Set `PYTEST_XDIST_AUTO_NUM_WORKERS=<k>` to bound the workers (a non-empty value switches the task to `-n auto`, which honors it); `implement-issues` sets it for each agent. On a machine with many sessions, set `PYTEST_XDIST_AUTO_NUM_WORKERS=<k>` in the shell profile or `.envrc.local`
 
 **Equivalent command:**
 ```bash
-uv run pytest -n auto -q -rfE --tb=short
+uv run pytest -n <N> -q -rfE --tb=short
 ```
 For per-test output, run pytest directly: `uv run pytest -n auto -v`.
 
@@ -869,7 +871,9 @@ doit adr --title="Use some tool" --template --body-file=adr.md
   placeholder
 - Adds the ADR to the `## Index` table in `docs/decisions/README.md` (the series table for
   `--template` or the project one) and to the `- Decisions:` list under `nav:` in `mkdocs.yml`,
-  in numeric order, in every input mode. Both edits are idempotent and keep comments. When a file
+  in numeric order, in every input mode. Nav entries inside a nested group such as
+  `Template Decisions` count, and the entry goes beside the nearest ADR of its own series, never
+  right after a group header. Both edits are idempotent and keep comments. When a file
   is missing or restructured so an entry cannot be placed safely, it leaves the file as it is and
   prints a reminder naming the file. The nav label is `ADR-NNNN <title>`; shorten it by hand if you like
 
@@ -952,6 +956,28 @@ doit delegation_context --kind=pr --n=42 --out=tmp/agents/claude/multi-review-42
 `tmp/agents/claude/multi-review-123/`), per [AGENTS.md — Temporary Files](../../AGENTS.md#temporary-files). The orchestrating
 skill that creates the directory deletes it once every delegated agent has returned — this task
 does not clean up after itself.
+
+### `ci_timings`
+
+Print how long each job and step of a CI run took, optionally against a baseline run and per test.
+Used by the `ci-triage` skill to measure a slowdown instead of guessing.
+
+```bash
+doit ci_timings --run=45602796691
+doit ci_timings --run=45602796691 --compare=45600000000
+doit ci_timings --run=45602796691 --compare=45600000000 --tests
+```
+
+**What it does:**
+- Reads the jobs of `--run` from the GitHub API (`gh api`, one page of 100 jobs, with a warning when
+  the run has more) and prints each job and step with its duration. A step with no timestamps
+  shows `-`.
+- `--compare=<id>` adds the baseline run's durations and a signed delta, largest increase first.
+- `--tests` (requires `--compare`) downloads the `junit-*` artifacts of both runs with
+  `gh run download` into a temporary directory under `tmp/` (removed afterwards) and lists the 25
+  tests whose duration changed most, per artifact.
+- Run IDs must be digits only. A missing or unauthenticated `gh`, a failed `gh` call, or a run
+  without `junit-*` artifacts (kept 14 days, uploaded since #1329) exits 1 with a message.
 
 ### `agent_cmd`
 

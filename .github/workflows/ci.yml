@@ -23,6 +23,7 @@ concurrency:
 jobs:
   setup:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
       oldest: ${{ steps.pv.outputs.oldest }}
@@ -76,19 +77,17 @@ jobs:
   test:
     needs: setup
     if: ${{ needs.setup.outputs.matrix != '{"include":[]}' }}
+    # Linux only (ADR-0001).
     runs-on: ubuntu-latest
-    # id-token: write lets the Codecov upload authenticate with OIDC. The
-    # calling workflow must grant it too, or GitHub rejects the call.
-    permissions:
-      contents: read
-      id-token: write
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.setup.outputs.matrix) }}
     env:
-      UV_CACHE_DIR: ${{ github.workspace }}/.uv-cache
       INFRAFOUNDRY_SKIP_SOPS_CHECK: '1'
       HYPOTHESIS_PROFILE: ci
+      # uv builds .venv from .python-version unless told otherwise (#1261).
+      UV_PYTHON: ${{ matrix.python-version }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -97,20 +96,35 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - id: setup-uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "latest"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
 
-      - name: Cache uv dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.UV_CACHE_DIR }}
-          key: ${{ runner.os }}-uv-${{ hashFiles('uv.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-uv-
+      # Logs whether the uv cache was restored, so a slow install can be told from a cold cache
+      # (#1329). No `uv run` here: the Python check below must be the first one.
+      - name: Log the uv cache result
+        shell: bash
+        env:
+          CACHE_HIT: ${{ steps.setup-uv.outputs.cache-hit }}
+        run: 'echo "uv cache hit: ${CACHE_HIT:-unknown}"'
 
       - name: Install dependencies
+        id: install
         run: uv sync --all-extras --dev
+
+      # Fails the job when uv runs another Python than the one requested
+      # above (#1261). Assumes the requested version is in X.Y form.
+      - name: Check the Python version
+        shell: bash
+        run: >-
+          uv run python -c 'import os, sys;
+          v = "%d.%d" % sys.version_info[:2];
+          want = os.environ["UV_PYTHON"];
+          print("uv runs Python " + v + ", requested " + want);
+          sys.exit(0 if v == want else 1)'
 
       - name: Install Terraform
         uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
@@ -125,16 +139,128 @@ jobs:
       - name: Install age and sops
         uses: ./.github/actions/install-age-sops
 
-      - name: Run tests with coverage
-        if: matrix.python-version == needs.setup.outputs.newest
-        run: uv run pytest -n auto --cov --cov-report=xml:tmp/coverage.xml --cov-report=term -v --ignore=tests/benchmarks/
-
+      # --durations stay on (#1321): -v lists every test, so the table adds only the tests
+      # over 0.05s, and a later slowdown shows in the log.
       - name: Run tests
-        if: matrix.python-version != needs.setup.outputs.newest
-        run: uv run pytest -n auto -v --ignore=tests/benchmarks/
+        run: uv run pytest -n auto -v --durations=0 --durations-min=0.05 --junitxml=tmp/junit.xml --ignore=tests/benchmarks/
+
+      - name: Summarize the test results
+        if: ${{ always() && steps.install.outcome == 'success' }}
+        shell: bash
+        env:
+          TITLE: Tests (Python ${{ matrix.python-version }})
+        run: uv run python tools/junit_summary.py tmp/junit.xml --title "$TITLE"
+
+      - name: Upload the JUnit report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-test-${{ matrix.python-version }}
+          path: tmp/junit.xml
+          if-no-files-found: warn
+          retention-days: 14
+          overwrite: true
+
+  # Coverage runs in its own job so the slower measured run does not make one
+  # matrix entry the slowest Linux job (#1260). Skipped on full_matrix runs,
+  # which test only the middle versions.
+  coverage:
+    needs: setup
+    if: ${{ !inputs.full_matrix }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # id-token: write lets the Codecov upload authenticate with OIDC. The
+    # calling workflow must grant it too, or GitHub rejects the call.
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      INFRAFOUNDRY_SKIP_SOPS_CHECK: '1'
+      HYPOTHESIS_PROFILE: ci
+      # uv builds .venv from .python-version unless told otherwise (#1261).
+      UV_PYTHON: ${{ needs.setup.outputs.newest }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ needs.setup.outputs.newest }}
+
+      - id: setup-uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "latest"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      # Logs whether the uv cache was restored, so a slow install can be told from a cold cache
+      # (#1329). No `uv run` here: the Python check below must be the first one.
+      - name: Log the uv cache result
+        shell: bash
+        env:
+          CACHE_HIT: ${{ steps.setup-uv.outputs.cache-hit }}
+        run: 'echo "uv cache hit: ${CACHE_HIT:-unknown}"'
+
+      - name: Install dependencies
+        id: install
+        run: uv sync --all-extras --dev
+
+      # Fails the job when uv runs another Python than the one requested
+      # above (#1261). Assumes the requested version is in X.Y form.
+      - name: Check the Python version
+        shell: bash
+        run: >-
+          uv run python -c 'import os, sys;
+          v = "%d.%d" % sys.version_info[:2];
+          want = os.environ["UV_PYTHON"];
+          print("uv runs Python " + v + ", requested " + want);
+          sys.exit(0 if v == want else 1)'
+
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+
+      - name: Install OpenTofu
+        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_wrapper: false
+
+      - name: Install age and sops
+        uses: ./.github/actions/install-age-sops
+
+      # --durations stay on (#1321): -v lists every test, so the table adds only the tests
+      # over 0.05s, and a later slowdown shows in the log.
+      - name: Run tests with coverage
+        env:
+          # Logs which coverage core (sysmon or ctrace) ran.
+          COVERAGE_DEBUG: core
+          COVERAGE_DEBUG_FILE: tmp/coverage-debug.txt
+        run: |
+          mkdir -p tmp
+          uv run pytest -n auto --cov --cov-report=xml:tmp/coverage.xml --cov-report=term -v --durations=0 --durations-min=0.05 --junitxml=tmp/junit.xml --ignore=tests/benchmarks/
+
+      - name: Show the coverage core
+        if: always()
+        run: grep "Using core=" tmp/coverage-debug.txt || echo "No coverage core line found"
+
+      - name: Summarize the test results
+        if: ${{ always() && steps.install.outcome == 'success' }}
+        run: uv run python tools/junit_summary.py tmp/junit.xml --title "Coverage run"
+
+      - name: Upload the JUnit report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-coverage
+          path: tmp/junit.xml
+          if-no-files-found: warn
+          retention-days: 14
+          overwrite: true
 
       - name: Upload coverage to Codecov
-        if: matrix.python-version == needs.setup.outputs.newest && vars.CODECOV_ENABLED == 'true'
+        if: vars.CODECOV_ENABLED == 'true'
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: ./tmp/coverage.xml
@@ -144,12 +270,14 @@ jobs:
           use_oidc: true
           disable_search: true
 
-  lint:
+  docs:
     needs: setup
     if: ${{ needs.setup.outputs.matrix != '{"include":[]}' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
-      UV_CACHE_DIR: ${{ github.workspace }}/.uv-cache
+      # uv builds .venv from .python-version unless told otherwise (#1261).
+      UV_PYTHON: ${{ needs.setup.outputs.newest }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -158,21 +286,84 @@ jobs:
         with:
           python-version: ${{ needs.setup.outputs.newest }}
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - id: setup-uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "latest"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
 
-      - name: Cache uv dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Logs whether the uv cache was restored, so a slow install can be told from a cold cache
+      # (#1329). No `uv run` here: the Python check below must be the first one.
+      - name: Log the uv cache result
+        shell: bash
+        env:
+          CACHE_HIT: ${{ steps.setup-uv.outputs.cache-hit }}
+        run: 'echo "uv cache hit: ${CACHE_HIT:-unknown}"'
+
+      - name: Install dependencies
+        run: uv sync --all-extras --dev
+
+      # Fails the job when uv runs another Python than the one requested
+      # above (#1261). Assumes the requested version is in X.Y form.
+      - name: Check the Python version
+        shell: bash
+        run: >-
+          uv run python -c 'import os, sys;
+          v = "%d.%d" % sys.version_info[:2];
+          want = os.environ["UV_PYTHON"];
+          print("uv runs Python " + v + ", requested " + want);
+          sys.exit(0 if v == want else 1)'
+
+      - name: Build documentation
+        run: uv run doit docs_build
+
+  lint:
+    needs: setup
+    if: ${{ needs.setup.outputs.matrix != '{"include":[]}' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # uv builds .venv from .python-version unless told otherwise (#1261).
+      UV_PYTHON: ${{ needs.setup.outputs.newest }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          path: ${{ env.UV_CACHE_DIR }}
-          key: ${{ runner.os }}-uv-${{ hashFiles('uv.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-uv-
+          python-version: ${{ needs.setup.outputs.newest }}
+
+      - id: setup-uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "latest"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      # Logs whether the uv cache was restored, so a slow install can be told from a cold cache
+      # (#1329). No `uv run` here: the Python check below must be the first one.
+      - name: Log the uv cache result
+        shell: bash
+        env:
+          CACHE_HIT: ${{ steps.setup-uv.outputs.cache-hit }}
+        run: 'echo "uv cache hit: ${CACHE_HIT:-unknown}"'
 
       - name: Install dependencies
         id: install
         run: uv sync --all-extras --dev
+
+      # Fails the job when uv runs another Python than the one requested
+      # above (#1261). Assumes the requested version is in X.Y form.
+      - name: Check the Python version
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        shell: bash
+        run: >-
+          uv run python -c 'import os, sys;
+          v = "%d.%d" % sys.version_info[:2];
+          want = os.environ["UV_PYTHON"];
+          print("uv runs Python " + v + ", requested " + want);
+          sys.exit(0 if v == want else 1)'
 
       # Each check runs whether or not the one before it failed, so a PR shows
       # every failing check at once instead of one per push (#952).
@@ -216,52 +407,23 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: uv run doit wheel_check
 
-  docs:
-    needs: setup
-    if: ${{ needs.setup.outputs.matrix != '{"include":[]}' }}
-    runs-on: ubuntu-latest
-    env:
-      UV_CACHE_DIR: ${{ github.workspace }}/.uv-cache
-
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ needs.setup.outputs.newest }}
-
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          version: "latest"
-
-      - name: Cache uv dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.UV_CACHE_DIR }}
-          key: ${{ runner.os }}-uv-${{ hashFiles('uv.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-uv-
-
-      - name: Install dependencies
-        run: uv sync --all-extras --dev
-
-      - name: Build documentation
-        run: uv run doit docs_build
-
   ci-complete:
     if: always()
-    needs: [setup, test, lint, docs]
+    needs: [setup, test, coverage, lint, docs]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Check CI status
         run: |
           setup_result="${{ needs.setup.result }}"
           test_result="${{ needs.test.result }}"
+          coverage_result="${{ needs.coverage.result }}"
           lint_result="${{ needs.lint.result }}"
           docs_result="${{ needs.docs.result }}"
 
           echo "Setup result: $setup_result"
           echo "Test result: $test_result"
+          echo "Coverage result: $coverage_result"
           echo "Lint result: $lint_result"
           echo "Docs result: $docs_result"
 
@@ -274,6 +436,12 @@ jobs:
           # Test must succeed or be skipped (skipped = no middle versions)
           if [[ "$test_result" != "success" && "$test_result" != "skipped" ]]; then
             echo "Test job failed"
+            exit 1
+          fi
+
+          # Coverage must succeed or be skipped (skipped = full_matrix run)
+          if [[ "$coverage_result" != "success" && "$coverage_result" != "skipped" ]]; then
+            echo "Coverage job failed"
             exit 1
           fi
 
