@@ -18,7 +18,7 @@ from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.provider_instances import INSTANCE_NAME_RE
 from infrafoundry.core.ssh_host_keys import FIX_HINT, host_key_config, known_hosts_value
 
-SUPPORTED_TARGET_PROVIDERS = ("host", "proxmox", "oci", "mikrotik", "ontap", "openwrt")
+SUPPORTED_TARGET_PROVIDERS = ("host", "proxmox", "oci", "mikrotik", "ontap", "openwrt", "omv")
 TARGET_RESOURCE_TYPES = {
     "host": "host",
     "proxmox": "vm",
@@ -33,8 +33,11 @@ _PATHLESS_TARGET_PROVIDERS = frozenset({"mikrotik"})
 _PATHLESS_KEYS = frozenset({"provider", "resource", "verify"})
 _ONTAP_KEYS = frozenset({"provider", "kind", "svm", "address", "verify"})
 _OPENWRT_KEYS = frozenset({"provider", "device", "verify"})
+_OMV_KEYS = frozenset({"provider", "force_ssl_only", "verify"})
 OPENWRT_DEFAULT_RESOURCE = "openwrt"
 """``CertificateTarget.resource`` of a GL.iNet target that names no ``device``."""
+OMV_DEFAULT_RESOURCE = "omv"
+"""``CertificateTarget.resource`` of an OpenMediaVault target, which declares no resource."""
 ONTAP_CLUSTER_RESOURCE = "cluster"
 """``CertificateTarget.resource`` of an ONTAP cluster target, which declares no resource."""
 _SVM_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$")
@@ -120,6 +123,8 @@ class CertificateTarget:
     """The SVM of an ONTAP ``svm`` target."""
     device: str | None = None
     """The ``provider_settings.openwrt.devices`` entry a GL.iNet target names."""
+    force_ssl_only: bool = False
+    """Whether an OpenMediaVault web UI redirects plain HTTP to HTTPS after the install."""
     env: str | None = None
     """Environment name, set by the service; API installers read their settings with it."""
 
@@ -140,6 +145,8 @@ def target_problems(raw: Any, names: Iterable[str], where: str) -> list[str]:
         return _ontap_problems(raw, list(names), where)
     if raw.get("provider") == "openwrt":
         return _openwrt_problems(raw, list(names), where)
+    if raw.get("provider") == "omv":
+        return _omv_problems(raw, list(names), where)
     problems: list[str] = []
     unknown = sorted(set(raw) - _TARGET_KEYS)
     if unknown:
@@ -283,6 +290,25 @@ def _openwrt_problems(raw: dict[str, Any], names: list[str], where: str) -> list
     return problems
 
 
+def _omv_problems(raw: dict[str, Any], names: list[str], where: str) -> list[str]:
+    """Problems of an OpenMediaVault target: one NAS per environment, installed over JSON-RPC."""
+    problems: list[str] = []
+    unknown = sorted(set(raw) - _OMV_KEYS)
+    if unknown:
+        problems.append(
+            f"{where} has keys that do not apply to an omv target: "
+            f"{', '.join(map(str, unknown))} (the NAS comes from provider_settings.omv)"
+        )
+    if "force_ssl_only" in raw and not isinstance(raw["force_ssl_only"], bool):
+        problems.append(f"{where}.force_ssl_only must be true or false")
+    verify = raw.get("verify")
+    if verify is not None:
+        problems.extend(_verify_problems(verify, names, f"{where}.verify"))
+    elif names and all(n.startswith("*.") for n in names):
+        problems.append(f"{where}.verify.server_name is required when every name is a wildcard")
+    return problems
+
+
 def _pathless_problems(raw: dict[str, Any], names: list[str], where: str) -> list[str]:
     """Problems of a target for a provider that installs through its API (only ``verify``)."""
     problems: list[str] = []
@@ -377,6 +403,18 @@ def parse_target(raw: dict[str, Any], names: Iterable[str]) -> CertificateTarget
             ),
             device=str(device) if device else None,
         )
+    if raw["provider"] == "omv":
+        explicit = verify.get("port") if isinstance(verify, dict) else None
+        return CertificateTarget(
+            provider="omv",
+            resource=OMV_DEFAULT_RESOURCE,
+            key_path="",
+            verify_port=int(explicit) if explicit is not None else None,
+            verify_server_name=(
+                server_name or next((n for n in name_list if not n.startswith("*.")), None)
+            ),
+            force_ssl_only=raw.get("force_ssl_only", False) is True,
+        )
     if raw["provider"] in _PATHLESS_TARGET_PROVIDERS:
         explicit = verify.get("port") if isinstance(verify, dict) else None
         return CertificateTarget(
@@ -422,7 +460,7 @@ def resolve_target(
     if target.kind == "node":
         address = str(raw.get("address") or target.verify_server_name or "")
         return CertificateTarget(**{**target.__dict__, "endpoint": TargetEndpoint(address=address)})
-    if target.provider == "openwrt":
+    if target.provider in ("openwrt", "omv"):
         return target
     if target.provider == "ontap":
         if target.kind == "cluster":
