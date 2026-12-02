@@ -1,0 +1,196 @@
+"""Shared builders and the in-memory AIQUM fake for the AIQUM provider tests.
+
+Documentation values only: ``cluster1``, ``aiqum.example.com``, 192.0.2.x.
+"""
+
+from __future__ import annotations
+
+import copy
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+
+from infrafoundry.core.config.models import EnvironmentConfig
+from infrafoundry.core.provider import ResourceConfig
+from infrafoundry.providers._netapp.aiqum import AiqumAPIError
+from infrafoundry.providers.aiqum.components.manager import AiqumManager
+from infrafoundry.providers.aiqum.settings import AiqumSettings
+
+PASSWORD = "pw-cluster-example-not-secret"
+ADDRESS = "192.0.2.80"
+
+SETTINGS = AiqumSettings(
+    host="aiqum.example.com",
+    username="umadmin-example",
+    password="pw-aiqum-example-not-secret",
+    fingerprint="a" * 64,
+    api_spec_dir=Path("/spec-example"),
+)
+
+RAW_SETTINGS: dict[str, Any] = {
+    "host": "aiqum.example.com",
+    "username": "secret://env_secrets/aiqum/username",
+    "password": "secret://env_secrets/aiqum/password",
+    "tls_fingerprint": "AB:" * 31 + "AB",
+}
+
+
+def record(
+    name: str = "cluster1",
+    *,
+    address: str = ADDRESS,
+    key: str | None = None,
+    status: str = "ok",
+    operation: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build an AIQUM cluster data source record."""
+    row: dict[str, Any] = {
+        "key": key or f"key-{name}",
+        "name": name,
+        "address": address,
+        "status": status,
+        "status_message": "example message",
+    }
+    if operation is not None:
+        row["operation"] = operation
+    return row
+
+
+def source(resource_name: str = "cluster1-aiqum", /, **config: Any) -> ResourceConfig:
+    """Build an ``admin.datasources.cluster`` resource; defaults match ``record()``."""
+    values: dict[str, Any] = {
+        "address": ADDRESS,
+        "name": "cluster1",
+        "password": "package.ontap_password",
+    }
+    values.update(config)
+    return ResourceConfig(
+        name=resource_name,
+        type="admin.datasources.cluster",
+        provider="aiqum",
+        config={k: v for k, v in values.items() if v is not None},
+    )
+
+
+def make_env(
+    settings: dict[str, Any] | None = None, secrets: dict[str, Any] | None = None
+) -> EnvironmentConfig:
+    """Build an EnvironmentConfig with AIQUM provider settings."""
+    return EnvironmentConfig(
+        name="test",
+        provider_settings={"aiqum": settings} if settings is not None else {},
+        secrets=secrets or {},
+    )
+
+
+class FakeClock:
+    """A clock the fake sleep advances, so waits take no real time."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.sleeps: list[float] = []
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+class FakeAiqumService:
+    """A stateful stand-in for AIQUM: writes change what the next read returns."""
+
+    def __init__(
+        self,
+        rows: list[dict[str, Any]] | None = None,
+        *,
+        delete_polls: int = 0,
+        fail_delete: bool = False,
+        conflict: bool = False,
+        fail_add: bool = False,
+    ) -> None:
+        self.rows: list[dict[str, Any]] = list(rows or [])
+        self.calls: list[tuple[str, str]] = []
+        self.added: list[dict[str, Any]] = []
+        self.delete_polls = delete_polls
+        self.fail_delete = fail_delete
+        self.conflict = conflict
+        self.fail_add = fail_add
+        self.countdown: dict[str, int] = {}
+        self.reads = 0
+
+    def list_cluster_sources(self) -> list[dict[str, Any]]:
+        self.reads += 1
+        for key in list(self.countdown):
+            self.countdown[key] -= 1
+            if self.countdown[key] < 0:
+                self.rows = [r for r in self.rows if r["key"] != key]
+                del self.countdown[key]
+        return copy.deepcopy(self.rows)
+
+    def add_cluster_source(self, *, address: str, username: str, password: str, port: int) -> bool:
+        if self.fail_add:
+            raise AiqumAPIError("AIQUM rejected the request (HTTP 500): boom")
+        self.calls.append(("add", address))
+        self.added.append(
+            {"address": address, "username": username, "password": password, "port": port}
+        )
+        if self.conflict:
+            return False
+        self.rows.append(record(f"added-{address}", address=address))
+        return True
+
+    def delete_cluster_source(self, key: str) -> None:
+        self.calls.append(("delete", key))
+        if self.fail_delete:
+            raise AiqumAPIError("AIQUM rejected the request (HTTP 500): boom")
+        row = next(r for r in self.rows if r["key"] == key)
+        if self.delete_polls:
+            row["operation"] = {"type": "deletion", "state": "in_progress"}
+            self.countdown[key] = self.delete_polls
+        else:
+            self.rows = [r for r in self.rows if r["key"] != key]
+
+    @property
+    def writes(self) -> list[str]:
+        return [c[0] for c in self.calls]
+
+
+def manager_for(
+    fake: FakeAiqumService,
+    tmp_path: Path,
+    *,
+    reachable: bool | Callable[[str, int], bool] = True,
+    clock: FakeClock | None = None,
+    **options: Any,
+) -> AiqumManager:
+    """Build a manager that talks to the fake, with a fake clock and a canned probe."""
+    clock = clock or FakeClock()
+    probe = reachable if callable(reachable) else (lambda _a, _p: reachable)
+    return AiqumManager(
+        tmp_path,
+        lambda _settings: fake,
+        probe=probe,
+        password_resolver=lambda _env, _resource, _ref: PASSWORD,
+        sleep=clock.sleep,
+        clock=clock,
+        **options,
+    )
+
+
+@pytest.fixture(autouse=True)
+def _settings_loader() -> Iterator[None]:
+    """Serve ``SETTINGS`` to every manager instead of reading a config repository."""
+    with patch("infrafoundry.providers.aiqum.components.manager.load_settings") as loader:
+        loader.return_value = SETTINGS
+        yield
+
+
+@pytest.fixture
+def fake() -> FakeAiqumService:
+    """An AIQUM that holds one healthy data source."""
+    return FakeAiqumService([record()])

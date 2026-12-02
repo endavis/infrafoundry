@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from infrafoundry.core.provider import ProviderBase
 from infrafoundry.core.runners import (
+    AiqumRestRunner,
     AnsibleRunner,
     HostRunner,
     MikroTikRestRunner,
@@ -76,6 +77,7 @@ class ProviderRegistryService:
         self.runner_registry.register(MikroTikRestRunner)
         self.runner_registry.register(QnapRestRunner)
         self.runner_registry.register(OntapRestRunner)
+        self.runner_registry.register(AiqumRestRunner)
         self.runner_registry.register(OpenWrtAnsibleRunner)
         self.runner_registry.register(TerraformRunner)
         self.runner_registry.register(OpenTofuRunner)

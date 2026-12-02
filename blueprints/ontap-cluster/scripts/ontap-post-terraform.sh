@@ -119,6 +119,5 @@ ansible-playbook -i "$INVENTORY" "$PLAYBOOK" -v
 # Skips with a message when they are not; secrets stay in INFRAFOUNDRY_PACKAGE_VARS.
 python3 "${BLUEPRINT_DIR}/scripts/ontap-console-discover.py"
 
-# Register the cluster with AIQUM when aiqum_address and aiqum_admin_password are set (#1225).
-# Skips with a message when they are not.
-python3 "${BLUEPRINT_DIR}/scripts/ontap-aiqum-register.py"
+# The AIQUM data source is the aiqum provider's resource (aiqum.yaml, #1378); it is
+# added after this event in the same apply.

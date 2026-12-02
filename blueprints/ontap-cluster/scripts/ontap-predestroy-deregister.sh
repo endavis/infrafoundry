@@ -3,16 +3,15 @@
 #
 # Triggered by the blueprint's on_destroying event, after the destroy is confirmed
 # and before any terraform destroy, while the cluster is still up. Removes the
-# cluster from the NetApp Console, then from AIQUM, and waits for AIQUM to finish
-# the deletion (AIQUM needs the cluster reachable to complete it). Each step skips
-# when its inputs (console_* / aiqum_*) are not set.
+# cluster from the NetApp Console. The step skips when its inputs (console_*) are
+# not set. The AIQUM data source is the aiqum provider's resource (#1378): its
+# destroy deletes it while the cluster is still up and waits for AIQUM to finish.
 #
 # on_destroy (ontap-destroy-cleanup.sh) remains as the fallback for a cluster that
 # was already down; it finds nothing when this script succeeded.
 #
-# Both removals always run; the script exits non-zero if either failed. The
-# blueprint sets continue_on_error, so a failure is reported without blocking the
-# destroy.
+# The script exits non-zero if the removal failed. The blueprint sets
+# continue_on_error, so a failure is reported without blocking the destroy.
 #
 # Environment variables (injected by ScriptHandler):
 #   INFRAFOUNDRY_BLUEPRINT_DIR - required: path to this blueprint dir
@@ -27,11 +26,6 @@ status=0
 
 if ! python3 "${BLUEPRINT_DIR}/scripts/ontap-console-discover.py" --remove; then
     echo "WARNING: could not remove the cluster from the NetApp Console; delete it by hand" >&2
-    status=1
-fi
-
-if ! python3 "${BLUEPRINT_DIR}/scripts/ontap-aiqum-register.py" --remove --wait; then
-    echo "WARNING: could not remove the cluster from AIQUM; delete the data source by hand" >&2
     status=1
 fi
 

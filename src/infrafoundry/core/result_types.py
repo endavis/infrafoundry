@@ -82,6 +82,16 @@ class ApplyResult(BaseResult):
     as managed (ADR-0018).
     """
 
+    deferred_resources: NotRequired[list[str]]
+    """Names the runner skipped because a prerequisite was not ready yet (#1378).
+
+    Opt-in. The executor leaves them ``CREATING`` and fires no ``RESOURCE_CREATED`` for
+    them, then gives the runner one retry after the aggregate ``RESOURCE_CREATED`` event.
+    """
+
+    deferred_retry: NotRequired[dict[str, Any]]
+    """The executor's retry result of the ``deferred_resources``, stored by the executor."""
+
 
 class DestroyResult(BaseResult):
     """Result from destroy operation.

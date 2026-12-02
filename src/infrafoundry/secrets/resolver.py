@@ -260,7 +260,6 @@ class SecretResolver:
             # Resolve secret
             secret_value = backend.get_secret(secret_key)
 
-            logger.debug(f"Resolved secret: {value}")
             return secret_value
 
         except (SecretBackendError, SecretNotFoundError) as e:

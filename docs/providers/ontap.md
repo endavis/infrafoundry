@@ -11,7 +11,7 @@ tags:
 
 The ONTAP provider manages the data LIFs (IP interfaces) of one NetApp ONTAP cluster per environment over the cluster's REST API. It reads the cluster, compares it with your YAML and creates, updates or deletes LIFs. It does not generate Terraform: `infra plan` and `infra apply` talk to the cluster directly, and `infra drift detect` reports out-of-band changes. The decisions and the rejected alternatives are in [ADR-0042](../decisions/0042-netapp-products-are-managed-by-sibling-native-providers-over-a-shared-pynetappfoundry-service-layer.md).
 
-`ontap` is the first of a family of NetApp providers (`aiqum`, `dii` and `console` follow) that share one service layer and one extra. Creating the cluster itself from the console stays with Ansible.
+`ontap` is the first of a family of NetApp providers (`aiqum` is the [AIQUM provider](aiqum.md); `dii` and `console` follow) that share one service layer and one extra. Creating the cluster itself from the console stays with Ansible.
 
 ## Install
 

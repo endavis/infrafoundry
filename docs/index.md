@@ -35,6 +35,7 @@ This index provides a structured overview of the available documentation.
 - **[Dependency Ordering](configuration/dependency-ordering.md)**: How providers and resources are ordered, and what you control.
 
 ## Providers
+- **[AIQUM](providers/aiqum.md)**: NetApp Active IQ Unified Manager cluster data sources over the REST API through pynetappfoundry (plan, apply, destroy and drift).
 - **[AWS](providers/aws.md)**: EC2 instances, security groups and EBS volumes.
 - **[ESXi](providers/esxi.md)**: VMware ESXi hosts and virtual machines.
 - **[Host](providers/host.md)**: Existing machines that no provider creates, configured with Ansible.

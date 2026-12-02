@@ -1,0 +1,23 @@
+# The cluster as an AIQUM data source (#1378). Emitted only when aiqum_register is
+# true; otherwise the file yields no resources. The aiqum provider adds the data
+# source in the same apply: it defers the add until package on_create has built
+# the cluster, then retries. Connection settings for AIQUM itself (host,
+# credentials, TLS) live in provider_settings.aiqum of the environment.
+# The password is a package secret reference, never plaintext: resource config is
+# written to the state database.
+{% if aiqum_address | string | length > 0 %}
+{{ "" | required('ontap-cluster: aiqum_address is no longer an input; set provider_settings.aiqum (host, username, password, tls_fingerprint or ca_bundle) in the environment and aiqum_register: "true" (see docs/providers/aiqum.md#migrating-from-the-ontap-cluster-script)') }}
+{% endif %}
+{% if aiqum_register | string | lower == "true" %}
+resources:
+  - provider: aiqum
+    type: admin.datasources.cluster
+    name: "{{ cluster_name }}-aiqum"
+    config:
+      address: "{{ cluster_mgmt_ip }}"
+      name: "{{ cluster_name }}"
+      username: "{{ aiqum_cluster_user }}"
+      password: package.ontap_password
+{% else %}
+resources: []
+{% endif %}

@@ -239,6 +239,18 @@ def _get_orchestrator(
         pass
 
     try:
+        from infrafoundry.providers.aiqum import AiqumProvider
+
+        orchestrator.register_provider(
+            AiqumProvider(
+                config_dir=config_manager.base_dir,
+                output_dir=root,
+            )
+        )
+    except ImportError:
+        pass
+
+    try:
         from infrafoundry.providers.omv import OmvProvider
 
         orchestrator.register_provider(

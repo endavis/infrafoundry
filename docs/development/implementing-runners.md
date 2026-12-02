@@ -93,6 +93,45 @@ class BaseRunner(ABC):
         return 50
 ```
 
+### Optional apply result keys
+
+An apply result is a dict with the standard keys (`success`, `resource_outcomes`, and the counts).
+A direct-API runner may add these; a result without them behaves exactly as it always did.
+
+| Key | Set by | Meaning |
+|-----|--------|---------|
+| `released_resources` | the runner | Managed resources that left the YAML and were removed ([ADR-0018](../decisions/0018-opnsense-direct-api-deletes-are-limited-to-the-managed-set.md)). |
+| `deferred_resources` | the runner | `list[str]` of resource names the runner skipped because a prerequisite was not ready yet. |
+| `deferred_retry` | the executor | The result of the retry pass for those names, stored next to the first-pass result of the same tool: `results[provider][tool]["deferred_retry"]`. |
+
+#### Deferred resources
+
+A resource can depend on something that package `on_create` handlers build only after every provider
+has applied (for example an AIQUM data source for a cluster the same package creates). The runner
+reports such a resource in `deferred_resources` instead of failing. It is neither a change nor an
+error: the runner sends no write for it.
+
+The executor then does this (`DeploymentExecutor._retry_deferred`, ADR-0043):
+
+1. For a deferred name, the first pass leaves the state row at `CREATING` and emits no
+   resource-scoped `RESOURCE_CREATED`.
+2. After the aggregate `RESOURCE_CREATED` event, it makes one serial pass over the providers that
+   reported deferred names, in forward execution order. The pass re-runs only the runner that
+   reported them, for only those names, with `add_only=True` and `retry_deferred=True` passed to
+   `apply` (a runner that does not declare `retry_deferred` never receives it).
+3. Only the retry promotes a created name to `ACTIVE` and fires its resource-scoped
+   `RESOURCE_CREATED`, once. The retry never emits the aggregate event again and records no
+   package-level `on_create` obligation, so package `on_create` handlers do not run twice.
+4. A name still deferred after the retry stays `CREATING` and is named in a warning; the next
+   `infra apply` plans it again. A retry that raises is reported as a warning and stored as
+   `{"error": ...}`; it never fails the deployment.
+
+**Limit.** A retried create does not trigger package-level group handlers (`requires:`), and they
+will not fire on a later apply either. A resource a runner may defer must therefore not be named in
+a package handler's `requires:`.
+
+The `AFTER_APPLY` payload carries `deferred_resources` and `deferred_retry` unchanged.
+
 ## Step-by-Step Implementation
 
 ### Step 1: Create Your Runner Class

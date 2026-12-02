@@ -229,41 +229,30 @@ inputs:
     default: ""
 
   # --- AIQUM registration (optional) ---
-  # Set aiqum_address and aiqum_admin_password to add the cluster to Active IQ
-  # Unified Manager after setup and remove it on destroy (#1225). Leave both
-  # empty to skip. Put the password in secrets.yaml. Destroy removes the cluster
-  # while it is still up and waits for AIQUM to finish (#1646). A data source
-  # whose deletion already failed cannot be removed by the script: delete it in
-  # the AIQUM UI by hand, then re-run apply.
-  - name: aiqum_address
-    description: "AIQUM host or IP; enables AIQUM registration"
-    default: ""
-  - name: aiqum_admin_user
-    description: "AIQUM admin user"
-    default: umadmin
-  - name: aiqum_admin_password
-    description: "AIQUM admin password (secret; set in secrets.yaml)"
-    default: ""
+  # Set aiqum_register to "true" to declare the cluster as a data source of the
+  # aiqum provider (#1378). AIQUM's own connection (host, credentials, TLS) is
+  # provider_settings.aiqum of the environment, not an input here. The first apply
+  # adds the data source after the cluster exists (the provider defers the add and
+  # the executor retries it after on_create); destroy removes it while the cluster
+  # is still up and waits for AIQUM to finish. A data source whose deletion already
+  # failed must be deleted in the AIQUM UI by hand.
+  - name: aiqum_register
+    description: "Add the cluster to Active IQ Unified Manager through the aiqum provider (\"true\" or \"false\")"
+    default: "false"
   - name: aiqum_cluster_user
     description: "ONTAP user AIQUM logs in as; ontap_password is its password"
     default: admin
-  # AIQUM's certificate is verified. For its self-signed certificate, point
-  # aiqum_ca_cert at a PEM file that trusts it; aiqum_tls_insecure skips the
-  # check entirely and sends the passwords over an unverified connection.
-  - name: aiqum_ca_cert
-    description: >-
-      Absolute path (~ allowed) of the PEM that trusts AIQUM's certificate; pair it with the
-      aiqum package's aiqum_cert_export (same path). A missing file is an error. Empty: system
-      trust store
+  # Removed in favour of provider_settings.aiqum. Kept only so a package that still
+  # sets it fails with a pointer to the new settings instead of silently skipping.
+  - name: aiqum_address
+    description: "Removed: set provider_settings.aiqum and aiqum_register instead; any value fails the render"
     default: ""
-  - name: aiqum_tls_insecure
-    description: "Skip AIQUM certificate verification (not recommended)"
-    default: "false"
 
 resources:
   - vm.yaml
   - dhcp.yaml
   - dns.yaml
+  - aiqum.yaml
 
 events:
   on_create:
@@ -280,7 +269,7 @@ events:
     - type: script
       name: ontap-cluster-deregister
       script: scripts/ontap-predestroy-deregister.sh
-      description: "Remove the cluster from the NetApp Console and AIQUM before its VMs are destroyed"
+      description: "Remove the cluster from the NetApp Console before its VMs are destroyed"
       timeout: 2100
       continue_on_error: true
       requires:
@@ -290,7 +279,7 @@ events:
     - type: script
       name: ontap-cluster-cleanup
       script: scripts/ontap-destroy-cleanup.sh
-      description: "Fallback: remove the cluster from the Console and AIQUM if the pre-destroy deregistration did not"
+      description: "Fallback: remove the cluster from the Console if the pre-destroy deregistration did not"
       timeout: 600
       continue_on_error: true
       requires:
