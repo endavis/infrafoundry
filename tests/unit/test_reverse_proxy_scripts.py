@@ -6,6 +6,7 @@ import base64
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -315,6 +316,25 @@ def test_payload_carries_the_trusted_cas(tmp_path: Path) -> None:
 
     assert result.returncode == 0, result.stderr
     assert f"RP_CAS=pve:{_CA_B64}\n" in (record / "payload").read_text()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="runs the POSIX shell handler")
+def test_payload_cas_is_sorted_name_base64_pairs(tmp_path: Path) -> None:
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "ca.pem").write_text(_CA_PEM)
+    routes = (
+        '[{"name": "zz", "backend": "https://192.0.2.21", "trusted_ca": "ca.pem"},'
+        ' {"name": "mm", "backend": "http://192.0.2.22"},'
+        ' {"name": "aa-1", "backend": "https://192.0.2.20", "trusted_ca": "ca.pem"}]'
+    )
+    result, record = _run_config(
+        tmp_path, {"RP_ROUTES": routes, "INFRAFOUNDRY_PACKAGE_DIR": str(package)}
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert f"RP_CAS=aa-1:{_CA_B64},zz:{_CA_B64}\n" in (record / "payload").read_text()
+    assert _CA_B64 not in result.stdout + result.stderr
 
 
 def test_payload_cas_is_empty_without_trusted_cas(tmp_path: Path) -> None:

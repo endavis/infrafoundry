@@ -332,18 +332,6 @@ def test_trusted_ca_without_a_package_dir_is_rejected() -> None:
         _parse([_ca_route()], None)
 
 
-def test_render_cas_is_sorted_base64_and_empty_without_cas(tmp_path: Path) -> None:
-    package = _pkg(tmp_path)
-    routes = _parse(
-        [_ca_route(name="zz"), _ca_route(name="aa"), {"name": "mm", "backend": "http://x"}],
-        package,
-    )
-    b64 = base64.b64encode(_PEM.encode()).decode()
-
-    assert rp.render_cas(routes) == f"aa:{b64},zz:{b64}"
-    assert rp.render_cas(_parse([{"name": "mm", "backend": "http://x"}], None)) == ""
-
-
 def _run_main(env_extra: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
     env = {**os.environ, "RP_DOMAIN": "example.com", **env_extra}
     return subprocess.run(
@@ -355,37 +343,71 @@ def _run_main(env_extra: dict[str, str], *args: str) -> subprocess.CompletedProc
     )
 
 
-def test_main_cas_prints_the_payload(tmp_path: Path) -> None:
-    package = _pkg(tmp_path)
+def _run_cas_dir(
+    tmp_path: Path, routes: list[dict[str, Any]], out: Path | None = None
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    target = out if out is not None else tmp_path / "cas"
+    if out is None:
+        target.mkdir()
     result = _run_main(
-        {"RP_ROUTES": json.dumps([_ca_route()]), "INFRAFOUNDRY_PACKAGE_DIR": str(package)},
-        "--cas",
+        {"RP_ROUTES": json.dumps(routes), "INFRAFOUNDRY_PACKAGE_DIR": str(_pkg(tmp_path))},
+        "--cas-dir",
+        str(target),
     )
+    return result, target
+
+
+def test_main_cas_dir_writes_one_file_per_ca_route(tmp_path: Path) -> None:
+    routes = [_ca_route(name="zz"), _ca_route(name="aa"), {"name": "mm", "backend": "http://x"}]
+    result, out = _run_cas_dir(tmp_path, routes)
 
     assert result.returncode == 0, result.stderr
-    assert result.stdout == f"pve:{base64.b64encode(_PEM.encode()).decode()}\n"
+    assert sorted(p.name for p in out.iterdir()) == ["aa.pem", "zz.pem"]
+    assert (out / "aa.pem").read_text() == _PEM
+    assert (out / "zz.pem").read_text() == _PEM
 
 
-def test_main_cas_fails_on_a_bad_ca(tmp_path: Path) -> None:
-    result = _run_main(
-        {
-            "RP_ROUTES": json.dumps([_ca_route(trusted_ca="nope.pem")]),
-            "INFRAFOUNDRY_PACKAGE_DIR": str(_pkg(tmp_path)),
-        },
-        "--cas",
-    )
+@pytest.mark.skipif(sys.platform == "win32", reason="file mode bits are POSIX-only")
+def test_main_cas_dir_files_are_mode_0644(tmp_path: Path) -> None:
+    result, out = _run_cas_dir(tmp_path, [_ca_route()])
+
+    assert result.returncode == 0, result.stderr
+    assert (out / "pve.pem").stat().st_mode & 0o777 == 0o644
+
+
+def test_main_cas_dir_prints_no_ca_content(tmp_path: Path) -> None:
+    result, _out = _run_cas_dir(tmp_path, [_ca_route()])
+    output = result.stdout + result.stderr
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == ""
+    assert "BEGIN" not in output
+    assert base64.b64encode(_PEM.encode()).decode() not in output
+
+
+def test_main_cas_dir_writes_nothing_without_trusted_ca(tmp_path: Path) -> None:
+    result, out = _run_cas_dir(tmp_path, [{"name": "a", "backend": "http://x"}])
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == ""
+    assert list(out.iterdir()) == []
+
+
+def test_main_cas_dir_rejects_a_missing_directory(tmp_path: Path) -> None:
+    result, _out = _run_cas_dir(tmp_path, [_ca_route()], out=tmp_path / "missing")
+
+    assert result.returncode == 1
+    assert "not an existing directory" in result.stderr
+    assert result.stdout == ""
+
+
+def test_main_cas_dir_fails_on_a_bad_ca(tmp_path: Path) -> None:
+    result, out = _run_cas_dir(tmp_path, [_ca_route(trusted_ca="nope.pem")])
 
     assert result.returncode == 1
     assert "route 'pve'" in result.stderr
     assert result.stdout == ""
-
-
-def test_main_cas_is_empty_when_no_route_uses_a_ca() -> None:
-    env = {"RP_ROUTES": json.dumps([{"name": "a", "backend": "http://x"}])}
-    result = _run_main({**env, "INFRAFOUNDRY_PACKAGE_DIR": ""}, "--cas")
-
-    assert result.returncode == 0
-    assert result.stdout == "\n"
+    assert list(out.iterdir()) == []
 
 
 @pytest.mark.skipif(shutil.which("caddy") is None, reason="caddy is not installed")

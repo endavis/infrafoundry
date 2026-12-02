@@ -8,13 +8,13 @@ command exits non-zero with the message on stderr. Automatic HTTPS is off: the
 certificate comes from the acme provider and is installed on the VM.
 
 A route may carry ``trusted_ca`` (a PEM file kept with the package, relative to
-INFRAFOUNDRY_PACKAGE_DIR) and ``tls_server_name``. ``--cas`` prints the CA files as
-``name:base64pem`` pairs for the handler to ship to the VM.
+INFRAFOUNDRY_PACKAGE_DIR) and ``tls_server_name``. ``--cas-dir DIR`` writes each route's
+CA to ``DIR/<route-name>.pem`` for the handler to ship to the VM; nothing about the CAs is
+printed.
 """
 
 from __future__ import annotations
 
-import base64
 import ipaddress
 import json
 import os
@@ -240,25 +240,30 @@ def render_caddyfile(routes: list[Route], domain: str, cert_dir: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def render_cas(routes: list[Route]) -> str:
-    """Return ``name:base64pem`` pairs, sorted by name and joined by commas.
+def write_cas(routes: list[Route], directory: Path) -> None:
+    """Write each route's trusted CA to ``<directory>/<route-name>.pem`` (mode 0644).
 
     Args:
         routes: Validated routes from :func:`parse_routes`.
+        directory: An existing directory.
 
-    Returns:
-        The payload, empty when no route has a trusted CA.
+    Raises:
+        ValueError: If ``directory`` is not an existing directory.
     """
-    pairs = [
-        f"{r.name}:{base64.b64encode(r.trusted_ca_pem.encode('ascii')).decode('ascii')}"
-        for r in sorted(routes, key=lambda r: r.name)
-        if r.trusted_ca_pem
-    ]
-    return ",".join(pairs)
+    if not directory.is_dir():
+        raise ValueError(f"--cas-dir {directory} is not an existing directory")
+    for route in routes:
+        if not route.trusted_ca_pem:
+            continue
+        target = directory / f"{route.name}.pem"
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+        with os.fdopen(fd, "w", encoding="ascii") as handle:
+            handle.write(route.trusted_ca_pem)
+        target.chmod(0o644)
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Print the Caddyfile (or, with ``--cas``, the CA payload); return the exit code."""
+    """Print the Caddyfile (or, with ``--cas-dir``, write the CA files); return the exit code."""
     args = sys.argv[1:] if argv is None else argv
     package_dir = os.environ.get("INFRAFOUNDRY_PACKAGE_DIR", "")
     try:
@@ -267,8 +272,11 @@ def main(argv: list[str] | None = None) -> int:
             os.environ.get("RP_ALLOWED", "[]"),
             Path(package_dir) if package_dir else None,
         )
-        if "--cas" in args:
-            sys.stdout.write(render_cas(routes) + "\n")
+        if "--cas-dir" in args:
+            index = args.index("--cas-dir")
+            if index + 1 >= len(args):
+                raise ValueError("--cas-dir needs a directory")
+            write_cas(routes, Path(args[index + 1]))
             return 0
         text = render_caddyfile(
             routes,
