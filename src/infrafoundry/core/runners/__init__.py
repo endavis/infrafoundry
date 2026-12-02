@@ -1,5 +1,6 @@
 """Infrastructure tool runners package."""
 
+from infrafoundry.core.runners.aiqum_rest_runner import AiqumRestRunner
 from infrafoundry.core.runners.ansible_runner import AnsibleRunner
 from infrafoundry.core.runners.base_runner import BaseRunner
 from infrafoundry.core.runners.host_runner import HostRunner
@@ -21,6 +22,7 @@ from infrafoundry.core.runners.runner_registry import (
 from infrafoundry.core.runners.terraform_runner import TerraformRunner
 
 __all__ = [
+    "AiqumRestRunner",
     "AnsibleRunner",
     "BaseRunner",
     "HostRunner",

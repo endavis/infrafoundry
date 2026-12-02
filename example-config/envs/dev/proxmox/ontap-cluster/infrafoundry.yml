@@ -43,6 +43,12 @@ variables:
   data_lif1_ip: "192.0.2.230"
   data_lif2_ip: "192.0.2.231"
 
+  # --- AIQUM (optional) ---
+  # Declare the cluster as an Active IQ Unified Manager data source. AIQUM's own
+  # connection is provider_settings.aiqum of the environment (see docs/providers/aiqum.md).
+  # aiqum_register: "true"
+  # aiqum_cluster_user: admin
+
   # --- CIFS ---
   cifs_server_name: ONTAPLAB
 

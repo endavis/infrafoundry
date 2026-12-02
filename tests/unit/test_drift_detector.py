@@ -479,6 +479,58 @@ class TestOntapDirectRunnerDrift:
         assert EventType.DRIFT_DETECTED not in emitted
 
 
+@pytest.mark.unit
+class TestAiqumDirectRunnerDrift:
+    """The AIQUM provider is drift-detected add-only through its direct runner (#1378)."""
+
+    def _detector(self, tmp_path: Any, kinds: tuple[str, ...]) -> tuple[Any, Any, Any, Any]:
+        from infrafoundry.core.runners import AiqumRestRunner, RunnerRegistry
+        from infrafoundry.providers.aiqum import AiqumProvider
+        from infrafoundry.providers.aiqum.components.datasource import Change
+        from infrafoundry.providers.aiqum.components.manager import AiqumPlan
+
+        plan = AiqumPlan()
+        plan.diff.changes = [Change(k, "cluster1-aiqum", "192.0.2.80") for k in kinds]
+        provider = AiqumProvider(tmp_path, tmp_path / "generated")
+        registry = RunnerRegistry()
+        registry.register(AiqumRestRunner)
+        registry.register(_StubTerraformRunner, "terraform")
+        config_manager = MagicMock()
+        config_manager.load_environment.side_effect = FileNotFoundError
+        config_manager.get_all_resources_all_providers.return_value = [
+            SimpleNamespace(provider="aiqum")
+        ]
+        events = MagicMock(spec=EventManager)
+        _StubTerraformRunner.calls = []
+        detector = DriftDetector(config_manager, registry, events, {"aiqum": provider})
+        return detector, events, provider, (plan, AiqumRestRunner)
+
+    def test_a_missing_data_source_is_drift_and_terraform_is_skipped(self, tmp_path: Any) -> None:
+        detector, events, provider, (plan, runner_cls) = self._detector(tmp_path, ("create",))
+        with (
+            patch.object(provider, "rest_plan", return_value=plan) as rest_plan,
+            patch.object(runner_cls, "_load_resources", return_value=[]),
+        ):
+            results = detector.detect("lab")
+
+        assert results["aiqum"]["has_changes"] is True
+        assert results["aiqum"]["to_add"] == 1
+        assert rest_plan.call_args.kwargs["add_only"] is True
+        assert _StubTerraformRunner.calls == []
+        emitted = [c.args[0] for c in events.emit_event.call_args_list]
+        assert EventType.DRIFT_DETECTED in emitted
+
+    def test_converged_aiqum_reports_no_drift(self, tmp_path: Any) -> None:
+        detector, _events, provider, (plan, runner_cls) = self._detector(tmp_path, ())
+        with (
+            patch.object(provider, "rest_plan", return_value=plan),
+            patch.object(runner_cls, "_load_resources", return_value=[]),
+        ):
+            results = detector.detect("lab")
+
+        assert results["aiqum"]["has_changes"] is False
+
+
 class _EnvProvider:
     """Provider stand-in that scopes ``terraform_dir`` like ``ProviderBase``."""
 

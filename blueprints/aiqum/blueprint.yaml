@@ -63,7 +63,7 @@ inputs:
   - name: aiqum_cert_export
     description: >-
       Absolute path (~ allowed) to write the PEM of the HTTPS certificate AIQUM serves,
-      for ontap-cluster's aiqum_ca_cert; empty: no export
+      for provider_settings.aiqum.ca_bundle (the aiqum provider); empty: no export
     default: ""
 
   # --- SMTP ---

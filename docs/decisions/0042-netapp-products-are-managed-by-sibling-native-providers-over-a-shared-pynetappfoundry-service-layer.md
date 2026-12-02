@@ -53,6 +53,8 @@ MikroTik ([ADR-0026](0026-mikrotik-routeros-is-managed-natively-over-the-rest-ap
 ## Related Documentation
 
 - [ONTAP provider](../providers/ontap.md)
+- [AIQUM provider](../providers/aiqum.md)
+- [ADR-0043](0043-a-runner-can-defer-resources-and-the-executor-retries-them-once-after-package-on-create.md) deferred resources and the executor retry
 - [ADR-0014](0014-opnsense-direct-api-apply-mechanism.md) direct-API apply mechanism
 - [ADR-0018](0018-opnsense-direct-api-deletes-are-limited-to-the-managed-set.md) direct runners delete only what they applied
 - [ADR-0022](0022-existing-hosts-are-configured-through-a-host-provider-and-runner-that-never-create-or-delete-the-machine.md) a runner that acts on existing machines without creating them

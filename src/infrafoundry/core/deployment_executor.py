@@ -225,6 +225,14 @@ class DeploymentExecutor:
         self._emit_aggregate_created(
             env_name, deployment_id, results, resources_by_provider, filter_set, package_filter
         )
+        self._retry_deferred(
+            env_name,
+            deployment_id,
+            results,
+            resources_by_provider,
+            auto_approve=auto_approve,
+            package_filter=package_filter,
+        )
 
         return results
 
@@ -301,6 +309,113 @@ class DeploymentExecutor:
                         self._ledger_done(
                             deployment_id, entry.provider, entry.name, "package", entry.address
                         )
+
+    @staticmethod
+    def _deferred_by_tool(provider_result: Any) -> dict[str, list[str]]:
+        """Return ``{tool_name: deferred resource names}`` of one provider's result dict.
+
+        Only per-tool result dicts carrying a non-empty ``deferred_resources`` list count;
+        anything else (``{"error": ...}`` and the like) is skipped.
+        """
+        deferred: dict[str, list[str]] = {}
+        if not isinstance(provider_result, dict):
+            return deferred
+        for tool_name, tool_result in provider_result.items():
+            if not isinstance(tool_result, dict):
+                continue
+            names = tool_result.get("deferred_resources")
+            if isinstance(names, list) and names:
+                deferred[tool_name] = [str(n) for n in names]
+        return deferred
+
+    def _retry_deferred(
+        self,
+        env_name: str,
+        deployment_id: int,
+        results: dict[str, Any],
+        resources_by_provider: dict[str, list[ResourceConfig]],
+        *,
+        auto_approve: bool,
+        package_filter: str | None,
+    ) -> None:
+        """Give the runners that deferred resources one more pass (#1378).
+
+        A direct-API runner may report ``deferred_resources`` in its apply result: names
+        it skipped because a prerequisite was not ready (for example a cluster that
+        package ``on_create`` builds only after every provider applied). Called after
+        the aggregate ``RESOURCE_CREATED`` event, this makes one serial pass over those
+        providers in forward order. The retry runs only the reporting runner, with
+        ``add_only`` and ``retry_deferred=True``, never records a package-level
+        ``on_create`` and never re-emits the aggregate event. Its result is stored as
+        ``results[provider][tool]["deferred_retry"]``.
+
+        A retry never fails the deployment: an error is recorded and printed as a warning,
+        and resources still deferred afterwards are named in a warning (the next apply
+        plans them again).
+
+        Args:
+            env_name: Environment name.
+            deployment_id: Deployment ID.
+            results: Per-provider first-pass results; updated in place.
+            resources_by_provider: The resources each provider applied.
+            auto_approve: Forwarded to the runner.
+            package_filter: Optional package name to restrict event handlers.
+        """
+        candidates = [p for p in results if self._deferred_by_tool(results[p])]
+        if not candidates:
+            return
+        for provider_name in self.execution_planner.sort_providers(candidates, reverse=False):
+            provider = self.providers.get(provider_name)
+            if provider is None:
+                continue
+            by_tool = self._deferred_by_tool(results[provider_name])
+            wanted = {n for names in by_tool.values() for n in names}
+            resources = [
+                r for r in resources_by_provider.get(provider_name, []) if r.name in wanted
+            ]
+            if not resources:
+                continue
+            names = [r.name for r in resources]
+            self.console.print(
+                f"\n[bold]Retrying deferred {provider_name} resources: {', '.join(names)}...[/bold]"
+            )
+            try:
+                provider.set_environment(env_name)
+                retry = self.apply_single_provider(
+                    env_name=env_name,
+                    deployment_id=deployment_id,
+                    provider_name=provider_name,
+                    provider=provider,
+                    resources=resources,
+                    auto_approve=auto_approve,
+                    resource_filter=names,
+                    package_filter=package_filter,
+                    add_only=True,
+                    record_package_pending=False,
+                    runner_filter=set(by_tool),
+                    retry_deferred=True,
+                )
+            except Exception as exc:  # a retry never fails the deployment (InfraFoundryError too)
+                logger.warning("deferred retry of %s failed: %s", provider_name, exc)
+                self.console.print(
+                    f"[yellow]Warning: retry of deferred {provider_name} resources "
+                    f"{', '.join(names)} failed: {exc}[/yellow]"
+                )
+                for tool_name in by_tool:
+                    results[provider_name][tool_name]["deferred_retry"] = {"error": str(exc)}
+                continue
+            for tool_name in by_tool:
+                tool_retry = retry.get(tool_name, {})
+                results[provider_name][tool_name]["deferred_retry"] = tool_retry
+                still = (
+                    tool_retry.get("deferred_resources") if isinstance(tool_retry, dict) else None
+                )
+                if still:
+                    self.console.print(
+                        f"[yellow]Warning: {provider_name} resources still deferred after "
+                        f"on_create: {', '.join(str(n) for n in still)}; the next apply "
+                        f"adds them[/yellow]"
+                    )
 
     def apply_parallel(
         self,
@@ -433,6 +548,14 @@ class DeploymentExecutor:
         self._emit_aggregate_created(
             env_name, deployment_id, results, resources_by_provider, filter_set, package_filter
         )
+        self._retry_deferred(
+            env_name,
+            deployment_id,
+            results,
+            resources_by_provider,
+            auto_approve=auto_approve,
+            package_filter=package_filter,
+        )
 
         return results
 
@@ -449,6 +572,8 @@ class DeploymentExecutor:
         *,
         add_only: bool = False,
         record_package_pending: bool = False,
+        runner_filter: set[str] | None = None,
+        retry_deferred: bool = False,
     ) -> dict[str, Any]:
         """Apply a single provider's resources.
 
@@ -476,6 +601,10 @@ class DeploymentExecutor:
             record_package_pending: If True, also record each primary create as a
                 pending package-level ``on_create`` obligation. ``apply_serial`` and
                 ``apply_parallel`` set it because both emit the aggregate event afterwards.
+            runner_filter: If set, run only the runners with these tool names (the
+                deferred-resource retry re-runs only the runner that deferred).
+            retry_deferred: If True, forward ``retry_deferred=True`` to the runners, the
+                second pass over resources a runner reported in ``deferred_resources``.
 
         Returns:
             Dict with apply results including terraform outcomes
@@ -509,6 +638,8 @@ class DeploymentExecutor:
         runner_results: dict[str, Any] = {}
         terraform_ids: dict[str, str] = {}
         all_outcomes: list[ResourceOutcome] = []
+        # Names a runner deferred: they stay CREATING and fire no RESOURCE_CREATED (#1378).
+        deferred_names: set[str] = set()
         # Rows InfraFoundry already applied: direct-API runners delete only these
         # (ADR-0018). Read before this run's rows reach ACTIVE.
         managed = build_managed_resources(
@@ -518,6 +649,8 @@ class DeploymentExecutor:
         for tool_name, runner in self._get_sorted_runners():
             # Only IaC runners auto-run; config tools run as event handlers
             if not runner.is_iac_runner:
+                continue
+            if runner_filter is not None and tool_name not in runner_filter:
                 continue
 
             if not isinstance(runner, Applyable):
@@ -547,6 +680,7 @@ class DeploymentExecutor:
                 package_filter=package_filter,
             )
 
+            extra_kwargs: dict[str, Any] = {"retry_deferred": True} if retry_deferred else {}
             try:
                 run_result = runner.apply(
                     provider,
@@ -556,8 +690,12 @@ class DeploymentExecutor:
                     add_only=add_only,
                     resource_names=[r.name for r in resources],
                     managed_resources=managed,
+                    **extra_kwargs,
                 )
                 runner_results[tool_name] = run_result
+                reported = run_result.get("deferred_resources")
+                if isinstance(reported, list):
+                    deferred_names.update(str(n) for n in reported)
 
                 # Collect resource outcomes from IaC runner
                 raw_outcomes = run_result.get("resource_outcomes", [])
@@ -655,7 +793,7 @@ class DeploymentExecutor:
 
         # Update resource states to ACTIVE after successful apply
         for resource in resources:
-            if resource.name in resource_ids:
+            if resource.name in resource_ids and resource.name not in deferred_names:
                 self.state_manager.update_resource_state(
                     resource_id=resource_ids[resource.name],
                     state=ResourceState.ACTIVE,

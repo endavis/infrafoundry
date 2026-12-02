@@ -7,7 +7,7 @@ supplies exactly those and never calls the parent constructor. No secret is writ
 disk and no directory is created.
 
 This module imports pynetappfoundry at module level: import it only from inside a
-function (``connect_ontap``), never from package import time.
+function (``connect_ontap``, ``connect_aiqum``), never from package import time.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from typing import Any, override
 
 from pynetappfoundry.clients.trust import HostTrustStore, TlsFingerprintStore
 from pynetappfoundry.core.config import Config
-from pynetappfoundry.core.models import ONTAPAPISettings
+from pynetappfoundry.core.models import AIQUMAPISettings, ONTAPAPISettings
 
 _IN_MEMORY = Path("in-memory")
 """Placeholder path of the in-memory stores; never read or written."""
@@ -80,6 +80,7 @@ class InMemoryConfig(Config):
         trust: PinnedFingerprintStore,
         verify: bool | None,
         ca_bundle: str | None,
+        section: str = "clusters",
     ) -> None:
         self._cluster = cluster
         self._username = username
@@ -88,11 +89,13 @@ class InMemoryConfig(Config):
         self._timeout = timeout
         self._memory_trust = _MemoryTrustStore(trust)
         entry: dict[str, Any] = {}
+        if section == "aiqums":
+            entry["ip"] = cluster
         if ca_bundle is not None:
             entry["ca_bundle"] = ca_bundle
         elif verify is not None:
             entry["verify_ssl"] = verify
-        self.data = {"clusters": {cluster: entry}}
+        self.data = {section: {cluster: entry}}
         self.settings: dict[str, Any] = {}
         self.config_dir = Path.cwd()
         self.no_cache = True
@@ -122,3 +125,8 @@ class InMemoryConfig(Config):
     def get_ontap_api_settings(self) -> ONTAPAPISettings:
         """Return the REST settings with the configured timeout."""
         return ONTAPAPISettings(base_api_path="/api", timeout=self._timeout)
+
+    @override
+    def get_aiqum_api_settings(self) -> AIQUMAPISettings:
+        """Return the AIQUM REST settings with the configured timeout."""
+        return AIQUMAPISettings(base_api_path="/api", timeout=self._timeout)

@@ -148,20 +148,29 @@ class OntapCertificateService(Protocol):
         ...
 
 
-def spec_hint(spec_file: Path) -> str:
-    """Return the message that names the missing spec and where to download it (built offline)."""
+_API_LABELS = {"ontap": "ONTAP", "aiqum": "AIQUM"}
+
+
+def spec_hint(spec_file: Path, api: str = "ontap") -> str:
+    """Return the message that names the missing spec and where to download it (built offline).
+
+    Args:
+        spec_file: Where the spec was expected.
+        api: The pynetappfoundry API name (``ontap``, ``aiqum``).
+    """
     from pynetappfoundry import __version__
     from pynetappfoundry.core.config_checks import SPEC_FILES
     from pynetappfoundry.core.spec_source import installed_repository, resolve_ref, spec_url
 
-    where = f"the ONTAP OpenAPI spec is missing at {spec_file}"
+    where = f"the {_API_LABELS.get(api, api)} OpenAPI spec is missing at {spec_file}"
+    command = f"nf config download-spec --api {api}"
     try:
-        source = next(src for _, api, _, src in SPEC_FILES if api == "ontap")
+        source = next(src for _, name, _, src in SPEC_FILES if name == api)
         owner, repo = installed_repository()
         url = spec_url(owner, repo, resolve_ref(__version__).ref, source)
     except Exception as exc:  # an offline hint must never hide the real problem
         logger.debug("could not build the spec download URL: %s", type(exc).__name__)
-        return f"{where}; fetch it with `{SPEC_DOWNLOAD_COMMAND}` and put it there"
+        return f"{where}; fetch it with `{command}` and put it there"
     return f"{where}; download {url} to that path"
 
 

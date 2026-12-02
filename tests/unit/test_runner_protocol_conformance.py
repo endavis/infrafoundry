@@ -26,6 +26,7 @@ from infrafoundry.core.protocols import (
     StateAware,
 )
 from infrafoundry.core.provider import ProviderBase
+from infrafoundry.core.runners.aiqum_rest_runner import AiqumRestRunner
 from infrafoundry.core.runners.ansible_runner import AnsibleRunner
 from infrafoundry.core.runners.host_runner import HostRunner
 from infrafoundry.core.runners.mikrotik_rest_runner import MikroTikRestRunner
@@ -50,6 +51,7 @@ PlanCapable = (
     | OpenWrtAnsibleRunner
     | QnapRestRunner
     | OntapRestRunner
+    | AiqumRestRunner
 )
 DestroyCapable = (
     TerraformRunner
@@ -60,6 +62,7 @@ DestroyCapable = (
     | OpenWrtAnsibleRunner
     | QnapRestRunner
     | OntapRestRunner
+    | AiqumRestRunner
 )
 
 
@@ -94,7 +97,8 @@ def _as_drift_detectable(
     | MikroTikRestRunner
     | OpenWrtAnsibleRunner
     | QnapRestRunner
-    | OntapRestRunner,
+    | OntapRestRunner
+    | AiqumRestRunner,
 ) -> DriftDetectable:
     """Return the runner typed as ``DriftDetectable``; mypy rejects this if one drifts."""
     return runner
@@ -112,6 +116,7 @@ ALL_RUNNERS = [
     OpenWrtAnsibleRunner,
     QnapRestRunner,
     OntapRestRunner,
+    AiqumRestRunner,
 ]
 DESTROY_RUNNERS = [
     TerraformRunner,
@@ -122,6 +127,7 @@ DESTROY_RUNNERS = [
     OpenWrtAnsibleRunner,
     QnapRestRunner,
     OntapRestRunner,
+    AiqumRestRunner,
 ]
 
 
@@ -179,6 +185,12 @@ def test_qnap_rest_runner_is_drift_detectable() -> None:
 
 def test_ontap_rest_runner_dispatches_managed_set_and_is_drift_detectable() -> None:
     runner = OntapRestRunner()
+    assert isinstance(runner, DispatchesManagedSet)
+    assert isinstance(_as_drift_detectable(runner), DriftDetectable)
+
+
+def test_aiqum_rest_runner_dispatches_managed_set_and_is_drift_detectable() -> None:
+    runner = AiqumRestRunner()
     assert isinstance(runner, DispatchesManagedSet)
     assert isinstance(_as_drift_detectable(runner), DriftDetectable)
 

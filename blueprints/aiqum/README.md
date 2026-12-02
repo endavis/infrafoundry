@@ -210,33 +210,32 @@ infra apply --package aiqum
 ## Keeping AIQUM in step with ontap-cluster
 
 Step 5 adds only the cluster present when AIQUM is installed. To keep AIQUM in step with
-cluster rebuilds and destroys, set the optional `aiqum_*` inputs on the `ontap-cluster`
-package: `aiqum_address` and `aiqum_admin_password` (put the password in the package's
-`secrets.yaml`), plus `aiqum_admin_user` (default `umadmin`) and `aiqum_cluster_user`
-(default `admin`; its password is `ontap_password`). Create then registers the cluster,
-and destroy removes it. Registration is skipped only when a matching data source (by address
-or name) is healthy. One in `error` is deleted and re-added, and a pending deletion is
-waited out (bounded, 15 minutes). A deletion that AIQUM reports as failed ends the wait early:
-the DELETE is retried once, and a second failure stops registration with AIQUM's status message
-and the advice to remove the data source in AIQUM by hand. Destroy counts a deletion that AIQUM has started as done,
-even when the DELETE call returns an error. A data source of a destroyed cluster that AIQUM
-has not polled yet (status still ok) is not detected.
+cluster rebuilds and destroys, the `ontap-cluster` blueprint declares its data source as a
+resource of the native `aiqum` provider ([AIQUM provider](../../docs/providers/aiqum.md)).
+Two things are needed:
 
-The requests carry the AIQUM admin and ONTAP passwords, so AIQUM's certificate is verified.
-For AIQUM's self-signed certificate, set `aiqum_ca_cert` to a PEM file that trusts it.
-`aiqum_tls_insecure: "true"` skips the check, which is not recommended. A missing
-`aiqum_ca_cert` file is an error that names `aiqum_cert_export`.
+1. In the environment, `provider_settings.aiqum`: `host` (this VM's address), `username` and
+   `password` as `secret://` references (the AIQUM admin, default `umadmin`), and how to trust
+   AIQUM (`tls_fingerprint`, or `ca_bundle` with the exported PEM below).
+2. On the `ontap-cluster` package, `aiqum_register: "true"` (and `aiqum_cluster_user`, default
+   `admin`; its password is `ontap_password`, a package secret).
 
-To have the `aiqum` package produce that PEM, set `aiqum_cert_export` on `aiqum` and
-`aiqum_ca_cert` on `ontap-cluster` to the same absolute path (`~` allowed), for example
-`/srv/config/envs/<env>/aiqum/aiqum-https.pem`. After Phase 4, once the web UI is back,
+The first apply registers the cluster in the same run: the provider defers the add until the
+cluster's setup (package `on_create`) has finished, then the executor retries it. Destroy removes
+the data source while the cluster is still up and waits for AIQUM to finish. A data source in
+`error` is deleted and re-added, and a pending deletion is waited out (bounded, 15 minutes).
+Setting the removed `aiqum_address` input on `ontap-cluster` fails with a migration message.
+
+To have the `aiqum` package produce a PEM that trusts it, set `aiqum_cert_export` to an absolute
+path (`~` allowed), for example `/srv/config/envs/<env>/certs/aiqum-https.pem`, and point
+`provider_settings.aiqum.ca_bundle` at it. After Phase 4, once the web UI is back,
 Phase 4b reads the certificate AIQUM serves on the VM over the pinned SSH session and compares
 it with the one served at `<ip_address>:443` from the host running the script. Only when
 the two match does it write the PEM (atomically, mode 0644). A mismatch fails the setup and
 names both fingerprints. With `jumphost` set, the script runs on the jumphost, so the framework
 copies the file back to the same path after the run succeeds. That copy is not atomic and a
-failure is only a warning, so a stale file would then fail `ontap-cluster` with the missing or
-untrusted certificate error. Every AIQUM rebuild generates a new certificate and rewrites that
+failure is only a warning, so a stale file would then fail the provider with an untrusted
+certificate error. Every AIQUM rebuild generates a new certificate and rewrites that
 file, so it changes in the config repo each time.
 
 Entries left behind by a destroy done before this existed must be removed once by hand:

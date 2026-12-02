@@ -89,6 +89,7 @@ openwrt = "infrafoundry.providers.openwrt:register"
 mikrotik = "infrafoundry.providers.mikrotik:register"
 qnap = "infrafoundry.providers.qnap:register"
 ontap = "infrafoundry.providers.ontap:register"
+aiqum = "infrafoundry.providers.aiqum:register"
 
 [project.entry-points."infrafoundry.secrets"]
 env = "infrafoundry.secrets.backends.env:register"
@@ -464,6 +465,7 @@ pytest_add_cli_args_test_selection = [
     "tests/unit/test_dependencies_graph.py",
     "tests/unit/test_dependency_graph_export.py",
     "tests/unit/test_deployment_executor.py",
+    "tests/unit/test_deployment_executor_deferred.py",
     "tests/unit/test_drift_detector.py",
     "tests/unit/test_drift_remediation.py",
     "tests/unit/test_duplicate_resource_name.py",
@@ -492,6 +494,7 @@ pytest_add_cli_args_test_selection = [
     "tests/unit/test_oci_k3s_cluster_bootstrap.py",
     "tests/unit/test_oci_k3s_cluster_compartment.py",
     "tests/unit/test_oci_k3s_cluster_dns.py",
+    "tests/unit/test_ontap_cluster_aiqum.py",
     "tests/unit/test_ontap_cluster_bridge.py",
     "tests/unit/test_ontap_cluster_ca_cert.py",
     "tests/unit/test_ontap_cluster_console_restore.py",
