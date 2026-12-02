@@ -6,6 +6,7 @@ import base64
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -293,3 +294,162 @@ def test_node_rejects_a_malformed_payload(tmp_path: Path) -> None:
 
     assert result.returncode == 1
     assert "malformed" in result.stderr
+
+
+# --- trusted CA files (#1698) ---------------------------------------------------------
+
+_CA_PEM = "-----BEGIN CERTIFICATE-----\nMIIBexample\n-----END CERTIFICATE-----\n"
+_CA_B64 = base64.b64encode(_CA_PEM.encode()).decode()
+_CA_NEW_B64 = base64.b64encode(
+    b"-----BEGIN CERTIFICATE-----\nNEW\n-----END CERTIFICATE-----\n"
+).decode()
+
+
+def test_payload_carries_the_trusted_cas(tmp_path: Path) -> None:
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "pve-root-ca.pem").write_text(_CA_PEM)
+    routes = '[{"name": "pve", "backend": "https://192.0.2.20", "trusted_ca": "pve-root-ca.pem"}]'
+    result, record = _run_config(
+        tmp_path, {"RP_ROUTES": routes, "INFRAFOUNDRY_PACKAGE_DIR": str(package)}
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert f"RP_CAS=pve:{_CA_B64}\n" in (record / "payload").read_text()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="runs the POSIX shell handler")
+def test_payload_cas_is_sorted_name_base64_pairs(tmp_path: Path) -> None:
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "ca.pem").write_text(_CA_PEM)
+    routes = (
+        '[{"name": "zz", "backend": "https://192.0.2.21", "trusted_ca": "ca.pem"},'
+        ' {"name": "mm", "backend": "http://192.0.2.22"},'
+        ' {"name": "aa-1", "backend": "https://192.0.2.20", "trusted_ca": "ca.pem"}]'
+    )
+    result, record = _run_config(
+        tmp_path, {"RP_ROUTES": routes, "INFRAFOUNDRY_PACKAGE_DIR": str(package)}
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert f"RP_CAS=aa-1:{_CA_B64},zz:{_CA_B64}\n" in (record / "payload").read_text()
+    assert _CA_B64 not in result.stdout + result.stderr
+
+
+def test_payload_cas_is_empty_without_trusted_cas(tmp_path: Path) -> None:
+    result, record = _run_config(tmp_path, {})
+
+    assert result.returncode == 0, result.stderr
+    assert "RP_CAS=\n" in (record / "payload").read_text()
+
+
+def test_missing_trusted_ca_warns_and_fails_before_ssh(tmp_path: Path) -> None:
+    routes = '[{"name": "pve", "backend": "https://192.0.2.20", "trusted_ca": "gone.pem"}]'
+    result, record = _run_config(
+        tmp_path, {"RP_ROUTES": routes, "INFRAFOUNDRY_PACKAGE_DIR": str(tmp_path)}
+    )
+
+    assert result.returncode == 1
+    assert _calls(record) == []
+    assert (tmp_path / "warnings").exists()
+
+
+def _ca_file(tmp_path: Path, name: str) -> Path:
+    return tmp_path / "certs" / f"backend-ca-{name}.pem"
+
+
+def _rerun_node(
+    tmp_path: Path, caddyfile: str, cas: str, live: Path, **extra: str
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    """Run the node script again over the state a first _run_node left behind."""
+    record = tmp_path / f"record-{len(list(tmp_path.glob('record*')))}"
+    record.mkdir()
+    env = {
+        "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+        "TMPDIR": str(tmp_path),
+        "RECORD": str(record),
+        "RP_CADDYFILE_B64": base64.b64encode(caddyfile.encode()).decode(),
+        "RP_CERT_DIR": str(tmp_path / "certs"),
+        "RP_CADDYFILE_PATH": str(live),
+        "RP_CAS": cas,
+        **extra,
+    }
+    result = subprocess.run(
+        ["bash", str(NODE)], env=env, capture_output=True, text=True, check=False, timeout=60
+    )
+    return result, record
+
+
+def test_node_installs_the_ca_before_validate_and_reloads(tmp_path: Path) -> None:
+    result, record, _live = _run_node(tmp_path, "same\n", live="same\n", RP_CAS=f"pve:{_CA_B64}")
+
+    assert result.returncode == 0, result.stderr
+    assert _ca_file(tmp_path, "pve").read_text() == _CA_PEM
+    calls = _node_calls(record)
+    installed = next(i for i, c in enumerate(calls) if c.endswith("backend-ca-pve.pem"))
+    validate = next(i for i, c in enumerate(calls) if c.startswith("caddy validate"))
+    assert installed < validate
+    assert "systemctl reload caddy" in calls
+    assert not list((tmp_path / "certs").glob("*.bak"))
+
+
+def test_node_ca_change_alone_reloads(tmp_path: Path) -> None:
+    first, _record, live = _run_node(tmp_path, "same\n", live="same\n", RP_CAS=f"pve:{_CA_B64}")
+    assert first.returncode == 0, first.stderr
+
+    result, record = _rerun_node(tmp_path, "same\n", f"pve:{_CA_NEW_B64}", live)
+
+    assert result.returncode == 0, result.stderr
+    assert "NEW" in _ca_file(tmp_path, "pve").read_text()
+    assert "systemctl reload caddy" in _node_calls(record)
+
+
+def test_node_nothing_changed_does_nothing(tmp_path: Path) -> None:
+    first, _record, live = _run_node(tmp_path, "same\n", live="same\n", RP_CAS=f"pve:{_CA_B64}")
+    assert first.returncode == 0, first.stderr
+
+    result, record = _rerun_node(tmp_path, "same\n", f"pve:{_CA_B64}", live)
+
+    assert result.returncode == 0, result.stderr
+    assert "unchanged" in result.stdout
+    assert not any("reload" in c or "validate" in c for c in _node_calls(record))
+
+
+def test_node_failed_validate_restores_the_previous_ca(tmp_path: Path) -> None:
+    first, _record, live = _run_node(tmp_path, "same\n", live="same\n", RP_CAS=f"pve:{_CA_B64}")
+    assert first.returncode == 0, first.stderr
+
+    result, record = _rerun_node(
+        tmp_path,
+        "same\n",
+        f"new:{_CA_NEW_B64},pve:{_CA_NEW_B64}",
+        live,
+        FAKE_VALIDATE_FAIL="1",
+    )
+
+    assert result.returncode != 0
+    assert _ca_file(tmp_path, "pve").read_text() == _CA_PEM
+    assert not _ca_file(tmp_path, "new").exists()
+    assert not list((tmp_path / "certs").glob("*.bak"))
+    assert not any("reload" in c or "restart" in c for c in _node_calls(record))
+
+
+def test_node_removes_the_ca_of_a_removed_route(tmp_path: Path) -> None:
+    first, _record, live = _run_node(tmp_path, "one\n", live="old\n", RP_CAS=f"pve:{_CA_B64}")
+    assert first.returncode == 0, first.stderr
+    assert _ca_file(tmp_path, "pve").exists()
+
+    result, _record2 = _rerun_node(tmp_path, "two\n", "", live)
+
+    assert result.returncode == 0, result.stderr
+    assert not _ca_file(tmp_path, "pve").exists()
+    assert (tmp_path / "certs" / "proxy.key").exists()
+
+
+@pytest.mark.parametrize("cas", ["pve", "PVE:abc", "pve:a;b", "pve:abc,", "pve:abc,,x:y"])
+def test_node_rejects_a_malformed_ca_payload(tmp_path: Path, cas: str) -> None:
+    result, _record, _live = _run_node(tmp_path, "x\n", live=None, RP_CAS=cas)
+
+    assert result.returncode == 1
+    assert "malformed CA payload" in result.stderr

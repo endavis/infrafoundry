@@ -9,6 +9,8 @@ resources:
 {% set from_nets = route.allow_from | default([]) or allowed_networks %}
 {% set summary = "reverse-proxy " ~ vm_name ~ ": " ~ route.backend
     ~ (" insecure" if route.insecure | default(false) else "")
+    ~ (" ca=" ~ route.trusted_ca if route.trusted_ca | default("") else "")
+    ~ (" sni=" ~ route.tls_server_name if route.tls_server_name | default("") else "")
     ~ (" host=" ~ route.host_header if route.host_header | default("") else "")
     ~ (" from=" ~ from_nets | join(",") if from_nets else "") %}
   - provider: opnsense

@@ -222,3 +222,33 @@ def test_vm_carries_the_reservation_address_for_ip_tags(loader: PackageLoader) -
 
     vm = next(r for r in resources if r.type == "vm")
     assert vm.config["ip_addresses"] == [variables["ip_address"]] == ["192.0.2.70"]
+
+
+def test_description_carries_the_ca_and_server_name(tmp_path: Path) -> None:
+    extra = (
+        "routes:\n"
+        "  - {name: pve, backend: 'https://192.0.2.20:8006', trusted_ca: pve-root-ca.pem,"
+        " tls_server_name: pve.example.com}\n"
+        "dns_domain: example.com\n"
+    )
+    overrides = _overrides(_load(tmp_path, extra)[0])
+    description = overrides["proxy-a-pve"].config["description"]
+
+    assert "ca=pve-root-ca.pem" in description
+    assert "sni=pve.example.com" in description
+
+
+def test_changed_trusted_ca_changes_only_that_description(tmp_path: Path) -> None:
+    base = (
+        "routes:\n"
+        "  - {name: nas, backend: 'https://192.0.2.20', trusted_ca: a-ca.pem}\n"
+        "  - {name: switch, backend: 'https://192.0.2.21', trusted_ca: b-ca.pem}\n"
+        "dns_domain: example.com\n"
+    )
+    changed = base.replace("b-ca.pem", "c-ca.pem")
+    before = _overrides(_load(tmp_path / "a", base)[0])
+    after = _overrides(_load(tmp_path / "b", changed)[0])
+
+    assert before["proxy-a-nas"].config == after["proxy-a-nas"].config
+    assert before["proxy-a-switch"].config != after["proxy-a-switch"].config
+    assert "ca=c-ca.pem" in after["proxy-a-switch"].config["description"]

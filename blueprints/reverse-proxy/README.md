@@ -54,11 +54,22 @@ variables:
 | `name` | DNS label; the FQDN is `<name>.<dns_domain>` |
 | `backend` | `http(s)://host[:port]` |
 | `insecure` | `true` skips backend certificate verification (https only), default `false` |
+| `trusted_ca` | Path of a PEM CA certificate file in the package (relative, no `..`, max 64 KiB, no private key); Caddy verifies the https backend against it. Exclusive with `insecure` |
+| `tls_server_name` | Name Caddy verifies the backend certificate for (https only), for backends reached by IP |
 | `host_header` | empty: client `Host` passes through; `upstream`: the backend's own; other: literal |
 | `allow_from` | CIDR list; empty falls back to `allowed_networks`; both empty: unrestricted |
 
 UIs that check the `Host` header or redirect to their own address need `host_header: upstream`
-or a literal value; set `insecure` for backends with a self-signed certificate.
+or a literal value. For backends with a private CA prefer `trusted_ca` (keep the CA file in the
+package, e.g. `trusted_ca: pve-root-ca.pem`); use `insecure` only where the backend has no stable
+CA. A backend that can obtain a Let's Encrypt certificate itself needs neither.
+
+`trusted_ca` files are installed on the VM as `<cert_dir>/backend-ca-<name>.pem` and the route
+renders `tls_trusted_ca_certs`. That is the Caddy 2.6 directive name; later versions are
+believed to keep it as a deprecated alias, but this is inference, not measured. The
+`caddy validate` on the VM rejects an unsupported directive before any reload. `infra plan`
+shows a changed `trusted_ca` path, not a change to the file's contents; the handler runs on
+every apply, so a content change still reaches the VM.
 
 ## What gets created
 

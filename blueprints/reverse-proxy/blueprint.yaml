@@ -25,6 +25,8 @@ inputs:
     description: >-
       List of device web UIs to serve. Each entry: name (DNS label), backend
       (http(s)://host[:port]), insecure (bool, skip backend TLS verification),
+      trusted_ca (path of a PEM CA file in the package; verify the https backend against it,
+      exclusive with insecure), tls_server_name (name to verify the backend certificate for),
       host_header ("" passes the client Host through, "upstream" sends the backend's own,
       anything else is sent literally) and allow_from (list of CIDRs)
     default: []
@@ -99,7 +101,7 @@ events:
     - type: script
       name: reverse-proxy-config
       script: scripts/reverse-proxy-config.sh
-      description: "Render the Caddyfile from the routes, validate it and reload Caddy only on change"
+      description: "Render the Caddyfile and ship the routes' trusted CA files, validate and reload Caddy only on change"
       timeout: 900
       continue_on_error: true
       # The events are rendered as JSON text, so the JSON lists are escaped twice (tojson, tojson,
