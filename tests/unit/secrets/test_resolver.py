@@ -188,7 +188,7 @@ class TestSecretResolver:
     def test_resolve_logs_neither_reference_nor_value(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
-        """A resolved secret's debug log names the backend only (#1378)."""
+        """Resolving logs neither the reference nor the value (#1378)."""
         from infrafoundry.core.plugin_system import get_registry
         from infrafoundry.core.plugin_system.plugin_type import PluginMetadata
 
@@ -208,7 +208,6 @@ class TestSecretResolver:
         with caplog.at_level("DEBUG", logger="infrafoundry.secrets.resolver"):
             resolver.resolve("secret://env/db/password")
 
-        assert "Resolved a secret from backend env" in caplog.text
         assert "db/password" not in caplog.text
         assert "secret123" not in caplog.text
 

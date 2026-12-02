@@ -260,9 +260,6 @@ class SecretResolver:
             # Resolve secret
             secret_value = backend.get_secret(secret_key)
 
-            # Name the backend only: the reference is often derived from a password
-            # field, and nothing secret-adjacent belongs in the log.
-            logger.debug("Resolved a secret from backend %s", backend_name)
             return secret_value
 
         except (SecretBackendError, SecretNotFoundError) as e:
