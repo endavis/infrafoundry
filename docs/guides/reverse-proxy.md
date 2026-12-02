@@ -42,12 +42,16 @@ variables:
 | `name` | A DNS label; the route is served at `<name>.<dns_domain>`. Unique per package. |
 | `backend` | `http(s)://host[:port]`, without a path. |
 | `insecure` | `true` skips verification of the backend's certificate (self-signed UIs). Only for `https` backends. Default `false`. |
+| `trusted_ca` | Path of a PEM CA certificate file kept in the package (relative, no `..`, at most 64 KiB, no private key). Caddy verifies the backend's certificate against it. Only for `https` backends; exclusive with `insecure`. |
+| `tls_server_name` | The name Caddy verifies the backend's certificate for, when the backend is reached by an address the certificate does not carry. Only for `https` backends. |
 | `host_header` | Empty passes the client's `Host` through. `upstream` sends the backend's own host and port. Any other value is sent literally. |
 | `allow_from` | CIDRs allowed to reach the route. Empty falls back to `allowed_networks`; when both are empty there is no restriction. |
 
 Every value is validated before it reaches the Caddyfile; an invalid route fails the step with the route named. The VM has at least 2 vCPUs: the blueprint refuses `cores` below 2.
 
-Some UIs check the `Host` header or redirect to their own address. Set `host_header: upstream` (or a literal) for those, and `insecure: true` when the backend serves a self-signed certificate.
+Some UIs check the `Host` header or redirect to their own address. Set `host_header: upstream` (or a literal) for those, and, when the backend serves a certificate from a private CA, `trusted_ca: pve-root-ca.pem` (the CA file sits in the package next to the config). Prefer `trusted_ca` over `insecure: true`, which skips verification and is for backends with no stable CA. A backend that can get a Let's Encrypt certificate itself needs neither.
+
+Each `trusted_ca` file is installed on the VM as `<cert_dir>/backend-ca-<route>.pem` and rendered with Caddy's `tls_trusted_ca_certs` directive. That is the Caddy 2.6 name; later versions are believed to keep it as a deprecated alias, but this is inference and has not been measured. The `caddy validate` the VM runs rejects an unsupported directive before any reload, and a failed validate restores the previous CA files.
 
 ## Deploying
 
@@ -96,7 +100,7 @@ firewall:
 
 ## What `infra plan` shows
 
-`infra plan` runs offline (ADR-0023), so it never connects to the VM. A route change still shows in the plan: adding or removing a route adds or removes a host override, and the override's description carries a summary of the route (backend, `insecure`, `host_header`, allowed networks), so a changed backend or option is an in-place update of that override. The Caddyfile itself is validated at apply time.
+`infra plan` runs offline (ADR-0023), so it never connects to the VM. A route change still shows in the plan: adding or removing a route adds or removes a host override, and the override's description carries a summary of the route (backend, `insecure`, `trusted_ca` path, `tls_server_name`, `host_header`, allowed networks), so a changed backend or option is an in-place update of that override. A change to the contents of the `trusted_ca` file does not show in the plan (only its path does); it is installed at apply time. The Caddyfile itself is validated at apply time.
 
 ## Trade-offs
 

@@ -42,4 +42,4 @@ Tailnet split DNS is not managed here ([#1695](https://github.com/endavis/infraf
 - Plan visibility is limited to the DNS descriptions; the Caddyfile itself is checked at apply time.
 - Caddy comes from the distribution package; the version depends on the template's release.
 
-Implemented by [#1689](https://github.com/endavis/infrafoundry/issues/1689). Operator documentation: [Reverse Proxy guide](../guides/reverse-proxy.md) and the [blueprint README](https://github.com/endavis/infrafoundry/blob/main/blueprints/reverse-proxy/README.md).
+Implemented by [#1689](https://github.com/endavis/infrafoundry/issues/1689), [#1698](https://github.com/endavis/infrafoundry/issues/1698). Operator documentation: [Reverse Proxy guide](../guides/reverse-proxy.md) and the [blueprint README](https://github.com/endavis/infrafoundry/blob/main/blueprints/reverse-proxy/README.md).

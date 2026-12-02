@@ -5,7 +5,9 @@
 # lets the node validate it and reload Caddy only when it changed. Runs on every apply, so a
 # route change reaches the VM. The handler gets no package variables; the blueprint passes
 # RP_VM_NAME, RP_IP, RP_JUMPHOST (empty = ssh directly), RP_SSH_USER, RP_KNOWN_HOSTS (the
-# pinned SSH host keys), RP_DOMAIN, RP_CERT_DIR, RP_ROUTES and RP_ALLOWED (JSON) in env.
+# pinned SSH host keys), RP_DOMAIN, RP_CERT_DIR, RP_ROUTES and RP_ALLOWED (JSON) in env. The
+# handler also gets INFRAFOUNDRY_PACKAGE_DIR, where the routes' trusted_ca files are read; they
+# travel to the node as RP_CAS (name:base64 pairs).
 #
 # The handler has continue_on_error, so a failure is appended to INFRAFOUNDRY_WARNINGS_FILE
 # and the step is retried on the next apply.
@@ -48,11 +50,17 @@ echo "Jumphost: ${RP_JUMPHOST:-<direct>}"
 CADDYFILE=$(python3 -I "${BLUEPRINT_DIR}/scripts/reverse-proxy-caddyfile.py") \
     || fail "the routes are invalid; see the error above"
 
+RP_CAS=$(python3 -I "${BLUEPRINT_DIR}/scripts/reverse-proxy-caddyfile.py" --cas) \
+    || fail "a route's trusted_ca is invalid; see the error above"
+[[ "${RP_CAS}" =~ ^([a-z0-9-]+:[A-Za-z0-9+/=]+)?(,[a-z0-9-]+:[A-Za-z0-9+/=]+)*$ ]] \
+    || fail "the trusted CA payload is malformed"
+
 # Without a site block there is nothing to serve: only ensure Caddy and the cert directory.
 CADDYFILE_B64=""
 if printf '%s\n' "${CADDYFILE}" | grep -q '^https://'; then
     CADDYFILE_B64=$(printf '%s\n' "${CADDYFILE}" | base64 | tr -d '\n')
 else
+    RP_CAS=""
     echo "no routes: only Caddy and the certificate directory are ensured"
 fi
 
@@ -80,7 +88,7 @@ remote_cmd "${RP_IP}" "sudo cloud-init status --wait >/dev/null 2>&1 || true"
 
 rc=0
 {
-    printf 'RP_CADDYFILE_B64=%s\nRP_CERT_DIR=%s\n' "${CADDYFILE_B64}" "${RP_CERT_DIR}"
+    printf 'RP_CADDYFILE_B64=%s\nRP_CERT_DIR=%s\nRP_CAS=%s\n' "${CADDYFILE_B64}" "${RP_CERT_DIR}" "${RP_CAS}"
     cat "${BLUEPRINT_DIR}/scripts/reverse-proxy-node.sh"
 } | remote_root_cmd "${RP_IP}" "bash -s" || rc=$?
 if [ "${rc}" -eq 3 ]; then
