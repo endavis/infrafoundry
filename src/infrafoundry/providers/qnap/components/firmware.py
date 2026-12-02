@@ -19,6 +19,7 @@ from typing import Any, Protocol
 
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.provider_instances import SELECTOR_KEYS
+from infrafoundry.core.stage_progress import StageProgress, ignore_progress
 from infrafoundry.core.validation import ValidationLevel
 
 from ..client import (
@@ -270,6 +271,7 @@ class QnapFirmwareUpgrader:
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
         poll_interval: float = POLL_INTERVAL,
+        progress: StageProgress | None = None,
     ) -> None:
         """Initialize the upgrader.
 
@@ -278,12 +280,14 @@ class QnapFirmwareUpgrader:
             sleep: Sleeps between polls; replaced in tests.
             clock: Monotonic clock; replaced in tests.
             poll_interval: Seconds between polls.
+            progress: Receives one message per stage boundary reached.
         """
         self._client = client
         self._sleep = sleep
         self._clock = clock
         self._poll = poll_interval
         self._relogged = False
+        self._progress: StageProgress = progress or ignore_progress
 
     def upgrade(self, expected: str, timeout: int) -> str:
         """Install the firmware the user confirmed and verify it after the reboot.
@@ -328,11 +332,14 @@ class QnapFirmwareUpgrader:
             self._client.renew()
             self._client.post("firmware/update/live", {})
         except QnapUnreachableError:
+            self._progress("install requested")
             return True  # the switch is already going down
         except QnapError as exc:
             raise QnapUpgradeError("install", f"the install request failed: {exc}") from exc
+        self._progress("install requested")
         started = self._clock()
         seen_progress = False
+        last_progress: str | None = None
         while True:
             try:
                 status = self._client.get("firmware/status")
@@ -346,6 +353,9 @@ class QnapFirmwareUpgrader:
             progress = status.get("progress") if isinstance(status, dict) else None
             if not isinstance(progress, str):
                 raise QnapUpgradeError("progress", "the progress reply has no 'progress' text")
+            if progress != last_progress:
+                last_progress = progress
+                self._progress(f"install progress: {progress}")
             if progress == "done":
                 return False
             if progress == "failed":
@@ -385,12 +395,14 @@ class QnapFirmwareUpgrader:
                 if self._clock() >= deadline:
                     return self._verify_missed_reboot(expected)
                 self._sleep(self._poll)
+        self._progress("switch down")
         while not self._client.live():
             if self._clock() >= deadline:
                 raise QnapUpgradeError(
                     "reboot-wait", "timed out waiting for the switch to come back"
                 )
             self._sleep(self._poll)
+        self._progress("switch back up")
         return None
 
     def _verify_missed_reboot(self, expected: str) -> str:
@@ -406,6 +418,7 @@ class QnapFirmwareUpgrader:
             raise QnapUpgradeError(
                 "reboot-wait", "timed out waiting for the switch to reboot into the new firmware"
             )
+        self._progress(f"switch running firmware {installed}")
         return installed
 
     def _login_and_verify(self, expected: str) -> str:
@@ -425,6 +438,7 @@ class QnapFirmwareUpgrader:
                 f"the switch returned on firmware {installed}; the upgrade did not install "
                 f"{expected}",
             )
+        self._progress(f"switch running firmware {installed}")
         return installed
 
 

@@ -253,6 +253,26 @@ There is no `--device`: one device per environment. The command holds the enviro
 
 Success is proven by polling for the device going down and coming back and by re-reading the versions, not by the replies of the write calls. A failure names the step (`check`, `install`, `reboot-wait`, `verify-routeros`, `routerboard-upgrade`, `reboot` or `verify-routerboard`) and the versions the device reports, and says that a flash cannot be rolled back automatically.
 
+While it runs, the command prints one timestamped line (local time with its UTC offset) per stage boundary, so a long reboot wait shows where it is. The last line printed before a failure is the last stage that completed. For example, on a RouterBOARD device with a pending release and lagging firmware (timestamps are illustrative):
+
+```text
+[2026-01-15 10:00:00 +0000] Upgrading to RouterOS 7.25 ...
+[2026-01-15 10:00:02 +0000] RouterOS 7.25 install requested
+[2026-01-15 10:00:20 +0000] device down
+[2026-01-15 10:01:45 +0000] device back up
+[2026-01-15 10:01:46 +0000] device running RouterOS 7.25
+[2026-01-15 10:01:47 +0000] RouterBOARD firmware 7.25 upgrade requested
+[2026-01-15 10:01:48 +0000] reboot requested
+[2026-01-15 10:02:05 +0000] device down
+[2026-01-15 10:03:20 +0000] device back up
+[2026-01-15 10:03:21 +0000] device running RouterBOARD firmware 7.25
+[2026-01-15 10:03:21 +0000] RouterOS is now 7.25.
+[2026-01-15 10:03:21 +0000] RouterBOARD firmware is now 7.25.
+[2026-01-15 10:03:21 +0000] re-plan started
+```
+
+When the device's uptime reset shows a reboot the polling missed, `device rebooted (uptime reset)` replaces the down and back-up lines of that reboot.
+
 **Channel switch.** RouterOS checks the channel set on the device. When it differs from the declared one, the plan warns and makes no update check, and the command's table shows both channels and no available version. Nothing is written before the confirmation; afterwards the command sets the channel, checks, and upgrades without asking again if a release is offered.
 
 !!! warning "Run it from a path that does not cross the switch"

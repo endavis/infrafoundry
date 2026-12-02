@@ -231,3 +231,64 @@ def test_failed_fresh_login_aborts() -> None:
     switch.login_errors = [QnapAuthError("refused")]
     error = _step(switch)
     assert error.step == "progress" and switch.logins == 1
+
+
+# -- stage progress
+
+
+def _recorded(switch: FakeQnapSwitch) -> tuple[QnapFirmwareUpgrader, list[str]]:
+    events: list[str] = []
+    clock = FakeClock()
+    upgrader = QnapFirmwareUpgrader(
+        switch, sleep=clock.sleep, clock=clock.clock, progress=events.append
+    )
+    return upgrader, events
+
+
+def test_progress_reports_stages_and_collapses_repeated_values() -> None:
+    switch = FakeQnapSwitch(progress=["preparing", "installing", "installing", "done"])
+    upgrader, events = _recorded(switch)
+    upgrader.upgrade("2.6.0", 600)
+    assert events[0] == "install requested"
+    assert [e for e in events if e.startswith("install progress")] == [
+        "install progress: preparing",
+        "install progress: installing",
+        "install progress: done",
+    ]
+    assert events[-3:] == ["switch down", "switch back up", "switch running firmware 2.6.0"]
+
+
+def test_progress_missed_reboot_skips_down_and_up() -> None:
+    switch = FakeQnapSwitch(version="2.6.0")
+    switch.never_down = True
+    upgrader, events = _recorded(switch)
+    upgrader.upgrade("2.6.0", 100)
+    assert "switch down" not in events and "switch back up" not in events
+    assert events[-1] == "switch running firmware 2.6.0"
+
+
+def test_progress_stops_at_the_last_completed_stage_on_failure() -> None:
+    upgrader, events = _recorded(FakeQnapSwitch(progress=["extracting", "failed"]))
+    with pytest.raises(QnapUpgradeError) as caught:
+        upgrader.upgrade("2.6.0", 600)
+    assert caught.value.step == "progress"
+    assert events == [
+        "install requested",
+        "install progress: extracting",
+        "install progress: failed",
+    ]
+
+    switch = FakeQnapSwitch()
+    switch.stay_down = True
+    upgrader, events = _recorded(switch)
+    with pytest.raises(QnapUpgradeError) as caught:
+        upgrader.upgrade("2.6.0", 100)
+    assert caught.value.step == "reboot-wait"
+    assert events[-1] == "switch down"
+
+    switch = FakeQnapSwitch(version_after="2.5.0")
+    upgrader, events = _recorded(switch)
+    with pytest.raises(QnapUpgradeError) as caught:
+        upgrader.upgrade("2.6.0", 600)
+    assert caught.value.step == "verify"
+    assert events[-1] == "switch back up"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -106,12 +107,20 @@ class Harness:
         )
 
         class Upgrader:
-            def __init__(self, client: FakeClient, *, host_key_probe: Callable[[], None]) -> None:
+            def __init__(
+                self,
+                client: FakeClient,
+                *,
+                host_key_probe: Callable[[], None],
+                progress: Callable[[str], None],
+            ) -> None:
                 self.address = client.address
+                self.progress = progress
 
             def upgrade(self, expected: str, timeout: int) -> None:
                 harness.events.append(f"upgrade:{self.address}")
                 harness.upgrade_calls.append(self.address)
+                self.progress("router down")
                 if self.address in harness.fail_on:
                     raise FirmwareUpgradeError("upgrade failed")
 
@@ -332,3 +341,32 @@ def test_host_key_probe_host_key_failure_wins_over_permission_denied() -> None:
 def test_host_key_probe_fails_on_connection_refused() -> None:
     with pytest.raises(FirmwareUpgradeError, match="ssh exited 255"):
         _probe_with(255, "ssh: connect to host 192.0.2.2 port 22: Connection refused")
+
+
+_STAMP = r"^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [+-]\d{4}\] "
+
+
+def test_success_prints_labelled_timestamped_stage_lines_and_replan() -> None:
+    result = _two().run("--yes")
+    assert result.exit_code == 0, result.output
+    lines = [ln for ln in result.output.splitlines() if re.match(_STAMP, ln)]
+    messages = [re.sub(_STAMP, "", ln) for ln in lines]
+    assert messages == [
+        "'office': upgrading to 4.8.8 ...",
+        "'office': router down",
+        "'office': now on 4.8.8.",
+        "'travel': upgrading to 4.8.8 ...",
+        "'travel': router down",
+        "'travel': now on 4.8.8.",
+        "re-plan started",
+    ]
+
+
+def test_failure_still_names_the_device_after_its_stage_lines() -> None:
+    harness = _two()
+    harness.fail_on = {"192.0.2.2"}
+    result = harness.run("--yes")
+    assert result.exit_code != 0
+    assert "'office': router down" in result.output
+    assert "firmware upgrade of 'office' failed" in result.output
+    assert "re-plan started" not in result.output

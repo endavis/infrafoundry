@@ -20,6 +20,7 @@ from rich.console import Console
 from rich.table import Table
 
 from infrafoundry.cli.decorators import with_orchestrator
+from infrafoundry.cli.progress import stage_printer
 from infrafoundry.core.exceptions import InfraFoundryError
 from infrafoundry.core.provider_instances import (
     declared_instances,
@@ -220,11 +221,13 @@ def upgrade(
             return
         done: list[_Row] = []
         for index, row in enumerate(todo):
+            say = stage_printer(f"'{row.label}': ")
             upgrader = FirmwareUpgrader(
                 _DEPS.client(row.web),
                 host_key_probe=_DEPS.host_key_probe(config_dir, env, row.provider_id),
+                progress=say,
             )
-            click.echo(f"Upgrading '{row.label}' to {row.status.version_new} ...")
+            say(f"upgrading to {row.status.version_new} ...")
             try:
                 upgrader.upgrade(str(row.status.version_new), row.web.upgrade_timeout)
             except (InfraFoundryError, OSError) as exc:
@@ -232,7 +235,8 @@ def upgrade(
                     _failure_message(row, exc, done, todo[index + 1 :])
                 ) from exc
             done.append(row)
-            click.echo(f"'{row.label}' is now on {row.status.version_new}.")
+            say(f"now on {row.status.version_new}.")
+        stage_printer()("re-plan started")
         try:
             orchestrator.plan(env, provider_filter=[r.provider_id for r in done])
         except Exception as exc:

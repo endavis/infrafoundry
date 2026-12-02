@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -46,9 +47,9 @@ class Harness:
         self.orchestrator.environment_lock.side_effect = lock
         self.orchestrator.plan.side_effect = lambda *a, **k: self.events.append("plan")
 
-    def upgrader(self, client: Any) -> QnapFirmwareUpgrader:
+    def upgrader(self, client: Any, progress: Any = None) -> QnapFirmwareUpgrader:
         clock = FakeClock()
-        return QnapFirmwareUpgrader(client, sleep=clock.sleep, clock=clock.clock)
+        return QnapFirmwareUpgrader(client, sleep=clock.sleep, clock=clock.clock, progress=progress)
 
     def run(self, *args: str, input: str | None = None) -> Result:
         deps = qnap_cli._UpgradeDeps(
@@ -160,3 +161,29 @@ def test_failed_check_exits_non_zero_with_the_reason() -> None:
     switch.check_error = QnapTimeoutError("the switch did not answer in time")
     result = Harness(switch).run("--yes")
     assert result.exit_code != 0 and "update check failed" in result.output
+
+
+_STAMP = r"^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [+-]\d{4}\] "
+
+
+def test_success_prints_timestamped_stage_lines_and_replan() -> None:
+    result = Harness(FakeQnapSwitch(progress=["installing", "installing", "done"])).run("--yes")
+    assert result.exit_code == 0, result.output
+    lines = [ln for ln in result.output.splitlines() if re.match(_STAMP, ln)]
+    messages = [re.sub(_STAMP, "", ln) for ln in lines]
+    assert messages[0] == "Upgrading to 2.6.0 ..."
+    assert "install requested" in messages
+    assert messages.count("install progress: installing") == 1
+    assert messages[-3:] == [
+        "switch running firmware 2.6.0",
+        "The switch now runs firmware 2.6.0.",
+        "re-plan started",
+    ]
+
+
+def test_failure_still_names_its_step_after_stage_lines() -> None:
+    result = Harness(FakeQnapSwitch(progress=["extracting", "failed"])).run("--yes")
+    assert result.exit_code != 0
+    assert "install progress: extracting" in result.output
+    assert "step 'progress'" in result.output
+    assert "re-plan started" not in result.output

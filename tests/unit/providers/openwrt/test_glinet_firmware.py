@@ -312,3 +312,64 @@ def test_offer_changed_fails_before_upgrade_online() -> None:
     with pytest.raises(FirmwareUpgradeError, match="offer changed"):
         _upgrader(client, FakeClock()).upgrade("4.8.8", 1200)
     assert "upgrade_online" not in client.methods()
+
+
+# ----- stage progress -----
+
+
+def _recorded(client: FakeClient, ssh: Any = None) -> tuple[FirmwareUpgrader, list[str]]:
+    events: list[str] = []
+    clock = FakeClock()
+    upgrader = FirmwareUpgrader(
+        client,
+        host_key_probe=ssh or (lambda: None),
+        sleep=clock.sleep,
+        clock=clock.clock,
+        poll_interval=2.0,
+        start_grace=60.0,
+        progress=events.append,
+    )
+    return upgrader, events
+
+
+def test_progress_reports_each_stage_in_order() -> None:
+    client = FakeClient([OFFER, NEW], statuses=[{"status": 6}], probes=[DOWN, None])
+    upgrader, events = _recorded(client)
+    upgrader.upgrade("4.8.8", 1200)
+    assert events == [
+        "upgrade to 4.8.8 requested",
+        "router down",
+        "router back up",
+        "SSH host key verified",
+        "router running 4.8.8",
+    ]
+
+
+def test_progress_when_the_connection_drops_after_accepting() -> None:
+    client = FakeClient([OFFER, NEW], statuses=[DOWN], probes=[DOWN, None])
+    upgrader, events = _recorded(client)
+    upgrader.upgrade("4.8.8", 1200)
+    assert events[:2] == ["upgrade to 4.8.8 requested", "router down"]
+
+
+def test_progress_stops_at_the_last_completed_stage_on_failure() -> None:
+    client = FakeClient([OFFER], upgrade_reply={"need_reboot_flag": True})
+    upgrader, events = _recorded(client)
+    with pytest.raises(FirmwareUpgradeError, match="reboot it and rerun"):
+        upgrader.upgrade("4.8.8", 1200)
+    assert events == []
+
+    def ssh() -> None:
+        raise FirmwareUpgradeError("host key mismatch")
+
+    client = FakeClient([OFFER, NEW], statuses=[{"status": 6}], probes=[DOWN, None])
+    upgrader, events = _recorded(client, ssh)
+    with pytest.raises(FirmwareUpgradeError, match="host key mismatch"):
+        upgrader.upgrade("4.8.8", 300)
+    assert events[-1] == "router back up"
+
+    client = FakeClient([OFFER, OLD], statuses=[{"status": 6}], probes=[DOWN, None])
+    upgrader, events = _recorded(client)
+    with pytest.raises(FirmwareUpgradeError, match="did not install"):
+        upgrader.upgrade("4.8.8", 1200)
+    assert events[-1] == "SSH host key verified"

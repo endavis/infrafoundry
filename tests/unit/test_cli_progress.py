@@ -1,6 +1,8 @@
 """Unit tests for CLI progress utilities."""
 
+import re
 import time
+from datetime import UTC, datetime, timedelta, timezone
 from unittest.mock import patch
 
 from rich.console import Console
@@ -12,6 +14,7 @@ from infrafoundry.cli.progress import (
     format_resource_count,
     operation_status,
     progress_spinner,
+    stage_printer,
 )
 
 
@@ -188,3 +191,30 @@ class TestFormatHelpers:
         """Test provider status with default action."""
         result = format_provider_status("kubernetes")
         assert result == "Processing kubernetes..."
+
+
+class TestStagePrinter:
+    """Tests for stage_printer."""
+
+    def test_line_has_timestamp_offset_and_message(self) -> None:
+        lines: list[str] = []
+        fixed = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone(timedelta(hours=1)))
+        printer = stage_printer(echo=lines.append, now=lambda: fixed)
+        printer("device down")
+        assert lines == ["[2026-01-02 03:04:05 +0100] device down"]
+
+    def test_prefix_precedes_every_message(self) -> None:
+        lines: list[str] = []
+        fixed = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+        printer = stage_printer("'router-a': ", echo=lines.append, now=lambda: fixed)
+        printer("router down")
+        printer("router back up")
+        assert lines == [
+            "[2026-01-02 03:04:05 +0000] 'router-a': router down",
+            "[2026-01-02 03:04:05 +0000] 'router-a': router back up",
+        ]
+
+    def test_default_clock_is_local_time_with_offset(self) -> None:
+        lines: list[str] = []
+        stage_printer(echo=lines.append)("x")
+        assert re.match(r"^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [+-]\d{4}\] x$", lines[0])

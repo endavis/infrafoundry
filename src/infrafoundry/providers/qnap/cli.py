@@ -17,6 +17,7 @@ from rich.console import Console
 from rich.table import Table
 
 from infrafoundry.cli.decorators import with_orchestrator
+from infrafoundry.cli.progress import stage_printer
 from infrafoundry.core.exceptions import InfraFoundryError
 from infrafoundry.core.provider import ResourceConfig
 
@@ -41,7 +42,7 @@ class _UpgradeDeps:
 
     load_settings: Callable[[Path, str], QnapSettings] = load_settings
     client: Callable[[QnapSettings], FirmwareClient] = QnapClient
-    upgrader: Callable[[FirmwareClient], QnapFirmwareUpgrader] = QnapFirmwareUpgrader
+    upgrader: Callable[..., QnapFirmwareUpgrader] = QnapFirmwareUpgrader
 
 
 _DEPS = _UpgradeDeps()
@@ -105,6 +106,7 @@ def upgrade(
     if _firmware_resource(orchestrator, env) is None:
         click.echo(f"No {FIRMWARE_TYPE} resource in environment '{env}'; nothing to do.")
         return
+    say = stage_printer()
     config_dir = orchestrator.config_manager.base_dir
     with orchestrator.environment_lock(env, timeout=lock_timeout):
         settings = _DEPS.load_settings(config_dir, env)
@@ -128,9 +130,11 @@ def upgrade(
             if not yes and not click.confirm(question, default=False):
                 click.echo("Aborted; nothing was changed.")
                 return
-            click.echo(f"Upgrading to {offer.version} ...")
+            say(f"Upgrading to {offer.version} ...")
             try:
-                installed = _DEPS.upgrader(client).upgrade(offer.version, settings.upgrade_timeout)
+                installed = _DEPS.upgrader(client, progress=say).upgrade(
+                    offer.version, settings.upgrade_timeout
+                )
             except (InfraFoundryError, OSError) as exc:
                 step = getattr(exc, "step", "check")
                 version = (
@@ -139,7 +143,8 @@ def upgrade(
                     else current_version(client)
                 )
                 raise click.ClickException(_failure_message(step, exc, version)) from exc
-        click.echo(f"The switch now runs firmware {installed}.")
+        say(f"The switch now runs firmware {installed}.")
+        say("re-plan started")
         try:
             orchestrator.plan(env, provider_filter=[PROVIDER_NAME])
         except Exception as exc:

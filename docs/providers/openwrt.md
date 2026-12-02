@@ -210,6 +210,19 @@ foundry provider openwrt upgrade --env dev [--device office] [--yes] [--lock-tim
 
 The command holds the environment lock, checks every selected device read-only, prints a table, asks once (unless `--yes`), then upgrades the devices one at a time in declaration order, keeping the configuration and packages. It waits for the router to reboot, verifies the SSH host key (retrying until the upgrade timeout, since the router's SSH may be served by another daemon until boot finishes, and passing only when the pinned key is presented) and that the router reports the confirmed version, then re-plans the upgraded devices. The first failure stops the run, and the error lists the devices upgraded, failed and not attempted. `--device` is an error for an undeclared device, a device without a `glinet.firmware` resource, or a flat configuration.
 
+While a device upgrades, the command prints one timestamped line (local time with its UTC offset) per stage boundary, prefixed with the device label. The last line printed before a failure is the last stage that completed. For example (timestamps are illustrative):
+
+```text
+[2026-01-15 10:00:00 +0000] 'router-a': upgrading to 4.8.8 ...
+[2026-01-15 10:00:03 +0000] 'router-a': upgrade to 4.8.8 requested
+[2026-01-15 10:03:10 +0000] 'router-a': router down
+[2026-01-15 10:04:30 +0000] 'router-a': router back up
+[2026-01-15 10:04:35 +0000] 'router-a': SSH host key verified
+[2026-01-15 10:04:36 +0000] 'router-a': router running 4.8.8
+[2026-01-15 10:04:36 +0000] 'router-a': now on 4.8.8.
+[2026-01-15 10:04:36 +0000] re-plan started
+```
+
 ### Risks
 
 - A flash cannot be rolled back automatically.
