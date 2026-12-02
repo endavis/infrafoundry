@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796058445398,
+  "lastUpdate": 1796203747989,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -8136,6 +8136,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.0000064367164637296704",
             "extra": "mean: 92.90286900785111 usec\nrounds: 11390"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1fc2b49dfcda500fd7f68c4594dde4724a25c193",
+          "message": "feat: verify reverse-proxy backends against a trusted ca (merges PR #1738, addresses #1698)\n\n* feat: verify reverse-proxy backends against a trusted ca\n\nAdd per-route trusted_ca (a PEM file kept with the package) and\ntls_server_name to the reverse-proxy blueprint. Caddy verifies the\nbackend certificate against the CA instead of skipping verification.\ntrusted_ca and insecure are mutually exclusive; both need an https\nbackend.\n\nThe CA is installed on the proxy VM next to the proxy certificate,\nroot-owned and readable by Caddy, before caddy validate. Caddy reloads\nonly when the Caddyfile or a CA changed; a failed validate restores the\nprevious CA files and stale CA files are removed after a reload.\n\nAddresses #1698\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\n* fix: pass the backend ca files through a directory instead of stdout\n\nThe renderer wrote the CA payload to stdout, which CodeQL reports as\nclear-text logging of sensitive data. --cas-dir now writes each CA to\na file in a private temporary directory and the config script builds\nthe same RP_CAS payload from those files; the node script and the\npayload format are unchanged.\n\nAddresses #1698.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T09:28:16Z",
+          "tree_id": "6774518d4f4db7c6baac76b6b95cfe0718351825",
+          "url": "https://github.com/endavis/infrafoundry/commit/1fc2b49dfcda500fd7f68c4594dde4724a25c193"
+        },
+        "date": 1796203746887,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 46.37127909308883,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0004090331023273948",
+            "extra": "mean: 21.56507259574472 msec\nrounds: 47"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6255.561093190153,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000010405502228686933",
+            "extra": "mean: 159.8577625736254 usec\nrounds: 6621"
           }
         ]
       }
