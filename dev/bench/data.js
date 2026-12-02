@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796203747989,
+  "lastUpdate": 1796204696941,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -8174,6 +8174,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000010405502228686933",
             "extra": "mean: 159.8577625736254 usec\nrounds: 6621"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7ba08051e54a132438f3303bd3fa1efba6c4f6c0",
+          "message": "feat: print stage progress in the firmware upgrade commands (merges PR #1739, addresses #1681)\n\nThe mikrotik, openwrt and qnap upgrade commands now print a timestamped\nline at every stage boundary (install requested, device down, back up,\nversion confirmed, re-plan started) through a progress callback the\nupgraders accept, so an interrupted run shows the last completed stage.\nThe upgraders stay free of click; the CLI passes a printer and the tests\npass a recorder. Output only: behaviour is otherwise unchanged.\n\nAddresses #1681\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T09:44:07Z",
+          "tree_id": "6973c50df3e93c3359f7d00a65ffb4362b4c00a5",
+          "url": "https://github.com/endavis/infrafoundry/commit/7ba08051e54a132438f3303bd3fa1efba6c4f6c0"
+        },
+        "date": 1796204695785,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 65.21949047193543,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0020648202454465843",
+            "extra": "mean: 15.332839811594505 msec\nrounds: 69"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10457.410482135461,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000006367134286235295",
+            "extra": "mean: 95.6259679878029 usec\nrounds: 11152"
           }
         ]
       }
