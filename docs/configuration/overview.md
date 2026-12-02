@@ -107,6 +107,11 @@ InfraFoundry environments are defined entirely in YAML: `settings.yaml` for envi
         destination_port: 80
         destination: web-server-01
   ```
+  An entry carries its fields either under `config:` or bare, next to `name`, `provider` and
+  `type`. A bare entry takes every key except `name`, `provider`, `type`, `import_id`, `events`
+  and the instance selector key as its config. Mixing `config:` with other keys in one entry is
+  an error that names the stray keys. Bare fields were silently dropped before; entries that
+  carry them now apply them, so run `infra plan` once per environment after upgrading.
 - **Secrets workflow:**
   ```bash
   foundry secrets init
