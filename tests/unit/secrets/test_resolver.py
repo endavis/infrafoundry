@@ -185,6 +185,33 @@ class TestSecretResolver:
         value = resolver.resolve("secret://env/db/password")
         assert value == "secret123"
 
+    def test_resolve_logs_neither_reference_nor_value(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A resolved secret's debug log names the backend only (#1378)."""
+        from infrafoundry.core.plugin_system import get_registry
+        from infrafoundry.core.plugin_system.plugin_type import PluginMetadata
+
+        get_registry().register(
+            PluginMetadata(
+                name="env",
+                version="1.0.0",
+                plugin_type="secret_backend",
+                description="Test",
+                implementation=EnvSecretBackend,
+            )
+        )
+        monkeypatch.setenv("TEST_DB_PASSWORD", "secret123")
+        resolver = SecretResolver()
+        resolver.configure_backend("env", {"prefix": "TEST_"})
+
+        with caplog.at_level("DEBUG", logger="infrafoundry.secrets.resolver"):
+            resolver.resolve("secret://env/db/password")
+
+        assert "Resolved a secret from backend env" in caplog.text
+        assert "db/password" not in caplog.text
+        assert "secret123" not in caplog.text
+
     def test_resolve_file_backend(self, tmp_path: Path) -> None:
         """Test resolving secret from file backend."""
         # Mock the registry
