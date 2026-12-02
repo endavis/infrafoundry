@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796204696941,
+  "lastUpdate": 1796205551767,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -8212,6 +8212,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000006367134286235295",
             "extra": "mean: 95.6259679878029 usec\nrounds: 11152"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "75107c0a93a6c9f884b825fd5888946230b63256",
+          "message": "fix: apply bare fields on resources-dir entries instead of dropping them (merges PR #1740, addresses #1680)\n\nResourceCentricLoader read only item.get(\"config\", {}), so fields set\ndirectly on a resource entry were silently dropped and the resource\nplanned with defaults. An entry without config: now takes every key\nexcept name, provider, type, import_id, events and the instance\nselector keys as its config, as the package loader does. An entry that\nmixes config: with other keys is rejected, naming the stray keys.\n\nBehaviour change: entries that carry bare fields today start applying\nthem; run infra plan once per environment after upgrading.\n\nAddresses #1680.\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T09:58:24Z",
+          "tree_id": "988cd694b8c296319395a85aaea90d36da091c94",
+          "url": "https://github.com/endavis/infrafoundry/commit/75107c0a93a6c9f884b825fd5888946230b63256"
+        },
+        "date": 1796205550826,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 81.2221109966569,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0002413066570175311",
+            "extra": "mean: 12.311918364706871 msec\nrounds: 85"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 11356.828087839245,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000008183256318751603",
+            "extra": "mean: 88.0527548947217 usec\nrounds: 12207"
           }
         ]
       }
