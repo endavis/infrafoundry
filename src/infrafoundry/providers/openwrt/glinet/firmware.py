@@ -18,6 +18,7 @@ from typing import Any, Protocol
 from infrafoundry.core.exceptions import InfraFoundryError
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.provider_instances import SELECTOR_KEYS
+from infrafoundry.core.stage_progress import StageProgress, ignore_progress
 from infrafoundry.core.validation import ValidationLevel
 from infrafoundry.providers.openwrt.glinet.rpc import (
     GlinetApiDriftError,
@@ -173,6 +174,7 @@ class FirmwareUpgrader:
         clock: Callable[[], float] = time.monotonic,
         poll_interval: float = 2.0,
         start_grace: float = 60.0,
+        progress: StageProgress | None = None,
     ) -> None:
         """Initialize the upgrader.
 
@@ -183,6 +185,7 @@ class FirmwareUpgrader:
             clock: Monotonic clock; replaced in tests.
             poll_interval: Seconds between status polls.
             start_grace: Seconds the router may take to start the upgrade.
+            progress: Receives one message per stage boundary reached.
         """
         self._client = client
         self._host_key_probe = host_key_probe
@@ -190,6 +193,7 @@ class FirmwareUpgrader:
         self._clock = clock
         self._poll = poll_interval
         self._grace = start_grace
+        self._progress: StageProgress = progress or ignore_progress
 
     def upgrade(self, expected_new: str, timeout: int) -> FirmwareStatus:
         """Install ``expected_new`` and verify the router reports it afterwards.
@@ -214,13 +218,16 @@ class FirmwareUpgrader:
         already_down = self._start(expected_new, deadline)
         self._wait_for_down(deadline, already_down)
         self._wait_for_up(deadline)
+        self._progress("router back up")
         self._verify_host_key(deadline)
+        self._progress("SSH host key verified")
         status = check_firmware(self._client)
         if status.current_version != expected_new:
             raise FirmwareUpgradeError(
                 f"the router returned on {status.current_version}; the upgrade did not install "
                 f"{expected_new}"
             )
+        self._progress(f"router running {status.current_version}")
         return status
 
     def _start(self, expected_new: str, deadline: float) -> bool:
@@ -243,6 +250,7 @@ class FirmwareUpgrader:
                     "the router asks for a reboot before upgrading (low memory); "
                     "reboot it and rerun the command"
                 )
+            self._progress(f"upgrade to {expected_new} requested")
             return self._poll_status(sid, deadline)
 
     def _poll_status(self, sid: str, deadline: float) -> bool:
@@ -271,11 +279,13 @@ class FirmwareUpgrader:
 
     def _wait_for_down(self, deadline: float, already_down: bool) -> None:
         if already_down:
+            self._progress("router down")
             return
         while True:
             try:
                 self._client.probe_tls()
             except GlinetUnreachableError:
+                self._progress("router down")
                 return
             if self._clock() >= deadline:
                 raise FirmwareUpgradeError("timed out waiting for the router to reboot")

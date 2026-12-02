@@ -244,6 +244,21 @@ There is no `--device`: one switch per environment. The command holds the enviro
 
 There is no second update check before the install: the install acts on the check made moments earlier in the same session, and the verification against the offered version catches a changed offer. A failure names the step and the version the switch reports, and says that a firmware install cannot be rolled back automatically.
 
+While it runs, the command prints one timestamped line (local time with its UTC offset) per stage boundary, including each change of the switch's install progress value (a repeated value is printed once). The last line printed before a failure is the last stage that completed. For example (timestamps are illustrative):
+
+```text
+[2026-01-15 10:00:00 +0000] Upgrading to 2.6.0 ...
+[2026-01-15 10:00:01 +0000] install requested
+[2026-01-15 10:00:06 +0000] install progress: preparing
+[2026-01-15 10:00:16 +0000] install progress: installing
+[2026-01-15 10:02:21 +0000] install progress: done
+[2026-01-15 10:02:30 +0000] switch down
+[2026-01-15 10:03:50 +0000] switch back up
+[2026-01-15 10:03:52 +0000] switch running firmware 2.6.0
+[2026-01-15 10:03:52 +0000] The switch now runs firmware 2.6.0.
+[2026-01-15 10:03:52 +0000] re-plan started
+```
+
 !!! warning "Run it from a path that does not cross the switch"
     Run the command from a machine that reaches the management address directly, not over a path through the switch's own uplink, or the polling loses its connection for the whole outage.
 

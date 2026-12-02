@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -52,9 +53,9 @@ class Harness:
         self.orchestrator.environment_lock.side_effect = lock
         self.orchestrator.plan.side_effect = lambda *a, **k: self.events.append("plan")
 
-    def upgrader(self, client: Any) -> RouterOSUpgrader:
+    def upgrader(self, client: Any, progress: Any = None) -> RouterOSUpgrader:
         clock = FakeClock()
-        inner = RouterOSUpgrader(client, sleep=clock.sleep, clock=clock.clock)
+        inner = RouterOSUpgrader(client, sleep=clock.sleep, clock=clock.clock, progress=progress)
         real = inner.upgrade
 
         def upgrade(expected: str | None, timeout: int) -> Any:
@@ -177,3 +178,37 @@ def test_check_error_is_reported() -> None:
     device.errors["system/package/update/check-for-updates"] = RouterOSAPIError("nope", 500)
     result = Harness(device).run("--yes")
     assert result.exit_code != 0
+
+
+_STAMP = r"^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [+-]\d{4}\] "
+
+
+def test_success_prints_timestamped_stage_lines_and_replan() -> None:
+    result = Harness(FakeUpdateDevice(upgrade_fw="7.25")).run("--yes")
+    assert result.exit_code == 0, result.output
+    lines = [ln for ln in result.output.splitlines() if re.match(_STAMP, ln)]
+    messages = [re.sub(_STAMP, "", ln) for ln in lines]
+    assert messages == [
+        "Upgrading to RouterOS 7.25 ...",
+        "RouterOS 7.25 install requested",
+        "device down",
+        "device back up",
+        "device running RouterOS 7.25",
+        "RouterBOARD firmware 7.25 upgrade requested",
+        "reboot requested",
+        "device down",
+        "device back up",
+        "device running RouterBOARD firmware 7.25",
+        "RouterOS is now 7.25.",
+        "RouterBOARD firmware is now 7.25.",
+        "re-plan started",
+    ]
+
+
+def test_failure_still_names_its_step_after_stage_lines() -> None:
+    device = FakeUpdateDevice()
+    device.version_after = "7.24"
+    result = Harness(device).run("--yes")
+    assert result.exit_code != 0
+    assert "device back up" in result.output and "step 'verify-routeros'" in result.output
+    assert "re-plan started" not in result.output

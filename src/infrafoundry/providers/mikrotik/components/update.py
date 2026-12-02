@@ -21,6 +21,7 @@ from typing import Any, Protocol
 from infrafoundry.core.exceptions import InfraFoundryError
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.provider_instances import SELECTOR_KEYS
+from infrafoundry.core.stage_progress import StageProgress, ignore_progress
 from infrafoundry.core.validation import ValidationLevel
 
 from ..client import RouterOSAPIError, RouterOSConnectionError
@@ -357,6 +358,7 @@ class RouterOSUpgrader:
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
         poll_interval: float = 5.0,
+        progress: StageProgress | None = None,
     ) -> None:
         """Initialize the upgrader.
 
@@ -365,11 +367,13 @@ class RouterOSUpgrader:
             sleep: Sleeps between polls; replaced in tests.
             clock: Monotonic clock; replaced in tests.
             poll_interval: Seconds between polls.
+            progress: Receives one message per stage boundary reached.
         """
         self._client = client
         self._sleep = sleep
         self._clock = clock
         self._poll = poll_interval
+        self._progress: StageProgress = progress or ignore_progress
 
     def upgrade(self, expected_routeros: str | None, timeout: int) -> UpgradeReport:
         """Install ``expected_routeros`` when given, then upgrade lagging RouterBOARD firmware.
@@ -414,6 +418,7 @@ class RouterOSUpgrader:
             down = True  # the device is already going down
         except RouterOSAPIError as exc:
             raise RouterOSUpgradeError("install", f"the install request failed: {exc}") from exc
+        self._progress(f"RouterOS {expected} install requested")
         self._wait_for_reboot(deadline, baseline, down, "reboot-wait", watch_update=True)
         try:
             installed = _read_update(self._client).installed_version
@@ -426,6 +431,7 @@ class RouterOSUpgrader:
                 "verify-routeros",
                 f"the device returned on {installed}; the upgrade did not install {expected}",
             )
+        self._progress(f"device running RouterOS {installed}")
 
     def _upgrade_routerboard(self, timeout: int) -> tuple[str | None, str | None]:
         try:
@@ -447,6 +453,7 @@ class RouterOSUpgrader:
             raise RouterOSUpgradeError(
                 "routerboard-upgrade", f"the firmware upgrade request failed: {exc}"
             ) from exc
+        self._progress(f"RouterBOARD firmware {target} upgrade requested")
         baseline = self._uptime()
         down = False
         try:
@@ -455,6 +462,7 @@ class RouterOSUpgrader:
             down = True
         except RouterOSAPIError as exc:
             raise RouterOSUpgradeError("reboot", f"the reboot request failed: {exc}") from exc
+        self._progress("reboot requested")
         self._wait_for_reboot(deadline, baseline, down, "reboot", watch_update=False)
         try:
             after = read_routerboard(self._client)
@@ -467,6 +475,7 @@ class RouterOSUpgrader:
                 "verify-routerboard",
                 f"the device returned on firmware {after.current_firmware}; expected {target}",
             )
+        self._progress(f"device running RouterBOARD firmware {after.current_firmware}")
         return target, None
 
     def _wait_for_reboot(
@@ -480,8 +489,12 @@ class RouterOSUpgrader:
     ) -> None:
         """Wait until the device went down and came back (or its uptime reset)."""
         if not already_down and self._wait_for_down(deadline, baseline, step, watch_update):
-            return  # the uptime reset proves a reboot that was missed; the device is up
+            # the uptime reset proves a reboot that was missed; the device is up
+            self._progress("device rebooted (uptime reset)")
+            return
+        self._progress("device down")
         self._wait_for_up(deadline, step)
+        self._progress("device back up")
 
     def _wait_for_down(
         self, deadline: float, baseline: int | None, step: str, watch_update: bool

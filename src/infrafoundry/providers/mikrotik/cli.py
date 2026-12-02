@@ -18,6 +18,7 @@ from rich.console import Console
 from rich.table import Table
 
 from infrafoundry.cli.decorators import with_orchestrator
+from infrafoundry.cli.progress import stage_printer
 from infrafoundry.core.exceptions import InfraFoundryError
 from infrafoundry.core.provider import ResourceConfig
 
@@ -44,7 +45,7 @@ class _UpgradeDeps:
 
     load_settings: Callable[[Path, str], MikroTikSettings] = load_settings
     client: Callable[[MikroTikSettings], UpdateClient] = RouterOSClient
-    upgrader: Callable[[UpdateClient], RouterOSUpgrader] = RouterOSUpgrader
+    upgrader: Callable[..., RouterOSUpgrader] = RouterOSUpgrader
 
 
 _DEPS = _UpgradeDeps()
@@ -125,6 +126,7 @@ def upgrade(
         click.echo(f"No {UPDATE_TYPE} resource in environment '{env}'; nothing to do.")
         return
     channel = declared_channel(resource)
+    say = stage_printer()
     config_dir = orchestrator.config_manager.base_dir
     with orchestrator.environment_lock(env, timeout=lock_timeout):
         settings = _DEPS.load_settings(config_dir, env)
@@ -158,19 +160,22 @@ def upgrade(
             if expected is None and not state.routerboard.lags:
                 click.echo(f"Channel switched to '{channel}'; the device is up to date.")
                 return
-            click.echo(f"Upgrading{f' to RouterOS {expected}' if expected else ''} ...")
-            report = _DEPS.upgrader(client).upgrade(expected, settings.upgrade_timeout)
+            say(f"Upgrading{f' to RouterOS {expected}' if expected else ''} ...")
+            report = _DEPS.upgrader(client, progress=say).upgrade(
+                expected, settings.upgrade_timeout
+            )
         except (InfraFoundryError, OSError) as exc:
             step = getattr(exc, "step", "check")
             raise click.ClickException(
                 _failure_message(step, exc, current_versions(client))
             ) from exc
         if report.routeros_version:
-            click.echo(f"RouterOS is now {report.routeros_version}.")
+            say(f"RouterOS is now {report.routeros_version}.")
         if report.firmware_version:
-            click.echo(f"RouterBOARD firmware is now {report.firmware_version}.")
+            say(f"RouterBOARD firmware is now {report.firmware_version}.")
         if report.routerboard_skipped:
             click.echo(f"RouterBOARD stage skipped: {report.routerboard_skipped}.")
+        say("re-plan started")
         try:
             orchestrator.plan(env, provider_filter=[PROVIDER_NAME])
         except Exception as exc:

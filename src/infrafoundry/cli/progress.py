@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import time
 from contextlib import contextmanager
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+import click
 from rich.console import Console
 from rich.live import Live
 from rich.spinner import Spinner
 from rich.text import Text
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
+
+    from infrafoundry.core.stage_progress import StageProgress
 
 # Global console instance
 _console = Console()
@@ -254,3 +258,31 @@ class OperationTimer:
     def __exit__(self, *_args: Any) -> None:
         """Stop timer on context exit."""
         self.stop()
+
+
+def stage_printer(
+    prefix: str = "",
+    *,
+    echo: Callable[[str], Any] = click.echo,
+    now: Callable[[], datetime] | None = None,
+) -> StageProgress:
+    """Return a stage-progress callback that prints one timestamped line per event.
+
+    Each line reads ``[2026-01-02 03:04:05 +0000] <prefix><message>``, in local time with
+    its UTC offset.
+
+    Args:
+        prefix: Text put before every message, such as a device label and a colon.
+        echo: Prints one line; replaced in tests.
+        now: Returns the current time; defaults to local time with an offset.
+    """
+
+    def clock() -> datetime:
+        return datetime.now().astimezone()
+
+    current = now or clock
+
+    def print_stage(message: str) -> None:
+        echo(f"[{current():%Y-%m-%d %H:%M:%S %z}] {prefix}{message}")
+
+    return print_stage

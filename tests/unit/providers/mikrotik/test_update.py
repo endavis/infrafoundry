@@ -342,3 +342,74 @@ def test_each_stage_has_its_own_deadline() -> None:
 
 def test_dataclass_defaults() -> None:
     assert not RouterBoardStatus(present=False).lags
+
+
+# -- stage progress
+
+
+def _recorded(device: FakeUpdateDevice) -> tuple[RouterOSUpgrader, list[str]]:
+    events: list[str] = []
+    clock = FakeClock()
+    upgrader = RouterOSUpgrader(
+        device, sleep=clock.sleep, clock=clock.clock, poll_interval=5.0, progress=events.append
+    )
+    return upgrader, events
+
+
+def test_progress_reports_both_stages_in_order() -> None:
+    device = FakeUpdateDevice(upgrade_fw="7.25")
+    upgrader, events = _recorded(device)
+    upgrader.upgrade("7.25", 600)
+    assert events == [
+        "RouterOS 7.25 install requested",
+        "device down",
+        "device back up",
+        "device running RouterOS 7.25",
+        "RouterBOARD firmware 7.25 upgrade requested",
+        "reboot requested",
+        "device down",
+        "device back up",
+        "device running RouterBOARD firmware 7.25",
+    ]
+
+
+def test_progress_routerboard_only_run() -> None:
+    device = FakeUpdateDevice(latest="7.24", upgrade_fw="7.25")
+    upgrader, events = _recorded(device)
+    upgrader.upgrade(None, 600)
+    assert events[0] == "RouterBOARD firmware 7.25 upgrade requested"
+    assert not any("RouterOS" in e for e in events)
+
+
+def test_progress_uptime_reset_replaces_down_and_up() -> None:
+    device = FakeUpdateDevice()
+    device.never_unreachable = True
+    upgrader, events = _recorded(device)
+    upgrader.upgrade("7.25", 600)
+    assert "device rebooted (uptime reset)" in events
+    assert "device down" not in events and "device back up" not in events
+
+
+def test_progress_stops_at_the_failed_stage() -> None:
+    device = FakeUpdateDevice()
+    device.version_after = "7.24"
+    upgrader, events = _recorded(device)
+    with pytest.raises(RouterOSUpgradeError) as caught:
+        upgrader.upgrade("7.25", 600)
+    assert caught.value.step == "verify-routeros"
+    assert events[-1] == "device back up"
+
+    device = FakeUpdateDevice(upgrade_fw="7.25")
+    device.errors["system/reboot"] = RouterOSAPIError("no", 400)
+    upgrader, events = _recorded(device)
+    with pytest.raises(RouterOSUpgradeError) as caught:
+        upgrader.upgrade(None, 600)
+    assert caught.value.step == "reboot"
+    assert events == ["RouterBOARD firmware 7.25 upgrade requested"]
+
+    device = FakeUpdateDevice()
+    device.errors["system/package/update/install"] = RouterOSAPIError("refused", 400)
+    upgrader, events = _recorded(device)
+    with pytest.raises(RouterOSUpgradeError):
+        upgrader.upgrade("7.25", 600)
+    assert events == []
