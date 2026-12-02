@@ -165,4 +165,20 @@ Only cluster data sources. Other AIQUM objects (users, alerts, notification sett
 
 The request paths and bodies are checked in unit tests against the real pynetappfoundry `AIQUMAPIClient`, with a small spec and no AIQUM. The unit tests also pin that the add is sent once without retry, with a timeout of at least 180 s that is restored afterwards, that a 409 counts as present, and that no credential reaches the logs.
 
-Not yet verified against a live AIQUM (#1378): the data source requests against the real spec, the shape of AIQUM's error JSON (the provider reads `error.message` and falls back to the HTTP status), the replacement of a data source in `error`, destroy with the wait, and the first-apply retry on a freshly built cluster.
+Verified against a lab AIQUM 9.18 with a two-node ONTAP lab cluster (#1378), with the AIQUM connection in `provider_settings.aiqum` and the data source declared by the `ontap-cluster` blueprint:
+
+| Step | Result |
+| :--- | :--- |
+| `infra plan -P aiqum` with the source already present | No changes |
+| `infra destroy -P aiqum` | The source was deleted, and destroy waited for AIQUM to finish (about a minute) |
+| `infra plan -P aiqum` | `1 to create, 0 to delete` |
+| `infra apply -P aiqum` | The source was added, and AIQUM started discovery |
+| A second `infra apply -P aiqum` | `applied 0 step(s)`, with the source `normal` |
+
+AIQUM publishes a Swagger 2.0 spec, which carries the POST body as a `body` parameter. pynetappfoundry's request-schema lookup reads only an OpenAPI 3 `requestBody`, so the add logs `_get_request_schema: no content for /admin/datasources/clusters:POST`. The request is still sent and succeeds.
+
+Not yet verified live:
+
+- the shape of AIQUM's error JSON (the provider reads `error.message` and falls back to the HTTP status);
+- the replacement of a data source in `error`;
+- the first-apply retry on a freshly built cluster.
