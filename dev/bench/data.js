@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796205551767,
+  "lastUpdate": 1796233886240,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -8250,6 +8250,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000008183256318751603",
             "extra": "mean: 88.0527548947217 usec\nrounds: 12207"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2f205dc24776d28b533cfa29a56dd549dd81338a",
+          "message": "feat: add a native aiqum provider for cluster data sources (merges PR #1741, addresses #1378)\n\n* feat: add a native aiqum provider for cluster data sources\n\nAdds an aiqum provider (ADR-0042) over pynetappfoundry's AIQUM client with\none resource type, admin.datasources.cluster: plan shows a data source to\nadd or remove, apply converges, a second apply is a no-op, and destroy\nremoves it and waits for AIQUM to finish. Credentials come from\nprovider_settings.aiqum secret refs and package secret refs and are kept\nout of logs, errors, repr and state rows.\n\nA runner can now report deferred_resources: resources whose prerequisite\nis not ready yet. The deployment executor gives the reporting runner one\nadd-only retry after the package on_create event, so an ontap-cluster's\nfirst deploy registers it in AIQUM within the same apply (ADR-0043).\n\nThe ontap-cluster blueprint declares its data source as an aiqum resource\n(aiqum_register) and ontap-aiqum-register.py is removed, destroy included.\n\nAddresses #1378\n\nBREAKING CHANGE: ontap-cluster's aiqum_address, aiqum_admin_user,\naiqum_admin_password, aiqum_ca_cert and aiqum_tls_insecure inputs are\nremoved. Configure the AIQUM connection in provider_settings.aiqum and set\naiqum_register: \"true\" on the package; a package that still sets\naiqum_address fails to load with a migration message.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\n* docs: record the aiqum provider live test results\n\nAddresses #1378\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\n* fix: keep secret references out of the resolver debug log\n\nThe debug line after a resolve logged the full secret:// reference. Log the\nbackend name only.\n\nAddresses #1378\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\n* fix: drop the resolver debug line derived from the secret reference\n\nCodeQL also flags the backend name, since it is parsed from the reference.\nThe line carried no information worth the risk, so remove it.\n\nAddresses #1378\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T17:44:24Z",
+          "tree_id": "5f312728aec7c7f24b3b1cfedff27c2c7348e5af",
+          "url": "https://github.com/endavis/infrafoundry/commit/2f205dc24776d28b533cfa29a56dd549dd81338a"
+        },
+        "date": 1796233885615,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 45.30565071190989,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0004539061632996148",
+            "extra": "mean: 22.072301893616135 msec\nrounds: 47"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 5919.335202598499,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000025047938903313847",
+            "extra": "mean: 168.93789011323688 usec\nrounds: 6625"
           }
         ]
       }
