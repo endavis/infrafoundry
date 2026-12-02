@@ -15,7 +15,13 @@ from infrafoundry.core.config.package_loader import (
 from infrafoundry.core.config.yaml_loader import load_config_yaml
 from infrafoundry.core.exceptions import InvalidConfigurationError
 from infrafoundry.core.provider import ResourceConfig
-from infrafoundry.core.provider_instances import stamp_selected
+from infrafoundry.core.provider_instances import SELECTOR_KEYS, stamp_selected
+
+# Entry-level keys that are never part of a resource's config. ``events`` is read by the
+# package loader's resource-centric parser and is kept out of config here too.
+_RESERVED_ENTRY_KEYS: frozenset[str] = frozenset(
+    {"name", "provider", "type", "import_id", "config", "events", *SELECTOR_KEYS}
+)
 
 
 class ResourceCentricLoader:
@@ -126,8 +132,7 @@ class ResourceCentricLoader:
             # Validate required fields
             self._validate_resource_item(item, config_file)
 
-            # Extract config dict (everything except provider/type/name)
-            config = item.get("config", {})
+            config = self._entry_config(item, config_file)
             # Include name in config for template convenience
             config.setdefault("name", item["name"])
 
@@ -152,6 +157,36 @@ class ResourceCentricLoader:
         stamp_selected(resources, file_selections(data), f"{config_file}: file-level selection")
 
         return resources
+
+    @staticmethod
+    def _entry_config(item: dict[str, Any], config_file: Path) -> dict[str, Any]:
+        """Return the config of a resource entry.
+
+        An entry either nests its fields under ``config:`` or carries them bare, next to
+        ``name``/``provider``/``type``. Bare fields are every key except the reserved
+        entry keys.
+
+        Args:
+            item: Resource entry mapping.
+            config_file: Config file path for error messages.
+
+        Returns:
+            A new config dict.
+
+        Raises:
+            InvalidConfigurationError: If the entry has ``config:`` and other
+                non-reserved keys.
+        """
+        extra = sorted(k for k in item if k not in _RESERVED_ENTRY_KEYS)
+        if "config" not in item:
+            return {k: item[k] for k in extra}
+        if extra:
+            raise InvalidConfigurationError(
+                f"{config_file}: resource '{item['name']}' mixes 'config:' with other "
+                f"keys {extra!r}. Put every field under 'config:' or none of them."
+            )
+        config = item["config"]
+        return dict(config) if isinstance(config, dict) else {}
 
     def _validate_resource_item(self, item: dict[str, Any], config_file: Path) -> None:
         """Validate required fields in a resource item.
