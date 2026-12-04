@@ -66,7 +66,7 @@ class Installer:
         line = LINE if self.changes else "glinet.tailscale 'ts': up to date (1.106.3)"
         return PlanEntry(line, self.changes)
 
-    def install(self, resource: ResourceConfig) -> bool:
+    def install(self, resource: ResourceConfig, *, over_tailnet: bool = False) -> bool:
         self.installed.append(resource.name)
         if self.error:
             raise TailscaleError(self.error)
@@ -244,3 +244,75 @@ def test_provider_hook_helpers(tmp_path: Path) -> None:
         assert provider.tailscale_plan("test", [lan()]) == ([], 0)
         assert provider.tailscale_apply("test", [lan()], set()) == []
     fake.install.assert_not_called()
+
+
+# ----- ssh (#1746) -----
+
+
+def _ssh_off(**extra: object) -> ResourceConfig:
+    return res(TAILSCALE_TYPE, "ts", ssh=False, **extra)
+
+
+def _go_at(action: str, address: str, tmp_path: Path, resources: list[ResourceConfig], **kw: Any):  # type: ignore[no-untyped-def]
+    with patch(f"{__name__}.SETTINGS", OpenWrtSettings(address=address)):
+        return _go(action, _provider(tmp_path), resources, **kw)
+
+
+def test_ssh_off_over_the_tailnet_is_refused_in_plan_before_ansible(tmp_path: Path) -> None:
+    ansible, installer = Ansible(), Installer()
+    result, _ = _go_at(
+        "plan", "100.64.0.1", tmp_path, [_ssh_off()], ansible=ansible, installer=installer
+    )
+    assert not result["success"] and "refused" in result["error"]
+    assert "confirm_management_change" in result["error"]
+    assert ansible.calls == 0 and installer.planned == []
+
+
+def test_ssh_off_over_the_tailnet_is_refused_in_apply_before_ansible(tmp_path: Path) -> None:
+    ansible, installer = Ansible(), Installer()
+    result, _ = _go_at(
+        "apply", "100.64.0.1", tmp_path, [_ssh_off()], ansible=ansible, installer=installer
+    )
+    assert not result["success"] and "refused" in result["error"]
+    assert ansible.calls == 0 and installer.installed == []
+
+
+def test_confirm_flag_lets_ssh_off_proceed(tmp_path: Path) -> None:
+    resource = _ssh_off(confirm_management_change=True)
+    result, _ = _go_at(
+        "apply", "100.64.0.1", tmp_path, [resource], ansible=Ansible(), installer=Installer()
+    )
+    assert result["success"]
+
+
+def test_ssh_off_over_the_lan_is_not_refused(tmp_path: Path) -> None:
+    installer = Installer()
+    result, _ = _go_at(
+        "plan", "192.0.2.2", tmp_path, [_ssh_off()], ansible=Ansible(), installer=installer
+    )
+    assert result["success"] and installer.planned == ["ts"]
+
+
+def test_plan_shows_the_extra_lines(tmp_path: Path) -> None:
+    class Extra(Installer):
+        def plan(self, resource: ResourceConfig) -> PlanEntry:
+            return PlanEntry(LINE, 1, ("glinet.tailscale 'ts': ssh off → on",))
+
+    result, output = _go_at(
+        "plan", "192.0.2.2", tmp_path, [_ts()], ansible=Ansible(), installer=Extra()
+    )
+    assert "ssh off → on" in output and "ssh off → on" in result["changes_summary"]
+
+
+def test_provider_apply_refuses_when_called_directly(tmp_path: Path) -> None:
+    provider = _provider(tmp_path)
+    with (
+        patch(
+            "infrafoundry.providers.openwrt.load_settings",
+            return_value=OpenWrtSettings(address="router.example.ts.net"),
+        ),
+        patch.object(OpenWrtProvider, "_tailscale_installer", return_value=MagicMock()) as inst,
+        pytest.raises(TailscaleError, match="confirm_management_change"),
+    ):
+        provider.tailscale_apply("test", [_ssh_off()], set())
+    inst.assert_not_called()

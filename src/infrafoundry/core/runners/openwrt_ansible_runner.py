@@ -309,16 +309,20 @@ class OpenWrtAnsibleRunner(BaseRunner):
             return None, str(exc)
 
     def _check_pass(
-        self, provider: ProviderBase, kwargs: dict[str, Any]
+        self, provider: ProviderBase, kwargs: dict[str, Any], verb: str = "plan"
     ) -> tuple[_Rendered | None, _RunResult | None, str | None, list[ResourceConfig]]:
         """Render and run the check pass shared by ``plan`` and ``apply``.
 
         Returns:
             ``(run, result, error, resources)``; ``resources`` are the provider's loaded
-            resources, so the caller does not load them twice.
+            resources, so the caller does not load them twice. A Tailscale refusal (#1746)
+            comes back as ``error`` before anything runs.
         """
         env_name = self._env_name(provider, kwargs)
         resources = self._load_resources(provider, env_name)
+        refusals = self._tailscale_refusals(provider, kwargs, resources)
+        if refusals:
+            return None, None, self._refusal_lines(verb, refusals), resources
         target_resources = kwargs.get("target_resources")
         run = cast(_OpenWrtProvider, provider).render_run(
             env_name,
@@ -332,10 +336,27 @@ class OpenWrtAnsibleRunner(BaseRunner):
         return run, result, error, resources
 
     @staticmethod
-    def _refusal_text(verb: str, result: _RunResult) -> str:
+    def _refusal_lines(verb: str, refusals: list[str]) -> str:
         return f"openwrt {verb} refused, it could cut the management connection:\n" + "\n".join(
-            f"- {r}" for r in result.refusals
+            f"- {r}" for r in refusals
         )
+
+    @classmethod
+    def _refusal_text(cls, verb: str, result: _RunResult) -> str:
+        return cls._refusal_lines(verb, result.refusals)
+
+    def _tailscale_refusals(
+        self,
+        provider: ProviderBase,
+        kwargs: dict[str, Any],
+        resources: list[ResourceConfig],
+    ) -> list[str]:
+        """Ask the provider whether a ``glinet.tailscale`` resource could cut management."""
+        hook = getattr(provider, "tailscale_refusals", None)
+        mine = self._tailscale_resources(resources, kwargs)
+        if not callable(hook) or not mine:
+            return []
+        return list(hook(self._env_name(provider, kwargs), mine))
 
     def _print_firmware(
         self, provider: ProviderBase, kwargs: dict[str, Any], resources: list[ResourceConfig]
@@ -425,7 +446,7 @@ class OpenWrtAnsibleRunner(BaseRunner):
         if not self._supports(provider):
             return PlanResult(success=True, has_changes=False, changes_summary="No changes")
         try:
-            _run_files, result, error, resources = self._check_pass(provider, kwargs)
+            _run_files, result, error, resources = self._check_pass(provider, kwargs, "plan")
         except Exception as exc:
             logger.exception("openwrt_ansible plan failed")
             return PlanResult(success=False, error=str(exc))
@@ -505,7 +526,7 @@ class OpenWrtAnsibleRunner(BaseRunner):
         if not self._supports(provider):
             return ApplyResult(success=True, resources_created=0, resources_updated=0)
         try:
-            run, checked, error, resources = self._check_pass(provider, kwargs)
+            run, checked, error, resources = self._check_pass(provider, kwargs, "apply")
             if error is not None or checked is None or run is None:
                 return ApplyResult(success=False, error=error or "openwrt check failed")
             if not checked.success:

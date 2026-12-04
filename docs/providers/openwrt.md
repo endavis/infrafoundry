@@ -111,7 +111,7 @@ Declare resources in the resource-centric format. Field names are the UCI option
 | `firewall.redirect` | `firewall` section of type `redirect` (a port forward) | `name`, default the resource name | yes |
 | `glinet.host_allowlist` | `oui-httpd.main`, option `allowed_host` (a list; [GL.iNet admin host allowlist](#glinet-admin-host-allowlist)) | none; one per device | no |
 | `glinet.firmware` | none; keeps a GL.iNet router's firmware at the vendor's latest release ([GL.iNet firmware](#glinet-firmware)) | the resource name | no |
-| `glinet.tailscale` | none; pins a GL.iNet router's Tailscale version ([GL.iNet Tailscale version](#glinet-tailscale-version)) | none; one per device | no |
+| `glinet.tailscale` | none; pins a GL.iNet router's Tailscale version and Tailscale SSH ([GL.iNet Tailscale version](#glinet-tailscale-version)) | none; one per device | no |
 
 ```yaml
 # envs/travel/resources/router.yaml
@@ -240,7 +240,7 @@ While a device upgrades, the command prints one timestamped line (local time wit
 
 ## GL.iNet Tailscale version
 
-A `glinet.tailscale` resource pins the Tailscale version of one GL.iNet router ([ADR-0044](../decisions/0044-glinet-tailscale-is-pinned-to-a-version-and-installed-by-apply-from-a-checksum-verified-build.md), issue #1742). The firmware bundles a Tailscale build that lags the releases. A device may have at most one, addressed with `device:` like any resource.
+A `glinet.tailscale` resource pins the Tailscale version and the Tailscale SSH setting of one GL.iNet router ([ADR-0044](../decisions/0044-glinet-tailscale-is-pinned-to-a-version-and-installed-by-apply-from-a-checksum-verified-build.md), issues #1742 and #1746). The firmware bundles a Tailscale build that lags the releases. A device may have at most one, addressed with `device:` like any resource.
 
 ```yaml
 # envs/dev/resources/router.yaml
@@ -252,7 +252,13 @@ A `glinet.tailscale` resource pins the Tailscale version of one GL.iNet router (
   sha256: "<64 hex characters>"   # optional; the plan prints the value to pin
 ```
 
-`version` is required and must be `X.Y.Z`. `sha256` is optional. Unknown fields, a malformed value or a second resource on a device are validation errors.
+`version` must be `X.Y.Z`. `sha256` is optional and requires `version`. `ssh` is a boolean (Tailscale SSH on or off) and `confirm_management_change` a boolean. At least one of `version` and `ssh` is required, so a resource with only `ssh` turns Tailscale SSH on without swapping the router's vendor build. Unknown fields, a malformed value or a second resource on a device are validation errors.
+
+### Tailscale SSH
+
+`ssh: true|false` is read from `tailscale debug prefs` (`RunSSH`) and set with `tailscale set --ssh=<bool>`. `infra plan` prints `glinet.tailscale 'tailscale': ssh off → on` (or `ssh up to date (on)`) in addition to any version line; a difference counts as a change. With no `version`, plan and apply make no release lookup, download or install. When both are declared, apply installs the version first, then sets `ssh`. Apply reads the setting back; a non-zero exit or a setting that did not change fails the apply.
+
+Turning SSH off on a router whose settings `address` is a tailnet address is refused at plan and apply, before any write, unless the resource sets `confirm_management_change: true`. An address counts as a tailnet address when it ends in `.ts.net`, is in `100.64.0.0/10` or `fd7a:115c:a1e0::/48`, resolves into `100.64.0.0/10`, or does not resolve. `100.64.0.0/10` is shared address space, so a router on an unrelated network in that range is refused too; the flag overrides it. With the flag over the tailnet, the change cuts the session it runs over, so it is launched detached and is not read back. Check the router over its LAN address afterwards.
 
 ### Plan
 
@@ -307,6 +313,10 @@ The router has `sha256sum` (the on-router checksum check runs) and `/usr/bin/gl_
 The same upgrade changed the router's SSH host key, so the next SSH connection failed host-key verification until the new key was confirmed on the device. After a firmware upgrade, expect this and confirm the new key before the next plan or apply; never accept it blindly.
 
 Not checked live: the byte-order probe on MIPS.
+
+**Tailscale SSH (#1746):** a firmware upgrade was observed to keep Tailscale SSH enabled once (one router, 4.11.0 to 4.11.3); that is one upgrade on one model, not a guarantee.
+
+Not checked live: whether Tailscale SSH survives a restart of the Tailscale service, and the detached turn-off path over the tailnet.
 
 ## GL.iNet admin host allowlist
 

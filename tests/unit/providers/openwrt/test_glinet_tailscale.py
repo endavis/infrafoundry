@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -15,6 +16,7 @@ import pytest
 
 from infrafoundry.providers.openwrt.glinet.tailscale import (
     FAILURES,
+    PREFS_COMMAND,
     PROBE_COMMAND,
     STAGE_DIR,
     SshOutput,
@@ -24,9 +26,13 @@ from infrafoundry.providers.openwrt.glinet.tailscale import (
     arch_asset,
     check_tailscale_resources,
     install_script,
+    is_tailnet_address,
     parse_probe,
+    parse_run_ssh,
     plan_line,
     spec_of,
+    ssh_plan_line,
+    ssh_refusals,
 )
 from infrafoundry.providers.openwrt.glinet.tailscale_release import (
     ReleaseAsset,
@@ -507,3 +513,178 @@ def test_script_restore_failure_exits_36(tmp_path: Path) -> None:
     hook.chmod(0o755)
     done = router.run(IF_RESTART=str(hook), IF_RUNNING="false")
     assert done.returncode == 36 and router.status() == "fail:36"
+
+
+# ----- ssh (#1746) -----
+
+
+def _prefs(on: bool) -> str:
+    return json.dumps({"RunSSH": on, "ControlURL": "https://controlplane.example.com"})
+
+
+class SshFake(FakeSsh):
+    """Serves the prefs read and the ``set`` command; ``works=False`` ignores the set."""
+
+    def __init__(self, probe: SshOutput, *, ssh: bool, works: bool = True, set_rc: int = 0) -> None:
+        super().__init__(probe)
+        self.ssh = ssh
+        self.works = works
+        self.set_rc = set_rc
+
+    def run(self, command: str, stdin: bytes | None = None, timeout: float = 60.0) -> SshOutput:
+        if command == PREFS_COMMAND:
+            self.calls.append((command, stdin))
+            return SshOutput(0, _prefs(self.ssh))
+        if "tailscale set --ssh=" in command:
+            self.calls.append((command, stdin))
+            if self.set_rc == 0 and self.works and "trap" not in command:
+                self.ssh = command.endswith("=true")
+            return SshOutput(self.set_rc, "", "denied")
+        return super().run(command, stdin, timeout)
+
+
+def test_ssh_schema() -> None:
+    assert check_tailscale_resources([ts(ssh=True)]) == []
+    assert check_tailscale_resources([ts(ssh=False, confirm_management_change=True)]) == []
+    assert check_tailscale_resources([ts(version="1.2.3", ssh=True)]) == []
+    assert "'ssh' must be true or false" in _messages(ts(ssh="yes"))
+    assert "'confirm_management_change' must be true or false" in _messages(
+        ts(ssh=False, confirm_management_change="yes")
+    )
+    assert "'sha256' requires 'version'" in _messages(ts(ssh=True, sha256=SHA))
+    assert "unknown field(s): channel" in _messages(ts(ssh=True, channel="x"))
+
+
+def test_spec_of_reads_ssh_and_allows_no_version() -> None:
+    spec = spec_of(ts(ssh=False, confirm_management_change=True))
+    assert spec.version is None and spec.ssh is False and spec.confirm is True
+    assert spec_of(ts(version="1.2.3")).ssh is None
+    with pytest.raises(TailscaleError):
+        spec_of(ts(ssh="yes"))
+    with pytest.raises(TailscaleError, match="requires 'version'"):
+        spec_of(ts(ssh=True, sha256=SHA))
+
+
+def test_parse_run_ssh() -> None:
+    assert parse_run_ssh('{"RunSSH": true}') is True
+    assert parse_run_ssh('{"RunSSH": false}') is False
+    for bad in ("{}", '{"RunSSH": "true"}', "not json", "[]"):
+        with pytest.raises(TailscaleError):
+            parse_run_ssh(bad)
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "router.example.ts.net",
+        "Router.Example.TS.NET.",
+        "100.64.0.1",
+        "100.127.255.254",
+        "fd7a:115c:a1e0::1",
+    ],
+)
+def test_tailnet_addresses(address: str) -> None:
+    assert is_tailnet_address(address, lambda _h: None)
+
+
+def test_non_tailnet_addresses() -> None:
+    assert not is_tailnet_address("192.0.2.1", lambda _h: None)
+    assert not is_tailnet_address("100.128.0.1", lambda _h: None)
+    assert not is_tailnet_address("2001:db8::1", lambda _h: None)
+    assert not is_tailnet_address("router.example.com", lambda _h: "192.0.2.1")
+
+
+def test_names_resolving_into_the_tailnet_and_unresolvable_names() -> None:
+    assert is_tailnet_address("router.example.com", lambda _h: "100.64.0.9")
+    assert is_tailnet_address("router.example.com", lambda _h: None)
+
+
+def test_ssh_refusals_only_for_off_on_the_tailnet_without_confirm() -> None:
+    off = ts(ssh=False)
+    assert "confirm_management_change" in ssh_refusals([off], "100.64.0.1")[0]
+    assert ssh_refusals([ts(ssh=True)], "100.64.0.1") == []
+    assert ssh_refusals([ts(version="1.2.3")], "100.64.0.1") == []
+    assert ssh_refusals([ts(ssh=False, confirm_management_change=True)], "100.64.0.1") == []
+    assert ssh_refusals([off], "192.0.2.1", lambda _h: None) == []
+    assert ssh_refusals([res("dhcp.host", "x")], "100.64.0.1") == []
+
+
+def test_ssh_plan_line() -> None:
+    assert ssh_plan_line("ts", False, True) == "glinet.tailscale 'ts': ssh off → on"
+    assert ssh_plan_line("ts", True, False) == "glinet.tailscale 'ts': ssh on → off"
+    assert "ssh up to date (on)" in ssh_plan_line("ts", True, True)
+
+
+def test_ssh_only_plan_makes_no_release_lookup() -> None:
+    releases = FakeReleases()
+    entry = installer(SshFake(SshOutput(0, probe_out()), ssh=False), releases).plan(ts(ssh=True))
+    assert entry.changes == 1 and entry.line.endswith("ssh off → on") and entry.extra == ()
+    assert releases.resolved == 0
+    same = installer(SshFake(SshOutput(0, probe_out()), ssh=True), releases).plan(ts(ssh=True))
+    assert same.changes == 0
+
+
+def test_plan_version_and_ssh_both_pending() -> None:
+    entry = installer(SshFake(SshOutput(0, probe_out()), ssh=False), FakeReleases()).plan(
+        ts(version="1.106.3", ssh=True)
+    )
+    assert entry.changes == 2
+    assert "1.102.3 → 1.106.3" in entry.line and entry.extra[0].endswith("ssh off → on")
+
+
+def test_plan_prefs_failure_raises() -> None:
+    class Broken(SshFake):
+        def run(self, command: str, stdin: bytes | None = None, timeout: float = 60.0) -> SshOutput:
+            if command == PREFS_COMMAND:
+                return SshOutput(1, "", "no such command")
+            return super().run(command, stdin, timeout)
+
+    with pytest.raises(TailscaleError, match="preferences exited 1"):
+        installer(Broken(SshOutput(0, probe_out()), ssh=False), FakeReleases()).plan(ts(ssh=True))
+
+
+def test_install_ssh_noop_when_matching() -> None:
+    ssh = SshFake(SshOutput(0, probe_out()), ssh=True)
+    assert installer(ssh, FakeReleases()).install(ts(ssh=True)) is False
+    assert not any("tailscale set" in c for c, _ in ssh.calls)
+
+
+def test_install_ssh_sets_and_reads_back() -> None:
+    ssh = SshFake(SshOutput(0, probe_out()), ssh=False)
+    releases = FakeReleases()
+    assert installer(ssh, releases).install(ts(ssh=True)) is True
+    commands = [c for c, _ in ssh.calls]
+    assert "/usr/sbin/tailscale set --ssh=true" in commands
+    assert commands[-1] == PREFS_COMMAND
+    # ssh-only: nothing staged, nothing downloaded
+    assert releases.downloaded == [] and not any(c.startswith("rm -rf") for c in commands)
+
+
+def test_install_ssh_set_failure_and_no_effect_raise() -> None:
+    with pytest.raises(TailscaleError, match="exited 1"):
+        installer(SshFake(SshOutput(0, probe_out()), ssh=False, set_rc=1), FakeReleases()).install(
+            ts(ssh=True)
+        )
+    with pytest.raises(TailscaleError, match="had no effect"):
+        installer(
+            SshFake(SshOutput(0, probe_out()), ssh=False, works=False), FakeReleases()
+        ).install(ts(ssh=True))
+
+
+def test_install_version_then_ssh() -> None:
+    ssh = SshFake(SshOutput(0, probe_out()), ssh=False)
+    ssh.polls = [SshOutput(0, "ok\n")]
+    assert installer(ssh, FakeReleases()).install(ts(version="1.106.3", ssh=True)) is True
+    commands = [c for c, _ in ssh.calls]
+    launch = next(i for i, c in enumerate(commands) if c.startswith("( trap"))
+    setting = commands.index("/usr/sbin/tailscale set --ssh=true")
+    assert launch < setting
+
+
+def test_install_ssh_off_over_the_tailnet_runs_detached_without_read_back() -> None:
+    ssh = SshFake(SshOutput(0, probe_out()), ssh=True)
+    assert installer(ssh, FakeReleases()).install(ts(ssh=False), over_tailnet=True) is True
+    commands = [c for c, _ in ssh.calls]
+    detached = [c for c in commands if "tailscale set --ssh=false" in c]
+    assert len(detached) == 1 and detached[0].startswith("( trap") and "&" in detached[0]
+    assert commands[-1] == detached[0]  # no read back after the cut

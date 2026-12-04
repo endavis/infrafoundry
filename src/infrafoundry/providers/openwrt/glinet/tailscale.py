@@ -1,16 +1,21 @@
-"""The ``glinet.tailscale`` resource: pin the Tailscale version of a GL.iNet router (#1742).
+"""The ``glinet.tailscale`` resource: pin the Tailscale version and SSH of a GL.iNet router.
 
 Component layer of ADR-0044. The resource declares a ``version`` (``X.Y.Z``) and optionally
-the ``sha256`` of the build. ``plan`` reads the installed version over SSH and reports the
+the ``sha256`` of the build, and/or ``ssh`` (Tailscale SSH on or off, #1746). At least one of
+``version`` and ``ssh`` is required. ``plan`` reads the installed version over SSH and reports the
 change; ``apply`` downloads the published tiny build on the controller, verifies it, streams
 it to the router and runs a detached install script that swaps the binary, restarts
 Tailscale, verifies the result and rolls back on any failure. The node's state, identity and
 tags (``/etc/tailscale``, ``/etc/config/tailscale``) are never touched and ``tailscale up``
-never runs.
+never runs. ``ssh`` is read from ``tailscale debug prefs`` and set with ``tailscale set
+--ssh=<bool>``; turning it off on a router managed over the tailnet is refused unless
+``confirm_management_change: true`` is set.
 """
 
 from __future__ import annotations
 
+import ipaddress
+import json
 import logging
 import re
 import shlex
@@ -25,6 +30,7 @@ from infrafoundry.core.exceptions import InfraFoundryError
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.provider_instances import SELECTOR_KEYS
 from infrafoundry.core.validation import ValidationLevel
+from infrafoundry.providers.openwrt.components.management import resolve_ipv4
 from infrafoundry.providers.openwrt.glinet.tailscale_release import (
     ReleaseAsset,
     TailscaleReleaseError,
@@ -50,7 +56,10 @@ _LEADING_VERSION_RE = re.compile(r"^(\d+\.\d+\.\d+)")
 _IGNORED_CONFIG_KEYS = (
     frozenset({"name", "provider", "type", "events", "import_id"}) | SELECTOR_KEYS
 )
-_FIELDS = frozenset({"version", "sha256"})
+FLAG_CONFIRM = "confirm_management_change"
+_FIELDS = frozenset({"version", "sha256", "ssh", FLAG_CONFIRM})
+_TAILNET_V4 = ipaddress.IPv4Network("100.64.0.0/10")
+_TAILNET_V6 = ipaddress.IPv6Network("fd7a:115c:a1e0::/48")
 
 ARCH_ASSETS = {
     "aarch64": "tailscaled-linux-arm64",
@@ -152,8 +161,10 @@ class TailscaleSpec:
     """The declared version and optional pinned checksum."""
 
     name: str
-    version: str
+    version: str | None
     sha256: str | None
+    ssh: bool | None = None
+    confirm: bool = False
 
 
 @dataclass(frozen=True)
@@ -173,6 +184,7 @@ class PlanEntry:
 
     line: str
     changes: int
+    extra: tuple[str, ...] = ()
 
 
 def check_tailscale_resources(resources: list[ResourceConfig]) -> list[SchemaFinding]:
@@ -182,8 +194,9 @@ def check_tailscale_resources(resources: list[ResourceConfig]) -> list[SchemaFin
         resources: Resources of any type; only ``glinet.tailscale`` is checked.
 
     Returns:
-        Error findings: a bad name, a missing or malformed ``version``, a malformed
-        ``sha256``, an unknown field, or more than one per device.
+        Error findings: a bad name, neither ``version`` nor ``ssh``, a malformed
+        ``version`` or ``sha256``, a ``sha256`` without ``version``, a non-boolean ``ssh`` or
+        ``confirm_management_change``, an unknown field, or more than one per device.
     """
     findings: list[SchemaFinding] = []
     seen = 0
@@ -208,11 +221,20 @@ def check_tailscale_resources(resources: list[ResourceConfig]) -> list[SchemaFin
         if extra:
             error("unknown field(s): " + ", ".join(extra))
         version = config.get("version")
-        if not isinstance(version, str) or not _VERSION_RE.match(version):
+        if version is None and "version" not in config and "ssh" not in config:
+            error("'version' is required unless 'ssh' is set (at least one of them)")
+        elif "version" in config and (
+            not isinstance(version, str) or not _VERSION_RE.match(version)
+        ):
             error("'version' is required and must be a version such as \"1.106.3\"")
         sha = config.get("sha256")
         if sha is not None and (not isinstance(sha, str) or not _SHA256_RE.match(sha)):
             error("'sha256' must be 64 hexadecimal characters")
+        elif sha is not None and "version" not in config:
+            error("'sha256' requires 'version'")
+        for flag in ("ssh", FLAG_CONFIRM):
+            if flag in config and not isinstance(config[flag], bool):
+                error(f"'{flag}' must be true or false")
         if seen == 2:
             error("only one glinet.tailscale resource is allowed per device")
     return findings
@@ -227,11 +249,25 @@ def spec_of(resource: ResourceConfig) -> TailscaleSpec:
     config = resource.config or {}
     version = config.get("version")
     sha = config.get("sha256")
-    if not isinstance(version, str) or not _VERSION_RE.match(version):
+    ssh = config.get("ssh")
+    confirm = config.get(FLAG_CONFIRM, False)
+    if version is None and ssh is None:
+        raise TailscaleError(f"{TAILSCALE_TYPE} '{resource.name}': 'version' or 'ssh' is required")
+    if version is not None and (not isinstance(version, str) or not _VERSION_RE.match(version)):
         raise TailscaleError(f"{TAILSCALE_TYPE} '{resource.name}': 'version' is not valid")
     if sha is not None and (not isinstance(sha, str) or not _SHA256_RE.match(sha)):
         raise TailscaleError(f"{TAILSCALE_TYPE} '{resource.name}': 'sha256' is not valid")
-    return TailscaleSpec(resource.name, version, sha.lower() if isinstance(sha, str) else None)
+    if sha is not None and version is None:
+        raise TailscaleError(f"{TAILSCALE_TYPE} '{resource.name}': 'sha256' requires 'version'")
+    if (ssh is not None and not isinstance(ssh, bool)) or not isinstance(confirm, bool):
+        raise TailscaleError(f"{TAILSCALE_TYPE} '{resource.name}': 'ssh' must be true or false")
+    return TailscaleSpec(
+        resource.name,
+        version,
+        sha.lower() if isinstance(sha, str) else None,
+        ssh,
+        confirm,
+    )
 
 
 def arch_asset(machine: str, endian: str) -> str:
@@ -289,6 +325,91 @@ def parse_probe(stdout: str) -> Probe:
         layout_ok=True,
         free_kb=int(free) if free.isdigit() else None,
     )
+
+
+PREFS_COMMAND = f"{BIN_DIR}/tailscale debug prefs 2>/dev/null"
+"""Read-only: the node's preferences as JSON; ``RunSSH`` is Tailscale SSH."""
+
+
+def parse_run_ssh(stdout: str) -> bool:
+    """Read ``RunSSH`` from the output of ``tailscale debug prefs``.
+
+    Raises:
+        TailscaleError: If the output is not JSON or ``RunSSH`` is missing or not a boolean.
+    """
+    try:
+        prefs = json.loads(stdout)
+    except ValueError:
+        raise TailscaleError("the router's Tailscale preferences are not readable JSON") from None
+    value = prefs.get("RunSSH") if isinstance(prefs, dict) else None
+    if not isinstance(value, bool):
+        raise TailscaleError("the router's Tailscale preferences do not report RunSSH")
+    return value
+
+
+def is_tailnet_address(address: str, resolve: Callable[[str], str | None] = resolve_ipv4) -> bool:
+    """Return whether a management address is reached over the tailnet.
+
+    True for a ``.ts.net`` name (case-insensitive, trailing dot ignored), an address in
+    ``100.64.0.0/10`` (shared CGNAT space, so a false match is possible), an IPv6 literal in
+    ``fd7a:115c:a1e0::/48``, a name resolving into ``100.64.0.0/10``, and a name that does not
+    resolve (the safe default).
+    """
+    host = address.strip().rstrip(".").lower()
+    if host.endswith(".ts.net"):
+        return True
+    try:
+        literal = ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        if isinstance(literal, ipaddress.IPv6Address):
+            return literal in _TAILNET_V6
+        return literal in _TAILNET_V4
+    resolved = resolve(host)
+    if resolved is None:
+        return True
+    try:
+        return ipaddress.IPv4Address(resolved) in _TAILNET_V4
+    except ValueError:
+        return True
+
+
+def ssh_refusals(
+    resources: list[ResourceConfig],
+    address: str,
+    resolve: Callable[[str], str | None] = resolve_ipv4,
+) -> list[str]:
+    """Return the refusals for turning Tailscale SSH off over the tailnet.
+
+    Args:
+        resources: Resources of any type; only ``glinet.tailscale`` is checked.
+        address: The settings address of the device.
+        resolve: Resolves a name to IPv4; replaced in tests.
+
+    Returns:
+        One message per resource with ``ssh: false`` and no ``confirm_management_change``
+        whose device is managed over the tailnet.
+    """
+    refusals: list[str] = []
+    for resource in resources:
+        if resource.type != TAILSCALE_TYPE:
+            continue
+        spec = spec_of(resource)
+        if spec.ssh is False and not spec.confirm and is_tailnet_address(address, resolve):
+            refusals.append(
+                f"{TAILSCALE_TYPE} '{spec.name}' turns Tailscale SSH off on a router managed "
+                f"over the tailnet (address {address}); set {FLAG_CONFIRM}: true to allow it"
+            )
+    return refusals
+
+
+def ssh_plan_line(name: str, current: bool, desired: bool) -> str:
+    """Return the plan line for the Tailscale SSH setting."""
+    word = {True: "on", False: "off"}
+    if current == desired:
+        return f"{TAILSCALE_TYPE} '{name}': ssh up to date ({word[desired]})"
+    return f"{TAILSCALE_TYPE} '{name}': ssh {word[current]} → {word[desired]}"
 
 
 def plan_line(name: str, current: str | None, spec: TailscaleSpec, sha256: str | None) -> str:
@@ -483,7 +604,22 @@ class TailscaleInstaller:
             )
         return parse_probe(result.stdout)
 
+    def read_ssh(self, name: str) -> bool:
+        """Read whether Tailscale SSH is on.
+
+        Raises:
+            TailscaleError: If the preferences cannot be read.
+        """
+        result = self._ssh.run(PREFS_COMMAND)
+        if result.returncode != 0:
+            raise TailscaleError(
+                f"{TAILSCALE_TYPE} '{name}': reading the Tailscale preferences exited "
+                f"{result.returncode}: {result.stderr.strip()[:200]}"
+            )
+        return parse_run_ssh(result.stdout)
+
     def _asset(self, spec: TailscaleSpec, probe: Probe) -> ReleaseAsset:
+        assert spec.version is not None  # callers check
         name = arch_asset(probe.machine, probe.endian)
         try:
             asset = self._releases.resolve(spec.version, name)
@@ -512,19 +648,34 @@ class TailscaleInstaller:
         """
         spec = spec_of(resource)
         probe = self.probe()
-        if probe.version == spec.version:
-            return PlanEntry(plan_line(spec.name, probe.version, spec, None), 0)
-        asset = self._asset(spec, probe)
-        return PlanEntry(plan_line(spec.name, probe.version, spec, asset.sha256), 1)
+        lines: list[str] = []
+        changes = 0
+        if spec.version is not None:
+            if probe.version == spec.version:
+                lines.append(plan_line(spec.name, probe.version, spec, None))
+            else:
+                asset = self._asset(spec, probe)
+                lines.append(plan_line(spec.name, probe.version, spec, asset.sha256))
+                changes += 1
+        if spec.ssh is not None:
+            current = self.read_ssh(spec.name)
+            lines.append(ssh_plan_line(spec.name, current, spec.ssh))
+            changes += int(current != spec.ssh)
+        return PlanEntry(lines[0], changes, tuple(lines[1:]))
 
-    def install(self, resource: ResourceConfig) -> bool:
-        """Bring the router to the declared version.
+    def install(self, resource: ResourceConfig, *, over_tailnet: bool = False) -> bool:
+        """Bring the router to the declared version and Tailscale SSH setting.
+
+        The version is installed first, then ``ssh`` is set (the preferences live in the
+        node state, which the install does not touch).
 
         Args:
             resource: The ``glinet.tailscale`` resource.
+            over_tailnet: The router is managed over the tailnet, so turning SSH off cuts
+                this session; the change then runs detached and is not read back.
 
         Returns:
-            True when the build was installed, False when the version already matched
+            True when anything was changed, False when the router already matched
             (no download, no write).
 
         Raises:
@@ -534,16 +685,51 @@ class TailscaleInstaller:
         spec = spec_of(resource)
         with self._lock:
             probe = self.probe()
-            if probe.version == spec.version:
-                return False
-            asset = self._asset(spec, probe)
-            try:
-                data = self._releases.download(asset, spec.sha256)
-            except TailscaleReleaseError as exc:
-                raise TailscaleError(f"{TAILSCALE_TYPE} '{spec.name}': {exc}") from None
-            self._stage(data, asset)
-            self._wait(spec)
+            changed = False
+            if spec.version is not None and probe.version != spec.version:
+                asset = self._asset(spec, probe)
+                try:
+                    data = self._releases.download(asset, spec.sha256)
+                except TailscaleReleaseError as exc:
+                    raise TailscaleError(f"{TAILSCALE_TYPE} '{spec.name}': {exc}") from None
+                self._stage(data, asset)
+                self._wait(spec)
+                changed = True
+            if spec.ssh is not None and self._set_ssh(spec, spec.ssh, over_tailnet):
+                changed = True
+            return changed
+
+    def _set_ssh(self, spec: TailscaleSpec, desired: bool, over_tailnet: bool) -> bool:
+        """Set Tailscale SSH when it differs; return whether it was changed."""
+        if self.read_ssh(spec.name) == desired:
+            return False
+        command = f"{BIN_DIR}/tailscale set --ssh={'true' if desired else 'false'}"
+        if over_tailnet and not desired:
+            # Turning SSH off cuts the session this runs over: launch it detached, as the
+            # install is, and do not read it back.
+            launch = (
+                f"( trap '' HUP PIPE; exec {command} ) > /dev/null 2>&1 < /dev/null & echo started"
+            )
+            self._must(launch, f"{TAILSCALE_TYPE} '{spec.name}': could not turn ssh off")
+            logger.warning(
+                "%s '%s': Tailscale SSH was turned off over the tailnet and not read back; "
+                "check the router over its LAN address",
+                TAILSCALE_TYPE,
+                spec.name,
+            )
             return True
+        result = self._ssh.run(command)
+        if result.returncode != 0:
+            raise TailscaleError(
+                f"{TAILSCALE_TYPE} '{spec.name}': 'tailscale set --ssh' exited "
+                f"{result.returncode}: {result.stderr.strip()[:200]}"
+            )
+        if self.read_ssh(spec.name) != desired:
+            raise TailscaleError(
+                f"{TAILSCALE_TYPE} '{spec.name}': 'tailscale set --ssh' had no effect; "
+                "the router still reports the previous setting"
+            )
+        return True
 
     def _stage(self, data: bytes, asset: ReleaseAsset) -> None:
         stage = shlex.quote(STAGE_DIR)
@@ -613,6 +799,8 @@ def _failure(status: str) -> str:
 __all__ = [
     "ARCH_ASSETS",
     "FAILURES",
+    "FLAG_CONFIRM",
+    "PREFS_COMMAND",
     "PROBE_COMMAND",
     "TAILSCALE_ADDRESS_PREFIX",
     "TAILSCALE_TYPE",
@@ -627,7 +815,11 @@ __all__ = [
     "arch_asset",
     "check_tailscale_resources",
     "install_script",
+    "is_tailnet_address",
     "parse_probe",
+    "parse_run_ssh",
     "plan_line",
     "spec_of",
+    "ssh_plan_line",
+    "ssh_refusals",
 ]
