@@ -235,10 +235,33 @@ def test_install_streams_launches_detached_and_polls_until_ok() -> None:
     assert releases.downloaded == [SHA]
     streamed = [s for _, s in ssh.calls if s]
     assert BUILD in streamed and install_script().encode() in streamed
-    launch = next(c for c, _ in ssh.calls if c.startswith("nohup"))
+    launch = next(c for c, _ in ssh.calls if c.startswith("( trap"))
     assert f"1.106.3 {SHA} 6000000" in launch and launch.endswith("echo started")
     assert launch.count("&") >= 1 and "< /dev/null" in launch
+    # busybox on GL.iNet may lack nohup; the launch must not need it (#1742 live test).
+    assert "nohup" not in launch
+    # The script writes its own first status, so a failed launch leaves none.
+    assert not any("status" in c for c, _ in ssh.calls if c.startswith("rm -rf") and "mkdir" in c)
     assert ssh.calls[-1][0].startswith("rm -rf")
+
+
+def test_install_reports_a_script_that_never_started() -> None:
+    """No status after the start grace: the launch failed, and the log tail is reported."""
+
+    class NeverStarted(FakeSsh):
+        def run(self, command: str, stdin: bytes | None = None, timeout: float = 60.0) -> SshOutput:
+            if command.startswith("tail -n 5"):
+                self.calls.append((command, stdin))
+                return SshOutput(0, "/bin/sh: something: not found\n")
+            return super().run(command, stdin, timeout)
+
+    missing = SshOutput(1, "", "No such file or directory")
+    ssh = NeverStarted(SshOutput(0, probe_out()), [missing] * 20)
+    with pytest.raises(TailscaleError) as raised:
+        installer(ssh, FakeReleases()).install(ts(version="1.106.3"))
+    assert raised.match("did not start")
+    assert raised.match("not changed")
+    assert raised.match("something: not found")
 
 
 def test_install_tolerates_a_disconnect_then_ok() -> None:
@@ -305,7 +328,7 @@ def test_two_installs_do_not_overlap() -> None:
     class Slow(FakeSsh):
         def run(self, command: str, stdin: bytes | None = None, timeout: float = 60.0):  # type: ignore[no-untyped-def]
             nonlocal active, peak
-            if command.startswith("nohup"):
+            if command.startswith("( trap"):
                 with guard:
                     active += 1
                     peak = max(peak, active)

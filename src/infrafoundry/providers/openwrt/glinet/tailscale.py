@@ -325,6 +325,10 @@ fail() {
     exit "$1"
 }
 
+# The script itself reports that it runs: a launch that never starts leaves no
+# status, which the host reports within its start grace period (#1742).
+finish running
+
 has_version() {
     case "$1" in
         "$VERSION"|"$VERSION"[!0-9.]*) return 0 ;;
@@ -543,7 +547,7 @@ class TailscaleInstaller:
 
     def _stage(self, data: bytes, asset: ReleaseAsset) -> None:
         stage = shlex.quote(STAGE_DIR)
-        prepare = f"rm -rf {stage} && mkdir -p {stage} && echo running > {stage}/status"
+        prepare = f"rm -rf {stage} && mkdir -p {stage}"
         self._must(prepare, "could not prepare the staging directory")
         self._must(f"cat > {stage}/tailscaled", "could not upload the build", data)
         self._must(
@@ -552,9 +556,12 @@ class TailscaleInstaller:
             install_script().encode(),
         )
         args = " ".join(shlex.quote(a) for a in (asset.version, asset.sha256, str(asset.size)))
+        # No nohup: GL.iNet's busybox may lack it. The subshell ignores the SIGHUP
+        # and SIGPIPE a closing SSH session sends, so a Tailscale restart that cuts
+        # the session cannot stop the script.
         launch = (
-            f"nohup sh {stage}/install.sh {args} > {stage}/install.log 2>&1 < /dev/null & "
-            "echo started"
+            f"( trap '' HUP PIPE; exec sh {stage}/install.sh {args} ) "
+            f"> {stage}/install.log 2>&1 < /dev/null & echo started"
         )
         self._must(launch, "could not start the install script")
 
@@ -565,9 +572,18 @@ class TailscaleInstaller:
 
     def _wait(self, spec: TailscaleSpec) -> None:
         """Poll the status file over fresh connections until it reads ``ok`` or ``fail``."""
-        deadline = self._clock() + self._timeout
+        started = self._clock()
+        deadline = started + self._timeout
+        stage = shlex.quote(STAGE_DIR)
         while True:
-            result = self._ssh.run(f"cat {shlex.quote(STAGE_DIR)}/status")
+            result = self._ssh.run(f"cat {stage}/status")
+            if result.returncode == 1 and self._clock() - started >= START_GRACE:
+                # The status file is still missing: the script never started.
+                log = self._ssh.run(f"tail -n 5 {stage}/install.log").stdout.strip()
+                raise TailscaleError(
+                    f"{TAILSCALE_TYPE} '{spec.name}': the install script did not start; "
+                    f"the router's Tailscale was not changed (install.log: {log or 'empty'})"
+                )
             if result.returncode == 0:
                 status = result.stdout.strip()
                 if status == "ok":
@@ -581,6 +597,10 @@ class TailscaleInstaller:
                     "report; the router may still be installing, run a plan to check"
                 )
             self._sleep(self._poll)
+
+
+START_GRACE = 20.0
+"""Seconds the install script has to write its first status before the launch counts as failed."""
 
 
 def _failure(status: str) -> str:

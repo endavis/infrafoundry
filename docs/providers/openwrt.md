@@ -289,9 +289,20 @@ The builds are the published tiny (UPX) releases of [admonstrator/glinet-tailsca
 - A firmware upgrade can replace the binary; `sysupgrade.conf` is not edited, so a revert shows up in the next plan or drift run and `apply` restores it. `foundry provider openwrt upgrade` only re-plans afterwards.
 - A device that declares only a `glinet.tailscale` resource runs no `ansible-playbook`, and `infra doctor` reports the ucode and ubus rollback checks as not needed.
 
-### Unverified details
+### Live verification
 
-Not yet checked on a real router: `sha256sum` on GL.iNet SDK4 (the size check is the fallback), whether `/usr/bin/gl_tailscale` exists (the script restarts through it when present, else `/etc/init.d/tailscale`), the byte-order probe on MIPS, and whether the version survives a firmware upgrade or a reboot. A live test is still to be run.
+**Live-verified (#1742)** on an aarch64 GL.iNet router running firmware 4.8.5, reached over Tailscale SSH, with about 31 MB of free flash. The router ran a 1.102.3 tiny build over the vendor's packaged Tailscale.
+
+| Step | Result |
+| :--- | :--- |
+| `infra plan` | `1.102.3 → 1.106.3 (sha256 …)` |
+| `infra apply` | Installed 1.106.3 in under a minute and removed the staging directory. The node ID, node key and tags were unchanged. |
+| A second `infra plan` | `up to date` |
+| Reboot | The router came back on 1.106.3, with `tailscaled` running |
+
+The router has `sha256sum` (the on-router checksum check runs) and `/usr/bin/gl_tailscale` (the restart goes through it). It has no `nohup`, which is why the script is detached with a subshell that ignores SIGHUP. The first live run, with `nohup`, failed: the script never started, and the router was left unchanged.
+
+Not checked live: the byte-order probe on MIPS, and whether the version survives a firmware upgrade. A firmware upgrade that restores the bundled build shows up as a change on the next plan.
 
 ## GL.iNet admin host allowlist
 
