@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796394175472,
+  "lastUpdate": 1796417550300,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -8364,6 +8364,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00001085955852360353",
             "extra": "mean: 160.10412207503379 usec\nrounds: 7094"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ac792b7f87ddb1ab75148aa88211f4e2184a3a75",
+          "message": "feat: manage tailscale ssh on gl.inet routers (merges PR #1747, addresses #1746)\n\nAdd an optional boolean `ssh` field to the glinet.tailscale resource.\nPlan reads RunSSH from `tailscale debug prefs` and reports a change only\nwhen it differs; apply runs `tailscale set --ssh=<bool>` and reads the\nvalue back, failing when it did not take effect.\n\n`version` is now optional so Tailscale SSH can be managed without\nswapping the vendor build; at least one of `version` or `ssh` is\nrequired, and `sha256` requires `version`.\n\nTurning SSH off on a router whose settings address is a tailnet address\ncuts the management connection, so plan and apply refuse it before any\nwrite unless `confirm_management_change: true` is set. With the flag,\nthe change over the tailnet is launched detached and not read back.\n\nAddresses #1746\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T20:51:29Z",
+          "tree_id": "74c5ba85092824e66c704387a0b22d052eecf25f",
+          "url": "https://github.com/endavis/infrafoundry/commit/ac792b7f87ddb1ab75148aa88211f4e2184a3a75"
+        },
+        "date": 1796417548917,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 83.27037619393778,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0005805418940354329",
+            "extra": "mean: 12.00907268235449 msec\nrounds: 85"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12246.889072568323,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000011665046064447513",
+            "extra": "mean: 81.65338920558115 usec\nrounds: 13859"
           }
         ]
       }
