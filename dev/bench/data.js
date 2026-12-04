@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796233886240,
+  "lastUpdate": 1796370882496,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -8288,6 +8288,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000025047938903313847",
             "extra": "mean: 168.93789011323688 usec\nrounds: 6625"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "707b2a6d03b51a3346233fae9bbcd58aeec53dd4",
+          "message": "feat: pin the tailscale version of gl.inet routers (merges PR #1743, addresses #1742)\n\n* feat: pin the tailscale version of gl.inet routers\n\nAdds a glinet.tailscale resource to the openwrt provider with a required\nversion (and an optional sha256 pin). Plan reads the installed version over\nSSH and shows the change; apply installs the matching tiny build of the\nglinet-tailscale-updater project after verifying its checksum against the\nrelease's checksums.txt, the GitHub asset digest and the declared sha256,\nthen swaps it in atomically, restarts Tailscale and verifies the version,\nrolling back on any failure. Node state and identity are never touched.\nDrift and plan show a firmware upgrade that restores the bundled build.\n\nADR-0044 records the build source and trust decision.\n\nAddresses #1742\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\n* fix: start the gl.inet tailscale install without nohup\n\nGL.iNet busybox has no nohup, so the detached install script never ran and\nthe host waited out its deadline on a status the launcher had written. Detach\nwith a subshell that ignores SIGHUP and SIGPIPE, have the script write its own\nfirst status, and report a launch that never started (with the install log\ntail) after a short grace period. Records the live test in the provider docs.\n\nAddresses #1742\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T07:54:02Z",
+          "tree_id": "5162b5f4846b49b732bc6f37a3d70e3a4e05af61",
+          "url": "https://github.com/endavis/infrafoundry/commit/707b2a6d03b51a3346233fae9bbcd58aeec53dd4"
+        },
+        "date": 1796370881703,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 82.96919916946604,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0008028292352623397",
+            "extra": "mean: 12.052665447059246 msec\nrounds: 85"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 13064.712372436445,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000005833829214214254",
+            "extra": "mean: 76.54206013059816 usec\nrounds: 14086"
           }
         ]
       }
