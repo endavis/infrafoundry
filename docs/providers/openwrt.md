@@ -302,7 +302,11 @@ The builds are the published tiny (UPX) releases of [admonstrator/glinet-tailsca
 
 The router has `sha256sum` (the on-router checksum check runs) and `/usr/bin/gl_tailscale` (the restart goes through it). It has no `nohup`, which is why the script is detached with a subshell that ignores SIGHUP. The first live run, with `nohup`, failed: the script never started, and the router was left unchanged.
 
-Not checked live: the byte-order probe on MIPS, and whether the version survives a firmware upgrade. A firmware upgrade that restores the bundled build shows up as a change on the next plan.
+**Firmware upgrade (#1744):** a second aarch64 GL.iNet router, running firmware 4.11.0 with a 1.106.3 tiny build that `glinet.tailscale` had installed, was upgraded to 4.11.3 with `foundry provider openwrt upgrade`. Afterwards it still ran 1.106.3, and the next `infra plan` showed `up to date`. This was one upgrade on one model, so it is not a guarantee. A firmware upgrade that restores the bundled build still shows up as a change on the next plan and in drift.
+
+The same upgrade changed the router's SSH host key, so the next SSH connection failed host-key verification until the new key was confirmed on the device. After a firmware upgrade, expect this and confirm the new key before the next plan or apply; never accept it blindly.
+
+Not checked live: the byte-order probe on MIPS.
 
 ## GL.iNet admin host allowlist
 
