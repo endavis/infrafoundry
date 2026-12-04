@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796370882496,
+  "lastUpdate": 1796394175472,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -8326,6 +8326,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000005833829214214254",
             "extra": "mean: 76.54206013059816 usec\nrounds: 14086"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a58366f9ce34d82eb14d0590c114205a2e719f6d",
+          "message": "docs: record that the gl.inet tailscale build survived a firmware upgrade (merges PR #1745, addresses #1744)\n\nA GL.iNet router running a 1.106.3 tiny build installed by\nglinet.tailscale kept that build across a firmware upgrade from 4.11.0\nto 4.11.3, and the next plan showed it up to date. Record the result,\nits one-upgrade caveat, and the SSH host-key change the upgrade caused.\n\nAddresses #1744\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T14:22:00Z",
+          "tree_id": "bd1ecc7b8417dbee68b6564eca850fb24b67b0ee",
+          "url": "https://github.com/endavis/infrafoundry/commit/a58366f9ce34d82eb14d0590c114205a2e719f6d"
+        },
+        "date": 1796394174691,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 45.383068214210816,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0023964944156198947",
+            "extra": "mean: 22.034649470589777 msec\nrounds: 51"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6245.9353765504175,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00001085955852360353",
+            "extra": "mean: 160.10412207503379 usec\nrounds: 7094"
           }
         ]
       }
