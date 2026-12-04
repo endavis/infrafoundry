@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
@@ -16,6 +17,7 @@ from infrafoundry.providers.openwrt.glinet.firmware import (
 )
 from infrafoundry.providers.openwrt.glinet.rpc import GlinetUnreachableError
 from infrafoundry.providers.openwrt.glinet.settings import GlinetWebSettings
+from infrafoundry.providers.openwrt.glinet.tailscale import TAILSCALE_TYPE
 from infrafoundry.providers.openwrt.schema import SPECS
 from infrafoundry.providers.openwrt.settings import OpenWrtSettings, OpenWrtSettingsError
 from infrafoundry.providers.openwrt.validator import OpenWrtValidator, ssh_argv
@@ -109,7 +111,7 @@ def test_plan_line_settings_failure_is_a_warning(tmp_path: Path) -> None:
 def test_register_returns_metadata_with_cli_registration() -> None:
     meta = register()
     assert meta.name == "openwrt" and meta.provider_class is OpenWrtProvider
-    assert meta.resource_types == [*SPECS, FIRMWARE_TYPE]
+    assert meta.resource_types == [*SPECS, FIRMWARE_TYPE, TAILSCALE_TYPE]
     assert callable(meta.cli_registration)
 
 
@@ -165,3 +167,48 @@ def test_ssh_argv_host_key_alias() -> None:
     pinned = ssh_argv(SETTINGS, "true", host_key_alias="192.0.2.2")
     assert "StrictHostKeyChecking=yes" in pinned and "HostKeyAlias=192.0.2.2" in pinned
     assert pinned[-3:] == ["--", "192.0.2.2", "true"]
+
+
+# ----- glinet.tailscale (#1742) -----
+
+
+def test_tailscale_type_is_registered_with_its_address_prefix() -> None:
+    provider = OpenWrtProvider(Path("."), Path("."))
+    assert TAILSCALE_TYPE in provider.get_resource_types()
+    assert provider.get_dependencies()[TAILSCALE_TYPE] == []
+    assert provider.get_terraform_resource_types()[TAILSCALE_TYPE] == ["openwrt_glinet_tailscale"]
+
+
+def test_tailscale_schema_findings_reach_the_report() -> None:
+    report = _validate({"address": "192.0.2.2"}, res(TAILSCALE_TYPE, "ts", version="1.2"))
+    assert any("'version' is required" in m for m in _failed(report))
+    assert (
+        _failed(_validate({"address": "192.0.2.2"}, res(TAILSCALE_TYPE, "ts", version="1.2.3")))
+        == []
+    )
+
+
+def _checks(*resources: object) -> dict[str, str]:
+    report = ValidationReport()
+    validator = OpenWrtValidator(
+        make_env({"address": "192.0.2.2"}),
+        report,
+        Path("."),
+        run=lambda argv: subprocess.CompletedProcess(argv, 0, "uci\napply rollback confirm\n", ""),
+        which=lambda _name: "/usr/bin/ansible-playbook",
+        collections_lookup=lambda: {"community.openwrt": "1.11.0"},
+    )
+    with patch("infrafoundry.providers.openwrt.validator.load_settings", return_value=SETTINGS):
+        validator.validate_connectivity(list(resources))  # type: ignore[arg-type]
+    return {r.check_name: r.message for r in report.results}
+
+
+def test_tailscale_only_device_does_not_need_ucode_or_ubus_rollback() -> None:
+    checks = _checks(res(TAILSCALE_TYPE, "ts", version="1.2.3"))
+    assert checks["openwrt_ucode"] == "not needed: only glinet.tailscale resources are declared"
+    assert "not needed" in checks["openwrt_ubus_rollback"]
+
+
+def test_tailscale_with_uci_resources_still_needs_ucode() -> None:
+    checks = _checks(res(TAILSCALE_TYPE, "ts", version="1.2.3"), lan())
+    assert "not needed" not in checks["openwrt_ucode"]

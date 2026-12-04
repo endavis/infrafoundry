@@ -40,6 +40,12 @@ logger = logging.getLogger(__name__)
 FIRMWARE_TYPE = "glinet.firmware"
 """Resource type the plan reports on (the provider package owns the definition, ADR-0036)."""
 
+TAILSCALE_TYPE = "glinet.tailscale"
+"""Resource type the runner hands to the provider's Tailscale hooks (ADR-0044)."""
+
+TAILSCALE_ADDRESS_PREFIX = "openwrt_glinet_tailscale"
+"""Pseudo address prefix of its outcomes (the provider package owns the definition)."""
+
 ANSIBLE_BINARY = "ansible-playbook"
 """The executable the runner resolves and runs (``tool_name`` is only the registry key)."""
 
@@ -377,6 +383,35 @@ class OpenWrtAnsibleRunner(BaseRunner):
             style = "yellow" if warning else "dim"
             self.console.print(f"  [{style}]{label}: {escape(line)}[/{style}]")
 
+    @staticmethod
+    def _tailscale_resources(
+        resources: list[ResourceConfig], kwargs: dict[str, Any]
+    ) -> list[ResourceConfig]:
+        """Return the ``glinet.tailscale`` resources the run covers (``target_resources``)."""
+        found = [r for r in resources if r.type == TAILSCALE_TYPE]
+        targets = kwargs.get("target_resources")
+        if targets:
+            found = [r for r in found if r.name in targets]
+        return found
+
+    def _tailscale_plan(
+        self,
+        provider: ProviderBase,
+        kwargs: dict[str, Any],
+        resources: list[ResourceConfig],
+    ) -> tuple[list[str], int]:
+        """Ask the provider for the Tailscale version change; ``(lines, changes)``.
+
+        Raises:
+            Exception: Whatever the hook raises; the caller fails the plan with it.
+        """
+        hook = getattr(provider, "tailscale_plan", None)
+        mine = self._tailscale_resources(resources, kwargs)
+        if not callable(hook) or not mine:
+            return [], 0
+        lines, changes = hook(self._env_name(provider, kwargs), mine)
+        return list(lines), int(changes)
+
     def plan(self, provider: ProviderBase, **kwargs: Any) -> PlanResult:
         """Diff the YAML against the device with a check-mode run; writes nothing.
 
@@ -400,16 +435,28 @@ class OpenWrtAnsibleRunner(BaseRunner):
             return PlanResult(success=False, error=result.error or "openwrt plan failed")
         if result.refusals:
             return PlanResult(success=False, error=self._refusal_text("plan", result))
+        try:
+            tailscale_lines, tailscale_changes = self._tailscale_plan(provider, kwargs, resources)
+        except Exception as exc:  # a version that cannot be planned fails the plan (ADR-0044)
+            logger.warning("openwrt_ansible tailscale plan failed: %s", type(exc).__name__)
+            return PlanResult(success=False, error=str(exc))
         lines = result.summary_lines()
         for line in lines:
             self.console.print(f"  [dim]{self._label(provider)}: {escape(line)}[/dim]")
+        for line in tailscale_lines:
+            self.console.print(f"  [dim]{self._label(provider)}: {escape(line)}[/dim]")
         self._print_firmware(provider, kwargs, resources)
         self._print_certificates(provider, kwargs)
+        counts = dict(result.counts)
+        if tailscale_changes:
+            counts["update"] = counts.get("update", 0) + tailscale_changes
+            lines = [*lines, *(ln for ln in tailscale_lines if "up to date" not in ln)]
+        has_changes = result.has_changes or tailscale_changes > 0
         return PlanResult(
             success=True,
-            has_changes=result.has_changes,
-            changes_summary=" | ".join(lines) if result.has_changes else "No changes",
-            output=json.dumps(result.counts),
+            has_changes=has_changes,
+            changes_summary=" | ".join(lines) if has_changes else "No changes",
+            output=json.dumps(counts),
         )
 
     def parse_plan_for_drift(self, plan_result: PlanResult) -> DriftInfo:
@@ -458,7 +505,7 @@ class OpenWrtAnsibleRunner(BaseRunner):
         if not self._supports(provider):
             return ApplyResult(success=True, resources_created=0, resources_updated=0)
         try:
-            run, checked, error, _resources = self._check_pass(provider, kwargs)
+            run, checked, error, resources = self._check_pass(provider, kwargs)
             if error is not None or checked is None or run is None:
                 return ApplyResult(success=False, error=error or "openwrt check failed")
             if not checked.success:
@@ -484,9 +531,57 @@ class OpenWrtAnsibleRunner(BaseRunner):
         if not result.success:
             applied["error"] = result.error or "openwrt apply failed"
             return applied
-        if result.released:
-            applied["released_resources"] = result.released
+        released = list(result.released)
+        outcomes = list(result.outcomes)
+        tailscale_error = self._apply_tailscale(provider, kwargs, resources, outcomes, released)
+        applied["resource_outcomes"] = outcomes
+        applied["resource_outcomes_summary"] = [o.to_dict() for o in outcomes]
+        for outcome in outcomes[len(result.outcomes) :]:
+            if outcome.action == "create":
+                applied["resources_created"] = applied.get("resources_created", 0) + 1
+            elif outcome.action == "update":
+                applied["resources_updated"] = applied.get("resources_updated", 0) + 1
+        if released:
+            applied["released_resources"] = released
+        if tailscale_error is not None:
+            applied["success"] = False
+            applied["error"] = tailscale_error
         return applied
+
+    def _apply_tailscale(
+        self,
+        provider: ProviderBase,
+        kwargs: dict[str, Any],
+        resources: list[ResourceConfig],
+        outcomes: list[ResourceOutcome],
+        released: list[ReleasedResource],
+    ) -> str | None:
+        """Install the declared Tailscale version after a good ansible pass (ADR-0044).
+
+        Appends the hook's outcomes to ``outcomes`` and the rows of removed resources to
+        ``released`` (a full apply only; the device is not touched for a removal).
+
+        Returns:
+            An error message, or ``None``.
+        """
+        managed = kwargs.get("managed_resources") or {}
+        rows = {r.name for r in managed.get(TAILSCALE_TYPE, [])}
+        mine = self._tailscale_resources(resources, kwargs)
+        if not kwargs.get("add_only") and not kwargs.get("target_resources"):
+            declared = {r.name for r in resources if r.type == TAILSCALE_TYPE}
+            released.extend(
+                ReleasedResource(resource_type=TAILSCALE_TYPE, name=name)
+                for name in sorted(rows - declared)
+            )
+        hook = getattr(provider, "tailscale_apply", None)
+        if not callable(hook) or not mine:
+            return None
+        try:
+            outcomes.extend(hook(self._env_name(provider, kwargs), mine, rows))
+        except Exception as exc:  # the message names what was kept or restored
+            logger.warning("openwrt_ansible tailscale apply failed: %s", type(exc).__name__)
+            return str(exc)
+        return None
 
     def destroy(
         self, provider: ProviderBase, auto_approve: bool = True, **kwargs: Any
@@ -516,9 +611,13 @@ class OpenWrtAnsibleRunner(BaseRunner):
             return DestroyResult(success=False, error=str(exc))
         if error is not None or result is None:
             return DestroyResult(success=False, error=error or "openwrt destroy failed")
-        destroyed = DestroyResult(success=result.success, resources_destroyed=len(result.outcomes))
-        destroyed["resource_outcomes"] = result.outcomes
-        destroyed["resource_outcomes_summary"] = [o.to_dict() for o in result.outcomes]
+        outcomes = list(result.outcomes)
+        tailscale_hook = getattr(provider, "tailscale_destroy_outcomes", None)
+        if callable(tailscale_hook) and result.success:
+            outcomes.extend(tailscale_hook(self._tailscale_resources(resources, kwargs)))
+        destroyed = DestroyResult(success=result.success, resources_destroyed=len(outcomes))
+        destroyed["resource_outcomes"] = outcomes
+        destroyed["resource_outcomes_summary"] = [o.to_dict() for o in outcomes]
         if not result.success:
             destroyed["error"] = result.error or "openwrt destroy failed"
         return destroyed
