@@ -41,6 +41,7 @@ Alternatives rejected:
 ## Related Issues
 
 - Issue #1742: pin the Tailscale version of GL.iNet routers
+- Issue #1746: manage Tailscale SSH on GL.iNet routers. The same resource gains an optional `ssh` field; `version` becomes optional, and turning SSH off over the tailnet is refused without `confirm_management_change`.
 - Issue #1655: GL.iNet firmware (ADR-0036)
 
 ## Related Documentation

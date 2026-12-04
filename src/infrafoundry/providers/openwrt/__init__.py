@@ -71,7 +71,10 @@ from .glinet.tailscale import (
     TAILSCALE_ADDRESS_PREFIX,
     TAILSCALE_TYPE,
     SubprocessSsh,
+    TailscaleError,
     TailscaleInstaller,
+    is_tailnet_address,
+    ssh_refusals,
 )
 from .glinet.tailscale_release import default_release_source
 from .glinet.targets import device_provider_id, target_matches_device
@@ -387,7 +390,26 @@ class OpenWrtProvider(
         if not mine:
             return [], 0
         entry = self._tailscale_installer(env_name).plan(mine[0])
-        return [entry.line], entry.changes
+        return [entry.line, *entry.extra], entry.changes
+
+    def tailscale_refusals(self, env_name: str, resources: list[ResourceConfig]) -> list[str]:
+        """Return the refusals for turning Tailscale SSH off over the tailnet (#1746).
+
+        Duck-typed hook read by ``OpenWrtAnsibleRunner`` before it plans or applies. It reads
+        the settings only; there is no SSH call.
+
+        Args:
+            env_name: Environment name.
+            resources: This device's ``glinet.tailscale`` resources.
+
+        Returns:
+            One message per refused resource; empty when the run may go on.
+        """
+        mine = [r for r in resources if r.type == TAILSCALE_TYPE]
+        if not mine:
+            return []
+        settings = load_settings(self.config_dir, env_name, self.name)
+        return ssh_refusals(mine, settings.address)
 
     def tailscale_apply(
         self, env_name: str, resources: list[ResourceConfig], managed_names: set[str]
@@ -412,9 +434,14 @@ class OpenWrtProvider(
         outcomes: list[ResourceOutcome] = []
         if not mine:
             return outcomes
+        refusals = self.tailscale_refusals(env_name, mine)
+        if refusals:
+            raise TailscaleError("; ".join(refusals))
+        address = load_settings(self.config_dir, env_name, self.name).address
+        over_tailnet = is_tailnet_address(address)
         installer = self._tailscale_installer(env_name)
         for resource in mine:
-            installer.install(resource)
+            installer.install(resource, over_tailnet=over_tailnet)
             action = "update" if resource.name in managed_names else "create"
             outcomes.append(
                 ResourceOutcome(
