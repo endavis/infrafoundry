@@ -18,6 +18,10 @@ GL.iNet router's nginx over SSH (#1687); ``plan`` warns when the router serves a
 
 A ``glinet.host_allowlist`` resource declares the whole ``oui-httpd.main.allowed_host`` list
 (the host names the admin page answers to) of a GL.iNet device (#1724).
+
+A ``glinet.tailscale`` resource pins the Tailscale version of a GL.iNet router (#1742,
+ADR-0044). ``plan`` reports the installed version over SSH; ``apply`` installs the declared
+build after the ansible pass. See ``docs/providers/openwrt.md#glinet-tailscale-version``.
 """
 
 from __future__ import annotations
@@ -42,6 +46,7 @@ from infrafoundry.core.provider_mixins import (
     TerraformGeneratorMixin,
 )
 from infrafoundry.core.requirements.models import CollectionRequirement
+from infrafoundry.core.types import ResourceOutcome
 from infrafoundry.core.validation import ValidationReport
 
 from .components._managed import managed_index
@@ -62,6 +67,13 @@ from .glinet.firmware import (
 )
 from .glinet.rpc import GlinetRpcClient
 from .glinet.settings import DEFAULT_WEB_PORT, load_web_settings
+from .glinet.tailscale import (
+    TAILSCALE_ADDRESS_PREFIX,
+    TAILSCALE_TYPE,
+    SubprocessSsh,
+    TailscaleInstaller,
+)
+from .glinet.tailscale_release import default_release_source
 from .glinet.targets import device_provider_id, target_matches_device
 from .schema import SPECS, Desired, check_resources, desired_from_resources
 from .settings import PROVIDER_NAME, OpenWrtSettings, load_settings
@@ -181,18 +193,19 @@ class OpenWrtProvider(
     @override
     def get_resource_types(self) -> list[str]:
         """Get supported resource types."""
-        return [*SPECS, FIRMWARE_TYPE]
+        return [*SPECS, FIRMWARE_TYPE, TAILSCALE_TYPE]
 
     @override
     def get_dependencies(self) -> dict[str, list[str]]:
         """Get resource dependencies; UCI stages and commits every type together."""
-        return {name: [] for name in (*SPECS, FIRMWARE_TYPE)}
+        return {name: [] for name in (*SPECS, FIRMWARE_TYPE, TAILSCALE_TYPE)}
 
     @override
     def get_terraform_resource_types(self) -> dict[str, list[str]]:
         """Map each type to the pseudo prefix of the runner's outcome addresses."""
         types = {name: [f"openwrt_{spec.slug}"] for name, spec in SPECS.items()}
         types[FIRMWARE_TYPE] = [FIRMWARE_ADDRESS_PREFIX]
+        types[TAILSCALE_TYPE] = [TAILSCALE_ADDRESS_PREFIX]
         return types
 
     @override
@@ -345,6 +358,82 @@ class OpenWrtProvider(
         except (InfraFoundryError, OSError) as exc:
             return [(f"{FIRMWARE_TYPE} '{name}': firmware check failed: {exc}", True)]
         return [(plan_line(name, status, env_name), False)]
+
+    def _tailscale_installer(self, env_name: str) -> TailscaleInstaller:
+        """Return the installer for this device (replaced in tests)."""
+        settings = load_settings(self.config_dir, env_name, self.name)
+        return TailscaleInstaller(SubprocessSsh(settings), default_release_source())
+
+    def tailscale_plan(
+        self, env_name: str, resources: list[ResourceConfig]
+    ) -> tuple[list[str], int]:
+        """Report the Tailscale version change of this device (#1742, ADR-0044).
+
+        Duck-typed hook read by ``OpenWrtAnsibleRunner.plan``. It reads over SSH and queries
+        GitHub only when a change is pending; it never writes.
+
+        Args:
+            env_name: Environment name.
+            resources: This device's ``glinet.tailscale`` resources.
+
+        Returns:
+            ``(plan lines, number of pending changes)``.
+
+        Raises:
+            InfraFoundryError: If the version cannot be read or the declared one cannot be
+                installed (no release, no asset, too little flash, Tailscale missing ...).
+        """
+        mine = [r for r in resources if r.type == TAILSCALE_TYPE]
+        if not mine:
+            return [], 0
+        entry = self._tailscale_installer(env_name).plan(mine[0])
+        return [entry.line], entry.changes
+
+    def tailscale_apply(
+        self, env_name: str, resources: list[ResourceConfig], managed_names: set[str]
+    ) -> list[ResourceOutcome]:
+        """Install the declared Tailscale version (#1742, ADR-0044).
+
+        Duck-typed hook read by ``OpenWrtAnsibleRunner.apply``, called after a successful
+        ansible pass. A matching version makes no download and no write.
+
+        Args:
+            env_name: Environment name.
+            resources: This device's ``glinet.tailscale`` resources.
+            managed_names: Names of ``glinet.tailscale`` rows InfraFoundry already manages.
+
+        Returns:
+            One outcome per resource: ``update`` for a managed one, else ``create``.
+
+        Raises:
+            InfraFoundryError: If the install fails; the message says what was kept.
+        """
+        mine = [r for r in resources if r.type == TAILSCALE_TYPE]
+        outcomes: list[ResourceOutcome] = []
+        if not mine:
+            return outcomes
+        installer = self._tailscale_installer(env_name)
+        for resource in mine:
+            installer.install(resource)
+            action = "update" if resource.name in managed_names else "create"
+            outcomes.append(
+                ResourceOutcome(
+                    f"{TAILSCALE_ADDRESS_PREFIX}.{resource.name}", action, resource.name
+                )
+            )
+        return outcomes
+
+    @staticmethod
+    def tailscale_destroy_outcomes(resources: list[ResourceConfig]) -> list[ResourceOutcome]:
+        """Return ``delete`` outcomes for ``glinet.tailscale`` resources; the binary stays.
+
+        Duck-typed hook read by ``OpenWrtAnsibleRunner.destroy``.
+        """
+        return [
+            ResourceOutcome(f"{TAILSCALE_ADDRESS_PREFIX}.{r.name}", "delete", r.name)
+            for r in resources
+            if r.type == TAILSCALE_TYPE
+        ]
 
     def _device_context(self, env_name: str, device: str | None) -> tuple[OpenWrtSettings, int]:
         """Return the SSH settings and the web port of the device a certificate target names.
@@ -561,6 +650,6 @@ def register() -> Any:
         version="0.1.0",
         description="OpenWrt provider",
         provider_class=OpenWrtProvider,
-        resource_types=[*SPECS, FIRMWARE_TYPE],
+        resource_types=[*SPECS, FIRMWARE_TYPE, TAILSCALE_TYPE],
         cli_registration=register_cli,
     )

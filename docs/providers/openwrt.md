@@ -111,6 +111,7 @@ Declare resources in the resource-centric format. Field names are the UCI option
 | `firewall.redirect` | `firewall` section of type `redirect` (a port forward) | `name`, default the resource name | yes |
 | `glinet.host_allowlist` | `oui-httpd.main`, option `allowed_host` (a list; [GL.iNet admin host allowlist](#glinet-admin-host-allowlist)) | none; one per device | no |
 | `glinet.firmware` | none; keeps a GL.iNet router's firmware at the vendor's latest release ([GL.iNet firmware](#glinet-firmware)) | the resource name | no |
+| `glinet.tailscale` | none; pins a GL.iNet router's Tailscale version ([GL.iNet Tailscale version](#glinet-tailscale-version)) | none; one per device | no |
 
 ```yaml
 # envs/travel/resources/router.yaml
@@ -236,6 +237,61 @@ While a device upgrades, the command prints one timestamped line (local time wit
 - A run with nothing to stage, delete or forget (a firmware-only device, in apply and in destroy) skips the ansible pass.
 - The login hash is `sha256(user:cipher:nonce)`. If the challenge carries a `hash-method` (`md5`, `sha256` or `sha512`) that method is used instead; an unknown one stops before `login` is sent.
 - **Unverified against a real router:** the `hash-method` field, the shape of the `logout` request (`{"method": "logout", "params": {"sid": ...}}`; logout errors are ignored), and the exact reply of `check_firmware_online` when an update is offered (read from the web UI's code, `version_new`).
+
+## GL.iNet Tailscale version
+
+A `glinet.tailscale` resource pins the Tailscale version of one GL.iNet router ([ADR-0044](../decisions/0044-glinet-tailscale-is-pinned-to-a-version-and-installed-by-apply-from-a-checksum-verified-build.md), issue #1742). The firmware bundles a Tailscale build that lags the releases. A device may have at most one, addressed with `device:` like any resource.
+
+```yaml
+# envs/dev/resources/router.yaml
+- name: tailscale
+  provider: openwrt
+  type: glinet.tailscale
+  device: router-a
+  version: "1.106.3"
+  sha256: "<64 hex characters>"   # optional; the plan prints the value to pin
+```
+
+`version` is required and must be `X.Y.Z`. `sha256` is optional. Unknown fields, a malformed value or a second resource on a device are validation errors.
+
+### Plan
+
+`infra plan` reads the installed version over SSH and prints one line: `glinet.tailscale 'tailscale': 1.102.3 → 1.106.3 (sha256 <hex>)` or `glinet.tailscale 'tailscale': up to date (1.106.3)`. A difference counts as a change (unlike the firmware offer), and drift runs probe too, so a firmware upgrade that restores the bundled Tailscale shows up as drift. Only the leading `X.Y.Z` of `tailscale version` is compared, so a `-tiny...` suffix is ignored. GitHub is queried only when a change is pending. The plan fails, with a message, when there is no release for the version, no build for the router's architecture, too little free flash, Tailscale is not installed in the `/usr/sbin/tailscaled` and `/usr/sbin/tailscale` layout, the declared `sha256` differs from the release's, or the SSH probe fails.
+
+### Apply and rollback
+
+After the ansible pass, one device at a time:
+
+1. A read-only probe. If the version already matches, nothing is downloaded or written.
+2. The build is downloaded on the controller and verified: its SHA-256 must equal the `checksums.txt` entry, the digest GitHub reports for the asset, and the declared `sha256`.
+3. The build is streamed over SSH stdin to `/tmp/infrafoundry-tailscale/` on the router.
+4. An install script runs detached, so it survives a Tailscale restart that cuts an SSH session running over the tailnet.
+5. The controller polls a status file over fresh SSH connections until `ok` or `fail:<code>`, tolerating disconnects until a deadline.
+
+The script re-checks the checksum (or the size where `sha256sum` is missing), checks free flash (the build plus 1 MB), checks that the staged build reports the declared version, backs up the current binary and the `tailscale` link, swaps atomically, restarts Tailscale, and verifies that `tailscale version` reports the declared version and the daemon is running. On any failure it restores the backup and restarts. The exit codes are 30 (staged build missing), 31 (checksum), 32 (flash), 33 (staged version), 34 (swap failed, previous kept), 35 (verification failed, previous restored) and 36 (restore failed; the backup stays at `/usr/sbin/tailscaled.infrafoundry-prev`).
+
+SSH uses the provider settings and keeps strict host-key checking under the settings address. `/etc/tailscale`, `/etc/config/tailscale` and `/etc/sysupgrade.conf` are never touched and `tailscale up` never runs, so the node keeps its state, identity and tags.
+
+### Removal and destroy
+
+A resource removed from the YAML has its state row released on a full `infra apply` (not under `--add-only` or `-r`), and the device is not touched. `infra destroy` records a delete and leaves the installed binary.
+
+### Build source, licence and trust
+
+The builds are the published tiny (UPX) releases of [admonstrator/glinet-tailscale-updater](https://github.com/admonstrator/glinet-tailscale-updater) (MIT licence): tag `v<version>`, one `tailscaled-linux-<arch>` asset per architecture and a `checksums.txt`. They need no host tool and no extra dependency. The official static tarball is about 50 MB unpacked and does not fit a router with about 31 MB free.
+
+### Risks
+
+- A third-party build of a network daemon runs on the router. Pin `sha256` to review the exact build.
+- A UPX binary unpacks into RAM when it starts.
+- The build needs free flash of its size plus 1 MB.
+- The unauthenticated GitHub API has a rate limit; one call is made per pending change and process.
+- A firmware upgrade can replace the binary; `sysupgrade.conf` is not edited, so a revert shows up in the next plan or drift run and `apply` restores it. `foundry provider openwrt upgrade` only re-plans afterwards.
+- A device that declares only a `glinet.tailscale` resource runs no `ansible-playbook`, and `infra doctor` reports the ucode and ubus rollback checks as not needed.
+
+### Unverified details
+
+Not yet checked on a real router: `sha256sum` on GL.iNet SDK4 (the size check is the fallback), whether `/usr/bin/gl_tailscale` exists (the script restarts through it when present, else `/etc/init.d/tailscale`), the byte-order probe on MIPS, and whether the version survives a firmware upgrade or a reboot. A live test is still to be run.
 
 ## GL.iNet admin host allowlist
 

@@ -17,6 +17,7 @@ from infrafoundry.core.validation import ValidationReport
 from .devices import device_settings, validate_devices_settings
 from .glinet.firmware import FIRMWARE_TYPE, check_firmware_resources
 from .glinet.settings import web_settings_problems
+from .glinet.tailscale import TAILSCALE_TYPE, check_tailscale_resources
 from .schema import SPECS, check_resources, needs_generic_uci
 from .settings import (
     PROVIDER_NAME,
@@ -135,6 +136,13 @@ class OpenWrtValidator:
                 level=finding.level,
             )
         self._check_firmware(resources)
+        for finding in check_tailscale_resources(resources):
+            self.report.add_check(
+                check_name=f"openwrt_schema_{finding.resource}",
+                passed=False,
+                message=finding.message,
+                level=finding.level,
+            )
 
     def _check_firmware(self, resources: list[ResourceConfig]) -> None:
         """Check the ``glinet.firmware`` resources and, if present, the device's web settings."""
@@ -190,10 +198,14 @@ class OpenWrtValidator:
         """
         generic = True
         allowlist = False
+        reason = "only plain uci resources are declared"
         if resources is not None:
             types = [r.type for r in resources]
             generic = needs_generic_uci(types)
             allowlist = any(t in SPECS and SPECS[t].plain_uci for t in types)
+            if types and all(t == TAILSCALE_TYPE for t in types):
+                generic = False  # the version is read and installed over plain ssh
+                reason = "only glinet.tailscale resources are declared"
         if self._which(ANSIBLE_BINARY) is None:
             self.report.add_check(
                 "openwrt_ansible", False, f"{ANSIBLE_BINARY} is not on PATH; install ansible"
@@ -242,12 +254,8 @@ class OpenWrtValidator:
                 else "/usr/bin/ucode is missing; the community.openwrt modules need it",
             )
         else:
-            self.report.add_check(
-                "openwrt_ubus_rollback", True, "not needed: only plain uci resources are declared"
-            )
-            self.report.add_check(
-                "openwrt_ucode", True, "not needed: only plain uci resources are declared"
-            )
+            self.report.add_check("openwrt_ubus_rollback", True, f"not needed: {reason}")
+            self.report.add_check("openwrt_ucode", True, f"not needed: {reason}")
         if allowlist:
             self.report.add_check(
                 "openwrt_oui_httpd",
