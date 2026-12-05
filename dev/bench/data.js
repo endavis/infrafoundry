@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796473762895,
+  "lastUpdate": 1796476293204,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -8440,6 +8440,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000011445459391288693",
             "extra": "mean: 161.4149544207049 usec\nrounds: 6560"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2e2996edb3f4b74e2323f6396c8614398bf95e91",
+          "message": "feat: restore restic backups of kubernetes workloads (merges PR #1752, addresses #1749)\n\nAdd `foundry provider kubernetes restore`, which restores a restic\nsnapshot into a workload's volume from a `restore:` block declared on\nthe backup `cronjobs` resource. The restore reuses the backup\ncontainer's image and env, so the repository credentials are declared\nonce.\n\nThe command lists snapshots with a short read-only Job in the cluster,\nselects `latest` or a given id, confirms, then suspends the backup\nCronJob, scales the workload to 0, empties the target and runs\n`restic restore` in a one-off Job with the claim mounted read-write,\noptionally chowns, scales the workload back up and resumes the\nCronJob. A failure leaves the workload scaled down and the CronJob\nsuspended, and reports the step and the Job's log tail. `--dry-run`\nruns only the listing Job. The run holds the environment lock.\n\nCluster access reuses the existing requests-based API connection; no\nnew dependency. The restore block is validated offline. ADR-0045\nrecords the design.\n\nAddresses #1749\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T13:10:50Z",
+          "tree_id": "18350e59b5322b134a74d466573f497d8b055fd5",
+          "url": "https://github.com/endavis/infrafoundry/commit/2e2996edb3f4b74e2323f6396c8614398bf95e91"
+        },
+        "date": 1796476292235,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 63.88850286896199,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0006056186165053462",
+            "extra": "mean: 15.652268484848394 msec\nrounds: 66"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 9911.396694149043,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00001451294830563741",
+            "extra": "mean: 100.89395378456864 usec\nrounds: 10992"
           }
         ]
       }
