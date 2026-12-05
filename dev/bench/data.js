@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796417550300,
+  "lastUpdate": 1796473762895,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -8402,6 +8402,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000011665046064447513",
             "extra": "mean: 81.65338920558115 usec\nrounds: 13859"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7b77de4819c9c871bb3f1cc188594ba32c75885a",
+          "message": "docs: record how tailscale ssh survives gl.inet's tailscale restart (merges PR #1748, addresses #1746)\n\nReplace the \"not checked live\" note with the live result: GL's ifup\nhotplug restart runs `tailscale up --reset` without `--ssh` and turns\nTailscale SSH off; the gl-tailscale-fix add-on's own hook turns it back\non. Note that a version install also turns SSH off and apply re-sets it.\n\nAddresses #1746\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T12:28:32Z",
+          "tree_id": "86f26824378a242f0d6338e5f526ac1c26481093",
+          "url": "https://github.com/endavis/infrafoundry/commit/7b77de4819c9c871bb3f1cc188594ba32c75885a"
+        },
+        "date": 1796473762163,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 43.52409106461074,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00045433469840748644",
+            "extra": "mean: 22.975781355560482 msec\nrounds: 45"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6195.212851181333,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000011445459391288693",
+            "extra": "mean: 161.4149544207049 usec\nrounds: 6560"
           }
         ]
       }
