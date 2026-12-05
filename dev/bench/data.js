@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796476293204,
+  "lastUpdate": 1796477954694,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -8478,6 +8478,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00001451294830563741",
             "extra": "mean: 100.89395378456864 usec\nrounds: 10992"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4aa04e421c0c61e2aaf648bebb2ebe5cac29eabf",
+          "message": "feat: skip unreachable transient devices instead of aborting the run (merges PR #1761, addresses #1753)\n\nAdd an opt-in transient setting on openwrt device instances. A TCP probe\nbefore plan, apply, drift detect and openwrt upgrade skips an offline\ntransient instance with a warning and summary line; --strict makes it an\nerror. Host-key, authentication and other failures still fail the run, and\nskipped instances are recorded as not checked, never in sync.\n\nAddresses #1753\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T13:38:35Z",
+          "tree_id": "ba8495ac6a7bd1840359e0517f6200033f687883",
+          "url": "https://github.com/endavis/infrafoundry/commit/4aa04e421c0c61e2aaf648bebb2ebe5cac29eabf"
+        },
+        "date": 1796477953894,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 93.66326193622555,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0007489251721908438",
+            "extra": "mean: 10.676544669999757 msec\nrounds: 100"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 13102.582098203953,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000004868556227477554",
+            "extra": "mean: 76.32083451223525 usec\nrounds: 14279"
           }
         ]
       }
