@@ -48,3 +48,4 @@ Alternatives rejected:
 - [ADR-0024: OPNsense firewalls are provider instances](0024-opnsense-firewalls-are-provider-instances-several-per-environment.md)
 - [ADR-0028: OpenWrt devices are managed through generated playbooks](0028-openwrt-devices-are-managed-through-generated-communityopenwrt-playbooks-with-ubus-apply-rollback.md)
 - [ADR-0030: Kubernetes clusters are provider instances](0030-kubernetes-clusters-are-provider-instances-several-per-environment.md)
+- See also [ADR-0046: Transient provider instances are skipped when a TCP probe finds them unreachable](0046-transient-provider-instances-are-skipped-when-a-tcp-probe-finds-them-unreachable.md)

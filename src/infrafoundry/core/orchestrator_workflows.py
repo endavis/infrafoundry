@@ -62,6 +62,14 @@ from infrafoundry.core.secrets.secret_manager import SecretManager
 from infrafoundry.core.ssh_host_keys import has_public_only_pin, rebuild_problems
 from infrafoundry.core.state import DeploymentStatus, ResourceState, StateManager
 from infrafoundry.core.tailscale import plan_tailnet_cleanup, remove_tailnet_devices
+from infrafoundry.core.transient import (
+    SKIPPED_OFFLINE,
+    TransientOfflineError,
+    provider_offline_reason,
+    skipped_line,
+    skipped_offline,
+    transient_problems,
+)
 from infrafoundry.core.types import (
     ApplyDeploymentMetadata,
     DestroyDeploymentMetadata,
@@ -263,9 +271,16 @@ class DriftOrchestrator:
         self.drift_detector = drift_detector
         self._get_providers = get_providers
 
-    def detect(self, env_name: str) -> dict[str, Any]:
-        """Detect drift for the provided environment."""
+    def detect(self, env_name: str, *, strict: bool = False) -> dict[str, Any]:
+        """Detect drift for the provided environment.
+
+        Args:
+            env_name: Environment to check.
+            strict: Fail instead of skipping an unreachable transient instance.
+        """
         self.drift_detector.providers = self._get_providers()
+        if strict:
+            return self.drift_detector.detect(env_name, strict=True)
         return self.drift_detector.detect(env_name)
 
 
@@ -711,6 +726,7 @@ class PlanOrchestrator(HookExecutionMixin):
         add_only: bool = False,
         provider_filter: list[str] | None = None,
         verbose: bool = False,
+        strict: bool = False,
     ) -> dict[str, Any]:
         """Execute the plan workflow for the requested environment.
 
@@ -727,6 +743,7 @@ class PlanOrchestrator(HookExecutionMixin):
                 print the full captured runner output (e.g. terraform's
                 native diff body) so the operator can review the proposed
                 changes inline. The summary line itself is always printed.
+            strict: Fail instead of skipping a transient instance that is offline.
         """
         plan_metadata: PlanDeploymentMetadata = {
             "resource_filter": resource_filter,
@@ -789,6 +806,13 @@ class PlanOrchestrator(HookExecutionMixin):
 
             self._check_host_key_rebuilds(env_name, batches)
 
+            if env_config:
+                transient_errors = transient_problems(env_config.provider_settings)
+                if transient_errors:
+                    raise ConfigValidationError(
+                        "Invalid transient setting: " + "; ".join(transient_errors)
+                    )
+
             # Execute environment-level before_plan hooks
             self._execute_env_hooks(env_name, "before_plan", env_config)
 
@@ -808,6 +832,17 @@ class PlanOrchestrator(HookExecutionMixin):
                 self._print_provider_header(
                     provider_name, provider_resources, batch, resource_filter
                 )
+                if not dry_run and env_config:
+                    offline = provider_offline_reason(
+                        provider, provider_name, env_config, env_name, strict=strict
+                    )
+                    if offline is not None:
+                        self.console.print(
+                            f"[yellow]  {provider_name}: offline, skipped "
+                            f"({escape(offline)})[/yellow]"
+                        )
+                        results[provider_name] = {"skipped": SKIPPED_OFFLINE, "reason": offline}
+                        continue
                 # Rows InfraFoundry already applied: not re-recorded as planned (#1417),
                 # and direct-API runners delete only these (ADR-0018).
                 managed_rows = self.state_manager.get_managed_resources(env_name, provider_name)
@@ -971,6 +1006,10 @@ class PlanOrchestrator(HookExecutionMixin):
 
                 results[provider_name] = provider_results
 
+            plan_skipped = skipped_offline(results)
+            if plan_skipped:
+                self.console.print(f"[yellow]{escape(skipped_line(plan_skipped))}[/yellow]")
+
             # Execute environment-level after_plan hooks
             self._execute_env_hooks(env_name, "after_plan", env_config)
 
@@ -997,7 +1036,12 @@ class PlanOrchestrator(HookExecutionMixin):
             )
             if not isinstance(
                 exc,
-                (ProviderFilterError, ConfigValidationError, OrphanedResourceConflictError),
+                (
+                    ProviderFilterError,
+                    ConfigValidationError,
+                    OrphanedResourceConflictError,
+                    TransientOfflineError,
+                ),
             ):  # the CLI renders these cleanly
                 self.console.print(traceback.format_exc(), style="dim red")
             raise
@@ -1276,8 +1320,21 @@ class ApplyOrchestrator(HookExecutionMixin):
         *,
         add_only: bool = False,
         provider_filter: list[str] | None = None,
+        skip_providers: Collection[str] = (),
     ) -> dict[str, Any]:
-        """Apply infrastructure across providers."""
+        """Apply infrastructure across providers.
+
+        Args:
+            env_name: Environment to apply.
+            resource_filter: Optional resource names to target.
+            auto_approve: Skip the confirmation prompt.
+            parallel: Apply providers concurrently.
+            max_workers: Worker cap for a parallel apply.
+            package_filter: Optional package name to restrict event handlers.
+            add_only: Suppress deletes for live resources missing from YAML.
+            provider_filter: Optional provider ids to target.
+            skip_providers: Provider ids to leave out (offline transient instances, #1753).
+        """
         apply_metadata: ApplyDeploymentMetadata = {
             "resource_filter": resource_filter,
             "auto_approve": auto_approve,
@@ -1335,6 +1392,12 @@ class ApplyOrchestrator(HookExecutionMixin):
                     provider_filter,
                 )
             resources_by_provider = _apply_provider_filter(resources_by_provider, provider_filter)
+            skipped_ids = [pid for pid in resources_by_provider if pid in set(skip_providers)]
+            if skipped_ids:
+                resources_by_provider = {
+                    pid: res for pid, res in resources_by_provider.items() if pid not in skipped_ids
+                }
+                self.console.print(f"[yellow]{escape(skipped_line(skipped_ids))}[/yellow]")
             self._store_rollback_snapshot(deployment_id, env_name, all_resources)
 
             # Convert to set for O(1) lookups
@@ -1372,6 +1435,9 @@ class ApplyOrchestrator(HookExecutionMixin):
                     package_filter=package_filter,
                     add_only=add_only,
                 )
+
+            for pid in skipped_ids:
+                results[pid] = {"skipped": SKIPPED_OFFLINE}
 
             # Execute resource-level after_apply hooks
             for resources in resources_by_provider.values():

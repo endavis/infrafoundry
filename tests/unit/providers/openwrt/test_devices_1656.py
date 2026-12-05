@@ -280,3 +280,15 @@ def test_runner_label(tmp_path: Path) -> None:
     plain = OpenWrtProvider(other, other / "generated")
     plain.set_environment("dev")
     assert OpenWrtAnsibleRunner._label(plain) == "openwrt_ansible"
+
+
+def test_reachability_endpoint_is_the_devices_ssh_endpoint(tmp_path: Path) -> None:
+    """The transient probe targets each device's own address, port and timeout (#1753)."""
+    from infrafoundry.core.transient import Endpoint
+
+    _write_env(tmp_path, {**DEVICES, "connect_timeout": 7})
+    base = OpenWrtProvider(tmp_path, tmp_path / "generated")
+
+    assert base.reachability_endpoint("dev") == Endpoint(GATEWAY, 2200, 7.0)
+    office = base.spawn_instance("office")
+    assert office.reachability_endpoint("dev") == Endpoint(OFFICE, 2222, 7.0)

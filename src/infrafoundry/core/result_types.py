@@ -138,6 +138,12 @@ class DriftInfo(TypedDict):
     raw_output: NotRequired[str]
     """The plan output the drift information was parsed from."""
 
+    skipped: NotRequired[bool]
+    """``True`` when a transient instance was offline and not checked (#1753).
+
+    ``has_changes`` is then ``False`` only because nothing was checked.
+    """
+
 
 class ResourceIds(TypedDict):
     """Mapping of resource names to infrastructure IDs.

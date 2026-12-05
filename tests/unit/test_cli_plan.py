@@ -313,3 +313,12 @@ def test_plan_default_verbose_is_false(cli_runner: CliRunner, mock_orchestrator:
         assert result.exit_code == 0
         kwargs = mock_orchestrator.plan.call_args.kwargs
         assert kwargs["verbose"] is False
+
+
+def test_plan_strict_is_passed_through(cli_runner: CliRunner, mock_orchestrator: Mock) -> None:
+    """--strict reaches the orchestrator; without it the kwarg is absent (#1753)."""
+    with patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator):
+        result = cli_runner.invoke(main, ["infra", "plan", "--env", "test", "--strict"])
+
+    assert result.exit_code == 0
+    assert mock_orchestrator.plan.call_args.kwargs["strict"] is True

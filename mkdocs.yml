@@ -194,6 +194,7 @@ nav:
     - ADR-0043 A runner can defer resources and the executor retries them once after package on_create: decisions/0043-a-runner-can-defer-resources-and-the-executor-retries-them-once-after-package-on-create.md
     - ADR-0044 GL.iNet Tailscale is pinned to a version and installed by apply from a checksum-verified build: decisions/0044-glinet-tailscale-is-pinned-to-a-version-and-installed-by-apply-from-a-checksum-verified-build.md
     - ADR-0045 Kubernetes restic backups are restored by a provider command that runs Jobs in the cluster: decisions/0045-kubernetes-restic-backups-are-restored-by-a-provider-command-that-runs-jobs-in-the-cluster.md
+    - ADR-0046 Transient provider instances are skipped when a TCP probe finds them unreachable: decisions/0046-transient-provider-instances-are-skipped-when-a-tcp-probe-finds-them-unreachable.md
     - ADR-9001 uv: decisions/9001-use-uv-for-package-management.md
     - ADR-9002 doit: decisions/9002-use-doit-for-task-automation.md
     - ADR-9003 ruff: decisions/9003-use-ruff-for-linting-and-formatting.md

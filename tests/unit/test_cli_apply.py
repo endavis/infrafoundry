@@ -381,3 +381,14 @@ def test_apply_help_shows_max_workers_envvar(cli_runner: CliRunner) -> None:
     result = cli_runner.invoke(main, ["infra", "apply", "--help"])
     assert result.exit_code == 0
     assert "INFRAFOUNDRY_MAX_WORKERS" in result.output
+
+
+def test_apply_strict_is_passed_through(cli_runner: CliRunner, mock_orchestrator: Mock) -> None:
+    """--strict reaches the orchestrator (#1753)."""
+    with patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator):
+        result = cli_runner.invoke(
+            main, ["infra", "apply", "--env", "test", "--auto-approve", "--strict"]
+        )
+
+    assert result.exit_code == 0
+    assert mock_orchestrator.apply.call_args.kwargs["strict"] is True

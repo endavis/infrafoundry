@@ -97,6 +97,31 @@ resources:
 - `-P openwrt` runs the primary and every declared device that has resources. There is no `--device` option.
 - `infra doctor` prefixes each device's results with `[<name>] `, and the runner prints `openwrt_ansible[<name>]`. OpenWrt reads no environment overrides, so ADR-0024's primary-only rule has nothing to apply to.
 
+### Transient devices
+
+A device that is often off or away (a travel router) is marked `transient: true` in its own entry, or at the top level of a flat single-device configuration. `transient` beside a `devices:` map, a value other than `true` or `false`, and the setting on a provider other than `openwrt` are configuration errors.
+
+```yaml
+provider_settings:
+  openwrt:
+    primary: gateway
+    devices:
+      gateway:
+        address: 192.0.2.2
+      travel-router:
+        address: 198.51.100.2
+        transient: true
+```
+
+Before any work on a transient device, `infra plan`, `infra apply`, `infra drift detect` and `provider openwrt upgrade` open a TCP connection to its `address` and `ssh_port`, waiting up to `connect_timeout` seconds. The device counts as unreachable when the connection times out, is refused, the name does not resolve or there is no route. It is then skipped with a warning (`openwrt@travel-router: offline, skipped (connection timed out)`) and the run carries on with the other devices. The run ends with `Skipped (offline, not checked): openwrt@travel-router`.
+
+- A skipped device gets no state rows: no planned, active or deleted resources, and the previous rows stay as they were. `infra drift detect` reports it as "offline, not checked", never as in sync.
+- Anything that fails after the connection is made still fails the run: a changed host key, a refused login, a validation error, a failed change, and a device that drops after the probe.
+- `--strict` on those four commands fails the run when a transient device is unreachable instead of skipping it.
+- A dry run does not probe. A device without `transient: true` is never probed, so an unreachable one fails the run as before.
+
+The decision is in [ADR-0046](../decisions/0046-transient-provider-instances-are-skipped-when-a-tcp-probe-finds-them-unreachable.md).
+
 The decision is in [ADR-0035](../decisions/0035-openwrt-devices-are-provider-instances-several-per-environment.md), which builds on [ADR-0024](../decisions/0024-opnsense-firewalls-are-provider-instances-several-per-environment.md).
 
 ## Supported Resources
@@ -203,7 +228,7 @@ The pin is checked during the TLS handshake, before any request is sent. `verify
 
 ### Plan and upgrade
 
-`foundry infra plan` logs in once per device, asks the router whether the vendor offers a newer release and prints one line, for example `glinet.firmware 'firmware': up to date (4.8.7)` or `glinet.firmware 'firmware': 4.8.7 → 4.8.8 available (run foundry provider openwrt upgrade --env dev)`. The line never makes the plan "have changes", and `infra apply` never upgrades. A failed check (router unreachable, pin mismatch, login refused) prints a warning and does not fail the plan. Drift runs and runs that exclude the resource do not log in.
+`foundry infra plan` logs in once per device, asks the router whether the vendor offers a newer release and prints one line, for example `glinet.firmware 'firmware': up to date (4.8.7)` or `glinet.firmware 'firmware': 4.8.7 → 4.8.8 available (run foundry provider openwrt upgrade --env dev)`. The line never makes the plan "have changes", and `infra apply` never upgrades. A failed check (router unreachable, pin mismatch, login refused) prints a warning and does not fail the plan. Drift runs and runs that exclude the resource do not log in. An unreachable [transient](#transient-devices) device is skipped before the check.
 
 ```bash
 foundry provider openwrt upgrade --env dev [--device office] [--yes] [--lock-timeout 60]

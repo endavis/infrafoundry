@@ -4,7 +4,7 @@ from typing import Any, cast, override
 
 from infrafoundry.core.base_manager import BaseManager
 from infrafoundry.core.config import ConfigManager
-from infrafoundry.core.config.models import IaCTool
+from infrafoundry.core.config.models import EnvironmentConfig, IaCTool
 from infrafoundry.core.events import EventManager, EventType
 from infrafoundry.core.exceptions import (
     ConfigurationError,
@@ -17,6 +17,7 @@ from infrafoundry.core.provider import ProviderBase
 from infrafoundry.core.result_types import DriftInfo
 from infrafoundry.core.runners import BaseRunner, RunnerRegistry
 from infrafoundry.core.state import StateManager
+from infrafoundry.core.transient import provider_offline_reason
 
 
 class DriftDetector(BaseManager):
@@ -48,7 +49,7 @@ class DriftDetector(BaseManager):
         self.providers = providers
         self.state_manager = state_manager
 
-    def detect(self, env_name: str) -> dict[str, Any]:
+    def detect(self, env_name: str, *, strict: bool = False) -> dict[str, Any]:
         """Detect infrastructure drift from declared configuration.
 
         Compares the actual infrastructure state (from Terraform state) with
@@ -61,6 +62,7 @@ class DriftDetector(BaseManager):
 
         Args:
             env_name: Environment name
+            strict: Fail instead of skipping a transient instance that is unreachable.
 
         Returns:
             Dict with drift detection results per provider:
@@ -72,7 +74,8 @@ class DriftDetector(BaseManager):
                         "to_destroy": int,
                         "summary": str,
                         "raw_output": str,
-                        "parsed": False  # only when the plan output was unparsable
+                        "parsed": False,  # only when the plan output was unparsable
+                        "skipped": True,  # only for an offline transient instance (#1753)
                     }
                 }
         """
@@ -90,6 +93,7 @@ class DriftDetector(BaseManager):
 
         # Resolve IaC tool from environment config
         iac_tool = IaCTool.TERRAFORM
+        env_config: EnvironmentConfig | None = None
         try:
             env_config = self.config_manager.load_environment(env_name)
             iac_tool = env_config.iac_tool
@@ -117,6 +121,23 @@ class DriftDetector(BaseManager):
                     continue
 
                 provider = self.providers[provider_name]
+
+                offline = provider_offline_reason(
+                    provider, provider_name, env_config, env_name, strict=strict
+                )
+                if offline is not None:
+                    self._log_warning(f"{provider_name} is offline, not checked ({offline})")
+                    results[provider_name] = DriftInfo(
+                        has_changes=False,
+                        to_add=0,
+                        to_change=0,
+                        to_destroy=0,
+                        summary=f"offline, not checked ({offline})",
+                        raw_output="",
+                        parsed=False,
+                        skipped=True,
+                    )
+                    continue
 
                 self._log_info(f"Checking {provider_name}...")
 

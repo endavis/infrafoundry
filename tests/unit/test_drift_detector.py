@@ -718,3 +718,83 @@ class TestOpenWrtDrift:
         assert results["openwrt"]["to_add"] == expected
         assert "--check" in run.call_args.args[0]
         assert _StubTerraformRunner.calls == []
+
+
+class _ReachableProvider(_EnvProvider):
+    """Provider stand-in with the transient ``reachability_endpoint`` hook (#1753)."""
+
+    def reachability_endpoint(self, env_name: str) -> Any:
+        from infrafoundry.core.transient import Endpoint
+
+        return Endpoint("198.51.100.2", 22, 5.0)
+
+
+@pytest.mark.unit
+class TestTransientDrift:
+    """An offline transient instance is skipped, not failed or reported in sync (#1753)."""
+
+    def _detector(self, tmp_path: Any, transient_value: bool = True) -> tuple[DriftDetector, Any]:
+        from infrafoundry.core.config.models import EnvironmentConfig
+
+        providers = {
+            "openwrt": _ReachableProvider("openwrt", tmp_path),
+            "openwrt@travel-router": _ReachableProvider("openwrt@travel-router", tmp_path),
+        }
+        detector, events = _multi_detector(providers)
+        settings = {
+            "openwrt": {
+                "primary": "office",
+                "devices": {
+                    "office": {"address": "192.0.2.1"},
+                    "travel-router": {"address": "198.51.100.2", "transient": transient_value},
+                },
+            }
+        }
+        loader = cast(MagicMock, detector.config_manager.load_environment)
+        loader.side_effect = None
+        loader.return_value = EnvironmentConfig(name="lab", provider_settings=settings)
+        return detector, events
+
+    def test_offline_instance_is_marked_skipped(
+        self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from infrafoundry.core import transient
+
+        monkeypatch.setattr(transient, "probe_endpoint", lambda _e: "connection timed out")
+        detector, events = self._detector(tmp_path)
+
+        results = detector.detect("lab")
+
+        skipped = results["openwrt@travel-router"]
+        assert skipped["skipped"] is True
+        assert skipped["parsed"] is False
+        assert skipped["has_changes"] is False
+        assert "offline, not checked" in skipped["summary"]
+        assert "skipped" not in results["openwrt"]
+        assert _DirRecordingRunner.dirs == [tmp_path / "lab" / "terraform" / "openwrt"]
+        emitted = [c.args[0] for c in events.emit_event.call_args_list]
+        assert EventType.DRIFT_DETECTED not in emitted
+
+    def test_strict_raises(self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+        from infrafoundry.core import transient
+        from infrafoundry.core.transient import TransientOfflineError
+
+        monkeypatch.setattr(transient, "probe_endpoint", lambda _e: "connection refused")
+        detector, _ = self._detector(tmp_path)
+
+        with pytest.raises(TransientOfflineError):
+            detector.detect("lab", strict=True)
+
+    def test_non_transient_is_never_probed(
+        self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from infrafoundry.core import transient
+
+        probe = MagicMock(return_value="connection timed out")
+        monkeypatch.setattr(transient, "probe_endpoint", probe)
+        detector, _ = self._detector(tmp_path, transient_value=False)
+
+        results = detector.detect("lab")
+
+        probe.assert_not_called()
+        assert "skipped" not in results["openwrt@travel-router"]

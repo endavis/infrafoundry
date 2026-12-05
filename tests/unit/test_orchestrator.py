@@ -847,6 +847,36 @@ class TestOrchestratorLocking:
         assert result == {}
         cast(MagicMock, orchestrator.plan_orchestrator.plan).assert_called_once()
 
+    def test_apply_skips_the_instances_the_plan_skipped(self, tmp_path: Path) -> None:
+        """An instance the plan found offline is left out of the apply (#1753)."""
+        orchestrator = self._make_orchestrator(tmp_path)
+        cast(MagicMock, orchestrator.plan_orchestrator.plan).return_value = {
+            "openwrt": {"resources": 1},
+            "openwrt@travel-router": {"skipped": "offline", "reason": "connection timed out"},
+        }
+
+        orchestrator.apply("dev", auto_approve=True)
+
+        apply_mock = cast(MagicMock, orchestrator.apply_orchestrator.apply)
+        assert apply_mock.call_args.kwargs["skip_providers"] == ["openwrt@travel-router"]
+
+    def test_apply_without_skips_passes_no_skip_providers(self, tmp_path: Path) -> None:
+        orchestrator = self._make_orchestrator(tmp_path)
+        cast(MagicMock, orchestrator.plan_orchestrator.plan).return_value = MagicMock()
+
+        orchestrator.apply("dev", auto_approve=True)
+
+        apply_mock = cast(MagicMock, orchestrator.apply_orchestrator.apply)
+        assert "skip_providers" not in apply_mock.call_args.kwargs
+
+    def test_strict_reaches_the_plan(self, tmp_path: Path) -> None:
+        orchestrator = self._make_orchestrator(tmp_path)
+
+        orchestrator.apply("dev", auto_approve=True, strict=True)
+
+        plan_mock = cast(MagicMock, orchestrator.plan_orchestrator.plan)
+        assert plan_mock.call_args.kwargs["strict"] is True
+
 
 class TestOutputRefOrdering:
     """A provider reading another's outputs runs after it (#1536)."""
