@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796506734018,
+  "lastUpdate": 1796508158154,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -8668,6 +8668,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000006680421116894864",
             "extra": "mean: 94.90771917628314 usec\nrounds: 11363"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8164150bd51707134ec036b49bd566be042b41aa",
+          "message": "fix: remove the old tailnet device when apply replaces an instance (merges PR #1772, addresses #1771)\n\nTailnet device removal (#1401) ran only after infra destroy. When infra\napply replaced an instance with a tailscale block, the old device stayed,\nthe replacement joined under a suffixed name (<hostname>-1), and\nhostname-based route approval could hit the stale device.\n\nThe terraform runner now reports the addresses a plan deletes or\nreplaces. The plan keeps the primary instance resources and previews the\ndevices it would remove, without calling the API. After the apply is\nconfirmed, ApplyOrchestrator removes those devices just before the\nproviders apply, through the same helper and skip rules as destroy. A\nfailure is a warning and never aborts the apply.\n\nAddresses #1771\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1scUm5C9UmDFrCFAJjY\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T22:01:49Z",
+          "tree_id": "b70c6ec0a8bbbd96c137c719dfe87c7bac8587b1",
+          "url": "https://github.com/endavis/infrafoundry/commit/8164150bd51707134ec036b49bd566be042b41aa"
+        },
+        "date": 1796508156781,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 65.77283869980013,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0004032570818402746",
+            "extra": "mean: 15.203844318840975 msec\nrounds: 69"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10162.423233155914,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000011722789086826985",
+            "extra": "mean: 98.40172732989517 usec\nrounds: 11127"
           }
         ]
       }
