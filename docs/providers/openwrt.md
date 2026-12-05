@@ -316,7 +316,14 @@ Not checked live: the byte-order probe on MIPS.
 
 **Tailscale SSH (#1746):** a firmware upgrade was observed to keep Tailscale SSH enabled once (one router, 4.11.0 to 4.11.3); that is one upgrade on one model, not a guarantee.
 
-Not checked live: whether Tailscale SSH survives a restart of the Tailscale service, and the detached turn-off path over the tailnet.
+**Tailscale SSH and GL's restart (#1746), checked live on a router running firmware 4.8.x:** the stock firmware does not keep Tailscale SSH on by itself.
+
+- GL's interface hotplug hook runs `/usr/bin/gl_tailscale restart` on every `ifup`: a reboot, a WAN reconnect or a LAN change. That script runs `tailscale up --reset` without `--ssh`, so it turns Tailscale SSH off. Running it on its own turned `RunSSH` from true to false.
+- The third-party [gl-tailscale-fix](https://github.com/RemoteToHome-io/gl-tailscale-fix) add-on ("Tailscale enhancements") installs a second hotplug hook that runs after GL's and re-applies its settings. With its Tailscale SSH toggle on (`ts-fix.settings.tailscale_ssh='1'`), it turns SSH back on. Replaying both hooks in order, as an `ifup` runs them, `RunSSH` was true again within 10 seconds and still true a minute later.
+- Without the add-on, expect the next plan after any interface event to show `ssh off → on`. A router managed by its tailnet name is then unreachable until something turns SSH back on over another path. Install the add-on and enable its toggle on such a router; declare `ssh: true` as well, so a plan reports when the add-on is missing or its toggle is off.
+- The version install restarts Tailscale through `gl_tailscale`, which also turns SSH off. Apply sets SSH after the install, so declare `ssh` together with `version` on a router that needs it.
+
+Not checked live: the detached turn-off path over the tailnet.
 
 ## GL.iNet admin host allowlist
 
