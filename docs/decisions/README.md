@@ -180,3 +180,4 @@ The Issue contains the full discussion; the ADR summarizes the outcome.
 | [0042](0042-netapp-products-are-managed-by-sibling-native-providers-over-a-shared-pynetappfoundry-service-layer.md) | NetApp products are managed by sibling native providers over a shared pynetappfoundry service layer | Accepted |
 | [0043](0043-a-runner-can-defer-resources-and-the-executor-retries-them-once-after-package-on-create.md) | A runner can defer resources and the executor retries them once after package on_create | Accepted |
 | [0044](0044-glinet-tailscale-is-pinned-to-a-version-and-installed-by-apply-from-a-checksum-verified-build.md) | GL.iNet Tailscale is pinned to a version and installed by apply from a checksum-verified build | Accepted |
+| [0045](0045-kubernetes-restic-backups-are-restored-by-a-provider-command-that-runs-jobs-in-the-cluster.md) | Kubernetes restic backups are restored by a provider command that runs Jobs in the cluster | Accepted |

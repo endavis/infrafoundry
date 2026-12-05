@@ -27,6 +27,30 @@ from infrafoundry.providers.kubernetes.names import CONFIG_NAME_TYPES, kubernete
 from infrafoundry.providers.kubernetes.secret_refs import with_terraform_secrets
 from infrafoundry.providers.kubernetes.validator import KubernetesValidator
 
+RESOURCE_TYPES: tuple[str, ...] = (
+    # Core resources
+    "namespaces",
+    "configmaps",
+    "secrets",
+    "persistentvolumeclaims",
+    # RBAC resources
+    "serviceaccounts",
+    "roles",
+    "rolebindings",
+    "clusterroles",
+    "clusterrolebindings",
+    # Workload resources
+    "deployments",
+    "services",
+    "ingresses",
+    "jobs",
+    "cronjobs",
+    # Helm
+    "helm_releases",
+    # Custom manifests (CRDs, etc.)
+    "manifests",
+)
+
 
 class KubernetesProvider(
     ProviderBase,
@@ -529,29 +553,7 @@ class KubernetesProvider(
     @override
     def get_resource_types(self) -> list[str]:
         """Get supported resource types."""
-        return [
-            # Core resources
-            "namespaces",
-            "configmaps",
-            "secrets",
-            "persistentvolumeclaims",
-            # RBAC resources
-            "serviceaccounts",
-            "roles",
-            "rolebindings",
-            "clusterroles",
-            "clusterrolebindings",
-            # Workload resources
-            "deployments",
-            "services",
-            "ingresses",
-            "jobs",
-            "cronjobs",
-            # Helm
-            "helm_releases",
-            # Custom manifests (CRDs, etc.)
-            "manifests",
-        ]
+        return list(RESOURCE_TYPES)
 
     @override
     def get_terraform_resource_types(self) -> dict[str, list[str]]:
@@ -617,3 +619,34 @@ class KubernetesProvider(
             # Custom manifests depend on namespaces and potentially helm (for CRDs)
             "manifests": ["namespaces", "helm_releases"],
         }
+
+
+def register_cli(provider_group: Any) -> None:
+    """Attach the Kubernetes subcommands to the ``foundry provider kubernetes`` group.
+
+    Args:
+        provider_group: The Click group created for this provider.
+    """
+    # Imported here so that importing the provider does not pull in the CLI code.
+    from .cli import kubernetes as kubernetes_cli_group
+
+    for name, command in kubernetes_cli_group.commands.items():
+        provider_group.add_command(command, name=name)
+
+
+def register() -> Any:
+    """Return provider metadata for plugin discovery (the ``infrafoundry.providers`` entry point).
+
+    Returns:
+        A ``ProviderMetadata`` describing the Kubernetes provider.
+    """
+    from infrafoundry.providers.plugin_type import ProviderMetadata
+
+    return ProviderMetadata(
+        name="kubernetes",
+        version="0.1.0",
+        description="Kubernetes provider",
+        provider_class=KubernetesProvider,
+        resource_types=list(RESOURCE_TYPES),
+        cli_registration=register_cli,
+    )

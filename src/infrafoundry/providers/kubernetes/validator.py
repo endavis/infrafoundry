@@ -26,6 +26,7 @@ from infrafoundry.providers.kubernetes.clusters import (
     validate_clusters_settings,
 )
 from infrafoundry.providers.kubernetes.names import kubernetes_object_name
+from infrafoundry.providers.kubernetes.restore.spec import restore_spec_errors
 from infrafoundry.providers.kubernetes.secret_refs import shape_errors, with_terraform_secrets
 from infrafoundry.providers.kubernetes.validators import (
     CRDValidator,
@@ -176,6 +177,16 @@ class KubernetesValidator:
         finally:
             if probe is not None:
                 probe.cleanup()
+
+    def probe_connection(self) -> tuple[KubeConnectionInfo | None, KubeconfigValidator]:
+        """Connect to this cluster for a command that talks to it (#1749).
+
+        Returns:
+            The connection info (``None`` when not connected) and the validator that holds
+            the temporary credential files; call its ``cleanup`` when done.
+        """
+        conn, probe = self._ensure_connection()
+        return conn, probe if probe is not None else self.kubeconfig_validator
 
     def _ensure_connection(self) -> tuple[KubeConnectionInfo | None, KubeconfigValidator | None]:
         """Return connection info, probing the cluster when none is established yet.
@@ -411,6 +422,26 @@ class KubernetesValidator:
                         level=ValidationLevel.ERROR,
                     )
 
+    def _validate_cronjob_restore(
+        self, resources: list[ResourceConfig], known: list[ResourceConfig]
+    ) -> None:
+        """Report problems with the ``restore:`` block of each cronjob (#1749).
+
+        Args:
+            resources: Resources to validate.
+            known: Resources references are resolved against (same package only).
+        """
+        for resource in resources:
+            if resource.type != "cronjobs" or "restore" not in (resource.config or {}):
+                continue
+            for message in restore_spec_errors(resource, known):
+                self.report.add_check(
+                    check_name=f"kubernetes_restore_{resource.name}",
+                    passed=False,
+                    message=message,
+                    level=ValidationLevel.ERROR,
+                )
+
     def _validate_local_references(
         self,
         resources: list[ResourceConfig],
@@ -455,6 +486,7 @@ class KubernetesValidator:
 
         self._validate_secret_data_encoding(resources)
         self._validate_deployment_pod_spec(resources)
+        self._validate_cronjob_restore(resources, known)
 
         # Validate deployment references to configmaps/secrets
         for resource in resources:

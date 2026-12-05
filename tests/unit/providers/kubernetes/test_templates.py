@@ -1186,3 +1186,27 @@ class TestDependencyRefs:
             {"deployments": deployments, "dependency_refs": []},
         )
         assert "depends_on" not in content
+
+
+def test_restore_block_does_not_change_the_cronjob_terraform_1749(
+    provider: KubernetesProvider,
+) -> None:
+    """The ``restore:`` block is read by the restore command only (#1749)."""
+    base = {
+        "schedule": "0 * * * *",
+        "containers": [{"name": "task", "image": "task:latest"}],
+    }
+    plain = ResourceConfig(name="b", type="cronjobs", provider="kubernetes", config=dict(base))
+    with_restore = ResourceConfig(
+        name="b",
+        type="cronjobs",
+        provider="kubernetes",
+        config={**base, "restore": {"claim": "data", "target": "/data", "tags": ["x"]}},
+    )
+
+    def render(resource: ResourceConfig) -> str:
+        return provider.render_template(
+            "kubernetes/cronjobs.tf.j2", {"cronjobs": [resource], "dependency_refs": []}
+        )
+
+    assert render(plain) == render(with_restore)

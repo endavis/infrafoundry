@@ -21,6 +21,8 @@ Third provider CLI: [#1665](https://github.com/endavis/infrafoundry/issues/1665)
 
 Fourth provider CLI: [#1669](https://github.com/endavis/infrafoundry/issues/1669) adds `foundry provider qnap upgrade` ([ADR-0038](../decisions/0038-qnap-switches-are-managed-over-the-web-uis-json-api-with-firmware-upgraded-by-a-provider-command.md)).
 
+Fifth provider CLI: [#1749](https://github.com/endavis/infrafoundry/issues/1749) adds `foundry provider kubernetes restore` ([ADR-0045](../decisions/0045-kubernetes-restic-backups-are-restored-by-a-provider-command-that-runs-jobs-in-the-cluster.md)).
+
 ## Context
 
 Provider-specific operations were starting to accumulate as flags and
