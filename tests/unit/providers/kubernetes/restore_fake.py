@@ -1,0 +1,215 @@
+"""Builders and a fake cluster for the restore tests (#1749); documentation values only."""
+
+from __future__ import annotations
+
+import copy
+import json
+from typing import Any
+
+from infrafoundry.core.provider import ResourceConfig
+from infrafoundry.providers.kubernetes.restore.client import KubeApiError
+from infrafoundry.providers.kubernetes.restore.snapshots import Snapshot
+
+PACKAGE = "kubernetes/app"
+REPOSITORY = "s3:https://objectstorage.example.com/backup-bucket"
+SNAPSHOT_ID = "a1b2c3d4" + "0" * 56
+OLDER_ID = "e5f6a7b8" + "0" * 56
+
+
+def _resource(name: str, rtype: str, config: dict[str, Any]) -> ResourceConfig:
+    return ResourceConfig(
+        name=name,
+        type=rtype,
+        provider="kubernetes",
+        config=config,
+        package_path=PACKAGE,
+        package_name="app",
+    )
+
+
+def restore_block(**overrides: Any) -> dict[str, Any]:
+    """Return a valid ``restore:`` block."""
+    block: dict[str, Any] = {
+        "workload": {"kind": "Deployment", "name": "app"},
+        "claim": "app-data",
+        "snapshot_path": "/tmp/snap",
+        "target": "/data",
+        "owner": {"uid": 1000, "gid": 1000},
+        "host": "app-host",
+        "tags": ["nightly"],
+        "job_timeout": 120,
+        "wait_timeout": 60,
+    }
+    block.update(overrides)
+    return {k: v for k, v in block.items() if v is not None}
+
+
+def backup_resources(**restore: Any) -> list[ResourceConfig]:
+    """Return a package with a backup cronjob (restore block) and what it refers to."""
+    cronjob = _resource(
+        "app-backup",
+        "cronjobs",
+        {
+            "namespace": "app",
+            "schedule": "0 3 * * *",
+            "suspend": False,
+            "containers": [
+                {
+                    "name": "restic",
+                    "image": "restic/restic:0.17.0",
+                    "env": [
+                        {"name": "RESTIC_REPOSITORY", "value": REPOSITORY},
+                        {
+                            "name": "RESTIC_PASSWORD",
+                            "value_from": {
+                                "secret_key_ref": {"name": "app-backup", "key": "password"}
+                            },
+                        },
+                    ],
+                }
+            ],
+            "restore": restore_block(**restore),
+        },
+    )
+    secret = _resource(
+        "app-backup",
+        "secrets",
+        {"namespace": "app", "string_data_secrets": {"password": "package.restic_password"}},
+    )
+    claim = _resource("app-data", "persistentvolumeclaims", {"namespace": "app"})
+    deployment = _resource(
+        "app",
+        "deployments",
+        {
+            "name": "app",
+            "namespace": "app",
+            "volumes": [{"name": "data", "persistent_volume_claim": {"claim_name": "app-data"}}],
+        },
+    )
+    return [cronjob, secret, claim, deployment]
+
+
+def snapshot_json(*ids: str) -> str:
+    """Return ``restic snapshots --json`` output for the ids, oldest first."""
+    return json.dumps(
+        [
+            {
+                "id": snap_id,
+                "time": f"2026-01-0{i + 1}T03:00:00Z",
+                "hostname": "app-host",
+                "paths": ["/tmp/snap"],
+                "tags": ["nightly"],
+                "summary": {"total_bytes_processed": 1000 * (i + 1)},
+            }
+            for i, snap_id in enumerate(ids)
+        ]
+    )
+
+
+def make_snapshot(snap_id: str = SNAPSHOT_ID, **fields: Any) -> Snapshot:
+    """Build a snapshot."""
+    values: dict[str, Any] = {
+        "id": snap_id,
+        "time": "2026-01-02T03:00:00Z",
+        "hostname": "app-host",
+        "paths": ("/tmp/snap",),
+        "tags": ("nightly",),
+        "size": 2000,
+    }
+    values.update(fields)
+    return Snapshot(**values)
+
+
+class FakeClock:
+    """Time that only moves when something sleeps."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+    def clock(self) -> float:
+        return self.now
+
+
+class FakeKube:
+    """An in-memory cluster implementing the restore's operations."""
+
+    def __init__(self, replicas: int = 1, suspended: bool = False) -> None:
+        self.replicas = replicas
+        self.suspended = suspended
+        self.active_jobs = 0
+        self.ready = replicas
+        self.never_ready = False
+        self.pods_polls_left = 1
+        self.snapshots_log = snapshot_json(OLDER_ID, SNAPSHOT_ID)
+        self.restore_outcome = "succeeded"
+        self.restore_log = "\n".join(f"line {i}" for i in range(100))
+        self.snapshots_outcome = "succeeded"
+        self.fail_on: set[str] = set()
+        self.events: list[str] = []
+        self.jobs: dict[str, dict[str, Any]] = {}
+        self.closed = 0
+
+    def _maybe_fail(self, op: str) -> None:
+        if op in self.fail_on:
+            raise KubeApiError(f"{op} refused", 500)
+
+    def get_workload(self, kind: str, namespace: str, name: str) -> dict[str, Any]:
+        self._maybe_fail("get_workload")
+        return {
+            "spec": {"replicas": self.replicas, "selector": {"matchLabels": {"app": name}}},
+            "status": {"readyReplicas": 0 if self.never_ready else self.ready},
+        }
+
+    def scale_workload(self, kind: str, namespace: str, name: str, replicas: int) -> None:
+        self._maybe_fail("scale_workload")
+        self.events.append(f"scale:{replicas}")
+        self.replicas = replicas
+        self.ready = replicas
+
+    def list_pods(self, namespace: str, selector: str) -> list[str]:
+        self.events.append(f"pods:{selector}")
+        if self.replicas == 0 and self.pods_polls_left > 0:
+            self.pods_polls_left -= 1
+            return ["app-0"]
+        return [] if self.replicas == 0 else ["app-0"]
+
+    def get_cronjob(self, namespace: str, name: str) -> dict[str, Any]:
+        self._maybe_fail("get_cronjob")
+        return {
+            "spec": {"suspend": self.suspended},
+            "status": {"active": [{"name": "x"}] * self.active_jobs},
+        }
+
+    def suspend_cronjob(self, namespace: str, name: str, suspend: bool) -> None:
+        self._maybe_fail("suspend_cronjob")
+        self.events.append(f"suspend:{str(suspend).lower()}")
+        self.suspended = suspend
+
+    def create_job(self, namespace: str, manifest: dict[str, Any]) -> None:
+        self._maybe_fail("create_job")
+        name = manifest["metadata"]["name"]
+        self.events.append("job:" + name.rsplit("-", 2)[-2])
+        self.jobs[name] = copy.deepcopy(manifest)
+
+    def get_job(self, namespace: str, name: str) -> dict[str, Any]:
+        kind = "snapshots" if "-snapshots-" in name else "restore"
+        outcome = self.snapshots_outcome if kind == "snapshots" else self.restore_outcome
+        if outcome == "pending":
+            return {"status": {"active": 1}}
+        return {"status": {outcome: 1}}
+
+    def delete_job(self, namespace: str, name: str) -> None:
+        self.events.append("delete:" + name.rsplit("-", 2)[-2])
+        self.jobs.pop(name, None)
+
+    def job_logs(self, namespace: str, name: str, tail_lines: int | None = None) -> str:
+        text = self.snapshots_log if "-snapshots-" in name else self.restore_log
+        if tail_lines:
+            return "\n".join(text.splitlines()[-tail_lines:])
+        return text
+
+    def close(self) -> None:
+        self.closed += 1

@@ -1,0 +1,235 @@
+"""The restore sequence (#1749, ADR-0045).
+
+Lists snapshots with a short read-only Job, then stops the backup CronJob and the workload,
+restores with a Job that mounts the claim, and starts everything again. From the first
+change on, a failure leaves the cluster as it is and says so: nothing is rolled back,
+because starting the workload on a half-restored volume would be worse.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import time
+from collections.abc import Callable
+from typing import Any
+
+from infrafoundry.core.exceptions import InfraFoundryError
+
+from .client import KubeOps
+from .jobs import job_name, restore_job, snapshots_job
+from .snapshots import Snapshot, parse_snapshots
+from .spec import RestoreError, RestoreSpec
+
+LOG_TAIL_LINES = 40
+POLL_SECONDS = 5.0
+
+
+def _tail(text: str) -> str:
+    return "\n".join(text.splitlines()[-LOG_TAIL_LINES:])
+
+
+class ResticRestorer:
+    """Runs the restore steps against a cluster."""
+
+    def __init__(
+        self,
+        kube: KubeOps,
+        spec: RestoreSpec,
+        *,
+        sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
+        progress: Callable[[str], None] | None = None,
+        stamp: Callable[[], str] | None = None,
+    ) -> None:
+        """Create the restorer.
+
+        Args:
+            kube: Cluster operations.
+            spec: The restore spec.
+            sleep: Waits between polls; replaced in tests.
+            clock: Monotonic seconds; replaced in tests.
+            progress: Receives one line per step.
+            stamp: Returns a unique suffix for Job names; defaults to the epoch seconds.
+        """
+        self._kube = kube
+        self._spec = spec
+        self._sleep = sleep
+        self._clock = clock
+        self._say = progress or (lambda _line: None)
+        self._stamp = stamp or (lambda: str(int(time.time())))
+
+    def _wait(self, step: str, what: str, done: Callable[[], bool], timeout: int) -> None:
+        deadline = self._clock() + timeout
+        while not done():
+            if self._clock() >= deadline:
+                raise RestoreError(step, f"timed out after {timeout}s waiting for {what}")
+            self._sleep(POLL_SECONDS)
+
+    def _run_job(self, step: str, manifest: dict[str, Any], timeout: int) -> str:
+        """Create a Job, wait for it and return its full log.
+
+        The Job is deleted on success and kept on failure so it can be inspected.
+        """
+        spec = self._spec
+        name = str(manifest["metadata"]["name"])
+        self._kube.create_job(spec.namespace, manifest)
+
+        def finished() -> bool:
+            status = self._kube.get_job(spec.namespace, name).get("status") or {}
+            if status.get("failed"):
+                logs = self._kube.job_logs(spec.namespace, name, LOG_TAIL_LINES)
+                raise RestoreError(step, f"Job {name} failed (kept for inspection)", _tail(logs))
+            return bool(status.get("succeeded"))
+
+        self._wait(step, f"Job {name}", finished, timeout + 30)
+        logs = self._kube.job_logs(spec.namespace, name)
+        self._kube.delete_job(spec.namespace, name)
+        return logs
+
+    def list_snapshots(self) -> list[Snapshot]:
+        """List the repository's snapshots (host and tag filtered) with a read-only Job.
+
+        Returns:
+            The snapshots, oldest first.
+
+        Raises:
+            RestoreError: If the Job fails, times out or prints no snapshot list.
+        """
+        spec = self._spec
+        name = job_name(spec.backup, "snapshots", self._stamp())
+        self._say(f"listing snapshots with Job {name} ...")
+        try:
+            logs = self._run_job("list-snapshots", snapshots_job(spec, name), spec.wait_timeout)
+        except RestoreError:
+            self._cleanup(name)
+            raise
+        except InfraFoundryError as exc:
+            self._cleanup(name)
+            raise RestoreError("list-snapshots", str(exc)) from exc
+        return parse_snapshots(logs)
+
+    def _cleanup(self, name: str) -> None:
+        """Delete the read-only listing Job even after a failure; it holds no data."""
+        with contextlib.suppress(InfraFoundryError):
+            self._kube.delete_job(self._spec.namespace, name)
+
+    def restore(self, snapshot: Snapshot) -> None:
+        """Restore a snapshot into the claim.
+
+        Args:
+            snapshot: The snapshot to restore.
+
+        Raises:
+            RestoreError: At the failing step; ``state`` says what the cluster was left in.
+        """
+        spec = self._spec
+        ns = spec.namespace
+        kube = self._kube
+        original_suspend = False
+        original_replicas = 1
+        state = "nothing was changed"
+
+        def step(name: str, line: str, action: Callable[[], None]) -> None:
+            nonlocal state
+            self._say(line)
+            try:
+                action()
+            except InfraFoundryError as exc:
+                error = exc if isinstance(exc, RestoreError) else RestoreError(name, str(exc))
+                error.state = state
+                if error is not exc:
+                    raise error from exc
+                raise
+
+        def check_idle() -> None:
+            nonlocal original_suspend
+            cronjob = kube.get_cronjob(ns, spec.backup)
+            if (cronjob.get("status") or {}).get("active"):
+                raise RestoreError("check-backup-idle", f"backup {spec.backup} is running now")
+            original_suspend = bool((cronjob.get("spec") or {}).get("suspend", False))
+
+        def read_workload() -> None:
+            nonlocal original_replicas
+            workload = kube.get_workload(spec.workload_kind, ns, spec.workload_name)
+            original_replicas = int((workload.get("spec") or {}).get("replicas", 1))
+
+        step("check-backup-idle", f"checking that backup {spec.backup} is idle ...", check_idle)
+        step(
+            "read-workload", f"reading {spec.workload_kind} {spec.workload_name} ...", read_workload
+        )
+        state = (
+            f"nothing was changed: {spec.workload_kind} {spec.workload_name} runs "
+            f"{original_replicas} replica(s)"
+        )
+        restored = (
+            f"{spec.workload_kind} {spec.workload_name} is at 0 replicas "
+            f"(it ran {original_replicas}) and CronJob {spec.backup} is suspended "
+            f"(it was {'suspended' if original_suspend else 'not suspended'}); "
+            "a later `infra apply` reverts both to the declared values"
+        )
+
+        step(
+            "suspend-cronjob",
+            f"suspending CronJob {spec.backup} ...",
+            lambda: kube.suspend_cronjob(ns, spec.backup, True),
+        )
+        state = (
+            f"CronJob {spec.backup} is suspended (it was "
+            f"{'suspended' if original_suspend else 'not suspended'}); the workload still runs"
+        )
+        step(
+            "scale-down",
+            f"scaling {spec.workload_name} to 0 ...",
+            lambda: kube.scale_workload(spec.workload_kind, ns, spec.workload_name, 0),
+        )
+        state = restored
+
+        def pods_gone() -> None:
+            workload = kube.get_workload(spec.workload_kind, ns, spec.workload_name)
+            labels = ((workload.get("spec") or {}).get("selector") or {}).get("matchLabels")
+            if not labels:
+                raise RestoreError("wait-pods-gone", "the workload has no matchLabels selector")
+            selector = ",".join(f"{k}={v}" for k, v in sorted(labels.items()))
+            self._wait(
+                "wait-pods-gone",
+                f"the pods of {spec.workload_name} to stop",
+                lambda: not kube.list_pods(ns, selector),
+                spec.wait_timeout,
+            )
+
+        step("wait-pods-gone", "waiting for the pods to stop ...", pods_gone)
+
+        def run_restore() -> None:
+            name = job_name(spec.backup, "restore", self._stamp())
+            self._say(f"restoring {snapshot.short_id} with Job {name} ...")
+            self._run_job("restore-job", restore_job(spec, name, snapshot.id), spec.job_timeout)
+
+        step("restore-job", "starting the restore Job ...", run_restore)
+        step(
+            "scale-up",
+            f"scaling {spec.workload_name} back to {original_replicas} ...",
+            lambda: kube.scale_workload(
+                spec.workload_kind, ns, spec.workload_name, original_replicas
+            ),
+        )
+        state = (
+            f"the data is restored; {spec.workload_kind} {spec.workload_name} was scaled to "
+            f"{original_replicas} but is not ready, and CronJob {spec.backup} is suspended"
+        )
+
+        def ready() -> None:
+            def is_ready() -> bool:
+                workload = kube.get_workload(spec.workload_kind, ns, spec.workload_name)
+                return int((workload.get("status") or {}).get("readyReplicas", 0)) >= (
+                    original_replicas
+                )
+
+            if original_replicas:
+                self._wait("wait-ready", "the workload to be ready", is_ready, spec.wait_timeout)
+
+        step("wait-ready", "waiting for the workload to be ready ...", ready)
+        step(
+            "resume-cronjob",
+            f"setting CronJob {spec.backup} suspend={str(original_suspend).lower()} ...",
+            lambda: kube.suspend_cronjob(ns, spec.backup, original_suspend),
+        )

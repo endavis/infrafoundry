@@ -88,6 +88,7 @@ proxmox = "infrafoundry.providers.proxmox:register"
 openwrt = "infrafoundry.providers.openwrt:register"
 mikrotik = "infrafoundry.providers.mikrotik:register"
 qnap = "infrafoundry.providers.qnap:register"
+kubernetes = "infrafoundry.providers.kubernetes:register"
 ontap = "infrafoundry.providers.ontap:register"
 aiqum = "infrafoundry.providers.aiqum:register"
 

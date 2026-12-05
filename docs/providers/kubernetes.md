@@ -259,11 +259,91 @@ The pod selector is always `app: <config.name>`, and the pod template carries th
 
 `cronjobs`: `namespace` (default `default`), `labels`, `annotations`, `schedule`, `timezone`, `concurrency_policy`, `suspend`, `starting_deadline_seconds`, `successful_jobs_history_limit`, `failed_jobs_history_limit`, `backoff_limit`, `ttl_seconds_after_finished`, `restart_policy` (default `OnFailure`), `service_account_name`, `containers` and `volumes`.
 
+`cronjobs` also take a `restore:` block (see [Restoring a restic backup](#restoring-a-restic-backup)).
+
 Containers in both types have `name`, `image`, `command`, `args`, `env`, `resources` and `volume_mounts`.
 
 - An `env` entry has `name` and either `value` or `value_from` with `secret_key_ref` or `config_map_key_ref` (each with `name` and `key`).
 - A `volume_mounts` entry has `name`, `mount_path`, `read_only` and `sub_path`.
 - A volume has `name` and one of `config_map` (`name`; for jobs also `items`), `secret.secret_name`, `persistent_volume_claim.claim_name` or `empty_dir`.
+
+### Restoring a restic backup
+
+`foundry provider kubernetes restore` restores a restic snapshot into a workload's
+PersistentVolumeClaim. The settings are a `restore:` block on the backup `cronjobs`
+resource. The restore Job copies the image and `env` (repository, password and
+`secret_key_ref` credentials) of one of the CronJob's containers, so the credentials are
+declared once. The block is read by the command only: it does not change the generated
+Terraform. Offline validation reports problems as `kubernetes_restore_<name>`.
+
+```yaml
+- name: app-backup                  # the --backup name; also the CronJob suspended during a restore
+  type: cronjobs
+  config:
+    namespace: app
+    schedule: "0 3 * * *"
+    containers:
+      - name: restic
+        image: restic/restic:0.17.0
+        env:
+          - {name: RESTIC_REPOSITORY, value: "s3:https://objectstorage.example.com/backup-bucket"}
+          - name: RESTIC_PASSWORD
+            value_from: {secret_key_ref: {name: app-backup, key: password}}
+    restore:
+      workload: {kind: Deployment, name: app}   # Deployment (default) or StatefulSet
+      claim: app-data                           # PVC the Job mounts read-write
+      snapshot_path: /tmp/snap                  # path the backup staged its files under
+      target: /data                             # mount path of the claim in the Job
+      owner: {uid: 1000, gid: 1000}             # optional: chown -R after the restore
+      container: restic                         # optional: default the first container
+      host: app-host                            # optional snapshot filters
+      tags: [nightly]
+      job_timeout: 3600                         # optional, seconds
+      wait_timeout: 600                         # optional, seconds
+```
+
+The claim, the workload and the secrets the `env` reads must be declared in the same
+package as the cronjob. The workload must mount the claim. A `StatefulSet` is accepted
+only when a `manifests` resource in the package declares it.
+
+```bash
+foundry provider kubernetes restore --env lab --backup app-backup --dry-run
+foundry provider kubernetes restore --env lab --backup app-backup --yes
+```
+
+**Steps.** Connect with the kubeconfig of the cluster, list the snapshots with a short
+read-only Job (deleted afterwards), pick `latest` or `--snapshot <id>`, show it and ask
+once (`--yes` skips the question). A snapshot that does not hold `snapshot_path`, an
+unknown or ambiguous id and an empty repository fail before any change. Then: check that
+no backup is running, suspend the CronJob, scale the workload to 0, wait for its pods to
+stop, run the restore Job, scale back to the original replicas, wait until the workload
+is ready and put the CronJob's `suspend` back to its previous value. The Job runs with
+`backoffLimit: 0`. The command holds the environment lock.
+
+**`--dry-run`** runs the snapshot-listing Job and nothing else: no replica change, no
+CronJob change, no restore Job and no access to the volume.
+
+!!! warning "The target directory is emptied"
+    Before `restic restore` the Job deletes everything in `target`, because after a
+    redeploy the application has already written files there and `restic restore` does
+    not remove extra files. The confirmation prompt says so.
+
+**Failure.** From the suspend step on nothing is rolled back: the workload stays at 0
+replicas (or as it was) and the CronJob stays suspended, because starting an application
+on a half-restored volume is worse. The command exits non-zero and names the step, the
+state it left and the last 40 log lines of the failing Job. A failed restore Job is kept
+for inspection. A later `foundry infra apply` reverts replicas and `suspend` to the
+declared values.
+
+**Redeploy runbook.**
+
+1. `foundry infra apply --env lab`: creates the workload with an empty volume.
+2. `foundry provider kubernetes restore --env lab --backup app-backup --dry-run`: check
+   the snapshot.
+3. `foundry provider kubernetes restore --env lab --backup app-backup --yes`.
+4. `foundry infra apply --env lab`: confirms the declared replicas and `suspend` values.
+
+Kubeconfigs that use `exec` authentication are not supported, as in validation.
 
 ### Manifests (Custom Resources)
 

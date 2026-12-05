@@ -219,6 +219,7 @@ Key commands (`foundry` via `uv run foundry ...`):
 - `provider openwrt upgrade --env <name> [--device <d>] [--yes]` – install the vendor's latest firmware on GL.iNet devices
 - `provider mikrotik upgrade --env <name> [--yes]` – install the latest RouterOS (and RouterBOARD firmware) of the declared channel
 - `provider qnap upgrade --env <name> [--yes]` – install the vendor's latest firmware on a QNAP QSW-M switch
+- `provider kubernetes restore --env <name> --backup <name> [--snapshot <id>] [--dry-run] [--yes]` – restore a restic snapshot into a workload's volume
 
 Generated artifacts should be reviewed (and optionally validated with native Terraform/Ansible tools) from the `generated/` directory hierarchy.
 

@@ -58,6 +58,7 @@ InfraFoundry commands are organized into six domain groups plus two top-level ut
 | Install the vendor's latest GL.iNet firmware | `foundry provider openwrt upgrade --env <env> [--device <name>] [--yes]` |
 | Install the latest MikroTik RouterOS of the declared channel | `foundry provider mikrotik upgrade --env <env> [--yes]` |
 | Install the vendor's latest QNAP switch firmware | `foundry provider qnap upgrade --env <env> [--yes]` |
+| Restore a restic backup into a Kubernetes workload's volume | `foundry provider kubernetes restore --env <env> --backup <name> [--snapshot <id>] [--dry-run] [--yes]` |
 | Show the state of the declared Let's Encrypt certificates | `foundry certs status --env <env>` |
 | Issue and install Let's Encrypt certificates | `foundry certs issue --env <env> [NAME...] [--force]` |
 | Renew Let's Encrypt certificates unattended | `foundry certs renew --env <env> [NAME...] [--dry-run]` |
@@ -403,6 +404,27 @@ foundry provider qnap upgrade --env lab --yes
 
 **Options:** `-e/--env TEXT` (required), `-y/--yes` (do not ask before
 upgrading), `--lock-timeout INTEGER` (default: 0, fail fast).
+
+### `provider kubernetes restore`
+
+Restore a restic snapshot into the volume of a workload. The backup is a `cronjobs`
+resource with a `restore:` block. Holds the environment lock. A short read-only Job
+lists the snapshots; `--dry-run` stops there. Otherwise the command asks once, suspends
+the backup CronJob, scales the workload to 0, **deletes the contents of the target
+directory**, restores the snapshot with a Job and starts everything again. A failure
+leaves the workload and the CronJob stopped and says so. See
+[Restoring a restic backup](../providers/kubernetes.md#restoring-a-restic-backup).
+
+```bash
+foundry provider kubernetes restore --env lab --backup app-backup --dry-run
+foundry provider kubernetes restore --env lab --backup app-backup --snapshot a1b2c3d4 --yes
+```
+
+**Options:** `-e/--env TEXT` (required), `--backup TEXT` (required, the cronjobs
+resource name), `--cluster TEXT` (when the backup exists on several clusters),
+`--snapshot TEXT` (default: `latest`; an id or a unique prefix of at least four
+characters), `--dry-run` (list the snapshots and change nothing else), `-y/--yes` (do
+not ask before restoring), `--lock-timeout INTEGER` (default: 0, fail fast).
 
 ### `provider proxmox dump`
 

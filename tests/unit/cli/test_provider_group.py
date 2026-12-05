@@ -67,6 +67,15 @@ def test_provider_discovers_qnap() -> None:
     assert "upgrade" in result.output
 
 
+def test_provider_discovers_kubernetes() -> None:
+    """Kubernetes' ``register()`` is invoked and its ``restore`` command is attached."""
+    from infrafoundry.cli.main import foundry
+
+    result = CliRunner().invoke(foundry, ["provider", "kubernetes", "--help"])
+    assert result.exit_code == 0, result.output
+    assert "restore" in result.output
+
+
 def test_provider_ignores_provider_without_cli_hook() -> None:
     """A provider whose ProviderMetadata has no cli_registration is skipped."""
 
