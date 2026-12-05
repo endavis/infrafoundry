@@ -224,6 +224,13 @@ class TestProxmoxTemplates:
         assert 'file_name    = "rocky-9-genericcloud.qcow2"' in content
         assert 'decompression_algorithm = "xz"' in content
 
+        # overwrite = false must sit inside the download_file resource block
+        download_block = content.split(
+            'resource "proxmox_virtual_environment_download_file" "cloud_image_rocky9_template"',
+            1,
+        )[1].split("\n}\n", 1)[0]
+        assert "overwrite    = false" in download_block
+
         # Should use native VM resource with template = true
         assert 'resource "proxmox_virtual_environment_vm" "template_rocky9_template"' in content
         assert "template  = true" in content
