@@ -59,6 +59,9 @@ class PlanResult(BaseResult):
     plan_file: NotRequired[str]
     """Path to saved plan file (Terraform-specific)."""
 
+    planned_deletes: NotRequired[list[dict[str, str]]]
+    """Addresses the plan deletes or replaces, as ``ResourceOutcome`` dicts (#1771)."""
+
 
 class ApplyResult(BaseResult):
     """Result from apply operation.

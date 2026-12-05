@@ -449,7 +449,7 @@ def plan_tailnet_cleanup(
     are not mutated.
 
     Args:
-        resources: Resources whose destroy outcome was a delete.
+        resources: Resources a destroy deleted, or an apply is about to delete or replace.
 
     Returns:
         A tuple of cleanup targets and skip/warning messages explaining every

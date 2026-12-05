@@ -38,6 +38,44 @@ def default_max_workers() -> int:
     return os.cpu_count() or 4
 
 
+def primary_outcomes(
+    provider: ProviderBase,
+    resources: list[ResourceConfig],
+    outcomes: list[ResourceOutcome],
+    action: str | None = None,
+) -> list[ResourceOutcome]:
+    """Keep outcomes of the primary terraform resource of each configured resource.
+
+    Helper resources (cloud-init files and the like) map to no InfraFoundry type
+    of the resource they belong to and are dropped.
+
+    Args:
+        provider: Provider whose terraform type mapping decides what is primary.
+        resources: Configured resources of the provider.
+        outcomes: Terraform outcomes to filter.
+        action: Keep only this action when given.
+
+    Returns:
+        The primary outcomes, in order.
+    """
+    tf_to_infra: dict[str, set[str]] = {}
+    for infra_type, tf_types in provider.get_terraform_resource_types().items():
+        for tf_type in tf_types:
+            tf_to_infra.setdefault(tf_type, set()).add(infra_type)
+    type_by_name = {r.name: r.type for r in resources}
+    primary: list[ResourceOutcome] = []
+    for outcome in outcomes:
+        if action is not None and outcome.action != action:
+            continue
+        resource_type = type_by_name.get(outcome.resource_name)
+        if resource_type is None:
+            continue
+        tf_type = outcome.address.split(".")[0] if "." in outcome.address else ""
+        if resource_type in tf_to_infra.get(tf_type, set()):
+            primary.append(outcome)
+    return primary
+
+
 class DeploymentExecutor:
     """Executes infrastructure deployments across providers."""
 
@@ -841,36 +879,8 @@ class DeploymentExecutor:
         outcomes: list[ResourceOutcome],
         action: str | None = None,
     ) -> list[ResourceOutcome]:
-        """Keep outcomes of the primary terraform resource of each configured resource.
-
-        Helper resources (cloud-init files and the like) map to no InfraFoundry type
-        of the resource they belong to and are dropped.
-
-        Args:
-            provider: Provider whose terraform type mapping decides what is primary.
-            resources: Configured resources of the provider.
-            outcomes: Terraform outcomes to filter.
-            action: Keep only this action when given.
-
-        Returns:
-            The primary outcomes, in order.
-        """
-        tf_to_infra: dict[str, set[str]] = {}
-        for infra_type, tf_types in provider.get_terraform_resource_types().items():
-            for tf_type in tf_types:
-                tf_to_infra.setdefault(tf_type, set()).add(infra_type)
-        type_by_name = {r.name: r.type for r in resources}
-        primary: list[ResourceOutcome] = []
-        for outcome in outcomes:
-            if action is not None and outcome.action != action:
-                continue
-            resource_type = type_by_name.get(outcome.resource_name)
-            if resource_type is None:
-                continue
-            tf_type = outcome.address.split(".")[0] if "." in outcome.address else ""
-            if resource_type in tf_to_infra.get(tf_type, set()):
-                primary.append(outcome)
-        return primary
+        """Delegate to :func:`primary_outcomes`."""
+        return primary_outcomes(provider, resources, outcomes, action)
 
     def _record_pending_creates(
         self,

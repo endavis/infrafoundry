@@ -34,6 +34,7 @@ from infrafoundry.core.orchestrator_workflows import (
     StatusOrchestrator,
     ValidationOrchestrator,
     find_managed_only_providers,
+    planned_deletes,
 )
 from infrafoundry.core.paths import output_root
 from infrafoundry.core.policy import PolicyEngine, PolicyViolation
@@ -778,6 +779,13 @@ class Orchestrator:
             )
             # Offline transient instances the plan skipped are left out of the apply (#1753).
             skipped = skipped_offline(plan_results)
+            # Instances the plan deletes or replaces lose their tailnet device first (#1771).
+            planned = planned_deletes(plan_results)
+            extra: dict[str, Any] = {}
+            if skipped:
+                extra["skip_providers"] = skipped
+            if planned:
+                extra["planned_deletes"] = planned
             return self.apply_orchestrator.apply(
                 env_name=env_name,
                 resource_filter=resource_filter,
@@ -787,7 +795,7 @@ class Orchestrator:
                 package_filter=package_filter,
                 add_only=add_only,
                 provider_filter=provider_filter,
-                **({"skip_providers": skipped} if skipped else {}),
+                **extra,
             )
 
     def _apply_providers_serial(
