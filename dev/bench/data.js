@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796477954694,
+  "lastUpdate": 1796478809476,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -8516,6 +8516,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000004868556227477554",
             "extra": "mean: 76.32083451223525 usec\nrounds: 14279"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d892742ae426cdd9864920d4f235ac11fa540759",
+          "message": "feat: target a single device in infra plan and apply (merges PR #1764, addresses #1754)\n\n* feat: target a single device in infra plan and apply\n\nAdd a repeatable --device option to infra plan, apply, destroy and doctor,\nand to infra drift detect. It selects exact openwrt device instances (the\nprimary by its name too), fails before any run on an undeclared name, and is\nmutually exclusive with --package and --resource like --cluster and --firewall.\n\nAddresses #1754\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\n* test: cover device targeting together with transient devices\n\nCover --device with --strict and --device selecting an offline transient\ndevice in plan and drift detect.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T13:52:42Z",
+          "tree_id": "16343d265de63cc36309a77a322a23d64b599673",
+          "url": "https://github.com/endavis/infrafoundry/commit/d892742ae426cdd9864920d4f235ac11fa540759"
+        },
+        "date": 1796478808781,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 45.92105725312071,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0005581991625103915",
+            "extra": "mean: 21.7765021063848 msec\nrounds: 47"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6153.457577067887,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000013256365670067624",
+            "extra": "mean: 162.51026150350066 usec\nrounds: 6585"
           }
         ]
       }
