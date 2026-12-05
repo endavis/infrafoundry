@@ -163,6 +163,12 @@ templates:
       filename: ubuntu-24.04-server-cloudimg-amd64.qcow2
 ```
 
+The download resource is rendered with `overwrite = false`, so an upstream
+refresh of the same URL (the image is re-published under an unchanged name) is
+not picked up automatically and does not replace the template. To move to a
+newer image, change `download_image.filename` (or the URL); set
+`prevent_destroy: false` first, because the change replaces the template.
+
 The cloud-init drive goes on `cloud_init_datastore` when set, otherwise on the
 disk storage (`disk.storage`, then `local-lvm`).
 

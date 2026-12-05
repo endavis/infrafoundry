@@ -12,6 +12,9 @@ resource "proxmox_virtual_environment_download_file" "cloud_image_{{ template.co
   node_name    = "{{ template.config.target_node }}"
   url          = "{{ template.config.download_image.url }}"
   file_name    = "{{ template.config.download_image.filename }}"
+  # false: do not compare the stored size with the URL's Content-Length on refresh,
+  # so an upstream re-publish of the same URL does not force a replacement.
+  overwrite    = false
 {% if template.config.download_image.decompression is defined %}
   decompression_algorithm = "{{ template.config.download_image.decompression }}"
 {% endif %}
@@ -19,7 +22,7 @@ resource "proxmox_virtual_environment_download_file" "cloud_image_{{ template.co
 
 {% if custom %}
 # Step 1b: Install packages into a copy of the downloaded image on the node (virt-customize).
-# The download itself is never touched, so its drift detection stays quiet.
+# The download itself is never touched, and overwrite = false keeps its refresh quiet.
 resource "terraform_data" "template_customize_{{ tf_name }}" {
   input = "{{ import_storage }}:import/{{ custom.filename }}"
 
