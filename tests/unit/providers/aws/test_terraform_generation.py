@@ -196,6 +196,8 @@ class TestInstance:
             ),
         )
         assert "advertise_exit_node = true" in files["instances.tf"]
+        assert "infrafoundry-ip-forwarding.sh" in files["instances.tf"]
+        assert "/etc/sysctl.d/99-tailscale.conf" in files["instances.tf"]
 
     @pytest.mark.parametrize("extra", [{}, {"advertise_exit_node": False}])
     def test_advertise_exit_node_absent_by_default(

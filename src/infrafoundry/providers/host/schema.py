@@ -143,7 +143,7 @@ def _check_tailscale(resource: ResourceConfig) -> list[HostFinding]:
         module = process_tailscale_config(copy.deepcopy(resource), base64_encode=False)
     except TailscaleSchemaError as exc:
         return [HostFinding(resource.name, err, str(exc))]
-    if module and module.get("additional_parts"):
+    if module and block.get("additional_parts"):
         return [
             HostFinding(
                 resource.name,

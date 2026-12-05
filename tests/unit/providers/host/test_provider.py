@@ -129,6 +129,12 @@ def test_advertise_exit_node_false_is_allowed_on_a_host(provider: HostProvider) 
     assert "vps-01" in _inventory(provider)["all"]["hosts"]
 
 
+def test_advertise_routes_without_user_parts_is_allowed_on_a_host(provider: HostProvider) -> None:
+    # The generated IP-forwarding part must not trip the "cloud-init only" check (#1765).
+    provider.generate_host([host(tailscale=tailscale_block(advertise_routes=["192.0.2.0/24"]))])
+    assert "vps-01" in _inventory(provider)["all"]["hosts"]
+
+
 def test_escaping_symlink_playbook_is_rejected(provider: HostProvider, repo: Path) -> None:
     outside = repo.parent / "outside-playbook.yml"
     outside.write_text("---\n")

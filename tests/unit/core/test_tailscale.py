@@ -29,6 +29,7 @@ from infrafoundry.core.tailscale import (
     TailscaleSchemaError,
     create_auth_key,
     device_matches,
+    ip_forwarding_part,
     plan_tailnet_cleanup,
     process_tailscale_config,
     remove_tailnet_devices,
@@ -201,6 +202,42 @@ class TestAdvertiseExitNodeSchema:
         resource.config["tailscale"]["advertise_exit_node"] = value
         with pytest.raises(TailscaleSchemaError, match="advertise_exit_node"):
             process_tailscale_config(resource, base64_encode=False)
+
+
+class TestIpForwardingPart:
+    """The generated sysctl.d part that persists forwarding across reboots (#1765)."""
+
+    @staticmethod
+    def _parts(**fields: Any) -> list[dict[str, Any]]:
+        resource = _oauth_resource()
+        resource.config["tailscale"].update(fields)
+        cfg = process_tailscale_config(resource, base64_encode=False)
+        assert cfg is not None
+        parts: list[dict[str, Any]] = cfg["additional_parts"]
+        return parts
+
+    def test_present_for_exit_node(self) -> None:
+        parts = self._parts(advertise_exit_node=True)
+        assert parts == [ip_forwarding_part()]
+        assert "/etc/sysctl.d/99-tailscale.conf" in parts[0]["content"]
+        assert "net.ipv4.ip_forward = 1" in parts[0]["content"]
+        assert "net.ipv6.conf.all.forwarding = 1" in parts[0]["content"]
+        assert parts[0]["content_type"] == "text/x-shellscript"
+        assert "${" not in parts[0]["content"]
+
+    def test_present_for_advertise_routes(self) -> None:
+        assert self._parts(advertise_routes=["192.0.2.0/24"]) == [ip_forwarding_part()]
+
+    @pytest.mark.parametrize(
+        "extra", [{}, {"advertise_exit_node": False}, {"advertise_routes": []}]
+    )
+    def test_absent_otherwise(self, extra: dict[str, Any]) -> None:
+        assert self._parts(**extra) == []
+
+    def test_comes_after_user_parts(self) -> None:
+        user = {"filename": "mine.sh", "content_type": "text/x-shellscript", "content": "#!/bin/sh"}
+        parts = self._parts(advertise_exit_node=True, additional_parts=[user])
+        assert parts == [user, ip_forwarding_part()]
 
 
 class TestRemoveOnDestroySchema:

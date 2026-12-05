@@ -125,6 +125,9 @@ class TestProxmoxTailscaleAuthKey:
         vms_tf = _read_tf(output_dir, "vms.tf")
 
         assert "advertise_exit_node = true" in _module_block(vms_tf, "tailscale_ts_control")
+        block = _module_block(vms_tf, "tailscale_ts_control")
+        assert "infrafoundry-ip-forwarding.sh" in block
+        assert "/etc/sysctl.d/99-tailscale.conf" in block
 
     @pytest.mark.parametrize("extra", [{}, {"advertise_exit_node": False}])
     def test_advertise_exit_node_absent_by_default(
