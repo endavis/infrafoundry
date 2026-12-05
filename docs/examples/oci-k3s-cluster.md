@@ -182,7 +182,7 @@ foundry infra destroy --env oci-k3s
 foundry infra apply --env oci-k3s
 ```
 
-For how the device removal works and when it is skipped, see [Removing the tailnet device on destroy](../providers/tailscale.md#removing-the-tailnet-device-on-destroy).
+For how the device removal works and when it is skipped, see [Removing the tailnet device on destroy or replace](../providers/tailscale.md#removing-the-tailnet-device-on-destroy-or-replace).
 
 ## Ansible Roles
 
@@ -333,7 +333,7 @@ OCI free tier ARM instances are popular. Try different availability domains or o
 
 ### Orphaned Tailscale Devices
 
-Destroy removes the tailnet device of each instance with a `tailscale:` OAuth block. If a device remains, check the destroy output, the `remove_on_destroy` setting and the auth mode (see [Removing the tailnet device on destroy](../providers/tailscale.md#removing-the-tailnet-device-on-destroy)), or remove the device in the Tailscale admin console.
+Destroy removes the tailnet device of each instance with a `tailscale:` OAuth block. If a device remains, check the destroy output, the `remove_on_destroy` setting and the auth mode (see [Removing the tailnet device on destroy or replace](../providers/tailscale.md#removing-the-tailnet-device-on-destroy-or-replace)), or remove the device in the Tailscale admin console.
 
 ## See Also
 

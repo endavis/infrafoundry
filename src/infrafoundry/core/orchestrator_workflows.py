@@ -7,7 +7,7 @@ import os
 import tempfile
 import traceback
 import warnings
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,7 +20,7 @@ from rich.table import Table
 from infrafoundry.core import warnings as infra_warnings
 from infrafoundry.core.config import ConfigManager
 from infrafoundry.core.config.models import EnvironmentConfig, IaCTool
-from infrafoundry.core.deployment_executor import default_max_workers
+from infrafoundry.core.deployment_executor import default_max_workers, primary_outcomes
 from infrafoundry.core.drift_detector import DriftDetector
 from infrafoundry.core.events import EventAbortedError, EventManager, EventType
 from infrafoundry.core.exceptions import (
@@ -85,6 +85,70 @@ logger = logging.getLogger(__name__)
 
 # Registry keys for mutually exclusive IaC runners
 _IAC_TOOL_KEYS = {tool.value for tool in IaCTool}
+
+
+def _remove_tailnet_devices(
+    console: Console, resources: list[ResourceConfig], env_config: EnvironmentConfig | None
+) -> None:
+    """Remove the tailnet devices of deleted or replaced instances (#1401, #1771).
+
+    A failure is reported as a warning and never aborts the calling workflow.
+
+    Args:
+        console: Console that receives the report.
+        resources: Resources a destroy removed, or an apply is about to delete or replace.
+        env_config: The environment config, whose decrypted secrets hold the
+            Tailscale OAuth credentials.
+    """
+    try:
+        targets, messages = plan_tailnet_cleanup(resources)
+        if not targets and not messages:
+            return
+        for message in messages:
+            console.print(f"[dim]{message}[/dim]")
+        if not targets:
+            return
+        if env_config is None:
+            logger.warning("Tailnet cleanup skipped: no environment config loaded")
+            console.print(
+                "[yellow]Warning: tailnet cleanup skipped: no environment config loaded[/yellow]"
+            )
+            return
+        from infrafoundry.secrets.environment import SecretRefLookup
+
+        with SecretRefLookup(env_config) as refs:
+
+            def _lookup(ref: str) -> str | None:
+                try:
+                    return refs.lookup(ref)
+                except KeyError:
+                    return None
+
+            report = remove_tailnet_devices(targets, env_config.secrets, lookup=_lookup)
+        for line in report.removed:
+            console.print(line)
+        for line in report.skipped:
+            console.print(f"[dim]{line}[/dim]")
+        for line in report.warnings:
+            logger.warning("%s", line)
+            console.print(f"[yellow]Warning: {line}[/yellow]")
+    except Exception as exc:
+        logger.warning("Tailnet cleanup failed: %s", type(exc).__name__)
+        console.print(f"[yellow]Warning: tailnet cleanup failed: {type(exc).__name__}[/yellow]")
+
+
+def planned_deletes(results: Any) -> dict[str, list[str]]:
+    """Return ``{provider id: resource names}`` the plan result says it deletes or replaces."""
+    if not isinstance(results, Mapping):
+        return {}
+    found: dict[str, list[str]] = {}
+    for pid, value in results.items():
+        if not isinstance(value, Mapping):
+            continue
+        names = value.get("planned_deletes")
+        if isinstance(names, list) and names:
+            found[str(pid)] = [str(n) for n in names]
+    return found
 
 
 def _regenerate_iac_configs(
@@ -932,6 +996,7 @@ class PlanOrchestrator(HookExecutionMixin):
                                 runner_result = runner.plan(
                                     provider,
                                     target_resources=resource_filter if resource_filter else None,
+                                    resource_names=[r.name for r in generate_resources],
                                     add_only=add_only,
                                     managed_resources=managed,
                                     report_orphans=True,
@@ -959,6 +1024,12 @@ class PlanOrchestrator(HookExecutionMixin):
                                 # summary line by default, plus the full diff body
                                 # when -v/--verbose was set. See #771.
                                 self._print_plan_summary(tool_name, runner, runner_result, verbose)
+                                self._collect_planned_deletes(
+                                    provider,
+                                    generate_resources,
+                                    runner_result,
+                                    provider_results,
+                                )
 
                                 completed_event: RunnerEventData = {
                                     "provider": provider_name,
@@ -1004,6 +1075,10 @@ class PlanOrchestrator(HookExecutionMixin):
                                 f"no generate_{tool_name} method[/dim]"
                             )
 
+                    doomed_names = set(provider_results.get("planned_deletes", ()))
+                    self._print_tailnet_preview(
+                        [r for r in generate_resources if r.name in doomed_names]
+                    )
                     self._print_plan_notes(provider, generate_resources)
 
                 # Execute resource-level after_plan hooks
@@ -1081,6 +1156,48 @@ class PlanOrchestrator(HookExecutionMixin):
             self.console.print(
                 f"\n[bold]{provider_name}[/bold]: {len(provider_resources)} resources"
             )
+
+    @staticmethod
+    def _collect_planned_deletes(
+        provider: ProviderBase,
+        resources: list[ResourceConfig],
+        runner_result: Any,
+        provider_results: dict[str, Any],
+    ) -> None:
+        """Record the primary resources the plan deletes or replaces (#1771).
+
+        Args:
+            provider: Provider whose terraform type mapping decides what is primary.
+            resources: Resources the plan covers.
+            runner_result: The runner's plan result.
+            provider_results: The provider's result dict, which receives
+                ``planned_deletes`` (sorted, unique names) when any exist.
+        """
+        raw = runner_result.get("planned_deletes") if isinstance(runner_result, dict) else None
+        if not isinstance(raw, list) or not raw:
+            return
+        outcomes = [ResourceOutcome(**d) for d in raw if isinstance(d, dict)]
+        names = {o.resource_name for o in primary_outcomes(provider, resources, outcomes, "delete")}
+        names.update(provider_results.get("planned_deletes", ()))
+        if names:
+            provider_results["planned_deletes"] = sorted(names)
+
+    def _print_tailnet_preview(self, resources: list[ResourceConfig]) -> None:
+        """Preview the tailnet devices an apply would remove; makes no API call (#1771)."""
+        if not resources:
+            return
+        try:
+            targets, messages = plan_tailnet_cleanup(resources)
+            for target in targets:
+                self.console.print(
+                    f"  [dim]Tailnet device '{escape(target.hostname)}' of "
+                    f"'{escape(target.resource_name)}' is removed before apply "
+                    f"replaces it[/dim]"
+                )
+            for message in messages:
+                self.console.print(f"  [dim]{escape(message)}[/dim]")
+        except Exception:
+            logger.debug("Tailnet preview failed", exc_info=True)
 
     def _print_plan_notes(self, provider: object, resources: list[ResourceConfig]) -> None:
         """Print a provider's optional plan notes (#1374)."""
@@ -1327,6 +1444,7 @@ class ApplyOrchestrator(HookExecutionMixin):
         add_only: bool = False,
         provider_filter: list[str] | None = None,
         skip_providers: Collection[str] = (),
+        planned_deletes: Mapping[str, Collection[str]] | None = None,
     ) -> dict[str, Any]:
         """Apply infrastructure across providers.
 
@@ -1340,6 +1458,8 @@ class ApplyOrchestrator(HookExecutionMixin):
             add_only: Suppress deletes for live resources missing from YAML.
             provider_filter: Optional provider ids to target.
             skip_providers: Provider ids to leave out (offline transient instances, #1753).
+            planned_deletes: Resource names per provider id the plan deletes or replaces.
+                Their tailnet devices are removed just before the providers apply (#1771).
         """
         apply_metadata: ApplyDeploymentMetadata = {
             "resource_filter": resource_filter,
@@ -1419,6 +1539,18 @@ class ApplyOrchestrator(HookExecutionMixin):
                         self._execute_resource_hooks(
                             env_name, "before_apply", resource, resource.provider
                         )
+
+            # Remove the tailnet device of every instance this apply deletes or
+            # replaces, before the replacement joins under the same hostname (#1771).
+            doomed = [
+                r
+                for pid, rs in resources_by_provider.items()
+                for r in rs
+                if r.name in (planned_deletes or {}).get(pid, ())
+                and (not filter_set or r.name in filter_set)
+            ]
+            if doomed:
+                _remove_tailnet_devices(self.console, doomed, env_config)
 
             if parallel and len(resources_by_provider) > 1:
                 results = self._apply_parallel(
@@ -2029,51 +2161,11 @@ class DestroyOrchestrator(HookExecutionMixin):
     ) -> None:
         """Remove the tailnet devices of destroyed instances (#1401).
 
-        A failure is reported as a warning; the destroy has already succeeded.
-
         Args:
             destroyed: Resources the destroy removed.
-            env_config: The environment config, whose decrypted secrets hold the
-                Tailscale OAuth credentials.
+            env_config: The environment config holding the Tailscale credentials.
         """
-        try:
-            targets, messages = plan_tailnet_cleanup(destroyed)
-            if not targets and not messages:
-                return
-            for message in messages:
-                self.console.print(f"[dim]{message}[/dim]")
-            if not targets:
-                return
-            if env_config is None:
-                logger.warning("Tailnet cleanup skipped: no environment config loaded")
-                self.console.print(
-                    "[yellow]Warning: tailnet cleanup skipped: no environment config "
-                    "loaded[/yellow]"
-                )
-                return
-            from infrafoundry.secrets.environment import SecretRefLookup
-
-            with SecretRefLookup(env_config) as refs:
-
-                def _lookup(ref: str) -> str | None:
-                    try:
-                        return refs.lookup(ref)
-                    except KeyError:
-                        return None
-
-                report = remove_tailnet_devices(targets, env_config.secrets, lookup=_lookup)
-            for line in report.removed:
-                self.console.print(line)
-            for line in report.skipped:
-                self.console.print(f"[dim]{line}[/dim]")
-            for line in report.warnings:
-                logger.warning("%s", line)
-                self.console.print(f"[yellow]Warning: {line}[/yellow]")
-        except Exception as exc:
-            logger.warning("Tailnet cleanup failed: %s", type(exc).__name__)
-            self.console.print(
-                f"[yellow]Warning: tailnet cleanup failed: {type(exc).__name__}[/yellow]"
-            )
+        _remove_tailnet_devices(self.console, destroyed, env_config)
 
     def _fire_destroy_lifecycle_events(
         self,

@@ -39,6 +39,13 @@ logger = logging.getLogger(__name__)
 _PLAN_LINE_RE = re.compile(
     r"Plan: (?:(\d+) to import, )?(\d+) to add, (\d+) to change, (\d+) to destroy"
 )
+# Per-resource header lines of a plan that delete or replace a resource (#1771).
+# Deposed-object lines (``# addr (deposed object ...) will be destroyed``) do not match.
+_PLANNED_DELETE_RE = re.compile(
+    r"^\s*#\s+(?P<addr>[^\s(]+)\s+"
+    r"(?:is tainted, so must be replaced|must be replaced|will be replaced|will be destroyed)\b",
+    re.MULTILINE,
+)
 _SDN_OBJECT_TYPE = re.compile(r"^proxmox_sdn_(zone|vnet)")
 _SDN_APPLY_ADDRESS = "proxmox_sdn_applier.apply"
 _SDN_APPLIER_ADDRESSES = (_SDN_APPLY_ADDRESS, "proxmox_sdn_applier.finalize")
@@ -188,7 +195,7 @@ class TerraformRunner(BaseRunner):
         """
         target_resources = kwargs.get("target_resources")
         # Every field PlanResult adds to BaseResult is NotRequired.
-        return cast(
+        result = cast(
             PlanResult,
             self._run_terraform(
                 provider,
@@ -198,6 +205,50 @@ class TerraformRunner(BaseRunner):
                 env_name=kwargs.get("env_name"),
             ),
         )
+        if result.get("success") and not result.get("skipped"):
+            try:
+                addresses = self.parse_planned_deletes(result.get("output", "") or "")
+                address_to_name = self._build_address_to_name_map(
+                    provider.terraform_dir,
+                    kwargs.get("resource_names") or target_resources,
+                )
+                result["planned_deletes"] = [
+                    ResourceOutcome(
+                        address=address,
+                        action="delete",
+                        resource_name=self._name_for_address(address, address_to_name),
+                    ).to_dict()
+                    for address in addresses
+                ]
+            except OSError as e:
+                logger.debug("Could not map planned deletes to resource names: %s", e)
+        return result
+
+    @staticmethod
+    def _name_for_address(address: str, address_to_name: dict[str, str]) -> str:
+        """Map a plan address (index suffix allowed) to an InfraFoundry resource name."""
+        base = re.sub(r"\[[^\]]*\]$", "", address)
+        name = address_to_name.get(base, "")
+        if name:
+            return name
+        return base.rsplit(".", 1)[-1].replace("_", "-")
+
+    @staticmethod
+    def parse_planned_deletes(output: str) -> list[str]:
+        """Return the addresses a plan deletes or replaces, de-duplicated, in order.
+
+        Args:
+            output: Captured ``terraform plan`` stdout (ANSI codes allowed).
+
+        Returns:
+            Resource addresses from ``must be replaced``, ``will be replaced`` and
+            ``will be destroyed`` header lines.
+        """
+        clean = re.sub(r"\x1b\[[0-9;]*m", "", output)
+        seen: dict[str, None] = {}
+        for match in _PLANNED_DELETE_RE.finditer(clean):
+            seen.setdefault(match.group("addr"), None)
+        return list(seen)
 
     def apply(
         self, provider: ProviderBase, auto_approve: bool = False, **kwargs: Any

@@ -340,9 +340,9 @@ resources:
 | `accept_dns`, `accept_routes`, `enable_ssh` | Client settings passed to the module. |
 | `advertise_exit_node` | The node offers itself as an exit node. Default `false`. The module enables IP forwarding at runtime and InfraFoundry persists it in `/etc/sysctl.d/99-tailscale.conf` (IPv4 and IPv6), so it survives a reboot. Existing nodes need a rebuild to pick this up. Its `0.0.0.0/0` and `::/0` routes still need approval, for example with the tailscale provider's `device_subnet_routes`, unless an ACL `autoApprovers` entry covers them. Cloud-init instances only (AWS, OCI, Proxmox). |
 | `track`, `additional_parts` | Tailscale release track and extra cloud-init parts. |
-| `remove_on_destroy` | Remove the tailnet device when the instance is destroyed. Default `true`. |
+| `remove_on_destroy` | Remove the tailnet device when the instance is destroyed, or when `infra apply` replaces or deletes it. Default `true`. |
 
-### Removing the tailnet device on destroy
+### Removing the tailnet device on destroy or replace
 
 After `foundry infra destroy` deletes an instance, InfraFoundry removes its device from the tailnet through the Tailscale API. It applies to `host` resources as well. This also applies to resource (`-r`), package (`-p`) and provider (`-P`) destroys, and only to instances the destroy actually deleted.
 
@@ -351,7 +351,9 @@ After `foundry infra destroy` deletes an instance, InfraFoundry removes its devi
 - `auth_key_secret` mode cannot call the API, a block without `client_id_secret` has no client id, and `remove_on_destroy: false` opts out. Each is skipped with a log line.
 - API failures only print a warning; the destroy still succeeds. Remove the device by hand in the admin console.
 - An instance already gone outside InfraFoundry is not cleaned up.
-- An apply that replaces an instance does not remove the old device: the old and new devices share a hostname and tags, so cleanup could delete the replacement that just joined.
+- When an apply's plan deletes or replaces an instance (for example a changed cloud-init forces a new VM), InfraFoundry removes the old device after you confirm the apply and before Terraform creates the replacement, so the new node rejoins as `node-a` rather than `node-a-1`. Earlier collision copies are removed too.
+- `infra plan` only lists the devices an apply would remove and never calls the API. `infra plan --dry-run` runs no Terraform plan, so it lists nothing.
+- The same skip rules and warn-only failures apply to an apply. A changed `hostname` is not matched against the old device, and rollback does not clean up.
 
 ## Running It
 

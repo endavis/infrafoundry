@@ -869,6 +869,27 @@ class TestOrchestratorLocking:
         apply_mock = cast(MagicMock, orchestrator.apply_orchestrator.apply)
         assert "skip_providers" not in apply_mock.call_args.kwargs
 
+    def test_apply_passes_the_plans_deletes_to_the_apply(self, tmp_path: Path) -> None:
+        """Instances the plan deletes or replaces reach the apply (#1771)."""
+        orchestrator = self._make_orchestrator(tmp_path)
+        cast(MagicMock, orchestrator.plan_orchestrator.plan).return_value = {
+            "aws": {"resources": 1, "planned_deletes": ["node-a"]}
+        }
+
+        orchestrator.apply("dev", auto_approve=True)
+
+        apply_mock = cast(MagicMock, orchestrator.apply_orchestrator.apply)
+        assert apply_mock.call_args.kwargs["planned_deletes"] == {"aws": ["node-a"]}
+
+    def test_apply_without_planned_deletes_passes_none(self, tmp_path: Path) -> None:
+        orchestrator = self._make_orchestrator(tmp_path)
+        cast(MagicMock, orchestrator.plan_orchestrator.plan).return_value = MagicMock()
+
+        orchestrator.apply("dev", auto_approve=True)
+
+        apply_mock = cast(MagicMock, orchestrator.apply_orchestrator.apply)
+        assert "planned_deletes" not in apply_mock.call_args.kwargs
+
     def test_strict_reaches_the_plan(self, tmp_path: Path) -> None:
         orchestrator = self._make_orchestrator(tmp_path)
 

@@ -4084,3 +4084,252 @@ def test_destroy_state_failure_while_marking_does_not_mask_runner_error(
 
     with pytest.raises(RuntimeError, match="boom"):
         _run_failed_destroy(orchestrator)
+
+
+# ---------------------------------------------------------------------------
+# Tailnet cleanup when an apply deletes or replaces an instance (#1771)
+# ---------------------------------------------------------------------------
+
+_TAILSCALE_OAUTH = {
+    "auth": {
+        "oauth": {
+            "client_id_secret": "tailscale.oauth_client_id",
+            "client_secret_secret": "tailscale.oauth_client_secret",
+        }
+    },
+    "advertise_tags": ["tag:example"],
+}
+
+
+def _planned_delete_plan(address: str, resource_name: str) -> tuple[Any, MagicMock, MagicMock]:
+    """A PlanOrchestrator whose runner plan reports one planned delete for a VM."""
+    orchestrator, console_mock, runner = _build_plan_orchestrator_with_runner(
+        runner=MagicMock(), runner_output="Plan: 1 to add, 0 to change, 1 to destroy."
+    )
+    runner.plan.return_value = {
+        "success": True,
+        "output": "x",
+        "planned_deletes": [
+            {"address": address, "action": "delete", "resource_name": resource_name}
+        ],
+    }
+    vm = ResourceConfig(
+        name="vm1", provider="proxmox", type="vm", config={"tailscale": _TAILSCALE_OAUTH}
+    )
+    orchestrator._load_resources = lambda env: ([vm], {"proxmox": [vm]})
+    provider = orchestrator._get_providers()["proxmox"]
+    provider.get_terraform_resource_types.return_value = {"vm": ["proxmox_virtual_environment_vm"]}
+    return orchestrator, console_mock, runner
+
+
+def test_plan_records_planned_deletes_and_previews_without_removing() -> None:
+    orchestrator, console_mock, _ = _planned_delete_plan(
+        "proxmox_virtual_environment_vm.vm1", "vm1"
+    )
+
+    with patch("infrafoundry.core.orchestrator_workflows.remove_tailnet_devices") as remove:
+        results = orchestrator.plan(
+            env_name="dev", dry_run=False, resource_filter=None, enforce_policies=False
+        )
+
+    assert results["proxmox"]["planned_deletes"] == ["vm1"]
+    assert any("is removed before apply replaces it" in p for p in _print_strings(console_mock))
+    remove.assert_not_called()
+
+
+def test_plan_ignores_planned_delete_of_a_helper_resource() -> None:
+    orchestrator, _, _ = _planned_delete_plan(
+        "proxmox_virtual_environment_file.cloud_init_vm1", "vm1"
+    )
+
+    results = orchestrator.plan(
+        env_name="dev", dry_run=False, resource_filter=None, enforce_policies=False
+    )
+
+    assert "planned_deletes" not in results["proxmox"]
+
+
+def test_plan_dry_run_has_no_planned_deletes() -> None:
+    orchestrator, _, runner = _planned_delete_plan("proxmox_virtual_environment_vm.vm1", "vm1")
+
+    with patch("infrafoundry.core.orchestrator_workflows.remove_tailnet_devices") as remove:
+        results = orchestrator.plan(
+            env_name="dev", dry_run=True, resource_filter=None, enforce_policies=False
+        )
+
+    assert "planned_deletes" not in results["proxmox"]
+    runner.plan.assert_not_called()
+    remove.assert_not_called()
+
+
+def _tailnet_apply(
+    console: Console,
+    order: list[str],
+    *,
+    tailscale: dict[str, Any] | None = None,
+    providers: tuple[str, ...] = ("aws",),
+) -> ApplyOrchestrator:
+    """An apply of AWS instances ``node-a`` and ``node-b`` carrying a ``tailscale:`` block."""
+    block = _TAILSCALE_OAUTH if tailscale is None else tailscale
+    by_provider = {
+        pid: [
+            ResourceConfig(name=n, provider=pid, type="instance", config={"tailscale": block})
+            for n in ("node-a", "node-b")
+        ]
+        for pid in providers
+    }
+    everything = [r for rs in by_provider.values() for r in rs]
+    env_config = EnvironmentConfig(
+        name="dev", secrets={"tailscale": {"oauth_client_id": "x", "oauth_client_secret": "y"}}
+    )
+
+    def _applied(label: str) -> Any:
+        def _run(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            order.append(label)
+            return {pid: {"success": True} for pid in by_provider}
+
+        return _run
+
+    return ApplyOrchestrator(
+        console,
+        MagicMock(**{"create_deployment.return_value": 40}),
+        MagicMock(),
+        lambda env: (everything, by_provider),
+        apply_serial=MagicMock(side_effect=_applied("apply_serial")),
+        apply_parallel=MagicMock(side_effect=_applied("apply_parallel")),
+        get_current_user=lambda: "tester",
+        load_environment=lambda _: env_config,
+    )
+
+
+def _apply(
+    orchestrator: ApplyOrchestrator,
+    planned: dict[str, list[str]] | None,
+    *,
+    parallel: bool = False,
+    resource_filter: list[str] | None = None,
+) -> None:
+    orchestrator.apply(
+        env_name="dev",
+        resource_filter=resource_filter,
+        auto_approve=True,
+        parallel=parallel,
+        max_workers=2,
+        planned_deletes=planned,
+    )
+
+
+def _recording_remove(order: list[str]) -> Any:
+    def _remove(*args: Any, **kwargs: Any) -> MagicMock:
+        order.append("remove")
+        return MagicMock(removed=[], skipped=[], warnings=[])
+
+    return patch("infrafoundry.core.orchestrator_workflows.remove_tailnet_devices", _remove)
+
+
+def test_apply_removes_tailnet_device_of_replaced_instance_before_applying(
+    console: Console,
+) -> None:
+    order: list[str] = []
+    orchestrator = _tailnet_apply(console, order)
+
+    with patch("infrafoundry.core.orchestrator_workflows.remove_tailnet_devices") as remove:
+
+        def _remove(*args: Any, **kwargs: Any) -> MagicMock:
+            order.append("remove")
+            return MagicMock(removed=[], skipped=[], warnings=[])
+
+        remove.side_effect = _remove
+        _apply(orchestrator, {"aws": ["node-a"]})
+
+    remove.assert_called_once()
+    targets, secrets = remove.call_args.args
+    assert [t.resource_name for t in targets] == ["node-a"]
+    assert secrets == {"tailscale": {"oauth_client_id": "x", "oauth_client_secret": "y"}}
+    assert order == ["remove", "apply_serial"]
+
+
+def test_apply_removes_tailnet_device_before_a_parallel_apply(console: Console) -> None:
+    order: list[str] = []
+    orchestrator = _tailnet_apply(console, order, providers=("aws", "oci"))
+
+    with _recording_remove(order):
+        _apply(orchestrator, {"aws": ["node-a"]}, parallel=True)
+
+    assert order == ["remove", "apply_parallel"]
+
+
+def test_apply_without_planned_deletes_removes_nothing(console: Console) -> None:
+    order: list[str] = []
+    orchestrator = _tailnet_apply(console, order)
+
+    with patch("infrafoundry.core.orchestrator_workflows.remove_tailnet_devices") as remove:
+        _apply(orchestrator, None)
+
+    remove.assert_not_called()
+    assert order == ["apply_serial"]
+
+
+def test_apply_skips_cleanup_when_remove_on_destroy_is_false() -> None:
+    from io import StringIO
+
+    buf = StringIO()
+    order: list[str] = []
+    orchestrator = _tailnet_apply(
+        Console(file=buf, width=200),
+        order,
+        tailscale={**_TAILSCALE_OAUTH, "remove_on_destroy": False},
+    )
+
+    with patch("infrafoundry.core.orchestrator_workflows.remove_tailnet_devices") as remove:
+        _apply(orchestrator, {"aws": ["node-a"]})
+
+    remove.assert_not_called()
+    assert "remove_on_destroy is false" in buf.getvalue()
+
+
+def test_apply_skips_cleanup_in_auth_key_mode() -> None:
+    from io import StringIO
+
+    buf = StringIO()
+    order: list[str] = []
+    orchestrator = _tailnet_apply(
+        Console(file=buf, width=200),
+        order,
+        tailscale={"auth": {"auth_key_secret": "tailscale.auth_key"}},
+    )
+
+    with patch("infrafoundry.core.orchestrator_workflows.remove_tailnet_devices") as remove:
+        _apply(orchestrator, {"aws": ["node-a"]})
+
+    remove.assert_not_called()
+    assert "auth key cannot call the Tailscale API" in buf.getvalue()
+
+
+def test_apply_tailnet_removal_failure_is_only_a_warning() -> None:
+    from io import StringIO
+
+    buf = StringIO()
+    order: list[str] = []
+    orchestrator = _tailnet_apply(Console(file=buf, width=200), order)
+
+    with patch(
+        "infrafoundry.core.orchestrator_workflows.remove_tailnet_devices",
+        side_effect=RuntimeError("boom"),
+    ):
+        _apply(orchestrator, {"aws": ["node-a"]})
+
+    assert order == ["apply_serial"]
+    status = cast(MagicMock, orchestrator.state_manager).update_deployment_status
+    status.assert_called_with(40, DeploymentStatus.COMPLETED)
+    assert "tailnet cleanup failed" in buf.getvalue()
+
+
+def test_apply_does_not_clean_up_a_resource_the_filter_excludes(console: Console) -> None:
+    order: list[str] = []
+    orchestrator = _tailnet_apply(console, order)
+
+    with patch("infrafoundry.core.orchestrator_workflows.remove_tailnet_devices") as remove:
+        _apply(orchestrator, {"aws": ["node-a"]}, resource_filter=["node-b"])
+
+    remove.assert_not_called()

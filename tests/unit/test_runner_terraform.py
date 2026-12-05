@@ -196,6 +196,85 @@ def test_plan_runs_terraform_with_capture(runner: TerraformRunner, provider: Mag
     mock_run.assert_called()  # ensure terraform invoked
 
 
+class TestParsePlannedDeletes:
+    """``parse_planned_deletes`` reads the plan text for deletes and replacements (#1771)."""
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "  # proxmox_virtual_environment_vm.web_01 must be replaced",
+            "  # proxmox_virtual_environment_vm.web_01 is tainted, so must be replaced",
+            "  # proxmox_virtual_environment_vm.web_01 will be replaced, as requested",
+            "  # proxmox_virtual_environment_vm.web_01 will be destroyed",
+        ],
+    )
+    def test_delete_and_replace_headers(self, line: str) -> None:
+        assert TerraformRunner.parse_planned_deletes(line) == [
+            "proxmox_virtual_environment_vm.web_01"
+        ]
+
+    def test_ignores_other_actions(self) -> None:
+        output = "\n".join(
+            [
+                "  # aws_instance.a will be created",
+                "  # aws_instance.b will be updated in-place",
+                "  # (because aws_instance.c is not in configuration)",
+                "  # aws_instance.d (deposed object abcd) will be destroyed",
+            ]
+        )
+        assert TerraformRunner.parse_planned_deletes(output) == []
+
+    def test_ansi_output_and_dedup(self) -> None:
+        line = "  \x1b[1m  # aws_instance.node_a\x1b[0m must be \x1b[1m\x1b[31mreplaced\x1b[0m"
+        assert TerraformRunner.parse_planned_deletes(f"{line}\n{line}") == ["aws_instance.node_a"]
+
+
+def _plan_with_stdout(
+    runner: TerraformRunner, provider: MagicMock, stdout: str, returncode: int = 0
+) -> Any:
+    with (
+        patch("shutil.which", return_value="/usr/bin/terraform"),
+        patch("subprocess.run") as mock_run,
+    ):
+        mock_run.side_effect = [
+            SimpleNamespace(returncode=0, stdout="", stderr=""),  # init
+            SimpleNamespace(returncode=returncode, stdout=stdout, stderr=""),
+        ]
+        return runner.plan(provider, resource_names=["web-01"])
+
+
+def test_plan_reports_planned_deletes(runner: TerraformRunner, provider: MagicMock) -> None:
+    """A replaced resource is reported with its InfraFoundry name."""
+    (provider.terraform_dir / "main.tf").write_text(
+        'resource "proxmox_virtual_environment_vm" "web_01" {\n}\n', encoding="utf-8"
+    )
+    stdout = "  # proxmox_virtual_environment_vm.web_01 must be replaced\nPlan: 1 to add"
+    result = _plan_with_stdout(runner, provider, stdout)
+
+    assert result["planned_deletes"] == [
+        {
+            "address": "proxmox_virtual_environment_vm.web_01",
+            "action": "delete",
+            "resource_name": "web-01",
+        }
+    ]
+
+
+def test_plan_in_place_update_has_no_planned_deletes(
+    runner: TerraformRunner, provider: MagicMock
+) -> None:
+    stdout = "  # aws_instance.web_01 will be updated in-place\nPlan: 0 to add, 1 to change"
+    result = _plan_with_stdout(runner, provider, stdout)
+    assert result["planned_deletes"] == []
+
+
+def test_failed_plan_has_no_planned_deletes(runner: TerraformRunner, provider: MagicMock) -> None:
+    stdout = "  # aws_instance.web_01 must be replaced"
+    result = _plan_with_stdout(runner, provider, stdout, returncode=1)
+    assert not result["success"]
+    assert "planned_deletes" not in result
+
+
 def test_apply_adds_auto_approve(runner: TerraformRunner, provider: MagicMock) -> None:
     """Apply passes -auto-approve when requested."""
     mock_process = MagicMock()
