@@ -91,6 +91,11 @@ from ._firewall import CLUSTER_HELP, FIREWALL_HELP, expand_provider_filter
         "when --resource or --package filters the run."
     ),
 )
+@click.option(
+    "--strict",
+    is_flag=True,
+    help="Fail instead of skipping a transient instance that is unreachable.",
+)
 @with_orchestrator("Apply failed")
 def apply(
     _ctx: click.Context,
@@ -107,6 +112,7 @@ def apply(
     lock_timeout: int,
     lock_ttl: int,
     add_only: bool,
+    strict: bool,
 ) -> None:
     """Apply infrastructure changes."""
     if sum(bool(x) for x in (package_name, resource, provider or firewall or cluster)) > 1:
@@ -154,5 +160,6 @@ def apply(
             lock_ttl=lock_ttl,
             add_only=add_only,
             provider_filter=provider_filter,
+            **({"strict": True} if strict else {}),
         )
     console.success(f"Apply complete! ({timer.elapsed_str})")

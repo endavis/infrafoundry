@@ -19,22 +19,34 @@ def drift() -> None:
 
 @drift.command("detect")
 @click.option("--env", "-e", required=True, help="Environment name")
+@click.option(
+    "--strict",
+    is_flag=True,
+    help="Fail instead of skipping a transient instance that is unreachable.",
+)
 @with_orchestrator("Drift detection failed")
-def drift_detect(_ctx: click.Context, orchestrator: Orchestrator, env: str) -> None:
+def drift_detect(
+    _ctx: click.Context, orchestrator: Orchestrator, env: str, strict: bool = False
+) -> None:
     """Detect infrastructure drift from declared configuration.
 
     Checks if actual infrastructure state matches the declared configuration
     by running terraform plan and identifying any unexpected changes.
     """
     # Run drift detection
-    results = orchestrator.detect_drift(env)
+    results = orchestrator.detect_drift(env, **({"strict": True} if strict else {}))
 
     # Display detailed results
     console.info("")
     console.header("Drift Detection Results")
 
     total_drift = False
+    not_checked = 0
     for provider_name, drift_info in results.items():
+        if drift_info.get("skipped"):
+            not_checked += 1
+            console.warning(f"{provider_name}: offline, not checked")
+            continue
         if drift_info.get("has_changes"):
             total_drift = True
 
@@ -54,7 +66,10 @@ def drift_detect(_ctx: click.Context, orchestrator: Orchestrator, env: str) -> N
             console.warning(f"Summary: {drift_info['summary']}")
 
     if not total_drift:
-        console.success("No drift detected - infrastructure matches configuration")
+        if not_checked:
+            console.success(f"No drift detected in what was checked ({not_checked} not checked)")
+        else:
+            console.success("No drift detected - infrastructure matches configuration")
     else:
         console.warning("Drift detected!")
         console.status("Run 'infra plan' to see detailed changes, or 'infra apply' to reconcile.")

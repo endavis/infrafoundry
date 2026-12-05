@@ -16,6 +16,7 @@ from click.testing import CliRunner, Result
 from infrafoundry.core.config.models import EnvironmentConfig
 from infrafoundry.core.exceptions import LockAcquisitionError
 from infrafoundry.core.provider import ResourceConfig
+from infrafoundry.core.transient import Endpoint
 from infrafoundry.providers.openwrt import register_cli
 from infrafoundry.providers.openwrt.glinet import cli as glinet_cli
 from infrafoundry.providers.openwrt.glinet.firmware import FIRMWARE_TYPE, FirmwareUpgradeError
@@ -31,6 +32,15 @@ DEVICES = {
     "devices": {
         "office": {"address": "192.0.2.2"},
         "travel": {"address": "198.51.100.2"},
+    },
+}
+
+
+TRANSIENT_DEVICES = {
+    "primary": "office",
+    "devices": {
+        "office": {"address": "192.0.2.2"},
+        "travel": {"address": "198.51.100.2", "transient": True},
     },
 }
 
@@ -70,6 +80,8 @@ class Harness:
         self.upgrade_calls: list[str] = []
         self.fail_on: set[str] = set()
         self.offers = offers
+        self.offline: dict[str, str] = {}
+        self.probed: list[str] = []
         env = EnvironmentConfig(name="dev", provider_settings={"openwrt": settings})
         self.orchestrator = MagicMock()
         manager = self.orchestrator.config_manager
@@ -98,9 +110,18 @@ class Harness:
         self.events.append(f"check:{web.address}")
         return FakeClient(web.address, self.offers)
 
+    def endpoint(self, config_dir: Path, env: str, pid: str) -> Endpoint:
+        return Endpoint(ADDRESSES[pid], 22, 5.0)
+
+    def probe(self, endpoint: Endpoint) -> str | None:
+        self.probed.append(endpoint.host)
+        return self.offline.get(endpoint.host)
+
     def run(self, *args: str, input: str | None = None) -> Result:
         harness = self
         deps = glinet_cli._UpgradeDeps(
+            endpoint=self.endpoint,
+            probe=self.probe,
             load_web=self.load_web,
             client=self.client,
             host_key_probe=lambda *_a: lambda: None,
@@ -370,3 +391,59 @@ def test_failure_still_names_the_device_after_its_stage_lines() -> None:
     assert "'office': router down" in result.output
     assert "firmware upgrade of 'office' failed" in result.output
     assert "re-plan started" not in result.output
+
+
+def _transient_two() -> Harness:
+    return Harness(
+        TRANSIENT_DEVICES,
+        [_firmware("openwrt"), _firmware("openwrt@travel")],
+        {"192.0.2.2": "4.8.8", "198.51.100.2": "4.8.8"},
+    )
+
+
+def test_offline_transient_device_is_skipped_and_the_rest_upgraded() -> None:
+    harness = _transient_two()
+    harness.offline = {"198.51.100.2": "connection timed out"}
+    result = harness.run("--yes")
+    assert result.exit_code == 0, result.output
+    assert harness.upgrade_calls == ["192.0.2.2"]
+    assert "'travel': offline, skipped (connection timed out)" in result.output
+    assert "Skipped (offline, not checked): openwrt@travel" in result.output
+    harness.orchestrator.plan.assert_called_once_with("dev", provider_filter=["openwrt"])
+
+
+def test_strict_fails_on_an_offline_transient_device_before_any_upgrade() -> None:
+    harness = _transient_two()
+    harness.offline = {"198.51.100.2": "connection refused"}
+    result = harness.run("--yes", "--strict")
+    assert result.exit_code != 0
+    assert harness.upgrade_calls == []
+    assert "offline" in result.output
+
+
+def test_reachable_transient_device_is_upgraded() -> None:
+    harness = _transient_two()
+    result = harness.run("--yes")
+    assert result.exit_code == 0, result.output
+    assert harness.upgrade_calls == ["192.0.2.2", "198.51.100.2"]
+    assert "Skipped" not in result.output
+
+
+def test_all_devices_offline_reports_the_skip_not_up_to_date() -> None:
+    harness = Harness(
+        {"address": "192.0.2.2", "transient": True}, [_firmware("openwrt")], {"192.0.2.2": "4.8.8"}
+    )
+    harness.offline = {"192.0.2.2": "connection timed out"}
+    result = harness.run("--yes")
+    assert result.exit_code == 0, result.output
+    assert "up to date" not in result.output
+    assert "Skipped (offline, not checked): openwrt" in result.output
+    assert harness.upgrade_calls == []
+
+
+def test_non_transient_devices_are_never_probed() -> None:
+    harness = _two()
+    harness.offline = {"198.51.100.2": "connection timed out"}
+    result = harness.run("--yes")
+    assert result.exit_code == 0, result.output
+    assert harness.probed == []

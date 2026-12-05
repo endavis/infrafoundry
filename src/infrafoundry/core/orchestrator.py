@@ -53,6 +53,7 @@ from infrafoundry.core.secrets.secret_manager import SecretManager
 from infrafoundry.core.state import StateManager
 from infrafoundry.core.state.lock_context import environment_lock
 from infrafoundry.core.terraform_outputs import output_ref_dependencies
+from infrafoundry.core.transient import skipped_offline
 from infrafoundry.core.warnings import emit_warning
 
 logger = logging.getLogger(__name__)
@@ -567,17 +568,21 @@ class Orchestrator:
         """
         return self.policy_checker.check(env_name, resources, enforce)
 
-    def detect_drift(self, env_name: str) -> dict[str, Any]:
+    def detect_drift(self, env_name: str, *, strict: bool = False) -> dict[str, Any]:
         """Detect infrastructure drift from declared configuration.
 
         Delegates to DriftDetector.
 
         Args:
             env_name: Environment name
+            strict: If True, an unreachable transient instance fails the run
+                instead of being skipped (#1753).
 
         Returns:
             Dict with drift detection results per provider
         """
+        if strict:
+            return self.drift_orchestrator.detect(env_name, strict=True)
         return self.drift_orchestrator.detect(env_name)
 
     def validate(
@@ -654,6 +659,7 @@ class Orchestrator:
         provider_filter: list[str] | None = None,
         *,
         verbose: bool = False,
+        strict: bool = False,
     ) -> dict[str, Any]:
         """Plan infrastructure changes.
 
@@ -672,6 +678,8 @@ class Orchestrator:
                 ``ProviderFilterError`` if any name is unknown.
             verbose: If True, print the full captured terraform plan diff
                 in addition to the always-on per-provider summary line.
+            strict: If True, a transient instance that is offline fails the
+                run instead of being skipped (#1753).
 
         Returns:
             Dict with plan results per provider
@@ -695,6 +703,7 @@ class Orchestrator:
             add_only=add_only,
             provider_filter=provider_filter,
             verbose=verbose,
+            **({"strict": True} if strict else {}),
         )
 
     def apply(
@@ -709,6 +718,8 @@ class Orchestrator:
         lock_ttl: int = 600,
         add_only: bool = False,
         provider_filter: list[str] | None = None,
+        *,
+        strict: bool = False,
     ) -> dict[str, Any]:
         """Apply infrastructure changes.
 
@@ -732,6 +743,8 @@ class Orchestrator:
                 Cross-provider dependency edges pointing at filtered-out
                 providers are silently skipped for this run. Raises
                 ``ProviderFilterError`` if any name is unknown.
+            strict: If True, a transient instance that is offline fails the
+                run instead of being skipped (#1753).
 
         Returns:
             Dict with apply results per provider
@@ -748,14 +761,17 @@ class Orchestrator:
             event_manager=self.event_manager,
         ):
             # First, generate the plans
-            self.plan(
+            plan_results = self.plan(
                 env_name,
                 dry_run=False,
                 resource_filter=resource_filter,
                 package_filter=package_filter,
                 add_only=add_only,
                 provider_filter=provider_filter,
+                **({"strict": True} if strict else {}),
             )
+            # Offline transient instances the plan skipped are left out of the apply (#1753).
+            skipped = skipped_offline(plan_results)
             return self.apply_orchestrator.apply(
                 env_name=env_name,
                 resource_filter=resource_filter,
@@ -765,6 +781,7 @@ class Orchestrator:
                 package_filter=package_filter,
                 add_only=add_only,
                 provider_filter=provider_filter,
+                **({"skip_providers": skipped} if skipped else {}),
             )
 
     def _apply_providers_serial(

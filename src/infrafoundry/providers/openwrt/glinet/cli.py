@@ -12,6 +12,7 @@ from __future__ import annotations
 import subprocess  # nosec B404  # required for the read-only ssh host-key probe
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -28,6 +29,7 @@ from infrafoundry.core.provider_instances import (
     split_provider_id,
 )
 from infrafoundry.core.ssh_options import host_key_hint
+from infrafoundry.core.transient import Endpoint, offline_reason, probe_endpoint, skipped_line
 from infrafoundry.providers.openwrt.devices import BASE_PROVIDER, device_label, devices_declared
 from infrafoundry.providers.openwrt.glinet.firmware import (
     FIRMWARE_TYPE,
@@ -85,6 +87,12 @@ def _ssh_host_key_probe(config_dir: Path, env: str, provider_id: str) -> Callabl
     return probe
 
 
+def _ssh_endpoint(config_dir: Path, env: str, provider_id: str) -> Endpoint:
+    """Return the SSH endpoint of one device, probed to tell a transient one is offline."""
+    settings = load_settings(config_dir, env, provider_id)
+    return Endpoint(settings.address, settings.ssh_port, float(settings.connect_timeout))
+
+
 @dataclass(frozen=True)
 class _UpgradeDeps:
     """The seams tests replace: how clients and host-key probes are built."""
@@ -92,6 +100,8 @@ class _UpgradeDeps:
     load_web: Callable[[Path, str, str], GlinetWebSettings] = load_web_settings
     client: Callable[[GlinetWebSettings], RpcClient] = GlinetRpcClient
     host_key_probe: Callable[[Path, str, str], Callable[[], None]] = _ssh_host_key_probe
+    endpoint: Callable[[Path, str, str], Endpoint] = _ssh_endpoint
+    probe: Callable[[Endpoint], str | None] = probe_endpoint
 
 
 _DEPS = _UpgradeDeps()
@@ -180,6 +190,11 @@ def openwrt() -> None:
     show_default=True,
     help="Seconds to wait for the environment lock (0 fails fast)",
 )
+@click.option(
+    "--strict",
+    is_flag=True,
+    help="Fail instead of skipping a transient device that is unreachable.",
+)
 @with_orchestrator("OpenWrt firmware upgrade failed")
 def upgrade(
     ctx: click.Context,
@@ -188,11 +203,13 @@ def upgrade(
     device: str | None,
     yes: bool,
     lock_timeout: int,
+    strict: bool = False,
 ) -> None:
     """Install the vendor's latest firmware on GL.iNet devices with a glinet.firmware resource.
 
     Checks every selected device read-only, asks once (unless --yes), upgrades the devices
-    one at a time keeping their configuration, and stops at the first failure.
+    one at a time keeping their configuration, and stops at the first failure. A transient
+    device that is unreachable is skipped, or fails the run with --strict.
     """
     ids, settings = _firmware_provider_ids(orchestrator, env)
     if not ids:
@@ -203,14 +220,31 @@ def upgrade(
     env_config = orchestrator.config_manager.load_environment(env)
     with orchestrator.environment_lock(env, timeout=lock_timeout):
         rows: list[_Row] = []
+        skipped: list[str] = []
         for pid in selected:
+            label = device_label(env_config, pid) or BASE_PROVIDER
+            offline = offline_reason(
+                env_config,
+                pid,
+                partial(_DEPS.endpoint, config_dir, env, pid),
+                strict=strict,
+                probe=_DEPS.probe,
+            )
+            if offline is not None:
+                click.echo(f"'{label}': offline, skipped ({offline})")
+                skipped.append(pid)
+                continue
             web = _DEPS.load_web(config_dir, env, pid)
             status = check_firmware(_DEPS.client(web))
-            rows.append(_Row(pid, device_label(env_config, pid) or BASE_PROVIDER, web, status))
-        _print_table(rows)
+            rows.append(_Row(pid, label, web, status))
+        if rows:
+            _print_table(rows)
         todo = [r for r in rows if r.status.update_available]
         if not todo:
-            click.echo("All selected devices are up to date.")
+            if rows:
+                click.echo("All selected devices are up to date.")
+            if skipped:
+                click.echo(skipped_line(skipped))
             return
         if not yes and not click.confirm(
             f"Flash the latest firmware on {len(todo)} device(s)? "
@@ -218,6 +252,8 @@ def upgrade(
             default=False,
         ):
             click.echo("Aborted; nothing was changed.")
+            if skipped:
+                click.echo(skipped_line(skipped))
             return
         done: list[_Row] = []
         for index, row in enumerate(todo):
@@ -236,6 +272,8 @@ def upgrade(
                 ) from exc
             done.append(row)
             say(f"now on {row.status.version_new}.")
+        if skipped:
+            click.echo(skipped_line(skipped))
         stage_printer()("re-plan started")
         try:
             orchestrator.plan(env, provider_filter=[r.provider_id for r in done])

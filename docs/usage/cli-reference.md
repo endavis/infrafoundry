@@ -55,7 +55,7 @@ InfraFoundry commands are organized into six domain groups plus two top-level ut
 | Create from a blueprint | `foundry config new create <blueprint> <dir>` |
 | Export Proxmox config to YAML | `foundry provider proxmox export --env <env> --output <dir>` |
 | Dump raw Proxmox API state | `foundry provider proxmox dump --env <env> --output <file>.json` |
-| Install the vendor's latest GL.iNet firmware | `foundry provider openwrt upgrade --env <env> [--device <name>] [--yes]` |
+| Install the vendor's latest GL.iNet firmware | `foundry provider openwrt upgrade --env <env> [--device <name>] [--yes] [--strict]` |
 | Install the latest MikroTik RouterOS of the declared channel | `foundry provider mikrotik upgrade --env <env> [--yes]` |
 | Install the vendor's latest QNAP switch firmware | `foundry provider qnap upgrade --env <env> [--yes]` |
 | Restore a restic backup into a Kubernetes workload's volume | `foundry provider kubernetes restore --env <env> --backup <name> [--snapshot <id>] [--dry-run] [--yes]` |
@@ -64,10 +64,10 @@ InfraFoundry commands are organized into six domain groups plus two top-level ut
 | Renew Let's Encrypt certificates unattended | `foundry certs renew --env <env> [NAME...] [--dry-run]` |
 | Generate JSON schemas for IDE | `foundry config schema export` |
 | Migrate existing infra to config | `foundry config migrate --env <env> --provider opnsense --component <comp>` |
-| Plan changes | `foundry infra plan --env <env>` |
-| Apply changes | `foundry infra apply --env <env>` |
+| Plan changes | `foundry infra plan --env <env> [--strict]` |
+| Apply changes | `foundry infra apply --env <env> [--strict]` |
 | Destroy infrastructure | `foundry infra destroy --env <env>` |
-| Detect drift | `foundry infra drift detect --env <env>` |
+| Detect drift | `foundry infra drift detect --env <env> [--strict]` |
 | Auto-remediate drift | `foundry infra drift remediate --env <env> --auto-approve` |
 | View drift history | `foundry infra drift history` |
 | Show deployment status | `foundry infra deployed --env <env>` |
@@ -370,7 +370,8 @@ foundry provider openwrt upgrade --env dev --device office --yes
 
 **Options:** `-e/--env TEXT` (required), `--device TEXT` (needs a `devices:`
 map), `-y/--yes` (do not ask before flashing), `--lock-timeout INTEGER`
-(default: 0, fail fast).
+(default: 0, fail fast), `--strict` (fail instead of skipping a [transient](../providers/openwrt.md#transient-devices)
+device that is unreachable).
 
 ### `provider mikrotik upgrade`
 
@@ -465,6 +466,8 @@ dump-vs-export decision tree and credential setup.
 ## Infra Group (`foundry infra`)
 
 Day-2 infrastructure operations: plan, apply, destroy, drift, rollback, security, testing, and analysis.
+
+**Transient instances.** An instance marked `transient: true` (OpenWrt devices only) is skipped with a warning when it is unreachable, by `infra plan`, `infra apply`, `infra drift detect` and `provider openwrt upgrade`. Pass `--strict` to those commands to fail instead. See [Transient devices](../providers/openwrt.md#transient-devices).
 
 ### `infra doctor`
 

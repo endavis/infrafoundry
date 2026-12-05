@@ -71,6 +71,11 @@ from ._firewall import CLUSTER_HELP, FIREWALL_HELP, expand_provider_filter
     is_flag=True,
     help="Show full terraform plan diff in addition to the per-provider summary.",
 )
+@click.option(
+    "--strict",
+    is_flag=True,
+    help="Fail instead of skipping a transient instance that is unreachable.",
+)
 @with_orchestrator("Plan failed")
 def plan(
     _ctx: click.Context,
@@ -85,6 +90,7 @@ def plan(
     enforce_policies: bool,
     add_only: bool,
     verbose: bool,
+    strict: bool,
 ) -> None:
     """Plan infrastructure changes."""
     if sum(bool(x) for x in (package_name, resource, provider or firewall or cluster)) > 1:
@@ -110,6 +116,7 @@ def plan(
             add_only=add_only,
             provider_filter=provider_filter,
             verbose=verbose,
+            **({"strict": True} if strict else {}),
         )
 
     if dry_run:

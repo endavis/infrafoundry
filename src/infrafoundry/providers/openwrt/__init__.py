@@ -46,6 +46,7 @@ from infrafoundry.core.provider_mixins import (
     TerraformGeneratorMixin,
 )
 from infrafoundry.core.requirements.models import CollectionRequirement
+from infrafoundry.core.transient import Endpoint
 from infrafoundry.core.types import ResourceOutcome
 from infrafoundry.core.validation import ValidationReport
 
@@ -334,6 +335,20 @@ class OpenWrtProvider(
         if spec.items or spec.forgotten or spec.forgotten_items:
             return None
         return OpenWrtRunResult()
+
+    def reachability_endpoint(self, env_name: str) -> Endpoint:
+        """Return the SSH endpoint probed to tell whether a transient device is offline (#1753).
+
+        Duck-typed hook read by :func:`infrafoundry.core.transient.provider_offline_reason`.
+
+        Args:
+            env_name: Environment name.
+
+        Returns:
+            The device's address, SSH port and connect timeout.
+        """
+        settings = load_settings(self.config_dir, env_name, self.name)
+        return Endpoint(settings.address, settings.ssh_port, float(settings.connect_timeout))
 
     def firmware_plan_lines(
         self, env_name: str, resources: list[ResourceConfig]
