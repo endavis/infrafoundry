@@ -182,6 +182,33 @@ def _validate_routes(resource_name: str, routes: Any) -> list[str]:
     return list(routes)
 
 
+IP_FORWARDING_SYSCTL_PATH = "/etc/sysctl.d/99-tailscale.conf"
+
+
+def ip_forwarding_part() -> dict[str, str]:
+    """Return the ``additional_parts`` entry that persists IP forwarding across reboots.
+
+    The pinned Tailscale cloud-init module enables forwarding with a runtime-only
+    ``sysctl -w``. A shell script (not ``write_files``) avoids clashing with a user's own
+    cloud-config parts, which cloud-init merges by replacing top-level keys.
+
+    Returns:
+        A ``text/x-shellscript`` part writing and applying the sysctl.d drop-in.
+    """
+    content = (
+        "#!/bin/sh\n"
+        "set -eu\n"
+        f"printf '%s\\n' 'net.ipv4.ip_forward = 1' 'net.ipv6.conf.all.forwarding = 1' "
+        f"> {IP_FORWARDING_SYSCTL_PATH}\n"
+        f"sysctl -p {IP_FORWARDING_SYSCTL_PATH}"
+    )
+    return {
+        "filename": "infrafoundry-ip-forwarding.sh",
+        "content_type": "text/x-shellscript",
+        "content": content,
+    }
+
+
 def _validate_additional_parts(resource_name: str, parts: Any) -> list[dict[str, Any]]:
     """Validate the ``additional_parts`` escape-hatch list."""
     if parts is None:
@@ -331,6 +358,9 @@ def process_tailscale_config(
         )
     advertise_routes = _validate_routes(resource.name, tailscale.get("advertise_routes"))
     additional_parts = _validate_additional_parts(resource.name, tailscale.get("additional_parts"))
+    if advertise_exit_node or advertise_routes:
+        # The pinned module only runs a runtime ``sysctl -w``; persist it (#1765).
+        additional_parts = [*additional_parts, ip_forwarding_part()]
 
     # Build the module config the template consumes.
     module_name = f"tailscale_{_sanitize_module_name(resource.name)}"

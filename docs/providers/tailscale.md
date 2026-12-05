@@ -336,9 +336,9 @@ resources:
 | `auth.oauth.client_secret_secret` | Secret path or `secret://` URI of an OAuth client secret, passed to the module as its auth key. Requires `advertise_tags`. |
 | `auth.oauth.client_id_secret` | Secret path or `secret://` URI of the OAuth client id. Optional for joining; required for removal on destroy. |
 | `hostname` | Tailnet hostname. Defaults to the resource name. |
-| `advertise_tags`, `advertise_routes` | Tags and subnet routes the node advertises. |
+| `advertise_tags`, `advertise_routes` | Tags and subnet routes the node advertises. On cloud-init instances a non-empty `advertise_routes` makes InfraFoundry persist IP forwarding in `/etc/sysctl.d/99-tailscale.conf` (IPv4 and IPv6), so it survives a reboot. Existing nodes need a rebuild to pick this up. |
 | `accept_dns`, `accept_routes`, `enable_ssh` | Client settings passed to the module. |
-| `advertise_exit_node` | The node offers itself as an exit node. Default `false`. The module enables IP forwarding for it. Its `0.0.0.0/0` and `::/0` routes still need approval, for example with the tailscale provider's `device_subnet_routes`, unless an ACL `autoApprovers` entry covers them. Cloud-init instances only (AWS, OCI, Proxmox). |
+| `advertise_exit_node` | The node offers itself as an exit node. Default `false`. The module enables IP forwarding at runtime and InfraFoundry persists it in `/etc/sysctl.d/99-tailscale.conf` (IPv4 and IPv6), so it survives a reboot. Existing nodes need a rebuild to pick this up. Its `0.0.0.0/0` and `::/0` routes still need approval, for example with the tailscale provider's `device_subnet_routes`, unless an ACL `autoApprovers` entry covers them. Cloud-init instances only (AWS, OCI, Proxmox). |
 | `track`, `additional_parts` | Tailscale release track and extra cloud-init parts. |
 | `remove_on_destroy` | Remove the tailnet device when the instance is destroyed. Default `true`. |
 
