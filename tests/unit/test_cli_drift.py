@@ -101,3 +101,53 @@ def test_drift_strict_is_passed_through(cli_runner: CliRunner, mock_orchestrator
 
     assert result.exit_code == 0
     mock_orchestrator.detect_drift.assert_called_once_with("test", strict=True)
+
+
+def _device_orchestrator() -> Mock:
+    """Orchestrator with two OpenWrt devices declared (generic stand-ins)."""
+    from infrafoundry.core.provider import ResourceConfig
+
+    mock = Mock(spec=Orchestrator)
+    mock.config_manager = Mock()
+    mock.config_manager.load_environment.return_value.provider_settings = {
+        "openwrt": {
+            "primary": "edge-router",
+            "devices": {
+                "edge-router": {"address": "192.0.2.1"},
+                "travel-router": {"address": "198.51.100.2", "transient": True},
+            },
+        }
+    }
+    mock.config_manager.get_all_resources_all_providers.return_value = [
+        ResourceConfig(name=f"r{i}", type="t", provider=p, config={})
+        for i, p in enumerate(["openwrt", "openwrt@travel-router"])
+    ]
+    mock.detect_drift.return_value = {}
+    return mock
+
+
+def test_drift_device_is_forwarded_as_provider_filter(cli_runner: CliRunner) -> None:
+    """--device alone forwards the exact provider id, without strict (#1754)."""
+    mock = _device_orchestrator()
+    with patch("infrafoundry.cli.main._get_orchestrator", return_value=mock):
+        result = cli_runner.invoke(
+            main, ["infra", "drift", "detect", "--env", "test", "--device", "travel-router"]
+        )
+
+    assert result.exit_code == 0
+    mock.detect_drift.assert_called_once_with("test", provider_filter=["openwrt@travel-router"])
+
+
+def test_drift_device_and_strict_are_both_forwarded(cli_runner: CliRunner) -> None:
+    """--device and --strict compose (#1754, #1753)."""
+    mock = _device_orchestrator()
+    with patch("infrafoundry.cli.main._get_orchestrator", return_value=mock):
+        result = cli_runner.invoke(
+            main,
+            ["infra", "drift", "detect", "--env", "test", "--device", "travel-router", "--strict"],
+        )
+
+    assert result.exit_code == 0
+    mock.detect_drift.assert_called_once_with(
+        "test", strict=True, provider_filter=["openwrt@travel-router"]
+    )

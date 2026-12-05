@@ -271,17 +271,23 @@ class DriftOrchestrator:
         self.drift_detector = drift_detector
         self._get_providers = get_providers
 
-    def detect(self, env_name: str, *, strict: bool = False) -> dict[str, Any]:
+    def detect(
+        self, env_name: str, *, strict: bool = False, provider_filter: list[str] | None = None
+    ) -> dict[str, Any]:
         """Detect drift for the provided environment.
 
         Args:
             env_name: Environment to check.
             strict: Fail instead of skipping an unreachable transient instance.
+            provider_filter: Exact provider ids to check; ``None`` checks every provider.
         """
         self.drift_detector.providers = self._get_providers()
+        kwargs: dict[str, Any] = {}
         if strict:
-            return self.drift_detector.detect(env_name, strict=True)
-        return self.drift_detector.detect(env_name)
+            kwargs["strict"] = True
+        if provider_filter:
+            kwargs["provider_filter"] = provider_filter
+        return self.drift_detector.detect(env_name, **kwargs)
 
 
 class StatusOrchestrator:

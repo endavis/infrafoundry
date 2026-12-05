@@ -1,11 +1,11 @@
-"""Instance selection for ``infra plan|apply|destroy|doctor`` (#1450, #1539, ADR-0024, ADR-0030).
+"""Instance selection for ``infra plan|apply|destroy|doctor`` (#1450, #1539, #1754, ADR-0024).
 
 Each instance of an instance-capable provider (see
 :data:`infrafoundry.core.provider_instances.INSTANCE_SPECS`) is a provider instance:
 the plain id (``opnsense``) for the primary, ``<base>@<name>`` for the others. The core
 ``provider_filter`` matches provider ids exactly, so this helper turns the CLI's ``-P``
-and instance options (``--firewall``, ``--cluster``) into exact ids before they reach the
-orchestrator.
+and instance options (``--firewall``, ``--cluster``, ``--device``) into exact ids before they
+reach the orchestrator.
 """
 
 from __future__ import annotations
@@ -36,6 +36,17 @@ CLUSTER_HELP = (
     "--resource."
 )
 
+DEVICE_HELP = (
+    "Limit operation to the named device(s) of provider openwrt (can be used multiple "
+    "times). Combines with --provider openwrt; mutually exclusive with --package and "
+    "--resource."
+)
+
+DRIFT_DEVICE_HELP = (
+    "Limit drift detection to the named device(s) of provider openwrt (can be used "
+    "multiple times). Combines with --provider openwrt."
+)
+
 
 def expand_provider_filter(
     orchestrator: Orchestrator,
@@ -43,8 +54,9 @@ def expand_provider_filter(
     providers: tuple[str, ...],
     firewalls: tuple[str, ...],
     clusters: tuple[str, ...] = (),
+    devices: tuple[str, ...] = (),
 ) -> list[str] | None:
-    """Turn ``-P``, ``--firewall`` and ``--cluster`` values into exact provider ids.
+    """Turn ``-P``, ``--firewall``, ``--cluster`` and ``--device`` values into exact provider ids.
 
     - ``-P opnsense`` selects every firewall of the environment that has resources:
       ``opnsense`` plus each declared ``opnsense@<name>``.
@@ -53,7 +65,8 @@ def expand_provider_filter(
     - ``-P kubernetes`` and ``--cluster <name>`` work the same way for ``kubernetes`` and
       ``kubernetes@<name>``.
     - ``-P openwrt`` expands to ``openwrt`` plus each declared ``openwrt@<name>`` that has
-      resources (there is no ``--device`` option).
+      resources; ``--device <name>`` selects one device: ``openwrt`` for the primary,
+      ``openwrt@<name>`` for the others.
     - An environment without the instance map keeps the legacy behaviour.
 
     Args:
@@ -62,6 +75,7 @@ def expand_provider_filter(
         providers: ``--provider`` values.
         firewalls: ``--firewall`` values.
         clusters: ``--cluster`` values.
+        devices: ``--device`` values.
 
     Returns:
         The provider ids for ``provider_filter``, or ``None`` when no option is set.
@@ -70,13 +84,13 @@ def expand_provider_filter(
         click.UsageError: If an instance option names an undeclared instance, the
             environment declares no instance map, or ``--provider`` excludes the family.
     """
-    if not providers and not firewalls and not clusters:
+    if not providers and not firewalls and not clusters and not devices:
         return None
     current = list(providers)
     for base, option, names in (
         (BASE, "--firewall", firewalls),
         (CLUSTER_BASE, "--cluster", clusters),
-        (OPENWRT_BASE, "--device", ()),
+        (OPENWRT_BASE, "--device", devices),
     ):
         if names or base in providers:
             current = _expand(

@@ -232,3 +232,45 @@ class TestApply:
         assert serial.call_args.args[2] == {}
         assert set(results) == {"openwrt", TRAVEL}
         state.update_deployment_status.assert_called_with(9, DeploymentStatus.COMPLETED)
+
+
+class TestPlanDeviceTargeting:
+    """``--device`` selection composes with the transient offline probe (#1754)."""
+
+    def test_device_selecting_an_offline_transient_is_skipped(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(transient, "probe_endpoint", lambda _e: "connection timed out")
+        orchestrator, buffer, state, _, runner = _build(env_config=_env_config())
+
+        results = _plan(orchestrator, provider_filter=[TRAVEL])
+
+        assert results == {TRAVEL: {"skipped": "offline", "reason": "connection timed out"}}
+        runner.plan.assert_not_called()
+        state.update_deployment_status.assert_called_with(7, DeploymentStatus.COMPLETED)
+        assert f"Skipped (offline, not checked): {TRAVEL}" in buffer.getvalue()
+
+    def test_device_with_strict_fails_on_an_offline_transient(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(transient, "probe_endpoint", lambda _e: "connection refused")
+        orchestrator, _, state, _, runner = _build(env_config=_env_config())
+
+        with pytest.raises(TransientOfflineError):
+            _plan(orchestrator, provider_filter=[TRAVEL], strict=True)
+
+        runner.plan.assert_not_called()
+        assert state.update_deployment_status.call_args.args[1] is DeploymentStatus.FAILED
+
+    def test_device_selecting_a_non_transient_is_never_probed(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        probe = MagicMock(return_value="connection timed out")
+        monkeypatch.setattr(transient, "probe_endpoint", probe)
+        orchestrator, _, _, providers, runner = _build(env_config=_env_config())
+
+        results = _plan(orchestrator, provider_filter=["openwrt"])
+
+        assert list(results) == ["openwrt"]
+        assert runner.plan.call_args.args[0] is providers["openwrt"]
+        assert all(c.args[0].host != "198.51.100.2" for c in probe.call_args_list)

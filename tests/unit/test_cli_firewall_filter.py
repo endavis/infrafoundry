@@ -284,3 +284,149 @@ class TestExpandOpenWrtDevices:
         flat = {"openwrt": {"address": "192.0.2.2"}}
         orchestrator = _orchestrator(flat, ["openwrt"])
         assert expand_provider_filter(orchestrator, "e", ("openwrt",), ()) == ["openwrt"]
+
+
+class TestExpandDeviceOption:
+    DEVICES = TestExpandOpenWrtDevices.DEVICES
+    PRESENT: ClassVar[list[str]] = ["openwrt", "openwrt@office", "openwrt@spare", "proxmox"]
+
+    def test_device_maps_to_exact_ids(self) -> None:
+        orchestrator = _orchestrator(self.DEVICES, self.PRESENT)
+        result = expand_provider_filter(orchestrator, "e", (), (), devices=("office",))
+        assert result == ["openwrt@office"]
+
+    def test_primary_device_is_the_plain_id(self) -> None:
+        orchestrator = _orchestrator(self.DEVICES, self.PRESENT)
+        result = expand_provider_filter(orchestrator, "e", (), (), devices=("gateway",))
+        assert result == ["openwrt"]
+
+    def test_repeated_device_is_deduplicated(self) -> None:
+        orchestrator = _orchestrator(self.DEVICES, self.PRESENT)
+        result = expand_provider_filter(
+            orchestrator, "e", (), (), devices=("office", "spare", "office")
+        )
+        assert result == ["openwrt@office", "openwrt@spare"]
+
+    def test_device_narrows_provider_openwrt(self) -> None:
+        orchestrator = _orchestrator(self.DEVICES, self.PRESENT)
+        result = expand_provider_filter(orchestrator, "e", ("openwrt",), (), devices=("office",))
+        assert result == ["openwrt@office"]
+
+    def test_unknown_device_lists_the_declared_ones(self) -> None:
+        orchestrator = _orchestrator(self.DEVICES, self.PRESENT)
+        with pytest.raises(click.UsageError, match=r"Unknown device.*edge-router.*declared"):
+            expand_provider_filter(orchestrator, "e", (), (), devices=("edge-router",))
+
+    def test_device_in_a_flat_environment_is_an_error(self) -> None:
+        orchestrator = _orchestrator({"openwrt": {"address": "192.0.2.2"}}, ["openwrt"])
+        with pytest.raises(click.UsageError, match="--device needs"):
+            expand_provider_filter(orchestrator, "e", (), (), devices=("office",))
+
+    def test_device_with_another_provider_only_is_an_error(self) -> None:
+        orchestrator = _orchestrator(self.DEVICES, self.PRESENT)
+        with pytest.raises(click.UsageError, match="add '-P openwrt'"):
+            expand_provider_filter(orchestrator, "e", ("proxmox",), (), devices=("office",))
+
+    def test_device_combines_with_firewall_and_cluster(self) -> None:
+        settings = {**MULTI, **CLUSTERS, **self.DEVICES}
+        present = [*PRESENT, *K_PRESENT, *self.PRESENT]
+        result = expand_provider_filter(
+            _orchestrator(settings, present),
+            "e",
+            (),
+            ("fw-b",),
+            clusters=("cloud",),
+            devices=("office",),
+        )
+        assert result == ["opnsense@fw-b", "kubernetes@cloud", "openwrt@office"]
+
+    def test_no_device_option_is_unchanged(self) -> None:
+        orchestrator = _orchestrator(self.DEVICES, self.PRESENT)
+        assert expand_provider_filter(orchestrator, "e", (), ()) is None
+
+
+class TestDeviceCommands:
+    SETTINGS = TestExpandOpenWrtDevices.DEVICES
+    PRESENT = TestExpandDeviceOption.PRESENT
+
+    @pytest.mark.parametrize(
+        ("device", "expected"), [("office", ["openwrt@office"]), ("gateway", ["openwrt"])]
+    )
+    @pytest.mark.parametrize("command", ["plan", "apply", "destroy"])
+    def test_device_becomes_an_exact_provider_filter(
+        self, runner: CliRunner, command: str, device: str, expected: list[str]
+    ) -> None:
+        orchestrator = _orchestrator(self.SETTINGS, self.PRESENT)
+        args = [command, "--env", "e", "--device", device]
+        if command != "plan":
+            args.append("--auto-approve")
+        result = _invoke(runner, orchestrator, *args)
+        assert result.exit_code == 0, result.output
+        assert getattr(orchestrator, command).call_args.kwargs["provider_filter"] == expected
+
+    def test_doctor_passes_the_expanded_filter(self, runner: CliRunner) -> None:
+        orchestrator = _orchestrator(self.SETTINGS, self.PRESENT)
+        orchestrator.validate.return_value = {"openwrt@office": {"errors": 0, "warnings": 0}}
+        with patch(
+            "infrafoundry.cli.commands.infra.doctor._jumphost_preflight", return_value=False
+        ):
+            result = _invoke(runner, orchestrator, "doctor", "--env", "e", "--device", "office")
+        assert result.exit_code == 0, result.output
+        assert orchestrator.validate.call_args.kwargs["provider_filter"] == ["openwrt@office"]
+
+    @pytest.mark.parametrize("flag", [["-r", "x"], ["-p", "pkg"]])
+    @pytest.mark.parametrize("command", ["plan", "apply", "destroy", "doctor"])
+    def test_device_excludes_package_and_resource(
+        self, runner: CliRunner, command: str, flag: list[str]
+    ) -> None:
+        result = _invoke(
+            runner,
+            _orchestrator(self.SETTINGS, self.PRESENT),
+            command,
+            "--env",
+            "e",
+            "--device",
+            "office",
+            *flag,
+        )
+        assert result.exit_code != 0
+
+    @pytest.mark.parametrize("command", ["plan", "apply", "destroy"])
+    def test_unknown_device_runs_nothing(self, runner: CliRunner, command: str) -> None:
+        orchestrator = _orchestrator(self.SETTINGS, self.PRESENT)
+        args = [command, "--env", "e", "--device", "edge-router"]
+        if command != "plan":
+            args.append("--auto-approve")
+        result = _invoke(runner, orchestrator, *args)
+        assert result.exit_code != 0
+        assert "Unknown device" in result.output
+        getattr(orchestrator, command).assert_not_called()
+
+
+class TestDriftDetectDevice:
+    SETTINGS = TestExpandOpenWrtDevices.DEVICES
+    PRESENT = TestExpandDeviceOption.PRESENT
+
+    def test_device_passes_the_filter(self, runner: CliRunner) -> None:
+        orchestrator = _orchestrator(self.SETTINGS, self.PRESENT)
+        orchestrator.detect_drift.return_value = {}
+        result = _invoke(
+            runner, orchestrator, "drift", "detect", "--env", "e", "--device", "office"
+        )
+        assert result.exit_code == 0, result.output
+        orchestrator.detect_drift.assert_called_once_with("e", provider_filter=["openwrt@office"])
+
+    def test_without_device_the_call_is_unchanged(self, runner: CliRunner) -> None:
+        orchestrator = _orchestrator(self.SETTINGS, self.PRESENT)
+        orchestrator.detect_drift.return_value = {}
+        result = _invoke(runner, orchestrator, "drift", "detect", "--env", "e")
+        assert result.exit_code == 0, result.output
+        orchestrator.detect_drift.assert_called_once_with("e")
+
+    def test_unknown_device_runs_nothing(self, runner: CliRunner) -> None:
+        orchestrator = _orchestrator(self.SETTINGS, self.PRESENT)
+        result = _invoke(
+            runner, orchestrator, "drift", "detect", "--env", "e", "--device", "edge-router"
+        )
+        assert result.exit_code != 0
+        orchestrator.detect_drift.assert_not_called()

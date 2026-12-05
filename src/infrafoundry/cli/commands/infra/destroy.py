@@ -7,7 +7,7 @@ from infrafoundry.core.orchestrator import Orchestrator
 from ...decorators import with_orchestrator
 from ...progress import OperationTimer
 from ...utils import console
-from ._firewall import CLUSTER_HELP, FIREWALL_HELP, expand_provider_filter
+from ._firewall import CLUSTER_HELP, DEVICE_HELP, FIREWALL_HELP, expand_provider_filter
 
 
 @click.command()
@@ -50,6 +50,12 @@ from ._firewall import CLUSTER_HELP, FIREWALL_HELP, expand_provider_filter
     help=CLUSTER_HELP,
 )
 @click.option(
+    "--device",
+    "device",
+    multiple=True,
+    help=DEVICE_HELP,
+)
+@click.option(
     "--lock-timeout",
     type=int,
     default=0,
@@ -76,11 +82,15 @@ def destroy(
     provider: tuple[str, ...],
     firewall: tuple[str, ...],
     cluster: tuple[str, ...],
+    device: tuple[str, ...],
     lock_timeout: int,
     lock_ttl: int,
 ) -> None:
     """Destroy infrastructure."""
-    if sum(bool(x) for x in (package_name, resource, provider or firewall or cluster)) > 1:
+    if (
+        sum(bool(x) for x in (package_name, resource, provider or firewall or cluster or device))
+        > 1
+    ):
         raise click.UsageError("--package, --resource, and --provider are mutually exclusive")
 
     resource_filter: list[str] | None = None
@@ -90,7 +100,7 @@ def destroy(
         resource_filter = list(resource)
 
     provider_filter = expand_provider_filter(
-        orchestrator, env, provider, firewall, clusters=cluster
+        orchestrator, env, provider, firewall, clusters=cluster, devices=device
     )
 
     if not auto_approve:
@@ -98,7 +108,7 @@ def destroy(
             resource_desc = f" (package: {package_name})"
         elif resource:
             resource_desc = f" (resources: {', '.join(resource)})"
-        elif provider or firewall or cluster:
+        elif provider or firewall or cluster or device:
             resource_desc = f" (providers: {', '.join(provider_filter or [])})"
         else:
             resource_desc = ""

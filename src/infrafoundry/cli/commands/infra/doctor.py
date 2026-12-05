@@ -21,7 +21,7 @@ from infrafoundry.core.provider import ResourceConfig
 from ...decorators import with_orchestrator
 from ...output import output_data
 from ...utils import console
-from ._firewall import CLUSTER_HELP, FIREWALL_HELP, expand_provider_filter
+from ._firewall import CLUSTER_HELP, DEVICE_HELP, FIREWALL_HELP, expand_provider_filter
 from ._secret_sources import (
     SecretSourceRow,
     SourceStatus,
@@ -75,6 +75,12 @@ _STATUS_STYLE = {
     help=CLUSTER_HELP,
 )
 @click.option(
+    "--device",
+    "device",
+    multiple=True,
+    help=DEVICE_HELP,
+)
+@click.option(
     "--verbose",
     "-v",
     is_flag=True,
@@ -98,6 +104,7 @@ def doctor(
     provider: tuple[str, ...],
     firewall: tuple[str, ...],
     cluster: tuple[str, ...],
+    device: tuple[str, ...],
     verbose: bool,
     output_format: str,
 ) -> None:
@@ -149,7 +156,7 @@ def doctor(
         # Machine-readable result
         infra doctor --env test --package k3s-cluster --format json
     """
-    if (provider or firewall or cluster) and (package_name or resource):
+    if (provider or firewall or cluster or device) and (package_name or resource):
         raise click.UsageError("--package, --resource, and --provider are mutually exclusive")
     if package_name and resource:
         raise click.UsageError("--package and --resource are mutually exclusive")
@@ -161,7 +168,7 @@ def doctor(
         resource_filter = list(resource) if resource else None
 
     provider_filter = expand_provider_filter(
-        orchestrator, env, provider, firewall, clusters=cluster
+        orchestrator, env, provider, firewall, clusters=cluster, devices=device
     )
     # Only pass the filter when set, so unfiltered calls keep their original signature.
     extra: dict[str, list[str]] = {"provider_filter": provider_filter} if provider_filter else {}

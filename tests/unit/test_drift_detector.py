@@ -798,3 +798,102 @@ class TestTransientDrift:
 
         probe.assert_not_called()
         assert "skipped" not in results["openwrt@travel-router"]
+
+
+@pytest.mark.unit
+class TestDriftDetectorProviderFilter:
+    """``provider_filter`` limits drift detection to the named provider ids."""
+
+    def _detector(self) -> tuple[DriftDetector, MagicMock]:
+        config_manager = MagicMock()
+        config_manager.load_environment.side_effect = FileNotFoundError
+        config_manager.get_all_resources_all_providers.return_value = [
+            SimpleNamespace(provider=name) for name in ("openwrt", "openwrt@office", "proxmox")
+        ]
+        providers: dict[str, Any] = {
+            name: MagicMock() for name in ("openwrt", "openwrt@office", "proxmox")
+        }
+        detector = DriftDetector(
+            config_manager, MagicMock(), MagicMock(spec=EventManager), cast(Any, providers)
+        )
+        check = MagicMock(
+            return_value={
+                "has_changes": False,
+                "to_add": 0,
+                "to_change": 0,
+                "to_destroy": 0,
+                "summary": "none",
+                "raw_output": "",
+            }
+        )
+        return detector, check
+
+    def test_filter_checks_only_the_named_providers(self) -> None:
+        detector, check = self._detector()
+        with patch.object(detector, "_detect_provider", check):
+            results = detector.detect("e", provider_filter=["openwrt@office"])
+        assert list(results) == ["openwrt@office"]
+        assert [c.args[2] for c in check.call_args_list] == ["openwrt@office"]
+
+    def test_no_filter_checks_every_provider(self) -> None:
+        detector, check = self._detector()
+        with patch.object(detector, "_detect_provider", check):
+            results = detector.detect("e")
+        assert set(results) == {"openwrt", "openwrt@office", "proxmox"}
+
+    def test_unknown_provider_raises(self) -> None:
+        from infrafoundry.core.exceptions import ProviderFilterError
+
+        detector, check = self._detector()
+        with patch.object(detector, "_detect_provider", check), pytest.raises(ProviderFilterError):
+            detector.detect("e", provider_filter=["openwrt@spare"])
+        check.assert_not_called()
+
+
+@pytest.mark.unit
+class TestTransientDriftWithDeviceFilter:
+    """``provider_filter`` composes with the transient offline probe (#1754)."""
+
+    def _detector(self, tmp_path: Any) -> tuple[DriftDetector, Any]:
+        return TestTransientDrift()._detector(tmp_path)
+
+    def test_filter_selecting_an_offline_transient_is_skipped(
+        self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from infrafoundry.core import transient
+
+        monkeypatch.setattr(transient, "probe_endpoint", lambda _e: "connection timed out")
+        detector, _ = self._detector(tmp_path)
+
+        results = detector.detect("lab", provider_filter=["openwrt@travel-router"])
+
+        assert list(results) == ["openwrt@travel-router"]
+        assert results["openwrt@travel-router"]["skipped"] is True
+        assert _DirRecordingRunner.dirs == []
+
+    def test_filter_with_strict_raises(
+        self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from infrafoundry.core import transient
+        from infrafoundry.core.transient import TransientOfflineError
+
+        monkeypatch.setattr(transient, "probe_endpoint", lambda _e: "connection refused")
+        detector, _ = self._detector(tmp_path)
+
+        with pytest.raises(TransientOfflineError):
+            detector.detect("lab", strict=True, provider_filter=["openwrt@travel-router"])
+
+    def test_filter_selecting_a_non_transient_is_never_probed(
+        self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from infrafoundry.core import transient
+
+        probe = MagicMock(return_value="connection timed out")
+        monkeypatch.setattr(transient, "probe_endpoint", probe)
+        detector, _ = self._detector(tmp_path)
+
+        results = detector.detect("lab", provider_filter=["openwrt"])
+
+        assert list(results) == ["openwrt"]
+        assert "skipped" not in results["openwrt"]
+        probe.assert_not_called()

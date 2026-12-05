@@ -25,7 +25,7 @@ Each extra OpenWrt device is a provider instance. The primary device keeps the p
 - **Choosing a device for a resource**, most specific first: the entry's `device:`, a file-level `device:` beside `resources:`, the package manifest's `device:`, then the primary. The file-level selector keys are read by one helper, `file_selections`, instead of a hard-coded `cluster` in three loaders. Provider-centric files are out of scope, because OpenWrt types are dotted and the provider requires the resource-centric format.
 - **Environment overrides:** OpenWrt reads no `OPENWRT_*` variables and writes no Terraform variables, so ADR-0024's primary-only rule has nothing to apply to.
 - **State identity:** no schema change. A flat configuration keeps provider `openwrt` and `generated/<env>/ansible/openwrt/`; converting to `devices:` with the same primary keeps both. Other devices use `openwrt@<name>` rows and `ansible/openwrt@<name>/`, so each device has its own inventory with `HostKeyAlias=<that device's address>`, and ADR-0032's pinned host key applies per device.
-- **CLI:** `-P openwrt` expands to the primary plus every declared device that has resources. There is no `--device` option; it would add an option to four commands and can follow the way `--cluster` did.
+- **CLI:** `-P openwrt` expands to the primary plus every declared device that has resources. `--device <name>` (repeatable) selects single devices on `infra plan|apply|destroy|doctor` and `infra drift detect`, the way `--cluster` does (#1754).
 - **Output:** `infra doctor` prefixes each device's results with `[<name>] ` and the runner prints `openwrt_ansible[<name>]`, only when `devices:` is declared.
 
 ## Rationale
@@ -38,6 +38,7 @@ Alternatives rejected:
 
 ## Related Issues
 
+- Issue #1754: target a single device in infra plan and apply
 - Issue #1656: manage several OpenWrt devices per environment
 - Issue #1655: OpenWrt firmware work addresses a device by provider id
 - Issue #1482: manage OpenWrt devices over SSH (ADR-0028)

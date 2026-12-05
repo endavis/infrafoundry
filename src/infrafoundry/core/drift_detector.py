@@ -9,6 +9,7 @@ from infrafoundry.core.events import EventManager, EventType
 from infrafoundry.core.exceptions import (
     ConfigurationError,
     InfraFoundryError,
+    ProviderFilterError,
     TerraformError,
 )
 from infrafoundry.core.managed_set import build_managed_resources
@@ -49,7 +50,9 @@ class DriftDetector(BaseManager):
         self.providers = providers
         self.state_manager = state_manager
 
-    def detect(self, env_name: str, *, strict: bool = False) -> dict[str, Any]:
+    def detect(
+        self, env_name: str, *, strict: bool = False, provider_filter: list[str] | None = None
+    ) -> dict[str, Any]:
         """Detect infrastructure drift from declared configuration.
 
         Compares the actual infrastructure state (from Terraform state) with
@@ -63,6 +66,12 @@ class DriftDetector(BaseManager):
         Args:
             env_name: Environment name
             strict: Fail instead of skipping a transient instance that is unreachable.
+            provider_filter: Exact provider ids to check (``openwrt@spare``); ``None`` or
+                empty checks every provider.
+
+        Raises:
+            ProviderFilterError: If ``provider_filter`` names a provider the environment
+                has no resources for.
 
         Returns:
             Dict with drift detection results per provider:
@@ -115,6 +124,17 @@ class DriftDetector(BaseManager):
                 if resource.provider not in resources_by_provider:
                     resources_by_provider[resource.provider] = []
                 resources_by_provider[resource.provider].append(resource)
+
+            if provider_filter:
+                requested = list(dict.fromkeys(provider_filter))
+                unknown = [name for name in requested if name not in resources_by_provider]
+                if unknown:
+                    raise ProviderFilterError(
+                        requested=unknown, available=list(resources_by_provider)
+                    )
+                resources_by_provider = {
+                    name: rs for name, rs in resources_by_provider.items() if name in requested
+                }
 
             for provider_name, _resources in resources_by_provider.items():
                 if provider_name not in self.providers:
