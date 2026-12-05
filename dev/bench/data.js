@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796506420768,
+  "lastUpdate": 1796506734018,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -8630,6 +8630,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000014949625945137348",
             "extra": "mean: 163.8034754474421 usec\nrounds: 6537"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "32e12437279faad5b2c150a0669293b79140d8ea",
+          "message": "fix: stop upstream image refreshes from replacing proxmox templates (merges PR #1768, addresses #1767)\n\nThe download_image resource left bpg's overwrite at its default (true),\nwhich compares the stored file size with the URL's Content-Length on\nevery refresh. A publisher re-publishing an image at the same URL then\nreplaced the download, the build marker and the template, and the\ntemplate's prevent_destroy failed every plan that included it,\nincluding plans for VM packages that only clone it. Render\noverwrite = false, so the template changes only when the configured\nurl, filename, decompression or customize changes.\n\nAddresses #1767\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1scUm5C9UmDFrCFAJjY\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T21:38:10Z",
+          "tree_id": "6a16934f3d4c4e707d46260a48733fecfb6373a1",
+          "url": "https://github.com/endavis/infrafoundry/commit/32e12437279faad5b2c150a0669293b79140d8ea"
+        },
+        "date": 1796506733455,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 63.03553690332013,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0011746018089780767",
+            "extra": "mean: 15.864067304348275 msec\nrounds: 69"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10536.550753501766,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000006680421116894864",
+            "extra": "mean: 94.90771917628314 usec\nrounds: 11363"
           }
         ]
       }
