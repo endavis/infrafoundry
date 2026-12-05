@@ -568,7 +568,9 @@ class Orchestrator:
         """
         return self.policy_checker.check(env_name, resources, enforce)
 
-    def detect_drift(self, env_name: str, *, strict: bool = False) -> dict[str, Any]:
+    def detect_drift(
+        self, env_name: str, *, strict: bool = False, provider_filter: list[str] | None = None
+    ) -> dict[str, Any]:
         """Detect infrastructure drift from declared configuration.
 
         Delegates to DriftDetector.
@@ -577,13 +579,17 @@ class Orchestrator:
             env_name: Environment name
             strict: If True, an unreachable transient instance fails the run
                 instead of being skipped (#1753).
+            provider_filter: Exact provider ids to check; ``None`` checks every provider.
 
         Returns:
             Dict with drift detection results per provider
         """
+        kwargs: dict[str, Any] = {}
         if strict:
-            return self.drift_orchestrator.detect(env_name, strict=True)
-        return self.drift_orchestrator.detect(env_name)
+            kwargs["strict"] = True
+        if provider_filter:
+            kwargs["provider_filter"] = provider_filter
+        return self.drift_orchestrator.detect(env_name, **kwargs)
 
     def validate(
         self,

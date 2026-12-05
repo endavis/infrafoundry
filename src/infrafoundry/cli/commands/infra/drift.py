@@ -1,5 +1,7 @@
 """Detect infrastructure drift and remediation commands."""
 
+from typing import Any
+
 import click
 from rich.table import Table
 
@@ -9,6 +11,7 @@ from infrafoundry.core.orchestrator import Orchestrator
 
 from ...decorators import with_orchestrator
 from ...utils import console, raise_cli_error
+from ._firewall import DRIFT_DEVICE_HELP, expand_provider_filter
 
 
 @click.group()
@@ -24,9 +27,14 @@ def drift() -> None:
     is_flag=True,
     help="Fail instead of skipping a transient instance that is unreachable.",
 )
+@click.option("--device", "device", multiple=True, help=DRIFT_DEVICE_HELP)
 @with_orchestrator("Drift detection failed")
 def drift_detect(
-    _ctx: click.Context, orchestrator: Orchestrator, env: str, strict: bool = False
+    _ctx: click.Context,
+    orchestrator: Orchestrator,
+    env: str,
+    device: tuple[str, ...],
+    strict: bool = False,
 ) -> None:
     """Detect infrastructure drift from declared configuration.
 
@@ -34,7 +42,15 @@ def drift_detect(
     by running terraform plan and identifying any unexpected changes.
     """
     # Run drift detection
-    results = orchestrator.detect_drift(env, **({"strict": True} if strict else {}))
+    provider_filter = (
+        expand_provider_filter(orchestrator, env, (), (), devices=device) if device else None
+    )
+    kwargs: dict[str, Any] = {}
+    if strict:
+        kwargs["strict"] = True
+    if provider_filter:
+        kwargs["provider_filter"] = provider_filter
+    results = orchestrator.detect_drift(env, **kwargs)
 
     # Display detailed results
     console.info("")

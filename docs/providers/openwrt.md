@@ -94,7 +94,8 @@ resources:
 ```
 
   The same resource name may exist on two devices. `device:` on a resource of another provider is an ordinary field and is not read as a selection.
-- `-P openwrt` runs the primary and every declared device that has resources. There is no `--device` option.
+- `-P openwrt` runs the primary and every declared device that has resources. `--device <name>` (repeatable) selects single devices: `openwrt` for the primary, `openwrt@<name>` for the others. It works on `infra plan`, `apply`, `destroy` and `doctor`, and on `infra drift detect`, and is mutually exclusive with `-p` and `-r`. `-P openwrt --device <name>` narrows to the named devices; an undeclared name fails with the declared ones listed.
+  Example: `foundry infra plan --env dev --device office`.
 - `infra doctor` prefixes each device's results with `[<name>] `, and the runner prints `openwrt_ansible[<name>]`. OpenWrt reads no environment overrides, so ADR-0024's primary-only rule has nothing to apply to.
 
 ### Transient devices

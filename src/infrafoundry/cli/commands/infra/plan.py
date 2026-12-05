@@ -7,7 +7,7 @@ from infrafoundry.core.orchestrator import Orchestrator
 from ...decorators import with_orchestrator
 from ...progress import OperationTimer
 from ...utils import console
-from ._firewall import CLUSTER_HELP, FIREWALL_HELP, expand_provider_filter
+from ._firewall import CLUSTER_HELP, DEVICE_HELP, FIREWALL_HELP, expand_provider_filter
 
 
 @click.command()
@@ -50,6 +50,12 @@ from ._firewall import CLUSTER_HELP, FIREWALL_HELP, expand_provider_filter
     help=CLUSTER_HELP,
 )
 @click.option(
+    "--device",
+    "device",
+    multiple=True,
+    help=DEVICE_HELP,
+)
+@click.option(
     "--enforce-policies",
     is_flag=True,
     help="Enforce policy checks (block on violations)",
@@ -87,13 +93,17 @@ def plan(
     provider: tuple[str, ...],
     firewall: tuple[str, ...],
     cluster: tuple[str, ...],
+    device: tuple[str, ...],
     enforce_policies: bool,
     add_only: bool,
     verbose: bool,
     strict: bool,
 ) -> None:
     """Plan infrastructure changes."""
-    if sum(bool(x) for x in (package_name, resource, provider or firewall or cluster)) > 1:
+    if (
+        sum(bool(x) for x in (package_name, resource, provider or firewall or cluster or device))
+        > 1
+    ):
         raise click.UsageError("--package, --resource, and --provider are mutually exclusive")
 
     resource_filter: list[str] | None = None
@@ -103,7 +113,7 @@ def plan(
         resource_filter = list(resource)
 
     provider_filter = expand_provider_filter(
-        orchestrator, env, provider, firewall, clusters=cluster
+        orchestrator, env, provider, firewall, clusters=cluster, devices=device
     )
 
     with OperationTimer() as timer:

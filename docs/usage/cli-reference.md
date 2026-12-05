@@ -481,7 +481,7 @@ foundry infra doctor --env dev --verbose
 foundry infra doctor --env prod --package k3s-cluster --format json
 ```
 
-**Options:** `-e/--env TEXT` (required), `-r/--resource TEXT` (repeatable), `-p/--package TEXT`, `-v/--verbose`, `--format [text|json]` (default `text`)
+**Options:** `-e/--env TEXT` (required), `-r/--resource TEXT` (repeatable), `-p/--package TEXT`, `-v/--verbose`, `--format [text|json]` (default `text`), `--device TEXT` (repeatable; one OpenWrt device, `openwrt` for the primary and `openwrt@<name>` for the others; mutually exclusive with `-p` and `-r`)
 
 **Secret sources:** with `--package` or `--resource`, doctor also lists where each secret reference of the in-scope resources resolves from and exits 1 when one does not resolve. Values are never shown. With `--format json` the result is one JSON document on stdout and the text report goes to stderr. See [Secret Sources](validation.md#secret-sources).
 
@@ -502,12 +502,13 @@ foundry infra plan --env dev --resource vm-01 --resource vm-02
 foundry infra plan --env dev --package ontap-cluster
 foundry infra plan --env dev --provider opnsense
 foundry infra plan --env dev --provider opnsense --provider proxmox
+foundry infra plan --env dev --device office
 foundry infra plan --env dev --enforce-policies
 foundry infra plan --env dev --add-only
 foundry infra plan --env dev --verbose
 ```
 
-**Options:** `-e/--env TEXT` (required), `--dry-run`, `-r/--resource TEXT` (repeatable), `-p/--package TEXT`, `-P/--provider TEXT` (repeatable), `--enforce-policies`, `--add-only`, `-v/--verbose`
+**Options:** `-e/--env TEXT` (required), `--dry-run`, `-r/--resource TEXT` (repeatable), `-p/--package TEXT`, `-P/--provider TEXT` (repeatable), `--enforce-policies`, `--add-only`, `-v/--verbose`, `--device TEXT` (repeatable; one OpenWrt device, `openwrt` for the primary and `openwrt@<name>` for the others; mutually exclusive with `-p` and `-r`)
 
 **`--add-only`:** Suppresses deletes of managed objects for direct-API runners that compute live-vs-desired diffs (currently `OPNsenseDirectRunner`). The runner never deletes objects InfraFoundry did not apply, with or without this flag; see [How deletes work: the managed set](../development/opnsense-resource-coverage.md#how-deletes-work-the-managed-set-1256). Other runners ignore the flag.
 
@@ -536,7 +537,7 @@ foundry infra apply --env dev --lock-timeout 300 --lock-ttl 1800
 foundry infra apply --env dev --add-only
 ```
 
-**Options:** `-e/--env TEXT` (required), `--auto-approve`, `-r/--resource TEXT` (repeatable), `-p/--package TEXT`, `-P/--provider TEXT` (repeatable), `--parallel`, `--max-workers INTEGER` (default: CPU count; env `INFRAFOUNDRY_MAX_WORKERS`), `--lock-timeout INTEGER` (default: 0), `--lock-ttl INTEGER` (default: 600), `--add-only`
+**Options:** `-e/--env TEXT` (required), `--auto-approve`, `-r/--resource TEXT` (repeatable), `-p/--package TEXT`, `-P/--provider TEXT` (repeatable), `--parallel`, `--max-workers INTEGER` (default: CPU count; env `INFRAFOUNDRY_MAX_WORKERS`), `--lock-timeout INTEGER` (default: 0), `--lock-ttl INTEGER` (default: 600), `--add-only`, `--device TEXT` (repeatable; one OpenWrt device, `openwrt` for the primary and `openwrt@<name>` for the others; mutually exclusive with `-p` and `-r`)
 
 **Validation:** apply plans first, so it runs the same offline provider validation as `infra plan` and stops on errors before it changes anything ([IF-VALIDATION-007](../reference/errors.md#if-validation-007-configuration-validation-failed); see [Validation during plan and apply](validation.md#validation-during-plan-and-apply)).
 
@@ -561,7 +562,7 @@ foundry infra destroy --env dev --resource vm-01
 foundry infra destroy --env dev --provider opnsense --auto-approve
 ```
 
-**Options:** `-e/--env TEXT` (required), `--auto-approve`, `-r/--resource TEXT` (repeatable), `-p/--package TEXT`, `-P/--provider TEXT` (repeatable), `--lock-timeout INTEGER`, `--lock-ttl INTEGER`
+**Options:** `-e/--env TEXT` (required), `--auto-approve`, `-r/--resource TEXT` (repeatable), `-p/--package TEXT`, `-P/--provider TEXT` (repeatable), `--lock-timeout INTEGER`, `--lock-ttl INTEGER`, `--device TEXT` (repeatable; one OpenWrt device, `openwrt` for the primary and `openwrt@<name>` for the others; mutually exclusive with `-p` and `-r`)
 
 **`-P/--provider`:** Same semantics as `infra plan --provider` — limit the destroy to one or more providers. Mutually exclusive with `--package` and `--resource`.
 
@@ -572,6 +573,7 @@ Detect and remediate infrastructure drift. This is a command group with three su
 ```bash
 # Detect drift
 foundry infra drift detect --env dev
+foundry infra drift detect --env dev --device office
 
 # Auto-remediate within configured thresholds
 foundry infra drift remediate --env dev --auto-approve
@@ -586,7 +588,7 @@ foundry infra drift history --env dev --limit 20
 
 **Subcommands:**
 
-- `detect` -- `-e/--env TEXT` (required)
+- `detect` -- `-e/--env TEXT` (required), `--device TEXT` (repeatable; check only the named OpenWrt device(s), `-P openwrt` semantics as in `infra plan`)
 - `remediate` -- `-e/--env TEXT` (required), `--auto-approve`, `--dry-run`, `--max-changes INTEGER`, `--max-add INTEGER`, `--max-change INTEGER`, `--max-destroy INTEGER`
 - `history` -- `-e/--env TEXT`, `-n/--limit INTEGER` (default: 10)
 

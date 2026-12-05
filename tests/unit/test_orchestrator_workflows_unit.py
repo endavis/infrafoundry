@@ -1453,6 +1453,18 @@ def test_drift_orchestrator_sets_providers() -> None:
 
     assert result == {"drift": False}
     assert drift_detector.providers == providers
+    drift_detector.detect.assert_called_once_with("dev")
+
+
+def test_drift_orchestrator_forwards_provider_filter() -> None:
+    """DriftOrchestrator passes ``provider_filter`` through to the detector."""
+    drift_detector = MagicMock()
+    drift_detector.detect.return_value = {}
+
+    orchestrator = DriftOrchestrator(drift_detector, get_providers=lambda: {})
+    orchestrator.detect("dev", provider_filter=["openwrt@office"])
+
+    drift_detector.detect.assert_called_once_with("dev", provider_filter=["openwrt@office"])
 
 
 def _make_env_config_with_events(events: dict[str, Any] | None = None) -> EnvironmentConfig:

@@ -798,3 +798,53 @@ class TestTransientDrift:
 
         probe.assert_not_called()
         assert "skipped" not in results["openwrt@travel-router"]
+
+
+@pytest.mark.unit
+class TestDriftDetectorProviderFilter:
+    """``provider_filter`` limits drift detection to the named provider ids."""
+
+    def _detector(self) -> tuple[DriftDetector, MagicMock]:
+        config_manager = MagicMock()
+        config_manager.load_environment.side_effect = FileNotFoundError
+        config_manager.get_all_resources_all_providers.return_value = [
+            SimpleNamespace(provider=name) for name in ("openwrt", "openwrt@office", "proxmox")
+        ]
+        providers: dict[str, Any] = {
+            name: MagicMock() for name in ("openwrt", "openwrt@office", "proxmox")
+        }
+        detector = DriftDetector(
+            config_manager, MagicMock(), MagicMock(spec=EventManager), cast(Any, providers)
+        )
+        check = MagicMock(
+            return_value={
+                "has_changes": False,
+                "to_add": 0,
+                "to_change": 0,
+                "to_destroy": 0,
+                "summary": "none",
+                "raw_output": "",
+            }
+        )
+        return detector, check
+
+    def test_filter_checks_only_the_named_providers(self) -> None:
+        detector, check = self._detector()
+        with patch.object(detector, "_detect_provider", check):
+            results = detector.detect("e", provider_filter=["openwrt@office"])
+        assert list(results) == ["openwrt@office"]
+        assert [c.args[2] for c in check.call_args_list] == ["openwrt@office"]
+
+    def test_no_filter_checks_every_provider(self) -> None:
+        detector, check = self._detector()
+        with patch.object(detector, "_detect_provider", check):
+            results = detector.detect("e")
+        assert set(results) == {"openwrt", "openwrt@office", "proxmox"}
+
+    def test_unknown_provider_raises(self) -> None:
+        from infrafoundry.core.exceptions import ProviderFilterError
+
+        detector, check = self._detector()
+        with patch.object(detector, "_detect_provider", check), pytest.raises(ProviderFilterError):
+            detector.detect("e", provider_filter=["openwrt@spare"])
+        check.assert_not_called()
