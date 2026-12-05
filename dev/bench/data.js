@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796504532386,
+  "lastUpdate": 1796506420768,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -8592,6 +8592,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000006140777969939304",
             "extra": "mean: 77.23911966437441 usec\nrounds: 13705"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6775876733462efae9f8c1cbf2746d4b78179300",
+          "message": "chore: bump filelock to 4.3.3 for pip-audit advisories (merges PR #1770, addresses #1769)\n\npip-audit fails on filelock 4.2.4, a transitive dev dependency (via\npre-commit/virtualenv and pip-audit's cachecontrol), for advisories\nfixed in 4.3.0. Upgrade it in uv.lock only.\n\nAddresses #1769\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1scUm5C9UmDFrCFAJjY\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T21:32:49Z",
+          "tree_id": "8cb4ef98206dba13aa1667e41db2a9a3e9fa4086",
+          "url": "https://github.com/endavis/infrafoundry/commit/6775876733462efae9f8c1cbf2746d4b78179300"
+        },
+        "date": 1796506419710,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 43.721466872780354,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00024193471907203566",
+            "extra": "mean: 22.87205968888865 msec\nrounds: 45"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6104.876574006877,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000014949625945137348",
+            "extra": "mean: 163.8034754474421 usec\nrounds: 6537"
           }
         ]
       }
