@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796478809476,
+  "lastUpdate": 1796504532386,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -8554,6 +8554,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000013256365670067624",
             "extra": "mean: 162.51026150350066 usec\nrounds: 6585"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6c49c1523d34a0c01625df7cfa6fd3b955ee39d2",
+          "message": "fix: persist tailscale IP forwarding across reboots (merges PR #1766, addresses #1765)\n\nThe pinned tailscale cloud-init module enables forwarding with a\nruntime-only sysctl -w, so an exit node or subnet router stopped\nforwarding after its first reboot. When advertise_exit_node or\nadvertise_routes is set, append a first-boot shell-script part that\nwrites /etc/sysctl.d/99-tailscale.conf and applies it. A shell script\navoids clashing with user cloud-config parts, which cloud-init merges by\nreplacing top-level keys. The host provider now checks only the\nuser-supplied additional_parts, so hosts with advertise_routes still\nvalidate.\n\nAddresses #1765\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1scUm5C9UmDFrCFAJjY\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T21:01:28Z",
+          "tree_id": "b2b1c120dd2ce4115c559fa96285bb6e516eb407",
+          "url": "https://github.com/endavis/infrafoundry/commit/6c49c1523d34a0c01625df7cfa6fd3b955ee39d2"
+        },
+        "date": 1796504531482,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 86.15513494915035,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0005811726211566772",
+            "extra": "mean: 11.606969225806566 msec\nrounds: 93"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12946.80732179859,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000006140777969939304",
+            "extra": "mean: 77.23911966437441 usec\nrounds: 13705"
           }
         ]
       }
