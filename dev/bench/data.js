@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796592531862,
+  "lastUpdate": 1796594351387,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -9010,6 +9010,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.0000068870334066101895",
             "extra": "mean: 94.63741090520284 usec\nrounds: 11224"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f0b9cdd6e01921b29a50fe29dac903177b22cdd8",
+          "message": "feat: s3 backend lockfile locking (use_lockfile) (merges PR #1790, addresses #1788)\n\nAdd use_lockfile to the S3 backend config and render use_lockfile = true in\nthe generated backend block. Off by default, so existing configs render as\nbefore; it may be set together with dynamodb_table while migrating.\n\nsupports_locking() counts either mode. An S3 backend with neither logs a\nwarning at render time instead of failing, as it passes today.\nstate backend validate shows the lock file setting and the locking mode in\nuse, notes that DynamoDB locking is deprecated, and recommends use_lockfile.\nThe unreachable S3 \"not configured\" branch is gone.\n\nAddresses #1788\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-06T21:58:18Z",
+          "tree_id": "837746fb8a65ea63ddfe6f885c0baac05394a4ad",
+          "url": "https://github.com/endavis/infrafoundry/commit/f0b9cdd6e01921b29a50fe29dac903177b22cdd8"
+        },
+        "date": 1796594350378,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 83.91807646468322,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00005318023370007973",
+            "extra": "mean: 11.916383717646916 msec\nrounds: 85"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12509.570954995474,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000105592691744773",
+            "extra": "mean: 79.9387927529735 usec\nrounds: 13771"
           }
         ]
       }
