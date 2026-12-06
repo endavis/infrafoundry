@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796552096373,
+  "lastUpdate": 1796552613836,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -8820,6 +8820,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000006297258276310847",
             "extra": "mean: 96.4316456450593 usec\nrounds: 11068"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "969bddb36c1c970a17374597eedf0232154d167e",
+          "message": "fix: stop credential loader tests leaking KUBECONFIG (merges PR #1781, addresses #1779)\n\ntest_load_and_apply cleared KUBECONFIG with monkeypatch.delenv, which records\nnothing to undo when the variable is unset, so the value load_and_apply wrote\nstayed in os.environ. In a single-process run (mutmut's clean run) a later\nvalidator test then saw KUBECONFIG set instead of the default kubeconfig and\nfailed, aborting the mutation workflow (#1779).\n\n- test_load_and_apply and test_apply_to_environment set a placeholder with\n  monkeypatch.setenv first, so the undo removes what the code wrote.\n- The default-kubeconfig validator test clears KUBECONFIG itself.\n\nNo assertion changes.\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-06T10:22:47Z",
+          "tree_id": "d44b025a20b0eabb16eabfe00e9c4e4bad430f9b",
+          "url": "https://github.com/endavis/infrafoundry/commit/969bddb36c1c970a17374597eedf0232154d167e"
+        },
+        "date": 1796552612458,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 79.11592970419052,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000943486317361529",
+            "extra": "mean: 12.639679565656841 msec\nrounds: 99"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 13234.379976450366,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000003522675287491064",
+            "extra": "mean: 75.56077442082126 usec\nrounds: 14332"
           }
         ]
       }
