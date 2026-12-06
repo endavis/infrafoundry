@@ -7,7 +7,7 @@ import pytest
 from infrafoundry.core.provider_registry import ProviderRegistry
 from infrafoundry.providers import AWSProvider
 
-from .conftest import make_env, res, volume
+from .conftest import bucket, make_env, res, volume
 
 
 def test_registry_discovers_aws(tmp_path: Path) -> None:
@@ -17,16 +17,18 @@ def test_registry_discovers_aws(tmp_path: Path) -> None:
 
 
 def test_metadata(provider: AWSProvider) -> None:
-    assert provider.get_resource_types() == ["security_group", "instance", "ebs_volume"]
+    assert provider.get_resource_types() == ["security_group", "instance", "ebs_volume", "bucket"]
     assert provider.get_terraform_resource_types() == {
         "security_group": ["aws_security_group"],
         "instance": ["aws_instance"],
         "ebs_volume": ["aws_ebs_volume"],
+        "bucket": ["aws_s3_bucket"],
     }
     assert provider.get_dependencies() == {
         "security_group": [],
         "instance": ["security_group"],
         "ebs_volume": ["instance"],
+        "bucket": [],
     }
 
 
@@ -52,6 +54,20 @@ class TestKeptOnDestroy:
     def test_unprotected_and_other_types_are_not_kept(self, provider: AWSProvider) -> None:
         resources = [volume("data", prevent_destroy=False), res("web", "security_group")]
         assert provider.get_state_addresses_kept_on_destroy(resources) == []
+
+
+class TestBucketKeptOnDestroy:
+    def test_protected_bucket_keeps_bucket_and_companions(self, provider: AWSProvider) -> None:
+        assert provider.get_state_addresses_kept_on_destroy([bucket("state-store")]) == [
+            "aws_s3_bucket.state_store",
+            "aws_s3_bucket_versioning.state_store_versioning",
+            "aws_s3_bucket_server_side_encryption_configuration.state_store_encryption",
+            "aws_s3_bucket_public_access_block.state_store_public_access_block",
+            "aws_s3_bucket_lifecycle_configuration.state_store_lifecycle",
+        ]
+
+    def test_unprotected_bucket_is_not_kept(self, provider: AWSProvider) -> None:
+        assert provider.get_state_addresses_kept_on_destroy([bucket(prevent_destroy=False)]) == []
 
 
 def test_connectivity_makes_no_network_call_and_warns_without_region(

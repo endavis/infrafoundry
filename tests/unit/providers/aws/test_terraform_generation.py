@@ -300,6 +300,7 @@ def test_only_present_types_are_rendered(provider: AWSProvider) -> None:
     files = _generate(provider, sg())
     assert "instances.tf" not in files
     assert "ebs_volumes.tf" not in files
+    assert "s3_buckets.tf" not in files
 
 
 def test_invalid_config_raises_naming_the_check(provider: AWSProvider) -> None:

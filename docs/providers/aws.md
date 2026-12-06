@@ -1,6 +1,6 @@
 ---
 title: "AWS Provider"
-description: "Manage EC2 instances, security groups and EBS volumes through the official hashicorp/aws Terraform provider"
+description: "Manage EC2 instances, security groups, EBS volumes and S3 buckets through the official hashicorp/aws Terraform provider"
 audience:
   - users
 tags:
@@ -9,7 +9,7 @@ tags:
 
 # AWS Provider
 
-The AWS provider generates Terraform for the official `hashicorp/aws` provider. It manages EC2 instances, the security groups they use and EBS data volumes, and can adopt resources that already exist.
+The AWS provider generates Terraform for the official `hashicorp/aws` provider. It manages EC2 instances, the security groups they use, EBS data volumes and S3 buckets, and can adopt resources that already exist.
 
 ## Supported Resources
 
@@ -18,6 +18,7 @@ The AWS provider generates Terraform for the official `hashicorp/aws` provider. 
 | `security_group` | `aws_security_group`, `aws_vpc_security_group_ingress_rule`, `aws_vpc_security_group_egress_rule` | Security group with one resource per rule |
 | `instance` | `aws_instance`, `aws_ssm_parameter` (data) | EC2 instance with IMDSv2, an encrypted root volume, cloud-init and Tailscale |
 | `ebs_volume` | `aws_ebs_volume`, `aws_volume_attachment` | Data volume and its attachment to an instance |
+| `bucket` | `aws_s3_bucket`, `aws_s3_bucket_versioning`, `aws_s3_bucket_server_side_encryption_configuration`, `aws_s3_bucket_public_access_block`, `aws_s3_bucket_lifecycle_configuration` | S3 bucket with versioning, encryption and a public access block |
 
 VPCs and subnets are referenced by ID; the provider does not create them.
 
@@ -163,6 +164,55 @@ ebs_volume:
 | `import_id` | No | Volume ID to adopt |
 | `attachment_import_id` | No | Attachment to adopt, `<device>:<volume-id>:<instance-id>`, for example `/dev/sdf:vol-0123456789abcdef0:i-0123456789abcdef0` |
 
+### S3 Bucket
+
+```yaml
+bucket:
+  - name: example-tfstate-bucket
+    versioning: true
+    lifecycle:
+      - name: expire-old-versions
+        target: previous-object-versions
+        time_amount: 90
+```
+
+| Field | Required | Description |
+|-------|----------|-------------|
+| `name` | Yes | The bucket name. 3 to 63 characters of lowercase letters, digits and `-`; starts with a letter and ends with a letter or digit. Dots are not accepted, and neither are the reserved prefixes `xn--`, `sthree-`, `amzn-s3-demo-` and suffixes `-s3alias`, `--ol-s3`, `--x-s3`, `--table-s3` |
+| `versioning` | No | Default `true` (`Enabled`); `false` renders `Suspended`, never `Disabled` |
+| `kms_key_id` | No | Encrypts with this KMS key (`aws:kms`, bucket key on). Default is `AES256` |
+| `public_access_block` | No | `true` (default) blocks everything; a mapping of `block_public_acls`, `block_public_policy`, `ignore_public_acls` and `restrict_public_buckets` (each default `true`). Disabling every flag is a warning |
+| `force_destroy` | No | Default `false` |
+| `prevent_destroy` | No | Default `true`; see [Bucket protection](#bucket-protection) |
+| `region` | No | Rendered as `region` on every resource of the bucket |
+| `tags` | No | Extra tags; `Name` is always set |
+| `lifecycle` | No | List of rules, below |
+| `import_id` | No | Bucket name to adopt |
+
+A lifecycle rule takes `name` (the rule ID, up to 255 characters, unique), `action` (`DELETE`, default, or `ABORT`), `target`, `time_amount` (a positive number of days), `time_unit` (only `DAYS`), `prefix` and `enabled` (default `true`).
+
+| `action` / `target` | Renders |
+|---------------------|---------|
+| `DELETE` / `objects` (default) | `expiration { days }` |
+| `DELETE` / `previous-object-versions` | `noncurrent_version_expiration { noncurrent_days }`; a warning when `versioning` is `false` |
+| `ABORT` / `multipart-uploads` | `abort_incomplete_multipart_upload { days_after_initiation }` |
+
+Storage-class transitions (`ARCHIVE`, `INFREQUENT_ACCESS`) are not supported and are rejected.
+
+#### Bucket for Terraform state
+
+A bucket that holds Terraform state for other environments. Create it from an environment that keeps a local backend, then point the other environments' backend at it with the existing backend fields.
+
+```yaml
+bucket:
+  - name: example-tfstate-bucket
+    versioning: true
+    lifecycle:
+      - name: expire-old-state-versions
+        target: previous-object-versions
+        time_amount: 90
+```
+
 ## IPv6-only instances
 
 `ipv6_only: true` renders:
@@ -186,18 +236,24 @@ An instance takes one of:
 
 ## Adopting existing resources
 
-Set `import_id` on a security group, instance or volume and `foundry infra plan` renders a Terraform `import {}` block for it. Rules and attachments are separate resources, so adopt them with a rule's `import_id` and a volume's `attachment_import_id`. Without them, adopting a group that already has rules would try to create duplicates.
+Set `import_id` on a security group, instance, volume or bucket and `foundry infra plan` renders a Terraform `import {}` block for it. Rules and attachments are separate resources, so adopt them with a rule's `import_id` and a volume's `attachment_import_id`. Without them, adopting a group that already has rules would try to create duplicates.
 
 - An adopted instance needs an `ami:` that matches its current image, or Terraform replaces it. An `ami_ssm_parameter` is safe because of `ignore_changes`.
 - A volume still attached to an unmanaged instance must be detached before it can be attached to a new instance. This is the replace-the-instance flow: adopt the volume, remove the old instance, then apply.
+
+- A bucket's `import_id` adopts only the bucket. Versioning, encryption, public access block and lifecycle are separate resources that Terraform writes in full, so applying them overwrites the adopted bucket's existing settings of those kinds. Match them in YAML first.
 
 ## Data volume protection
 
 `prevent_destroy` defaults to `true`. The volume renders `lifecycle { prevent_destroy = true }` and its attachment sets `stop_instance_before_detaching = true`. On `foundry infra destroy`, a protected volume is removed from Terraform state and left in AWS, and the attachment is destroyed so the volume is detached. Set `prevent_destroy: false` to have destroy delete the volume.
 
+## Bucket protection
+
+`prevent_destroy` defaults to `true` and the bucket renders `lifecycle { prevent_destroy = true }`. On `foundry infra destroy`, a protected bucket and its four companion resources are removed from Terraform state and left in AWS. Set `prevent_destroy: false` to have destroy delete it; the bucket must then be empty, unless `force_destroy: true`.
+
 ## Validation
 
-`foundry infra doctor` and `foundry infra plan` check configuration only; no AWS API call is made. They reject credentials in settings, malformed or wrong-family CIDRs, a rule with both or neither CIDR, bad ports or protocols, duplicate rule names, unknown security group or instance references, a missing or doubled AMI source, mismatched availability zones, and bad device names. A missing region is a warning.
+`foundry infra doctor` and `foundry infra plan` check configuration only; no AWS API call is made. They reject credentials in settings, malformed or wrong-family CIDRs, a rule with both or neither CIDR, bad ports or protocols, duplicate rule names, unknown security group or instance references, a missing or doubled AMI source, mismatched availability zones, bad device names, invalid bucket names, bad lifecycle rules and unsupported transitions. A missing region is a warning.
 
 ## Generated Files
 
@@ -208,10 +264,11 @@ generated/{env}/terraform/aws/
 ├── security_groups.tf
 ├── instances.tf
 ├── ebs_volumes.tf
+├── s3_buckets.tf
 └── outputs.tf
 ```
 
-Outputs: `security_group_ids`, `instance_ids`, `instance_private_ips`, `instance_public_ips`, `instance_ipv6_addresses` and `ebs_volume_ids`, each keyed by resource name.
+Outputs: `security_group_ids`, `instance_ids`, `instance_private_ips`, `instance_public_ips`, `instance_ipv6_addresses` and `ebs_volume_ids`, `bucket_names` and `bucket_arns`, each keyed by resource name.
 
 ## Out of scope
 

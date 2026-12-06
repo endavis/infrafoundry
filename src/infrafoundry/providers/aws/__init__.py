@@ -1,7 +1,7 @@
 """AWS provider for InfraFoundry.
 
-Generates ``hashicorp/aws`` Terraform for EC2 instances, security groups and
-EBS volumes. Credentials come from Terraform's standard AWS chain; only the
+Generates ``hashicorp/aws`` Terraform for EC2 instances, security groups,
+EBS volumes and S3 buckets. Credentials come from Terraform's standard AWS chain; only the
 region and profile are passed through ``provider_settings.aws``.
 """
 
@@ -27,6 +27,7 @@ from infrafoundry.providers.tailscale.hcl import hcl_list, hcl_string
 
 from .validator import AWSValidator, check_tailscale_blocks, env_region_set
 from .validators import (
+    BucketValidator,
     EbsVolumeValidator,
     InstanceValidator,
     SecurityGroupValidator,
@@ -49,7 +50,7 @@ class AWSProvider(
     TerraformGeneratorMixin,
     CloudInitMixin,
 ):
-    """AWS provider for managing security groups, EC2 instances and EBS volumes."""
+    """AWS provider for security groups, EC2 instances, EBS volumes and S3 buckets."""
 
     _AWS_TFVARS_MAPPING: ClassVar[dict[str, str]] = {
         "region": "aws_region",
@@ -114,7 +115,7 @@ class AWSProvider(
     @override
     def get_resource_types(self) -> list[str]:
         """Get supported resource types."""
-        return ["security_group", "instance", "ebs_volume"]
+        return ["security_group", "instance", "ebs_volume", "bucket"]
 
     @override
     def get_terraform_resource_types(self) -> dict[str, list[str]]:
@@ -123,6 +124,7 @@ class AWSProvider(
             "security_group": ["aws_security_group"],
             "instance": ["aws_instance"],
             "ebs_volume": ["aws_ebs_volume"],
+            "bucket": ["aws_s3_bucket"],
         }
 
     @override
@@ -132,26 +134,44 @@ class AWSProvider(
             "security_group": [],
             "instance": ["security_group"],
             "ebs_volume": ["instance"],
+            "bucket": [],
         }
 
     @override
     def get_state_addresses_kept_on_destroy(self, resources: list[ResourceConfig]) -> list[str]:
-        """Return the protected ``ebs_volume`` addresses to forget on destroy.
+        """Return the protected ``ebs_volume`` and ``bucket`` addresses to forget on destroy.
 
-        A volume with ``prevent_destroy`` (the default) cannot be destroyed by
-        Terraform, so it is dropped from state and left in AWS.
+        A volume or bucket with ``prevent_destroy`` (the default) cannot be
+        destroyed by Terraform, so it is dropped from state and left in AWS. A
+        bucket's companion resources (versioning, encryption, public access
+        block and lifecycle) go with it so none is left half-destroyed.
 
         Args:
             resources: The resources this destroy covers.
 
         Returns:
-            Terraform addresses of ``ebs_volume`` resources that are protected.
+            Terraform addresses of protected ``ebs_volume`` and ``bucket`` resources.
         """
-        return [
-            f"aws_ebs_volume.{r.name.replace('-', '_')}"
-            for r in resources
-            if r.type == "ebs_volume" and r.config.get("prevent_destroy", True) is not False
-        ]
+        addresses: list[str] = []
+        for r in resources:
+            if r.type not in ("ebs_volume", "bucket"):
+                continue
+            if r.config.get("prevent_destroy", True) is False:
+                continue
+            n = r.name.replace("-", "_")
+            if r.type == "ebs_volume":
+                addresses.append(f"aws_ebs_volume.{n}")
+                continue
+            addresses.extend(
+                [
+                    f"aws_s3_bucket.{n}",
+                    f"aws_s3_bucket_versioning.{n}_versioning",
+                    f"aws_s3_bucket_server_side_encryption_configuration.{n}_encryption",
+                    f"aws_s3_bucket_public_access_block.{n}_public_access_block",
+                    f"aws_s3_bucket_lifecycle_configuration.{n}_lifecycle",
+                ]
+            )
+        return addresses
 
     @override
     def get_terraform_env_vars(self) -> dict[str, str]:
@@ -200,6 +220,13 @@ class AWSProvider(
                 context={"ebs_volumes": volumes},
                 output_name="ebs_volumes.tf",
             )
+        buckets = resources_by_type.get("bucket", [])
+        if buckets:
+            self.render_and_write_terraform(
+                "aws/s3_buckets.tf.j2",
+                context={"buckets": buckets},
+                output_name="s3_buckets.tf",
+            )
         self.render_outputs_terraform(resources_by_type)
 
     def _process_cloud_init_snippets(self, instance: ResourceConfig) -> ResourceConfig:
@@ -245,6 +272,7 @@ class AWSProvider(
                 SecurityGroupValidator(report),
                 InstanceValidator(report),
                 EbsVolumeValidator(report),
+                BucketValidator(report),
             ),
             AWSConfigContext.from_resources(resources),
         )

@@ -1,0 +1,115 @@
+# AWS S3 buckets and their configuration resources
+
+{% for bucket in buckets %}
+{% set n = bucket.name | to_terraform_name %}
+{% set c = bucket.config %}
+{% set pab = c.get('public_access_block', true) %}
+resource "aws_s3_bucket" "{{ n }}" {
+  bucket        = {{ bucket.name | hcl_string }}
+  force_destroy = {{ (c.get('force_destroy', false)) | lower }}
+{% if c.get('region') %}
+  region        = {{ c.region | hcl_string }}
+{% endif %}
+
+  tags = {
+    Name = {{ bucket.name | hcl_string }}
+{% for key, value in (c.get('tags') or {}).items() %}
+    {{ key | hcl_string }} = {{ value | hcl_string }}
+{% endfor %}
+  }
+{% if c.get('prevent_destroy', true) %}
+
+  lifecycle {
+    prevent_destroy = true
+  }
+{% endif %}
+}
+
+resource "aws_s3_bucket_versioning" "{{ n }}_versioning" {
+  bucket = aws_s3_bucket.{{ n }}.id
+{% if c.get('region') %}
+  region = {{ c.region | hcl_string }}
+{% endif %}
+
+  versioning_configuration {
+    status = "{{ 'Enabled' if c.get('versioning', true) else 'Suspended' }}"
+  }
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "{{ n }}_encryption" {
+  bucket = aws_s3_bucket.{{ n }}.id
+{% if c.get('region') %}
+  region = {{ c.region | hcl_string }}
+{% endif %}
+
+  rule {
+    apply_server_side_encryption_by_default {
+{% if c.get('kms_key_id') %}
+      sse_algorithm     = "aws:kms"
+      kms_master_key_id = {{ c.kms_key_id | hcl_string }}
+    }
+    bucket_key_enabled = true
+{% else %}
+      sse_algorithm = "AES256"
+    }
+{% endif %}
+  }
+}
+
+resource "aws_s3_bucket_public_access_block" "{{ n }}_public_access_block" {
+  bucket                  = aws_s3_bucket.{{ n }}.id
+{% if c.get('region') %}
+  region                  = {{ c.region | hcl_string }}
+{% endif %}
+{% for key in ['block_public_acls', 'block_public_policy', 'ignore_public_acls', 'restrict_public_buckets'] %}
+{% if pab is mapping %}
+  {{ '%-23s' | format(key) }} = {{ pab.get(key, true) | lower }}
+{% else %}
+  {{ '%-23s' | format(key) }} = {{ pab | lower }}
+{% endif %}
+{% endfor %}
+}
+
+{% if c.get('lifecycle') %}
+resource "aws_s3_bucket_lifecycle_configuration" "{{ n }}_lifecycle" {
+  bucket = aws_s3_bucket.{{ n }}.id
+{% if c.get('region') %}
+  region = {{ c.region | hcl_string }}
+{% endif %}
+
+{% for rule in c.lifecycle %}
+  rule {
+    id     = {{ rule.name | hcl_string }}
+    status = "{{ 'Enabled' if rule.get('enabled', true) else 'Disabled' }}"
+
+{% if rule.get('prefix') %}
+    filter {
+      prefix = {{ rule.prefix | hcl_string }}
+    }
+{% else %}
+    filter {}
+{% endif %}
+{% set action = rule.get('action', 'DELETE') %}
+{% set target = rule.get('target', 'multipart-uploads' if action == 'ABORT' else 'objects') %}
+
+{% if action == 'ABORT' %}
+    abort_incomplete_multipart_upload {
+      days_after_initiation = {{ rule.time_amount }}
+    }
+{% elif target == 'previous-object-versions' %}
+    noncurrent_version_expiration {
+      noncurrent_days = {{ rule.time_amount }}
+    }
+{% else %}
+    expiration {
+      days = {{ rule.time_amount }}
+    }
+{% endif %}
+  }
+
+{% endfor %}
+  depends_on = [aws_s3_bucket_versioning.{{ n }}_versioning]
+}
+
+{% endif %}
+{% endfor %}

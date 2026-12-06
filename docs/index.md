@@ -36,7 +36,7 @@ This index provides a structured overview of the available documentation.
 
 ## Providers
 - **[AIQUM](providers/aiqum.md)**: NetApp Active IQ Unified Manager cluster data sources over the REST API through pynetappfoundry (plan, apply, destroy and drift).
-- **[AWS](providers/aws.md)**: EC2 instances, security groups and EBS volumes.
+- **[AWS](providers/aws.md)**: EC2 instances, security groups, EBS volumes and S3 buckets.
 - **[ESXi](providers/esxi.md)**: VMware ESXi hosts and virtual machines.
 - **[Host](providers/host.md)**: Existing machines that no provider creates, configured with Ansible.
 - **[Kubernetes](providers/kubernetes.md)**: Namespaces, workloads, RBAC, Helm releases and manifests.

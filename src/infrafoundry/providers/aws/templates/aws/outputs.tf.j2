@@ -59,3 +59,23 @@ output "ebs_volume_ids" {
   }
 }
 {% endif %}
+
+{% if resources_by_type.get('bucket') %}
+output "bucket_names" {
+  description = "Names of created S3 buckets"
+  value = {
+    {% for bucket in resources_by_type['bucket'] %}
+    {{ bucket.name | hcl_string }} = aws_s3_bucket.{{ bucket.name | to_terraform_name }}.bucket
+    {% endfor %}
+  }
+}
+
+output "bucket_arns" {
+  description = "ARNs of created S3 buckets"
+  value = {
+    {% for bucket in resources_by_type['bucket'] %}
+    {{ bucket.name | hcl_string }} = aws_s3_bucket.{{ bucket.name | to_terraform_name }}.arn
+    {% endfor %}
+  }
+}
+{% endif %}
