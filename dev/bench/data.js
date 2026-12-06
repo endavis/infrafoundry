@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796552613836,
+  "lastUpdate": 1796559087009,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -8858,6 +8858,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000003522675287491064",
             "extra": "mean: 75.56077442082126 usec\nrounds: 14332"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5738e1cf013fd299376f96d7428ed86d2dfaba98",
+          "message": "feat: copy the state database to another backend (merges PR #1782, addresses #1762)\n\nAdds `foundry state copy-db --to <connection>`, which copies every table of the\ncurrent state database into another backend (normally SQLite to PostgreSQL),\nverifies it and prints the variables to switch, without switching (#1762).\n\n- One target transaction: the target ends up complete or untouched. Rows keep\n  their ids; only columns present on both sides are copied; PostgreSQL id\n  sequences are advanced past the copied ids; over-long values for the\n  target's column lengths are refused before any write.\n- Verification: per-table row counts, and every audit entry's checksum is\n  re-checked on the target (entries already failing on the source are\n  reported, not blocking).\n- Refuses a non-empty target without --force, the same database, and any\n  unexpired lock; --dry-run writes nothing; connection strings are printed\n  with the password masked, and --to can come from INFRAFOUNDRY_STATE_COPY_TO.\n- StateManager() now uses INFRAFOUNDRY_STATE_CONNECTION when it is set, so the\n  printed variables actually switch the backend.\n- New optional `postgres` extra with psycopg 3; docs use postgresql+psycopg://.\n- ADR-0048; ADR-0007 links #1762.\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-06T12:10:31Z",
+          "tree_id": "553559eaf8c927a907da8d107a5c0718e076c328",
+          "url": "https://github.com/endavis/infrafoundry/commit/5738e1cf013fd299376f96d7428ed86d2dfaba98"
+        },
+        "date": 1796559085925,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 79.02006187185175,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00015390934834805774",
+            "extra": "mean: 12.655014135799055 msec\nrounds: 81"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12981.904504889653,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000005842102456140726",
+            "extra": "mean: 77.03030010915182 usec\nrounds: 13715"
           }
         ]
       }
