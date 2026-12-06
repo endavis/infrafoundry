@@ -14,6 +14,8 @@
 # OAuth-generated keys). The client ID (secrets.tailscale.oauth_client_id) is
 # optional and unused. Override the secret key paths with
 # ts_oauth_client_id_secret / ts_oauth_client_secret_secret.
+# ts_cleanup_devices lists tailnet devices the cluster creates itself (for example
+# Kubernetes operator proxies); the control plane removes the offline ones on destroy.
 instance:
   # --- Control plane (public subnet) ---
   - name: "{{ control_name }}"
@@ -44,6 +46,9 @@ instance:
       hostname: "{{ control_name }}"
       enable_ssh: true
       advertise_tags: {{ ts_tags | tojson }}
+{% if ts_cleanup_devices %}
+      cleanup_devices: {{ ts_cleanup_devices | tojson }}
+{% endif %}
       auth:
         oauth:
           client_id_secret: "{{ ts_oauth_client_id_secret }}"

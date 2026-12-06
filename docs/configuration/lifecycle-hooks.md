@@ -142,6 +142,9 @@ The secret path maps to `envs/{env}/secrets/{file}.yaml` and the specified key.
 
 ### Tailscale Cleanup Before Destroy
 
+!!! note
+    A destroy already removes the tailnet device of every instance with a `tailscale:` OAuth block, and the offline devices listed in its `cleanup_devices`, so a hook is only needed for devices neither covers. See [Removing devices the instance hosts](../providers/tailscale.md#removing-devices-the-instance-hosts).
+
 ```yaml
 # envs/prod/settings.yaml
 hooks:

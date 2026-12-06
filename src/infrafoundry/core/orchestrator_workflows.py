@@ -88,7 +88,11 @@ _IAC_TOOL_KEYS = {tool.value for tool in IaCTool}
 
 
 def _remove_tailnet_devices(
-    console: Console, resources: list[ResourceConfig], env_config: EnvironmentConfig | None
+    console: Console,
+    resources: list[ResourceConfig],
+    env_config: EnvironmentConfig | None,
+    *,
+    include_cleanup_devices: bool = False,
 ) -> None:
     """Remove the tailnet devices of deleted or replaced instances (#1401, #1771).
 
@@ -99,9 +103,13 @@ def _remove_tailnet_devices(
         resources: Resources a destroy removed, or an apply is about to delete or replace.
         env_config: The environment config, whose decrypted secrets hold the
             Tailscale OAuth credentials.
+        include_cleanup_devices: Also remove the offline devices each instance lists under
+            ``tailscale.cleanup_devices`` (#1776). Only a destroy sets it.
     """
     try:
-        targets, messages = plan_tailnet_cleanup(resources)
+        targets, messages = plan_tailnet_cleanup(
+            resources, include_cleanup_devices=include_cleanup_devices
+        )
         if not targets and not messages:
             return
         for message in messages:
@@ -2159,13 +2167,13 @@ class DestroyOrchestrator(HookExecutionMixin):
     def _remove_tailnet_devices(
         self, destroyed: list[ResourceConfig], env_config: EnvironmentConfig | None
     ) -> None:
-        """Remove the tailnet devices of destroyed instances (#1401).
+        """Remove the tailnet devices of destroyed instances (#1401, #1776).
 
         Args:
             destroyed: Resources the destroy removed.
             env_config: The environment config holding the Tailscale credentials.
         """
-        _remove_tailnet_devices(self.console, destroyed, env_config)
+        _remove_tailnet_devices(self.console, destroyed, env_config, include_cleanup_devices=True)
 
     def _fire_destroy_lifecycle_events(
         self,

@@ -182,6 +182,9 @@ providers:
         default: "tailscale.oauth_client_id"
       - name: ts_oauth_client_secret_secret
         default: "tailscale.oauth_client_secret"
+      - name: ts_cleanup_devices
+        description: "Devices the cluster creates on the tailnet (hostname + tags), removed when offline on destroy"
+        default: []
       - name: extra_freeform_tags
         default: {}
 

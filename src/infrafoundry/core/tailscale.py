@@ -39,6 +39,7 @@ import logging
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import requests
@@ -246,6 +247,50 @@ def _validate_additional_parts(resource_name: str, parts: Any) -> list[dict[str,
     return validated
 
 
+def _validate_cleanup_devices(resource_name: str, entries: Any) -> list[dict[str, Any]]:
+    """Validate the ``cleanup_devices`` list (#1776).
+
+    Each entry names a device the instance hosts but does not own, such as a Kubernetes
+    operator or proxy. It needs an exact ``hostname`` and a non-empty ``tags`` list; globs are
+    not supported.
+
+    Returns:
+        The normalized entries, ``[]`` when unset.
+
+    Raises:
+        TailscaleSchemaError: If the list or an entry is malformed.
+    """
+    if entries is None:
+        return []
+    where = f"Resource '{resource_name}' tailscale.cleanup_devices"
+    if not isinstance(entries, list):
+        raise TailscaleSchemaError(f"{where} must be a list, got {type(entries).__name__}.")
+    validated: list[dict[str, Any]] = []
+    for idx, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            raise TailscaleSchemaError(
+                f"{where}[{idx}] must be a mapping, got {type(entry).__name__}."
+            )
+        unknown = sorted(str(k) for k in entry if k not in ("hostname", "tags"))
+        if unknown:
+            raise TailscaleSchemaError(
+                f"{where}[{idx}] has unknown keys: {', '.join(unknown)} (allowed: hostname, tags)."
+            )
+        host = entry.get("hostname")
+        if not isinstance(host, str) or not host.strip():
+            raise TailscaleSchemaError(f"{where}[{idx}].hostname must be a non-empty string.")
+        tags = entry.get("tags")
+        if not isinstance(tags, list) or not tags:
+            raise TailscaleSchemaError(f"{where}[{idx}].tags must be a non-empty list.")
+        for tag in tags:
+            if not isinstance(tag, str) or not tag.startswith("tag:"):
+                raise TailscaleSchemaError(
+                    f"{where}[{idx}].tags entry {tag!r} must be a string starting with 'tag:'."
+                )
+        validated.append({"hostname": host, "tags": list(tags)})
+    return validated
+
+
 def _validate_bool(resource_name: str, field: str, value: Any, default: bool) -> bool:
     if value is None:
         return default
@@ -358,6 +403,7 @@ def process_tailscale_config(
         )
     advertise_routes = _validate_routes(resource.name, tailscale.get("advertise_routes"))
     additional_parts = _validate_additional_parts(resource.name, tailscale.get("additional_parts"))
+    cleanup_devices = _validate_cleanup_devices(resource.name, tailscale.get("cleanup_devices"))
     if advertise_exit_node or advertise_routes:
         # The pinned module only runs a runtime ``sysctl -w``; persist it (#1765).
         additional_parts = [*additional_parts, ip_forwarding_part()]
@@ -376,6 +422,7 @@ def process_tailscale_config(
         "advertise_exit_node": advertise_exit_node,
         "track": track,
         "additional_parts": additional_parts,
+        "cleanup_devices": cleanup_devices,
         "base64_encode": base64_encode,
         "source": TAILSCALE_MODULE_SOURCE,
         "version": TAILSCALE_MODULE_VERSION,
@@ -429,6 +476,7 @@ class TailnetDeviceCleanup:
     tags: tuple[str, ...]
     client_id_ref: str
     client_secret_ref: str
+    skip_online: bool = False
 
 
 @dataclass
@@ -442,6 +490,8 @@ class TailnetCleanupReport:
 
 def plan_tailnet_cleanup(
     resources: list[ResourceConfig],
+    *,
+    include_cleanup_devices: bool = False,
 ) -> tuple[list[TailnetDeviceCleanup], list[str]]:
     """Work out which destroyed resources need their tailnet device removed.
 
@@ -450,6 +500,10 @@ def plan_tailnet_cleanup(
 
     Args:
         resources: Resources a destroy deleted, or an apply is about to delete or replace.
+        include_cleanup_devices: Also target each resource's ``tailscale.cleanup_devices``
+            entries (#1776). Set only for a destroy; an apply that replaces an instance
+            leaves them alone. They are marked ``skip_online`` and share the instance's
+            credentials and ``remove_on_destroy`` opt-out.
 
     Returns:
         A tuple of cleanup targets and skip/warning messages explaining every
@@ -495,7 +549,61 @@ def plan_tailnet_cleanup(
                 client_secret_ref=auth_info["client_secret_ref"],
             )
         )
-    return targets, messages
+        if include_cleanup_devices:
+            for entry in module_config["cleanup_devices"]:
+                targets.append(
+                    TailnetDeviceCleanup(
+                        resource_name=resource.name,
+                        hostname=entry["hostname"],
+                        tags=tuple(entry["tags"]),
+                        client_id_ref=auth_info["client_id_ref"],
+                        client_secret_ref=auth_info["client_secret_ref"],
+                        skip_online=True,
+                    )
+                )
+    return _dedupe_targets(targets), messages
+
+
+def _dedupe_targets(targets: list[TailnetDeviceCleanup]) -> list[TailnetDeviceCleanup]:
+    """Drop repeated targets, keeping the first of each (hostname, tags, credentials, mode)."""
+    seen: set[tuple[str, tuple[str, ...], str, str, bool]] = set()
+    unique: list[TailnetDeviceCleanup] = []
+    for target in targets:
+        key = (
+            target.hostname.casefold(),
+            tuple(sorted(t.casefold() for t in target.tags)),
+            target.client_id_ref,
+            target.client_secret_ref,
+            target.skip_online,
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(target)
+    return unique
+
+
+def describe_destroy_cleanup(resources: list[ResourceConfig]) -> list[str]:
+    """Describe the tailnet devices a destroy of these resources would remove (#1776).
+
+    Reads the config only and makes no API call, so it cannot say whether a device exists or
+    is online.
+
+    Args:
+        resources: Resources the destroy would delete.
+
+    Returns:
+        One line per device, then the skip messages from :func:`plan_tailnet_cleanup`.
+    """
+    targets, messages = plan_tailnet_cleanup(resources, include_cleanup_devices=True)
+    lines: list[str] = []
+    for target in targets:
+        suffix = ", only if offline" if target.skip_online else ""
+        lines.append(
+            f"Tailnet device '{target.hostname}' of '{target.resource_name}' "
+            f"is removed after destroy{suffix}"
+        )
+    return [*lines, *messages]
 
 
 def device_matches(device: dict[str, Any], hostname: str, tags: Iterable[str]) -> bool:
@@ -511,6 +619,39 @@ def device_matches(device: dict[str, Any], hostname: str, tags: Iterable[str]) -
         return False
     wanted = {t.casefold() for t in tags}
     return any(isinstance(t, str) and t.casefold() in wanted for t in device_tags)
+
+
+#: A device last seen within this window counts as online when the API gives no flag.
+ONLINE_WINDOW = timedelta(minutes=5)
+
+
+def device_online(device: dict[str, Any], *, now: datetime) -> bool | None:
+    """Tell whether a tailnet device is online.
+
+    Uses ``connectedToControl`` when it is a bool, else ``lastSeen`` against
+    :data:`ONLINE_WINDOW`.
+
+    Args:
+        device: One device from the Tailscale API.
+        now: The current time, timezone-aware.
+
+    Returns:
+        ``True`` or ``False``, or ``None`` when the device carries neither field in a usable
+        form.
+    """
+    connected = device.get("connectedToControl")
+    if isinstance(connected, bool):
+        return connected
+    last_seen = device.get("lastSeen")
+    if not isinstance(last_seen, str):
+        return None
+    try:
+        seen = datetime.fromisoformat(last_seen.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if seen.tzinfo is None:
+        seen = seen.replace(tzinfo=UTC)
+    return now - seen <= ONLINE_WINDOW
 
 
 _KEY_LIKE = re.compile(r"tskey-[A-Za-z0-9_-]+")
@@ -667,6 +808,7 @@ def remove_tailnet_devices(
     session: requests.Session | None = None,
     api_base: str = TAILSCALE_API_BASE,
     timeout: float = 30.0,
+    now: datetime | None = None,
 ) -> TailnetCleanupReport:
     """Delete the tailnet devices of destroyed instances through the Tailscale API.
 
@@ -683,6 +825,8 @@ def remove_tailnet_devices(
         session: HTTP session, injectable for tests.
         api_base: Tailscale API base URL.
         timeout: Per-request timeout in seconds.
+        now: The current time, injectable for tests. Targets marked ``skip_online`` leave a
+            matching device that is online, or whose state is unknown, and report it.
 
     Returns:
         A report of removed, skipped and warned items.
@@ -732,6 +876,12 @@ def remove_tailnet_devices(
             for device in matches:
                 device_id = str(device.get("id", ""))
                 label = f"'{member.hostname}' (device {device_id})"
+                if member.skip_online:
+                    online = device_online(device, now=now or datetime.now(UTC))
+                    if online is not False:
+                        state = "online" if online else "online state unknown"
+                        report.skipped.append(f"Left tailnet device {label} in place: {state}.")
+                        continue
                 try:
                     resp = http.delete(
                         f"{api_base}/device/{device_id}",

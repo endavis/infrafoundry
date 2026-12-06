@@ -202,6 +202,20 @@ The secret keys are read from `secrets.tailscale.*` by default. To use other key
 `ts_oauth_client_secret_secret: "tailscale.k3s_oauth_client_secret"`. Both control-plane and
 worker nodes use the values.
 
+`ts_cleanup_devices` (default `[]`) lists tailnet devices the cluster creates itself, such as
+Kubernetes operator proxies, which Terraform does not know about. Each entry needs an exact
+`hostname` and non-empty `tags`; destroy removes the matching devices that are offline. Only the
+control plane carries the list.
+
+```yaml
+variables:
+  ts_cleanup_devices:
+    - hostname: app
+      tags: ["tag:k8s"]
+```
+
+See [Removing devices the instance hosts](../../docs/providers/tailscale.md#removing-devices-the-instance-hosts).
+
 ## Directory Layout
 
 ```

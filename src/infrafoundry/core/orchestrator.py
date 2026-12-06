@@ -53,6 +53,7 @@ from infrafoundry.core.runners import RunnerRegistry
 from infrafoundry.core.secrets.secret_manager import SecretManager
 from infrafoundry.core.state import StateManager
 from infrafoundry.core.state.lock_context import environment_lock
+from infrafoundry.core.tailscale import describe_destroy_cleanup
 from infrafoundry.core.terraform_outputs import output_ref_dependencies
 from infrafoundry.core.transient import skipped_offline
 from infrafoundry.core.warnings import emit_warning
@@ -944,6 +945,33 @@ class Orchestrator:
                 package_filter,
                 provider_filter=provider_filter,
             )
+
+    def preview_destroy_tailnet_cleanup(
+        self,
+        env_name: str,
+        resource_filter: list[str] | None = None,
+        provider_filter: list[str] | None = None,
+    ) -> list[str]:
+        """Describe the tailnet devices a destroy would remove (#1776).
+
+        Reads the configuration only: no API call, no provider or event registration.
+
+        Args:
+            env_name: Environment name.
+            resource_filter: Optional resource names the destroy targets.
+            provider_filter: Optional provider names the destroy targets.
+
+        Returns:
+            One line per device and per skipped instance; empty when nothing applies.
+        """
+        resources = self.config_manager.get_all_resources_all_providers(env_name)
+        if resource_filter:
+            wanted = set(resource_filter)
+            resources = [r for r in resources if r.name in wanted]
+        if provider_filter:
+            providers = set(provider_filter)
+            resources = [r for r in resources if r.provider in providers]
+        return describe_destroy_cleanup(resources)
 
     def rollback(
         self,

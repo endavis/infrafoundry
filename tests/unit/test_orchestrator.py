@@ -608,6 +608,59 @@ class TestOrchestratorStatus:
         config_manager.get_all_resources_all_providers.assert_called_once_with("dev")
 
 
+class TestPreviewDestroyTailnetCleanup:
+    """The destroy prompt's tailnet preview reads config only (#1776)."""
+
+    @staticmethod
+    def _orchestrator(tmp_path: Path) -> Orchestrator:
+        from infrafoundry.core.provider import ResourceConfig
+
+        def _node(name: str, provider: str) -> ResourceConfig:
+            return ResourceConfig(
+                name=name,
+                type="instance",
+                provider=provider,
+                config={
+                    "tailscale": {
+                        "advertise_tags": ["tag:example"],
+                        "cleanup_devices": [{"hostname": f"{name}-app", "tags": ["tag:k8s"]}],
+                        "auth": {
+                            "oauth": {
+                                "client_id_secret": "tailscale.id",
+                                "client_secret_secret": "tailscale.secret",
+                            }
+                        },
+                    }
+                },
+            )
+
+        config_manager = Mock(spec=ConfigManager)
+        config_manager.base_dir = tmp_path
+        config_manager.get_all_resources_all_providers.return_value = [
+            _node("node-a", "oci"),
+            _node("node-b", "aws"),
+        ]
+        return Orchestrator(config_manager)
+
+    def test_lists_every_device_without_filters(self, tmp_path: Path) -> None:
+        lines = self._orchestrator(tmp_path).preview_destroy_tailnet_cleanup("dev")
+        assert len(lines) == 4
+
+    def test_resource_filter(self, tmp_path: Path) -> None:
+        lines = self._orchestrator(tmp_path).preview_destroy_tailnet_cleanup(
+            "dev", resource_filter=["node-a"]
+        )
+        assert len(lines) == 2
+        assert all("node-b" not in line for line in lines)
+
+    def test_provider_filter(self, tmp_path: Path) -> None:
+        lines = self._orchestrator(tmp_path).preview_destroy_tailnet_cleanup(
+            "dev", provider_filter=["aws"]
+        )
+        assert len(lines) == 2
+        assert all("node-a" not in line for line in lines)
+
+
 class TestPlanOrchestratorStrictMode:
     """Tests for PlanOrchestrator — secrets are now passed via env vars, not files."""
 
