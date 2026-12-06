@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796592153798,
+  "lastUpdate": 1796592531862,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -8972,6 +8972,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000006944204632515725",
             "extra": "mean: 95.42851167387079 usec\nrounds: 11136"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "68797ad6fa47375a6715914f223fc0afef8e93b0",
+          "message": "feat: add s3 bucket resource to the aws provider (merges PR #1789, addresses #1783)\n\nAdd an aws `bucket` type: versioning (on by default), SSE-S3 or KMS\nencryption, public access block (all four flags on by default), lifecycle\nrules (object and noncurrent-version expiry, multipart abort),\nforce_destroy false and prevent_destroy true by default, bucket_names and\nbucket_arns outputs, plan-time validation and docs with a Terraform state\nbucket example.\n\nAddresses #1783\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-06T21:28:08Z",
+          "tree_id": "b407a161bdaf77ebf1e76f8cb2c4c6e044cd4a27",
+          "url": "https://github.com/endavis/infrafoundry/commit/68797ad6fa47375a6715914f223fc0afef8e93b0"
+        },
+        "date": 1796592530834,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 63.00371184596355,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0006798547254277956",
+            "extra": "mean: 15.872080718750015 msec\nrounds: 64"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10566.645795093527,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000068870334066101895",
+            "extra": "mean: 94.63741090520284 usec\nrounds: 11224"
           }
         ]
       }
