@@ -68,6 +68,11 @@ def volume(name: str = "data", **extra: Any) -> ResourceConfig:
     return res(name, "ebs_volume", **config)
 
 
+def bucket(name: str = "example-tfstate-bucket", **extra: Any) -> ResourceConfig:
+    """A valid S3 bucket (all defaults)."""
+    return res(name, "bucket", **extra)
+
+
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the host's AWS_* and override-gate variables out of every test."""
