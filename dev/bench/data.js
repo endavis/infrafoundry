@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796550643926,
+  "lastUpdate": 1796552096373,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -8782,6 +8782,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.0000055789224875143",
             "extra": "mean: 76.98875790065819 usec\nrounds: 14081"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ddf86823d44c31fbbc720d4524ef80af284be496",
+          "message": "feat: remove hosted tailnet devices when their instance is destroyed (merges PR #1780, addresses #1776)\n\nAn instance's tailscale block takes an optional cleanup_devices list of\nexact hostname and tag pairs for devices it hosts but does not own, such\nas the Kubernetes operator and its proxies. After destroy they are\nremoved through the Tailscale API with the instance's OAuth client, but\nonly when offline; online or unknown devices are skipped and reported.\nAn apply that replaces an instance ignores the list. The destroy prompt\npreviews the devices from config without calling the API. The k3s-cluster\nblueprint gains a ts_cleanup_devices input. ADR-0047 records the design.\n\nAddresses #1776\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-06T10:14:15Z",
+          "tree_id": "3ccdfa1ad212894833564d4a1d1d812e31ab227b",
+          "url": "https://github.com/endavis/infrafoundry/commit/ddf86823d44c31fbbc720d4524ef80af284be496"
+        },
+        "date": 1796552095689,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 65.8947165867211,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0003169858920256068",
+            "extra": "mean: 15.175723514706137 msec\nrounds: 68"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10370.03976558431,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000006297258276310847",
+            "extra": "mean: 96.4316456450593 usec\nrounds: 11068"
           }
         ]
       }
