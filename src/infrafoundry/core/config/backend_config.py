@@ -18,13 +18,17 @@ class BackendType(StrEnum):
 
 
 class S3BackendConfig(BaseModel):
-    """AWS S3 backend configuration with DynamoDB locking."""
+    """AWS S3 backend configuration with lock-file or DynamoDB locking."""
 
     bucket: str = Field(..., description="S3 bucket name for state storage")
     key: str = Field(default="terraform.tfstate", description="Path to state file within bucket")
     region: str = Field(..., description="AWS region for S3 bucket")
     dynamodb_table: str | None = Field(
         default=None, description="DynamoDB table name for state locking"
+    )
+    use_lockfile: bool = Field(
+        default=False,
+        description="Use S3-native state locking with a lock file (Terraform 1.10+)",
     )
     encrypt: bool = Field(default=True, description="Enable server-side encryption")
     profile: str | None = Field(default=None, description="AWS CLI profile to use")
@@ -200,9 +204,11 @@ class BackendConfig(BaseModel):
         Returns:
             True if backend supports locking, False otherwise
         """
-        # S3 with DynamoDB, GCS, Azure, Postgres, and Terraform Cloud support locking
+        # S3 with a lock file or DynamoDB, GCS, Azure, Postgres, and Terraform Cloud support locking
         if self.type == BackendType.S3:
-            return self.s3 is not None and self.s3.dynamodb_table is not None
+            return self.s3 is not None and (
+                self.s3.use_lockfile or self.s3.dynamodb_table is not None
+            )
         elif self.type in {
             BackendType.GCS,
             BackendType.AZURERM,

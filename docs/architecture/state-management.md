@@ -178,7 +178,7 @@ InfraFoundry supports multiple Terraform backend types for state storage and loc
 | Backend | Locking | Use Case | Configuration Complexity |
 |---------|---------|----------|-------------------------|
 | **Local** | ❌ No | Single-user, development | Simple (default) |
-| **AWS S3** | ✅ Yes (DynamoDB) | Team collaboration, AWS environments | Medium |
+| **AWS S3** | ✅ Yes (lock file or DynamoDB) | Team collaboration, AWS environments | Medium |
 | **Google Cloud Storage** | ✅ Yes (native) | Team collaboration, GCP environments | Medium |
 | **Azure Blob Storage** | ✅ Yes (native) | Team collaboration, Azure environments | Medium |
 | **PostgreSQL** | ✅ Yes (native) | Team collaboration, any environment | Medium |
@@ -196,7 +196,7 @@ backend:
     bucket: my-terraform-state
     key: prod/terraform.tfstate
     region: us-east-1
-    dynamodb_table: terraform-locks  # Required for locking
+    use_lockfile: true  # S3 lock file (Terraform 1.10+)
     encrypt: true
 ```
 
@@ -210,7 +210,8 @@ backend:
     bucket: my-terraform-state           # Required
     key: terraform.tfstate                # Default: terraform.tfstate
     region: us-east-1                     # Required
-    dynamodb_table: terraform-locks       # Optional but recommended for locking
+    use_lockfile: true                    # Recommended: S3 lock file (Terraform 1.10+)
+    dynamodb_table: terraform-locks       # Legacy; deprecated in Terraform, may be set with use_lockfile while migrating
     encrypt: true                         # Default: true
     kms_key_id: arn:aws:kms:...          # Optional
     profile: production                   # Optional
@@ -283,7 +284,7 @@ terraform {
     key            = "prod/terraform.tfstate"
     region         = "us-east-1"
     encrypt        = true
-    dynamodb_table = "terraform-locks"
+    use_lockfile   = true
   }
 }
 ```
@@ -349,7 +350,7 @@ correctness; one does not replace the other.
 - Essential for CI/CD pipelines running parallel deployments
 
 **Locking by Backend:**
-- **S3:** Requires DynamoDB table; configure `dynamodb_table` field
+- **S3:** set `use_lockfile: true` (Terraform 1.10+) or `dynamodb_table`; both may be set during migration; neither gives a warning, not an error
 - **GCS, Azure, PostgreSQL, Terraform Cloud:** Built-in locking (no additional configuration)
 - **Local:** No locking support (single-user only)
 
@@ -493,7 +494,7 @@ for the full rationale and trade-offs.
   terraform import proxmox_virtual_environment_vm.web_server_01 node1/100
   terraform state show proxmox_virtual_environment_vm.web_server_01
   ```
-- **Configure S3 backend with DynamoDB locking:**
+- **Configure S3 backend with lock-file locking:**
   ```yaml
   # envs/prod/settings.yaml
   backend:
@@ -502,7 +503,7 @@ for the full rationale and trade-offs.
       bucket: my-terraform-state
       key: prod/terraform.tfstate
       region: us-east-1
-      dynamodb_table: terraform-locks
+      use_lockfile: true
       encrypt: true
   ```
   Then run `foundry infra plan --env prod` to generate backend.tf.

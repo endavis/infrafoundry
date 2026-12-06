@@ -15,6 +15,9 @@ terraform {
 {% if backend_config.dynamodb_table %}
     dynamodb_table = "{{ backend_config.dynamodb_table }}"
 {% endif %}
+{% if backend_config.use_lockfile %}
+    use_lockfile   = true
+{% endif %}
 {% if backend_config.profile %}
     profile        = "{{ backend_config.profile }}"
 {% endif %}
