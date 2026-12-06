@@ -413,6 +413,52 @@ class TestBackendConfig:
         )
         assert config.supports_locking() is False
 
+    def test_s3_use_lockfile_defaults_false(self) -> None:
+        """use_lockfile is off unless set."""
+        cfg = S3BackendConfig(bucket="example-tfstate-bucket", region="us-east-1")
+        assert cfg.use_lockfile is False
+
+    def test_s3_use_lockfile_roundtrip(self) -> None:
+        """use_lockfile reaches get_backend_config."""
+        config = BackendConfig(
+            type=BackendType.S3,
+            s3=S3BackendConfig(
+                bucket="example-tfstate-bucket", region="us-east-1", use_lockfile=True
+            ),
+        )
+        assert config.get_backend_config()["use_lockfile"] is True
+
+    def test_supports_locking_s3_with_lockfile(self) -> None:
+        """A lock file alone enables locking."""
+        config = BackendConfig(
+            type=BackendType.S3,
+            s3=S3BackendConfig(
+                bucket="example-tfstate-bucket", region="us-east-1", use_lockfile=True
+            ),
+        )
+        assert config.supports_locking() is True
+
+    def test_supports_locking_s3_with_both_modes(self) -> None:
+        """Both modes together enable locking."""
+        config = BackendConfig(
+            type=BackendType.S3,
+            s3=S3BackendConfig(
+                bucket="example-tfstate-bucket",
+                region="us-east-1",
+                use_lockfile=True,
+                dynamodb_table="terraform-locks",
+            ),
+        )
+        assert config.supports_locking() is True
+
+    def test_validate_s3_without_locking_still_valid(self) -> None:
+        """Neither locking mode warns at render time but does not fail validation."""
+        config = BackendConfig(
+            type=BackendType.S3,
+            s3=S3BackendConfig(bucket="example-tfstate-bucket", region="us-east-1"),
+        )
+        assert config.validate_backend() == (True, None)
+
     def test_supports_locking_gcs(self) -> None:
         """Test supports_locking returns True for GCS."""
         config = BackendConfig(

@@ -176,6 +176,18 @@ bucket:
         time_amount: 90
 ```
 
+Then point another environment's `settings.yaml` at it. Lock-file locking (`use_lockfile`) needs Terraform 1.10 or later and no DynamoDB table:
+
+```yaml
+backend:
+  type: s3
+  s3:
+    bucket: example-tfstate-bucket
+    key: prod/terraform.tfstate
+    region: us-east-1
+    use_lockfile: true
+```
+
 | Field | Required | Description |
 |-------|----------|-------------|
 | `name` | Yes | The bucket name. 3 to 63 characters of lowercase letters, digits and `-`; starts with a letter and ends with a letter or digit. Dots are not accepted, and neither are the reserved prefixes `xn--`, `sthree-`, `amzn-s3-demo-` and suffixes `-s3alias`, `--ol-s3`, `--x-s3`, `--table-s3` |

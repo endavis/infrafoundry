@@ -82,6 +82,7 @@ def _backend_validate(ctx: click.Context, env: str) -> None:
             console.print(f"  Key: {backend_dict.get('key')}")
             console.print(f"  Region: {backend_dict.get('region')}")
             console.print(f"  Encryption: {backend_dict.get('encrypt', True)}")
+            console.print(f"  Lock File: {backend_dict.get('use_lockfile', False)}")
             if backend_dict.get("dynamodb_table"):
                 console.print(f"  DynamoDB Table: {backend_dict.get('dynamodb_table')}")
             if backend_dict.get("kms_key_id"):
@@ -122,14 +123,17 @@ def _backend_validate(ctx: click.Context, env: str) -> None:
             console.print("  [green]✓[/green] Enabled")
 
             if backend_config.type.value == "s3":
+                if backend_dict.get("use_lockfile"):
+                    console.print("  [dim]Using S3 lock file (use_lockfile)[/dim]")
                 if backend_dict.get("dynamodb_table"):
                     console.print(
                         f"  [dim]Using DynamoDB table: {backend_dict['dynamodb_table']}[/dim]"
                     )
-                else:
-                    console.print(
-                        "  [yellow]⚠[/yellow]  DynamoDB table not configured (locking disabled)"
-                    )
+                    if not backend_dict.get("use_lockfile"):
+                        console.print(
+                            "  [dim]Note: DynamoDB locking is deprecated in Terraform; "
+                            "prefer use_lockfile[/dim]"
+                        )
             elif backend_config.type.value in {"gcs", "azurerm", "postgres", "remote"}:
                 console.print("  [dim]Native backend locking support[/dim]")
         else:
@@ -143,7 +147,8 @@ def _backend_validate(ctx: click.Context, env: str) -> None:
             console.print("\n[yellow]Recommendation:[/yellow]")
             if backend_config.type.value == "s3":
                 console.print(
-                    "  Add DynamoDB table configuration to enable state locking for S3 backend"
+                    "  Set `use_lockfile: true` (Terraform 1.10+) or `dynamodb_table` "
+                    "to enable state locking for the S3 backend"
                 )
             else:
                 console.print(

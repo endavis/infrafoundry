@@ -1111,6 +1111,12 @@ class TerraformGeneratorMixin:
         if not is_valid:
             raise ValueError(f"Invalid backend configuration: {error}")
 
+        if backend_config.type.value == "s3" and not backend_config.supports_locking():
+            getattr(self, "_logger", logging.getLogger(__name__)).warning(
+                "S3 backend has no state locking; set `use_lockfile: true` "
+                "(Terraform 1.10+) or `dynamodb_table`"
+            )
+
         # Per-provider state location (#1464)
         from infrafoundry.core.backend_keys import resolve_backend_location
 

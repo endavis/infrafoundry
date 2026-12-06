@@ -1,6 +1,8 @@
 """Integration tests for backend rendering."""
 
+import logging
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -512,3 +514,74 @@ class TestBackendRendering:
 
         with pytest.raises(ValidationError):
             config_manager.load_environment("dev")
+
+
+def _write_s3_env(config_dir: Path, s3: dict[str, Any]) -> None:
+    """Write a ``dev`` environment with the given S3 backend settings."""
+    dev_dir = config_dir / "envs" / "dev"
+    (dev_dir / "proxmox").mkdir(parents=True)
+    env_config = {
+        "name": "dev",
+        "description": "S3 backend locking modes",
+        "variables": {"datacenter": "dc1"},
+        "backend": {
+            "type": "s3",
+            "s3": {
+                "bucket": "example-tfstate-bucket",
+                "key": "dev/terraform.tfstate",
+                "region": "us-east-1",
+                **s3,
+            },
+        },
+    }
+    with open(dev_dir / "settings.yaml", "w", encoding="utf-8") as f:
+        yaml.dump(env_config, f)
+    vm_config = {"vm": [{"name": "test-vm-01", "template": "ubuntu-22.04"}]}
+    with open(dev_dir / "proxmox" / "vm.yaml", "w", encoding="utf-8") as f:
+        yaml.dump(vm_config, f)
+
+
+def _render_s3(config_dir: Path, output_dir: Path) -> str:
+    """Generate terraform for ``dev`` and return the backend.tf text."""
+    config_manager = ConfigManager(config_dir / "envs")
+    provider = ProxmoxProvider(config_dir=config_dir / "envs" / "dev", output_dir=output_dir)
+    provider.set_environment("dev")
+    provider.generate_terraform(config_manager.get_all_resources("dev", "proxmox"))
+    return (output_dir / "dev" / "terraform" / "proxmox" / "backend.tf").read_text()
+
+
+@pytest.mark.integration
+class TestS3LockingModes:
+    """Rendering of the S3 lock-file and DynamoDB locking modes."""
+
+    def test_lockfile_only(self, temp_dir: Path, caplog: pytest.LogCaptureFixture) -> None:
+        _write_s3_env(temp_dir, {"use_lockfile": True})
+        with caplog.at_level(logging.WARNING):
+            content = _render_s3(temp_dir, temp_dir / "output")
+        assert "use_lockfile   = true" in content
+        assert "# State Locking: Enabled" in content
+        assert "dynamodb_table" not in content
+        assert not any("use_lockfile" in r.getMessage() for r in caplog.records)
+
+    def test_both_modes(self, temp_dir: Path) -> None:
+        _write_s3_env(temp_dir, {"use_lockfile": True, "dynamodb_table": "terraform-locks"})
+        content = _render_s3(temp_dir, temp_dir / "output")
+        assert "use_lockfile   = true" in content
+        assert 'dynamodb_table = "terraform-locks"' in content
+
+    def test_dynamodb_only(self, temp_dir: Path) -> None:
+        _write_s3_env(temp_dir, {"dynamodb_table": "terraform-locks"})
+        content = _render_s3(temp_dir, temp_dir / "output")
+        assert "use_lockfile" not in content
+        assert 'dynamodb_table = "terraform-locks"' in content
+
+    def test_neither_mode_warns(self, temp_dir: Path, caplog: pytest.LogCaptureFixture) -> None:
+        _write_s3_env(temp_dir, {})
+        with caplog.at_level(logging.WARNING):
+            content = _render_s3(temp_dir, temp_dir / "output")
+        assert "use_lockfile" not in content
+        assert "# State Locking: Not Supported" in content
+        assert any(
+            r.levelno == logging.WARNING and "use_lockfile" in r.getMessage()
+            for r in caplog.records
+        )

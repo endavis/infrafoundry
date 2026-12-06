@@ -103,7 +103,7 @@ Each environment uses a single SOPS-encrypted `settings.yaml` to define metadata
     - `type` (required if backend specified): Backend type - `s3`, `gcs`, `azurerm`, `postgres`, `remote` (Terraform Cloud), or `local`
     - `bare_key_provider` (optional, str): When several providers of the environment render a remote backend, each gets its own state location; this provider keeps the configured one. Use a `{provider}` token in the location field to choose the location yourself. See [Several Providers in One Environment](../architecture/state-management.md#several-providers-in-one-environment).
     - Type-specific fields:
-      - **S3:** `bucket` (required), `key`, `region` (required), `dynamodb_table` (for locking), `encrypt`, `kms_key_id`, `profile`, `role_arn`
+      - **S3:** `bucket` (required), `key`, `region` (required), `use_lockfile` (bool, default `false`; S3-native locking, Terraform 1.10+), `dynamodb_table` (legacy locking), `encrypt`, `kms_key_id`, `profile`, `role_arn`
       - **GCS:** `bucket` (required), `prefix`, `credentials`, `encryption_key`
       - **Azure:** `resource_group_name` (required), `storage_account_name` (required), `container_name` (required), `key`, `access_key`, `sas_token`, `use_azuread_auth`
       - **Postgres:** `conn_str` (required), `schema_name`, `skip_schema_creation`
