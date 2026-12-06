@@ -40,6 +40,7 @@ from infrafoundry.core.state.resource_repository import ResourceRepository
 from infrafoundry.core.state.singleton_names import (
     rename_legacy_singleton_rows as _rename_legacy_singleton_rows,
 )
+from infrafoundry.core.state.urls import display_url
 from infrafoundry.core.types import DeploymentMetadata, ResourceTrackingMetadata, RollbackData
 
 
@@ -68,7 +69,9 @@ class StateManager(BaseManager):
             state_dir = self._determine_state_dir()
             connection_string = f"sqlite:///{state_dir / 'state.db'}"
 
-        self._log_debug(f"Initializing StateManager with connection: {connection_string}")
+        self._log_debug(
+            f"Initializing StateManager with connection: {display_url(connection_string)}"
+        )
         self.engine = create_engine(connection_string, **build_engine_kwargs(connection_string))
         self.SessionLocal = sessionmaker(bind=self.engine)
 
