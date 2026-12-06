@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796508158154,
+  "lastUpdate": 1796549435785,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -8706,6 +8706,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000011722789086826985",
             "extra": "mean: 98.40172732989517 usec\nrounds: 11127"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "93a4ef3ecf44817068e18ef3112fe1f91b4e8a57",
+          "message": "fix: find the snapshot layout before emptying the restore target (merges PR #1775, addresses #1773)\n\nrestic 0.20 records `cd /tmp/snap && restic backup .` as path /tmp/snap but\nstores the files at the snapshot root, so `restic restore <id>:/tmp/snap`\nfailed with \"path tmp: not found\" after the Job had already emptied the\ntarget (#1773). The restore Job now checks with `restic ls` whether the full\npath or the path relative to the snapshot's recorded path (rooted at /) holds\nfiles, exits before the delete when neither does, then restores from the one\nfound.\n\nUpdates three existing restore tests that pinned the old script text\n(approved).\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-06T09:29:53Z",
+          "tree_id": "063724b8292339afbf92c350e83143e28bb72a42",
+          "url": "https://github.com/endavis/infrafoundry/commit/93a4ef3ecf44817068e18ef3112fe1f91b4e8a57"
+        },
+        "date": 1796549435038,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 46.29089842734863,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00029640054682156437",
+            "extra": "mean: 21.60251872340418 msec\nrounds: 47"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 5925.828474953438,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000025157790620221835",
+            "extra": "mean: 168.7527751143451 usec\nrounds: 6550"
           }
         ]
       }
