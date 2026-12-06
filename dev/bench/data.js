@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796549435785,
+  "lastUpdate": 1796550643926,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -8744,6 +8744,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000025157790620221835",
             "extra": "mean: 168.7527751143451 usec\nrounds: 6550"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e186652bf919a437c19bfc28d74de624ee109dea",
+          "message": "docs: add runbook for redeploying a k3s cluster with operator-exposed workloads (merges PR #1778, addresses #1777)\n\nDocument the destroy and apply order that keeps tailnet device names and\nrestores the data from a pinned snapshot id.\n\nAddresses #1777\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-06T09:50:00Z",
+          "tree_id": "2bfc07ef3918b5ebfd4c1f3803fa7cf4122cb6d4",
+          "url": "https://github.com/endavis/infrafoundry/commit/e186652bf919a437c19bfc28d74de624ee109dea"
+        },
+        "date": 1796550643008,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 82.80407719210726,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0003355086753725161",
+            "extra": "mean: 12.076700011763652 msec\nrounds: 85"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12988.909384540817,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000055789224875143",
+            "extra": "mean: 76.98875790065819 usec\nrounds: 14081"
           }
         ]
       }
