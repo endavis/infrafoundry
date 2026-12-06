@@ -84,3 +84,35 @@ def test_state_manager_postgresql_passes_pool_args(monkeypatch: pytest.MonkeyPat
     state_manager.StateManager(PG_URL)
     assert calls[0]["pool_size"] == 5
     assert calls[0]["pool_pre_ping"] is True
+
+
+def test_state_manager_uses_connection_env_when_no_argument(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    from sqlalchemy import create_engine as real_create_engine
+
+    def fake(url: str, **kwargs: Any) -> Any:
+        calls.append(url)
+        return real_create_engine("sqlite://")
+
+    monkeypatch.setattr(state_manager, "create_engine", fake)
+    monkeypatch.setenv("INFRAFOUNDRY_STATE_CONNECTION", PG_URL)
+    state_manager.StateManager()
+    assert calls == [PG_URL]
+
+
+def test_state_manager_defaults_to_sqlite_without_connection_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("INFRAFOUNDRY_STATE_CONNECTION", raising=False)
+    manager = state_manager.StateManager()
+    assert manager.engine.url.drivername == "sqlite"
+
+
+def test_state_manager_argument_wins_over_connection_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("INFRAFOUNDRY_STATE_CONNECTION", PG_URL)
+    manager = state_manager.StateManager("sqlite://")
+    assert manager.engine.url.drivername == "sqlite"

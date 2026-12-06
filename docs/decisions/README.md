@@ -183,3 +183,4 @@ The Issue contains the full discussion; the ADR summarizes the outcome.
 | [0045](0045-kubernetes-restic-backups-are-restored-by-a-provider-command-that-runs-jobs-in-the-cluster.md) | Kubernetes restic backups are restored by a provider command that runs Jobs in the cluster | Accepted |
 | [0046](0046-transient-provider-instances-are-skipped-when-a-tcp-probe-finds-them-unreachable.md) | Transient provider instances are skipped when a TCP probe finds them unreachable | Accepted |
 | [0047](0047-a-hosting-instance-lists-the-extra-tailnet-devices-removed-when-it-is-destroyed.md) | A hosting instance lists the extra tailnet devices removed when it is destroyed | Accepted |
+| [0048](0048-state-database-moves-between-backends-by-a-core-copy-command.md) | State database moves between backends by a Core copy command | Accepted |

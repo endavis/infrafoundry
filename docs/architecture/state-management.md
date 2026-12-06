@@ -42,8 +42,10 @@ InfraFoundry manages three artifacts: Terraform state, the InfraFoundry state da
 3. Use PostgreSQL for InfraFoundry state (multi-user):
    ```bash
    export INFRAFOUNDRY_STATE_BACKEND=postgresql
-   export INFRAFOUNDRY_STATE_CONNECTION=postgresql://user:password@db.example.com:5432/infrafoundry
+   export INFRAFOUNDRY_STATE_CONNECTION=postgresql+psycopg://user:password@db.example.com:5432/infrafoundry
    ```
+   Needs `infrafoundry[postgres]` (psycopg 3). To bring existing history along, see
+   [Moving the State Database to PostgreSQL](#moving-the-state-database-to-postgresql).
 
 ## Configuration Details
 
@@ -55,7 +57,7 @@ InfraFoundry manages three artifacts: Terraform state, the InfraFoundry state da
   - Path: `~/.infrafoundry/state.db` (SQLite default).
   - Custom location: set `INFRAFOUNDRY_STATE_HOME=/custom/path` to override default state directory.
   - Scope: global across environments.
-  - Backend: set `INFRAFOUNDRY_STATE_BACKEND=postgresql` and `INFRAFOUNDRY_STATE_CONNECTION=<DSN>` for team/shared use.
+  - Backend: set `INFRAFOUNDRY_STATE_BACKEND=postgresql` and `INFRAFOUNDRY_STATE_CONNECTION=postgresql+psycopg://<user>:<password>@<host>:<port>/<database>` for team/shared use. Every command reads `INFRAFOUNDRY_STATE_CONNECTION` when it is set; install `infrafoundry[postgres]` first (a plain `postgresql://` URL needs psycopg2, which is not installed).
   - Connection pool (non-SQLite backends only; SQLite gets no pool arguments):
     `INFRAFOUNDRY_STATE_POOL_SIZE` (default `5`), `INFRAFOUNDRY_STATE_MAX_OVERFLOW` (default `10`)
     and `INFRAFOUNDRY_STATE_POOL_RECYCLE` in seconds (default `1800`). Connections are also
@@ -135,6 +137,33 @@ It deletes the environment's resources, dependencies, deployments, events and lo
 ### Renaming an Environment
 
 After renaming an environment in the config repo, carry its history over with `foundry state rename-env --env old-env --to-env new-env`. It updates the `environment` column of resources, deployments and locks, and the `environment` key in each deployment's rollback snapshot, in one transaction (`StateManager.rename_environment`, [ADR-0007](../decisions/0007-repository-pattern-for-state.md)), then moves `generated/old-env` and records a `state_env_renamed` audit entry. Audit entries keep the old name. See the [CLI reference](../usage/cli-reference.md#state-rename-env) for the guards and options.
+
+### Moving the State Database to PostgreSQL
+
+`foundry state copy-db --to <url>` copies every table of the current state database, with its
+ids, into another backend (normally SQLite to PostgreSQL) and verifies the copy. The current
+database is only read. The command never switches backends: it prints the variables to set.
+Design: [ADR-0048](../decisions/0048-state-database-moves-between-backends-by-a-core-copy-command.md).
+
+1. Install the driver: `pip install 'infrafoundry[postgres]'` (psycopg 3). Use `postgresql+psycopg://` URLs.
+2. Create an empty database and a role for it. Set `timezone = 'UTC'` on the database or role:
+   the models write timezone-aware UTC values into timezone-less columns, and a server in another
+   time zone could store later rows in local time.
+3. Preview: `foundry state copy-db --to postgresql+psycopg://user:password@db.example.com:5432/infrafoundry --dry-run`
+   lists per-table row counts and any value too long for the PostgreSQL schema. To keep the
+   password off the command line, set `INFRAFOUNDRY_STATE_COPY_TO` instead of `--to`.
+4. Copy: the same command without `--dry-run`. The copy runs in one transaction, so the target
+   ends up complete or untouched. A non-empty target is refused; `--force` empties it first,
+   inside the same transaction.
+5. Verification: row counts per table must match, and every audit entry is re-checked on the
+   target. Entries that already failed on the source (for example without a checksum) are
+   warnings; entries failing only on the target stop the command.
+6. Switch by setting the printed `INFRAFOUNDRY_STATE_BACKEND` and `INFRAFOUNDRY_STATE_CONNECTION`
+   (with the real password; output always masks it).
+
+Locks: the command refuses while any unexpired deployment lock exists in the source. Source
+tables the current models do not know are reported and skipped; columns missing in an older
+source file are left to the target defaults.
 
 ### Reconciling Stale Planned Rows
 

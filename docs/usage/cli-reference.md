@@ -92,6 +92,7 @@ InfraFoundry commands are organized into six domain groups plus two top-level ut
 | Remove a stale environment from state | `foundry state prune --env <env>` |
 | Remove one provider's rows from state | `foundry state prune --env <env> --provider <provider>` |
 | Rename an environment in state | `foundry state rename-env --env <old> --to-env <new>` |
+| Copy the state database to another backend | `foundry state copy-db --to <url>` |
 | Restore deployed resources hidden by stale planned rows | `foundry state reconcile --env <env>` |
 | Validate backend config | `foundry state backend validate --env <env>` |
 | Migrate backend | `foundry state backend migrate --env <env>` |
@@ -851,6 +852,25 @@ foundry state rename-env --env old-env --to-env new-env             # backs up, 
 - Not renamed: `audit_entries` keeps the old name as history, and the free-form `extra_data` JSON on deployments and resources is left unchanged. Dependencies and deployment events link by id and need nothing.
 
 Procedure: rename the config repo directory and `settings.yaml` name first, run with `--dry-run`, run for real, then check that `foundry infra plan --env <new>` shows no changes and `foundry config doctor` is clean.
+
+### `state copy-db`
+
+Copy the whole state database into another backend, normally SQLite to PostgreSQL, and verify it. The current database is only read, and the command never switches backends; it prints the `INFRAFOUNDRY_STATE_BACKEND` and `INFRAFOUNDRY_STATE_CONNECTION` lines to set (password masked). Needs `infrafoundry[postgres]` for PostgreSQL; use `postgresql+psycopg://` URLs.
+
+```bash
+foundry state copy-db --to postgresql+psycopg://user:password@db.example.com:5432/infrafoundry --dry-run
+foundry state copy-db --to postgresql+psycopg://user:password@db.example.com:5432/infrafoundry
+```
+
+**Options:** `--to TEXT` (required; or `INFRAFOUNDRY_STATE_COPY_TO`), `--dry-run`, `--force`, `--yes`
+
+- All tables, including `audit_entries`, are copied with their ids in one transaction: the target ends up complete or untouched.
+- Refuses a non-empty target unless `--force` is given, which empties it inside the same transaction.
+- Refuses while any unexpired deployment lock exists, when the target is the current database, and when a value is too long for the PostgreSQL schema.
+- Afterwards compares row counts per table and re-checks every audit entry on the target. Entries that already failed on the source are warnings.
+- `--dry-run` prints per-table source and target row counts and writes nothing; a SQLite target file is not created.
+
+See [Moving the State Database to PostgreSQL](../architecture/state-management.md#moving-the-state-database-to-postgresql).
 
 ### `state reconcile`
 

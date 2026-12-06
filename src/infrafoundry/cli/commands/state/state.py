@@ -9,6 +9,8 @@ import click
 
 from infrafoundry.core.orchestrator import Orchestrator
 from infrafoundry.core.paths import output_root
+from infrafoundry.core.state import StateManager
+from infrafoundry.core.state.models import DeploymentLock
 
 from ...decorators import with_orchestrator
 from ...utils import console, raise_cli_error
@@ -67,6 +69,19 @@ def active_lock_holder(orchestrator: Orchestrator, env: str) -> tuple[str, objec
     if expires <= datetime.datetime.now(datetime.UTC):
         return None
     return lock.locked_by, lock.expires_at
+
+
+def active_locks(state_manager: StateManager) -> list[DeploymentLock]:
+    """Return every unexpired deployment lock in ``state_manager``'s database."""
+    now = datetime.datetime.now(datetime.UTC)
+    held: list[DeploymentLock] = []
+    for lock in state_manager.list_locks():
+        expires = lock.expires_at
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=datetime.UTC)
+        if expires > now:
+            held.append(lock)
+    return held
 
 
 def backup_state_db(

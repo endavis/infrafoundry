@@ -288,6 +288,24 @@ class AuditLogger(BaseManager):
 
         return is_valid
 
+    def verify_all(self) -> list[int]:
+        """Verify every audit entry and return the ids that fail.
+
+        Runs the same check as ``verify_integrity`` (checksum present and matching) for each
+        entry, in id order, over a single query.
+
+        Returns:
+            Ids of entries without a checksum or whose checksum does not match.
+        """
+        failing: list[int] = []
+        with self._session_factory() as session:
+            for entry in session.query(AuditEntry).order_by(AuditEntry.id):
+                if not entry.checksum or self._calculate_checksum(entry) != entry.checksum:
+                    failing.append(entry.id)
+        if failing:
+            self._log_warning(f"{len(failing)} audit entries failed the integrity check")
+        return failing
+
     def _calculate_checksum(self, entry: AuditEntry) -> str:
         """Calculate SHA-256 checksum for an audit entry.
 
