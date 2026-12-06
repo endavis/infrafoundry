@@ -339,7 +339,7 @@ state it left and the last 40 log lines of the failing Job. A failed restore Job
 for inspection. A later `foundry infra apply` reverts replicas and `suspend` to the
 declared values.
 
-**Redeploy runbook.**
+**Redeploy runbook.** To redeploy the workload on an existing cluster:
 
 1. `foundry infra apply --env lab`: creates the workload with an empty volume.
 2. `foundry provider kubernetes restore --env lab --backup app-backup --dry-run`: check
@@ -348,6 +348,59 @@ declared values.
 4. `foundry infra apply --env lab`: confirms the declared replicas and `suspend` values.
 
 Kubeconfigs that use `exec` authentication are not supported, as in validation.
+
+#### Redeploying a k3s cluster
+
+This runbook rebuilds a cluster from the `k3s-cluster` blueprint that runs stateful
+workloads exposed through the Tailscale Kubernetes operator, and keeps both the tailnet
+names and the data. It uses the restore above. `<cluster>` is the cluster name from
+`provider_settings.kubernetes.clusters` and `<cluster-package>` the package holding the
+cluster. Commands use the `lab` environment.
+
+**Why the order matters.** The operator deletes the tailnet devices of its ingress proxies
+(and its own) only while it is running. If the cluster package is destroyed first, the
+operator never gets to remove them and they stay in the tailnet. The rebuilt devices then
+register as `<name>-1`, which breaks every application configured with its tailnet URL.
+The restore has a second trap: a nightly backup that runs on the new, empty volume can
+become the newest snapshot, and the restore takes the newest by default.
+
+1. **Before.**
+    - Note the latest snapshot id:
+      `foundry provider kubernetes restore --env lab --backup app-backup --dry-run`.
+    - Export the application data from a client, where the application supports it.
+    - Check that the backup repository (bucket, credentials) is not in the package you are
+      about to destroy.
+2. **Destroy the Kubernetes workloads first.**
+   `foundry infra destroy --env lab --provider kubernetes --cluster <cluster>` destroys the
+   workloads of that cluster only. Then confirm in the tailnet admin console (or
+   `tailscale status`) that the operator removed its devices: the operator itself and each
+   ingress proxy. Do not continue while any is listed.
+3. **Destroy the cluster package only.**
+   `foundry infra destroy --env lab --package <cluster-package>`. Never destroy the whole
+   provider when backup buckets share it. Confirm the node devices are gone: ephemeral
+   nodes drop out by themselves, others must be removed.
+4. **Apply the cluster, then the workloads.**
+   `foundry infra apply --env lab --package <cluster-package>`, then
+   `foundry infra apply --env lab --provider kubernetes --cluster <cluster>`. The workloads
+   come up with an empty volume and the operator registers its devices under the old names.
+5. **Restore straight away, with a snapshot id.**
+   `foundry provider kubernetes restore --env lab --backup app-backup --snapshot <id> --yes`,
+   with the id from step 1, before the first scheduled backup runs. Do not use `latest`.
+   If the restore fails and is rerun, the workload is left at 0 replicas
+   ([#1774](https://github.com/endavis/infrafoundry/issues/1774)); run
+   `foundry infra apply --env lab` afterwards to bring the replicas and the CronJob's
+   `suspend` back to the declared values.
+6. **Verify.** The application is healthy, a client can log in, the tailnet names are
+   unchanged (no `-1` suffix) and `foundry infra plan --env lab` reports no changes.
+
+!!! warning "Capacity on free-tier ARM shapes"
+    A cluster on free-tier ARM instances may not get its instances right after the old ones
+    are destroyed, because the provider can be out of capacity. The apply in step 4 can then
+    fail or wait; retry later. The cluster is down until it succeeds, so plan the rebuild for
+    a window where that is acceptable.
+
+The manual device checks in steps 2 and 3 are planned to be automated, see
+[#1776](https://github.com/endavis/infrafoundry/issues/1776).
 
 ### Manifests (Custom Resources)
 
