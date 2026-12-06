@@ -234,3 +234,145 @@ def test_the_run_has_time_to_check_every_mutant() -> None:
     assert step_limit >= 180
     # A job limit below the step's would stop the run first; unset means 360.
     assert _job().get("timeout-minutes", 360) > step_limit
+
+
+# --- Sharding (#1786) -------------------------------------------------------
+
+
+def _merge_job() -> dict[str, Any]:
+    """Return the job that combines the shards' results."""
+    data: dict[str, Any] = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
+    job: dict[str, Any] = data["jobs"]["merge"]
+    return job
+
+
+def _merge_steps() -> list[dict[str, Any]]:
+    steps: list[dict[str, Any]] = _merge_job()["steps"]
+    return steps
+
+
+def test_the_run_is_split_over_a_matrix_that_does_not_fail_fast() -> None:
+    """One job over every mutant outgrew its time limit (#1786)."""
+    strategy = _job()["strategy"]
+
+    assert strategy["fail-fast"] is False
+    assert len(strategy["matrix"]["shard"]) > 1
+
+
+def test_the_shard_is_selected_from_the_job_index_and_total() -> None:
+    (step,) = [s for s in _steps() if "mutation_shards.py" in s.get("run", "")]
+
+    assert "strategy.job-index" in str(step["env"].values())
+    assert "strategy.job-total" in str(step["env"].values())
+    assert "MUTANT_PATTERNS" in step["run"]
+    assert _steps().index(step) < _mutmut_run_index()
+    assert "MUTANT_PATTERNS" in _steps()[_mutmut_run_index()]["run"]
+
+
+def test_each_shard_uploads_under_its_own_name() -> None:
+    (upload,) = [step for step in _steps() if "upload-artifact" in step.get("uses", "")]
+
+    assert "strategy.job-index" in upload["with"]["name"]
+
+
+def test_the_merge_job_combines_and_uploads_every_shard() -> None:
+    job = _merge_job()
+    (download,) = [s for s in _merge_steps() if "download-artifact" in s.get("uses", "")]
+    (upload,) = [s for s in _merge_steps() if "upload-artifact" in s.get("uses", "")]
+
+    assert job["needs"] == "mutate"
+    assert "always()" in str(job["if"])
+    assert download["with"]["pattern"] == "mutation-results-*"
+    assert upload["with"]["name"] == "mutation-results"
+    assert "always()" in str(upload["if"])
+
+
+@needs_bash
+def test_the_run_step_passes_each_pattern_as_one_unexpanded_argument(tmp_path: Path) -> None:
+    """The patterns hold `*`; a file in the working directory must not expand them."""
+    (tmp_path / "a.txt").write_text("", encoding="utf-8")
+    args = tmp_path / "args.txt"
+    stub = f'#!/bin/bash\nprintf "%s\\n" "$@" > "{args}"\n'
+    result = _run_script(
+        tmp_path,
+        _mutmut_run_index(),
+        stub,
+        {"MUTANT_PATTERNS": "a.* b.*"},
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert args.read_text(encoding="utf-8").split() == ["run", "mutmut", "run", "a.*", "b.*"]
+
+
+@needs_bash
+def test_a_shard_scores_only_its_own_mutants(tmp_path: Path) -> None:
+    """Other shards' `not checked` lines are dropped; the shard's own stay but do not count."""
+    mine = [
+        "    pkg.mod.x_a__mutmut_1: killed",
+        "    pkg.mod.x_a__mutmut_2: survived",
+        "    pkg.mod.xǁCǁm__mutmut_1: not checked",
+    ]
+    others = ["    other.x_b__mutmut_1: not checked", "    other.x_b__mutmut_2: not checked"]
+    listing = tmp_path / "listing.txt"
+    listing.write_text("".join(f"{line}\n" for line in [*mine, *others]), encoding="utf-8")
+    env = {
+        "STUB_RESULTS": str(listing),
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "step-summary.md"),
+        "MUTANT_PATTERNS": "pkg.mod.*",
+    }
+    result = _run_script(tmp_path, _step_index("mutmut results"), _RESULTS_STUB, env)
+    summary = _summary(result)
+
+    assert (tmp_path / "tmp" / "mutmut-results.txt").read_text(
+        encoding="utf-8"
+    ).splitlines() == mine
+    assert re.search(r"^\s*1 not checked$", summary, re.MULTILINE), summary
+    assert "other." not in result.stdout
+    assert "Mutation score: 50.0% (1 of 2 mutants killed)" in summary
+
+
+def _run_merge(
+    tmp_path: Path, shard_files: dict[str, list[str]]
+) -> subprocess.CompletedProcess[str]:
+    for name, lines in shard_files.items():
+        shard = tmp_path / "tmp" / "shards" / name
+        shard.mkdir(parents=True)
+        (shard / "mutmut-results.txt").write_text(
+            "".join(f"{line}\n" for line in lines), encoding="utf-8"
+        )
+    (step,) = [s for s in _merge_steps() if "run" in s]
+    script = tmp_path / "merge.sh"
+    script.write_text(step["run"], encoding="utf-8")
+    return subprocess.run(
+        ["bash", "-e", str(script)],
+        cwd=tmp_path,
+        env={
+            "PATH": os.environ["PATH"],
+            "GITHUB_STEP_SUMMARY": str(tmp_path / "step-summary.md"),
+        },
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+
+
+@needs_bash
+def test_the_merge_combines_the_shards_counts_and_score(tmp_path: Path) -> None:
+    first = ["    a.x_f__mutmut_1: killed", "    a.x_f__mutmut_2: survived"]
+    second = ["    b.x_g__mutmut_1: killed", "    b.x_g__mutmut_2: not checked"]
+    result = _run_merge(tmp_path, {"mutation-results-0": first, "mutation-results-1": second})
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Combined the results of 2 shards" in result.stdout
+    assert re.search(r"^\s*2 killed$", result.stdout, re.MULTILINE), result.stdout
+    assert "Mutation score: 66.7% (2 of 3 mutants killed)" in result.stdout
+    combined = (tmp_path / "tmp" / "mutmut-results.txt").read_text(encoding="utf-8")
+    assert sorted(combined.splitlines()) == sorted(first + second)
+
+
+@needs_bash
+def test_the_merge_without_shard_files_gives_no_score(tmp_path: Path) -> None:
+    result = _run_merge(tmp_path, {})
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "%" not in result.stdout

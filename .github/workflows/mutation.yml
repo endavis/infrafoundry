@@ -11,6 +11,12 @@ permissions:
 jobs:
   mutate:
     runs-on: ubuntu-latest
+    # One job per shard: a single run over every mutant outgrew the job time
+    # limit (#1786). tools/mutation_shards.py says which mutants a shard owns.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
       # As in ci.yml: no per-example deadline, so a slow runner cannot fail a
       # property test on timing and stop the run.
@@ -59,17 +65,31 @@ jobs:
           print("uv runs Python " + v + ", requested " + want);
           sys.exit(0 if v == want else 1)'
 
+      - name: Select this shard's mutants
+        env:
+          SHARD_INDEX: ${{ strategy.job-index }}
+          SHARD_TOTAL: ${{ strategy.job-total }}
+        run: |
+          patterns=$(uv run python tools/mutation_shards.py --shard "$SHARD_INDEX" --shards "$SHARD_TOTAL")
+          echo "Shard ${SHARD_INDEX} of ${SHARD_TOTAL}: ${patterns}"
+          echo "MUTANT_PATTERNS=${patterns}" >> "$GITHUB_ENV"
+
       - name: Run mutmut
         # The first run to test every mutant hit the old 120-minute limit with
-        # 273 of 48,611 left (#1116). mutmut already uses every CPU the runner has.
+        # 273 of 48,611 left (#1116). A single job then outgrew 180 minutes, so
+        # the run is split over the matrix and each job gets 180 for its share
+        # (#1786). mutmut already uses every CPU the runner has.
         timeout-minutes: 180
         run: |
           mkdir -p tmp
+          # The patterns hold `*`; keep the shell from expanding them against files.
+          set -f
+          read -r -a patterns <<< "${MUTANT_PATTERNS:-}"
           # Surviving mutants do not fail this step. mutmut exits non-zero only
           # when it cannot test the mutants at all, as when its stats run fails.
           # This line used to end in `|| true`, which kept the job green through
           # months of runs that checked no mutant (#873).
-          if ! uv run mutmut run > tmp/mutmut-run-raw.log 2>&1; then
+          if ! uv run mutmut run "${patterns[@]}" > tmp/mutmut-run-raw.log 2>&1; then
             echo "::error::mutmut could not test the mutants. The Mutation results step prints its log."
             exit 1
           fi
@@ -91,14 +111,38 @@ jobs:
           fi
           # mutmut leaves killed mutants out of its results unless asked with
           # --all, and without them the run cannot give a score (#878).
-          uv run mutmut results --all true > tmp/mutmut-results.txt 2>/dev/null || true
+          uv run mutmut results --all true > tmp/mutmut-results-all.txt 2>/dev/null || true
+          # In a shard, mutmut lists the other shards' mutants as `not checked`.
+          # Keep the lines whose key matches this shard's patterns, so the shard's
+          # own untested mutants stay in the table and out of the score (#1786).
+          : > tmp/mutmut-results.txt
+          if [ -n "${MUTANT_PATTERNS:-}" ]; then
+            set -f
+            read -r -a patterns <<< "$MUTANT_PATTERNS"
+            while IFS= read -r line; do
+              key="${line%%: *}"
+              key="${key#"${key%%[![:space:]]*}"}"
+              for pat in "${patterns[@]}"; do
+                # shellcheck disable=SC2053
+                if [[ $key == $pat ]]; then
+                  printf '%s\n' "$line" >> tmp/mutmut-results.txt
+                  break
+                fi
+              done
+            done < tmp/mutmut-results-all.txt
+            set +f
+          else
+            cp tmp/mutmut-results-all.txt tmp/mutmut-results.txt
+          fi
           echo "=== Mutants not killed ==="
           grep -v ': killed$' tmp/mutmut-results.txt || true
           counts=$(awk -F': ' 'NF {print $NF}' tmp/mutmut-results.txt | sort | uniq -c | sort -rn)
           total=$(grep -c . tmp/mutmut-results.txt || true)
           killed=$(grep -c ': killed$' tmp/mutmut-results.txt || true)
+          unchecked=$(grep -c ': not checked$' tmp/mutmut-results.txt || true)
           # The score as docs/development/ci-cd-testing.md defines it: killed
-          # mutants as a percentage of all mutants generated.
+          # mutants as a percentage of the mutants that were tested.
+          total=$((total - unchecked))
           if [ "$total" -gt 0 ]; then
             score="$(awk -v k="$killed" -v t="$total" 'BEGIN { printf "%.1f%%", 100 * k / t }') (${killed} of ${total} mutants killed)"
           else
@@ -125,6 +169,73 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload mutation results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-results-${{ strategy.job-index }}
+          path: tmp/mutmut-results.txt
+          retention-days: 90
+
+  merge:
+    needs: mutate
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Download the shard results
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mutation-results-*
+          path: tmp/shards
+
+      - name: Combined mutation results
+        run: |
+          mkdir -p tmp
+          : > tmp/mutmut-results.txt
+          shards=0
+          for f in tmp/shards/*/mutmut-results.txt; do
+            [ -f "$f" ] || continue
+            cat "$f" >> tmp/mutmut-results.txt
+            shards=$((shards + 1))
+          done
+          echo "Combined the results of ${shards} shards."
+          # The block below repeats the Mutation results step of the mutate job.
+          echo "=== Mutants not killed ==="
+          grep -v ': killed$' tmp/mutmut-results.txt || true
+          counts=$(awk -F': ' 'NF {print $NF}' tmp/mutmut-results.txt | sort | uniq -c | sort -rn)
+          total=$(grep -c . tmp/mutmut-results.txt || true)
+          killed=$(grep -c ': killed$' tmp/mutmut-results.txt || true)
+          unchecked=$(grep -c ': not checked$' tmp/mutmut-results.txt || true)
+          total=$((total - unchecked))
+          if [ "$total" -gt 0 ]; then
+            score="$(awk -v k="$killed" -v t="$total" 'BEGIN { printf "%.1f%%", 100 * k / t }') (${killed} of ${total} mutants killed)"
+          else
+            score="none, as mutmut listed no mutants"
+          fi
+          echo ""
+          echo "=== Summary ==="
+          echo "Shards combined: ${shards}"
+          if [ -n "$counts" ]; then
+            echo "$counts"
+          fi
+          echo "Mutation score: ${score}"
+          {
+            echo "### Mutation testing"
+            echo ""
+            echo "Shards combined: ${shards}"
+            echo "Mutation score: ${score}"
+            if [ -n "$counts" ]; then
+              echo ""
+              echo "| Status | Mutants |"
+              echo "| :--- | ---: |"
+              echo "$counts" | while read -r count status; do
+                echo "| ${status} | ${count} |"
+              done
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload combined mutation results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
