@@ -190,6 +190,7 @@ Key commands (`foundry` via `uv run foundry ...`):
 - `state backup` – backup state database
 - `state prune --env <name> [--provider <p>]` – delete a stale environment's (or one provider's) rows from the state database
 - `state rename-env --env <old> --to-env <new>` – rename an environment in the state database and its generated directory
+- `state copy-db --to <connection> [--dry-run] [--force]` – copy the state database to another backend (SQLite to PostgreSQL) and verify it
 - `state reconcile --env <name> [--dry-run]` – append an `ACTIVE` row over stale `PLANNED` rows of deployed resources
 - `state backend <validate|migrate>` – manage Terraform backend configuration
 - `state audit <list|export|verify>` – view and export audit trail

@@ -54,10 +54,15 @@ class StateManager(BaseManager):
         """Initialize state manager.
 
         Args:
-            connection_string: Database connection string. If None, uses SQLite in default location.
+            connection_string: Database connection string. If None, uses the
+                ``INFRAFOUNDRY_STATE_CONNECTION`` environment variable when set, otherwise
+                SQLite in the default location.
         """
         # Initialize base manager with logging
         super().__init__()
+
+        if connection_string is None:
+            connection_string = os.environ.get("INFRAFOUNDRY_STATE_CONNECTION") or None
 
         if connection_string is None:
             state_dir = self._determine_state_dir()

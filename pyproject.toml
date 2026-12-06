@@ -75,6 +75,12 @@ socks = [
 netapp = [
     "pynetappfoundry>=0.2.0",
 ]
+# Optional PostgreSQL driver (psycopg 3) for the state database. Install with
+# `infrafoundry[postgres]` and use `postgresql+psycopg://` connection URLs; see
+# `foundry state copy-db` and docs/architecture/state-management.md.
+postgres = [
+    "psycopg[binary]>=3.3.9",
+]
 
 [project.scripts]
 foundry = "infrafoundry.cli:foundry"
