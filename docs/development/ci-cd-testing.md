@@ -801,7 +801,7 @@ mutmut does not run all of `tests/`. It copies `src/`, `tests/`, `pyproject.toml
 | **Timeout** | The mutation caused the tests to hang -- typically counted as killed |
 | **Suspicious** | The mutation caused an unexpected result -- review manually |
 
-The **mutation score** is the percentage of mutants killed out of total mutants generated. A higher score indicates a more thorough test suite. There is no enforced threshold -- use the score as a guide to identify areas that need better test coverage.
+The **mutation score** is the percentage of mutants killed out of the mutants that were tested; mutants mutmut reports as `not checked` are left out of the count. A higher score indicates a more thorough test suite. There is no enforced threshold -- use the score as a guide to identify areas that need better test coverage.
 
 ### CI Schedule
 
@@ -809,7 +809,9 @@ Mutation testing runs weekly in CI (Sunday midnight UTC) via the `.github/workfl
 
 The **Mutation results** step lists the mutants the tests did not kill, counts the mutants of each status and prints the mutation score. The counts and the score also appear in the run's summary, at the top of its page in the Actions tab, so you need not open the log. Until endavis/pyproject-template#878 the run showed only the surviving mutants, and gave no killed count or score.
 
-Results are uploaded as the `mutmut-results.txt` artifact with 90-day retention. It lists every mutant with its status, killed ones included. You can also trigger the workflow manually from the Actions tab using the `workflow_dispatch` event.
+One job could not test every mutant within its time limit, so the run is split into 8 shards (#1786). `tools/mutation_shards.py` gives each matrix job the mutmut patterns of its share of the package, balanced by source size, and each job has its own 180-minute limit for the `Run mutmut` step. A `merge` job then combines the shards' results into one log, step summary and score. A shard that fails does not stop the others.
+
+Each shard uploads its results as the `mutation-results-<n>` artifact, and the `merge` job uploads the combined listing as `mutation-results`. The file inside both is `mutmut-results.txt`, with 90-day retention. It lists every mutant with its status, killed ones included. You can also trigger the workflow manually from the Actions tab using the `workflow_dispatch` event.
 
 ## Benchmark Tracking
 

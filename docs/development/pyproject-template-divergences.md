@@ -130,6 +130,8 @@ not to ask "should we sync this?" — there is nothing to sync from.
   `daily-check.yml` (#1105).
 - `tools/lint_blueprint_portability.py` — custom linter enforcing the
   blueprint-script portability contract.
+- `tools/mutation_shards.py` — splits the package's mutants into the shards
+  of the weekly mutation run (#1786).
 - `docs/development/blueprint-script-portability.md` — the contract the linter
   enforces.
 - `docs/development/implementing-providers.md`,
@@ -186,7 +188,7 @@ customization a reviewer must verify survived the merge.
 | `tools/doit/testing.py` | Preserves `--cov=infrafoundry` coverage target. |
 | `.github/workflows/ci.yml` | Preserves the Linux-only `runs-on: ubuntu-latest` (ADR-0001), the Terraform/OpenTofu install steps, the age/sops install through `.github/actions/install-age-sops` (#1105), the `INFRAFOUNDRY_SKIP_SOPS_CHECK` and `HYPOTHESIS_PROFILE` env vars, the Codecov upload step, the sparse-checkout of `python-versions.json`, the `doit lint_blueprints` lint step, and a `setup` matrix of Python versions only: no `all_os` input, no Windows doit steps, and JUnit artifacts named `junit-test-<python>` (#1736). The tool installs run in both the `test` and `coverage` jobs. Verbatim adoption from upstream loses all of these — pulled forward from a sync miss in PR #836. |
 | `.github/workflows/daily-check.yml` | Preserves the Terraform/OpenTofu install steps and the age/sops install through `.github/actions/install-age-sops` before `doit check`, matching `ci.yml`. Upstream installs only Python and uv, so without them the scheduled check fails on the tests that run `terraform` and `age-keygen` (#1095). |
-| `.github/workflows/mutation.yml` | Preserves the age/sops install through `.github/actions/install-age-sops`, which pins both versions and checks each download's SHA-256 (#1105). Gives the `Run mutmut` step 180 minutes instead of 120, since a full run outgrew the old limit (#1116). |
+| `.github/workflows/mutation.yml` | Preserves the age/sops install through `.github/actions/install-age-sops`, which pins both versions and checks each download's SHA-256 (#1105). Gives the `Run mutmut` step 180 minutes instead of 120, since a full run outgrew the old limit (#1116). Splits the run into 8 matrix shards chosen by `tools/mutation_shards.py`, adds a `merge` job that combines their results, and scores killed mutants over the tested ones only, leaving out `not checked` (#1786). |
 
 When reviewing a sync PR that touches any of the above, scroll through the diff
 with the spot-check note in mind. If the customization is missing from the
