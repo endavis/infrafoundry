@@ -19,6 +19,7 @@ from infrafoundry.core.state.copy_db import (
     plan_copy,
     verify_copy,
 )
+from infrafoundry.core.state.urls import display_url
 
 from ...decorators import with_orchestrator
 from ...utils import console
@@ -28,10 +29,6 @@ _DRIVER_HINT = (
     "The database driver for '{url}' is not installed. For PostgreSQL install "
     "'infrafoundry[postgres]' and use a 'postgresql+psycopg://' URL."
 )
-
-
-def _masked(url: URL) -> str:
-    return url.render_as_string(hide_password=True)
 
 
 def _same_database(a: URL, b: URL) -> bool:
@@ -54,7 +51,7 @@ def _open_target(target_url: URL) -> StateManager:
     try:
         return StateManager(target_url.render_as_string(hide_password=False))
     except (NoSuchModuleError, ModuleNotFoundError) as exc:
-        raise click.ClickException(_DRIVER_HINT.format(url=_masked(target_url))) from exc
+        raise click.ClickException(_DRIVER_HINT.format(url=display_url(target_url))) from exc
 
 
 def _print_report(report: CopyReport) -> None:
@@ -134,14 +131,14 @@ def copy_db(
         try:
             report = plan_copy(source.engine, target_manager.engine)
         except (NoSuchModuleError, ModuleNotFoundError) as exc:
-            raise click.ClickException(_DRIVER_HINT.format(url=_masked(target_url))) from exc
+            raise click.ClickException(_DRIVER_HINT.format(url=display_url(target_url))) from exc
         except Exception as exc:
             raise click.ClickException(
-                f"Cannot read the target '{_masked(target_url)}': {type(exc).__name__}"
+                f"Cannot read the target '{display_url(target_url)}': {type(exc).__name__}"
             ) from exc
 
-        console.info(f"Source: {_masked(source.engine.url)}")
-        console.info(f"Target: {_masked(target_url)}")
+        console.info(f"Source: {display_url(source.engine.url)}")
+        console.info(f"Target: {display_url(target_url)}")
         _print_report(report)
         for problem in problems:
             console.error(problem)
@@ -162,7 +159,7 @@ def copy_db(
                 "Use --force to empty it first. Nothing was changed."
             )
         if not yes and not click.confirm(
-            f"Copy {report.source_total} row(s) into '{_masked(target_url)}'"
+            f"Copy {report.source_total} row(s) into '{display_url(target_url)}'"
             + (" after emptying it" if report.target_total else "")
             + "?",
             default=False,
@@ -202,4 +199,4 @@ def copy_db(
         "The current state database was not changed. To switch, set (use the real password):"
     )
     click.echo(f"export INFRAFOUNDRY_STATE_BACKEND={target_url.get_backend_name()}")
-    click.echo(f"export INFRAFOUNDRY_STATE_CONNECTION='{_masked(target_url)}'")
+    click.echo(f"export INFRAFOUNDRY_STATE_CONNECTION='{display_url(target_url)}'")
