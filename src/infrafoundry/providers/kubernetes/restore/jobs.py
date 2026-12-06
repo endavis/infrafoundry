@@ -92,37 +92,62 @@ def snapshots_job(spec: RestoreSpec, name: str) -> dict[str, Any]:
     return _job(spec, name, LISTING_DEADLINE, {"containers": [container]})
 
 
-def restore_script(spec: RestoreSpec, snapshot_id: str) -> str:
+def restore_script(spec: RestoreSpec, snapshot_id: str, rooted: str | None = None) -> str:
     """Return the shell script the restore Job runs.
 
-    The target is emptied first: ``restic restore`` does not delete files it did not
-    write. Every interpolated value goes through :func:`shlex.quote`.
+    The Job first checks that the snapshot holds files at ``snapshot_path``, either under
+    the full path (``restic backup /tmp/snap``) or at the snapshot root (``cd /tmp/snap &&
+    restic backup .``, which restic records as ``/tmp/snap`` but stores at the root). It
+    exits before touching the volume when it finds neither. The target is then emptied:
+    ``restic restore`` does not delete files it did not write. Every interpolated value
+    goes through :func:`shlex.quote`.
 
     Args:
         spec: The restore spec.
         snapshot_id: Full id of the chosen snapshot.
+        rooted: ``snapshot_path`` relative to the snapshot's held path, rooted at ``/``
+            (see :func:`~.snapshots.rooted_path`), or ``None``.
 
     Returns:
         The script text.
     """
     target = shlex.quote(spec.target)
+    sid = shlex.quote(snapshot_id)
+    full = shlex.quote(spec.snapshot_path)
+    full_src = shlex.quote(f"{snapshot_id}:{spec.snapshot_path}")
     lines = [
         "set -eu",
+        f"if restic ls {sid} {full} | grep -q '^/'; then src={full_src}",
+    ]
+    if rooted is not None and rooted != spec.snapshot_path:
+        rooted_src = shlex.quote(f"{snapshot_id}:{rooted}")
+        lines.append(
+            f"elif restic ls {sid} {shlex.quote(rooted)} | grep -q '^/'; then src={rooted_src}"
+        )
+        missing = f"{spec.snapshot_path} or {rooted}"
+    else:
+        missing = spec.snapshot_path
+    message = shlex.quote(f"snapshot {snapshot_id} holds no files under {missing}")
+    lines += [
+        f"else echo {message} >&2; exit 1; fi",
         f"find {target} -mindepth 1 -delete",
-        f"restic restore {shlex.quote(f'{snapshot_id}:{spec.snapshot_path}')} --target {target}",
+        f'restic restore "$src" --target {target}',
     ]
     if spec.owner is not None:
         lines.append(f"chown -R {spec.owner[0]}:{spec.owner[1]} {target}")
     return "\n".join(lines) + "\n"
 
 
-def restore_job(spec: RestoreSpec, name: str, snapshot_id: str) -> dict[str, Any]:
+def restore_job(
+    spec: RestoreSpec, name: str, snapshot_id: str, rooted: str | None = None
+) -> dict[str, Any]:
     """Build the Job that restores one snapshot into the claim.
 
     Args:
         spec: The restore spec.
         name: Job name.
         snapshot_id: Full id of the chosen snapshot.
+        rooted: Rooted path for a snapshot stored from inside the directory, or ``None``.
 
     Returns:
         A Job manifest mounting the claim read-write at ``spec.target``.
@@ -130,7 +155,7 @@ def restore_job(spec: RestoreSpec, name: str, snapshot_id: str) -> dict[str, Any
     container = {
         "name": "restic",
         "image": spec.image,
-        "command": ["/bin/sh", "-c", restore_script(spec, snapshot_id)],
+        "command": ["/bin/sh", "-c", restore_script(spec, snapshot_id, rooted)],
         "env": _api_env(spec.env),
         "volumeMounts": [{"name": "data", "mountPath": spec.target, "readOnly": False}],
     }

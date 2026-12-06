@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import Any
 
 from .spec import RestoreError
@@ -137,3 +138,26 @@ def check_snapshot_path(snapshot: Snapshot, path: str) -> None:
         f"snapshot {snapshot.short_id} does not contain {path} (it holds: "
         f"{', '.join(snapshot.paths) or 'nothing'})",
     )
+
+
+def rooted_path(snapshot: Snapshot, path: str) -> str | None:
+    """Return ``path`` as restic stores it when the backup ran from inside the directory.
+
+    ``cd /tmp/snap && restic backup .`` records ``/tmp/snap`` as the snapshot path but
+    stores the files at the snapshot root, so the files of ``/tmp/snap`` sit at ``/``.
+
+    Args:
+        snapshot: The chosen snapshot.
+        path: ``snapshot_path`` of the restore spec.
+
+    Returns:
+        ``path`` relative to the first held path that is ``path`` or a parent of it, rooted
+        at ``/`` (held ``/tmp``, path ``/tmp/snap`` gives ``/snap``); ``None`` if none matches.
+    """
+    target = PurePosixPath(path)
+    for held in snapshot.paths:
+        base = PurePosixPath(held)
+        if target == base or base in target.parents:
+            relative = target.relative_to(base).as_posix()
+            return "/" if relative == "." else "/" + relative
+    return None

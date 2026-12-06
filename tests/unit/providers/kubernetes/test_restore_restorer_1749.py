@@ -95,7 +95,8 @@ def test_restore_job_uses_the_chosen_snapshot_and_target() -> None:
 
     kube.create_job = spy  # type: ignore[method-assign]
     restorer.restore(make_snapshot())
-    assert f"restic restore {SNAPSHOT_ID}:/tmp/snap --target /data" in seen[0]
+    assert f"src={SNAPSHOT_ID}:/tmp/snap" in seen[0]
+    assert 'restic restore "$src" --target /data' in seen[0]
 
 
 def test_an_already_suspended_cronjob_stays_suspended() -> None:
