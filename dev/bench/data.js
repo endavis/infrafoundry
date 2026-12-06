@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796559087009,
+  "lastUpdate": 1796590707126,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -8896,6 +8896,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000005842102456140726",
             "extra": "mean: 77.03030010915182 usec\nrounds: 13715"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1c1e5f8a1c659085060d3dd521cc36d75e54bf5d",
+          "message": "refactor: render state database urls one way when logging (merges PR #1785, addresses #1784)\n\nAdd infrafoundry.core.state.urls.display_url, which renders a connection\nstring with SQLAlchemy's render_as_string(hide_password=True). StateManager's\ndebug log line and state copy-db both use it, replacing copy-db's private\n_masked helper, so connection details are rendered one way everywhere.\n\nAddresses #1784\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-06T20:57:44Z",
+          "tree_id": "1341df78948d38d608e536e2967a8e5994d615f4",
+          "url": "https://github.com/endavis/infrafoundry/commit/1c1e5f8a1c659085060d3dd521cc36d75e54bf5d"
+        },
+        "date": 1796590706229,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 46.1476119815577,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0005542091693664309",
+            "extra": "mean: 21.669593659573046 msec\nrounds: 47"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6230.967481545136,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000009566434697686988",
+            "extra": "mean: 160.48872072624317 usec\nrounds: 6499"
           }
         ]
       }
