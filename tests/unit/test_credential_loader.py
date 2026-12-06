@@ -157,8 +157,10 @@ class TestCredentialLoader:
             "TEST_VAR_2": "value2",
         }
 
-        monkeypatch.delenv("TEST_VAR_1", raising=False)
-        monkeypatch.delenv("TEST_VAR_2", raising=False)
+        # setenv, not delenv: delenv of an unset var records nothing to undo, so the
+        # values apply_to_environment writes would leak into later tests (#1779).
+        monkeypatch.setenv("TEST_VAR_1", "placeholder")
+        monkeypatch.setenv("TEST_VAR_2", "placeholder")
         loader.apply_to_environment(credentials)
         assert os.environ["TEST_VAR_1"] == "value1"
         assert os.environ["TEST_VAR_2"] == "value2"
@@ -189,7 +191,9 @@ class TestCredentialLoader:
         k8s_file = secrets_dir / "kubernetes.yaml"
         k8s_file.write_text("encrypted")
 
-        monkeypatch.delenv("KUBECONFIG", raising=False)
+        # setenv, not delenv: delenv of an unset var records nothing to undo, so the
+        # KUBECONFIG load_and_apply writes would leak into later tests (#1779).
+        monkeypatch.setenv("KUBECONFIG", "placeholder")
         credentials = loader.load_and_apply("dev", providers=["kubernetes"])
 
         assert credentials == {"KUBECONFIG": "/path/to/kubeconfig"}

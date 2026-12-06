@@ -111,9 +111,10 @@ class TestKubernetesValidatorConnectivity:
         assert any("not found" in r.message for r in validation_report.results)
 
     def test_validate_connectivity_no_kubeconfig_path_with_default(
-        self, validation_report: ValidationReport
+        self, validation_report: ValidationReport, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Test validation when no kubeconfig path specified but default exists."""
+        monkeypatch.delenv("KUBECONFIG", raising=False)  # KUBECONFIG outranks the default
         env_config = make_env_config(
             name="test-env",
             provider_settings={"kubernetes": {}},
