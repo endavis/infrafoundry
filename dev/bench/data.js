@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796590707126,
+  "lastUpdate": 1796592153798,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -8934,6 +8934,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000009566434697686988",
             "extra": "mean: 160.48872072624317 usec\nrounds: 6499"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "bb27d659f7fbeed91479f4ab1a2f7a06949d3c7a",
+          "message": "fix: shard the mutation testing run so every mutant is tested (merges PR #1787, addresses #1786)\n\nThe single mutmut job hit its 180-minute limit with about 109k mutants,\nleaving roughly 39k untested and understating the score. Split the run\nacross 8 matrix jobs, each running mutmut on its share of modules chosen\nby tools/mutation_shards.py, and add a merge job that combines the\nper-shard results into one summary and the mutation-results artifact.\nThe score is now killed mutants over tested mutants.\n\nAddresses #1786\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-06T21:21:45Z",
+          "tree_id": "116e9ec725ea55cc4f61f90d61180c67adec24a9",
+          "url": "https://github.com/endavis/infrafoundry/commit/bb27d659f7fbeed91479f4ab1a2f7a06949d3c7a"
+        },
+        "date": 1796592152582,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 63.843111366397956,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00046792499781180436",
+            "extra": "mean: 15.663397014925595 msec\nrounds: 67"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10479.048477854541,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000006944204632515725",
+            "extra": "mean: 95.42851167387079 usec\nrounds: 11136"
           }
         ]
       }
