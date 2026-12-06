@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import textwrap
 from pathlib import Path
+from typing import Any
 
 import jinja2
 import pytest
@@ -607,6 +608,54 @@ def test_oci_k3s_cluster_blueprint_overrides_tailscale_secret_keys(tmp_path: Pat
         oauth = inst.config["tailscale"]["auth"]["oauth"]
         assert oauth["client_id_secret"] == "tailscale.custom_id"
         assert oauth["client_secret_secret"] == "tailscale.custom_secret"
+
+
+def _load_ts_cleanup(tmp_path: Path, extra: str) -> list[Any]:
+    envs = tmp_path / "envs"
+    pkg = envs / "test" / "k3s-cd"
+    pkg.mkdir(parents=True)
+    (pkg / "infrafoundry.yml").write_text(
+        textwrap.dedent(
+            """\
+            name: k3s-cd
+            description: "k3s with tailnet cleanup devices"
+            blueprint: k3s-cluster
+            provider: oci
+            variables:
+              cluster_name: k3s-cd
+              control_name: k3s-cd-control
+              image: "ocid1.image.oc1.iad.tttttttt"
+              ssh_public_key: "ssh-rsa AAAA-cd"
+              tailnet: "example.ts.net"
+              ts_tags: ["tag:example"]
+            """
+        )
+        + extra
+    )
+    loader = PackageLoader(envs, blueprint_resolver=BlueprintResolver(envs))
+    resources, _events, _variables = loader.load_package(pkg, provider="oci", env_name="test")
+    return [r for r in resources if r.type == "instance"]
+
+
+def test_oci_k3s_cluster_blueprint_ts_cleanup_devices_on_control_plane_only(
+    tmp_path: Path,
+) -> None:
+    """ts_cleanup_devices lands on the control plane's tailscale block only (#1776)."""
+    extra = '  ts_cleanup_devices:\n    - hostname: app\n      tags: ["tag:k8s"]\n'
+    instances = _load_ts_cleanup(tmp_path, extra)
+    by_name = {r.name: r for r in instances}
+    assert by_name["k3s-cd-control"].config["tailscale"]["cleanup_devices"] == [
+        {"hostname": "app", "tags": ["tag:k8s"]}
+    ]
+    for name, inst in by_name.items():
+        if name != "k3s-cd-control":
+            assert "cleanup_devices" not in inst.config["tailscale"]
+
+
+def test_oci_k3s_cluster_blueprint_without_ts_cleanup_devices(tmp_path: Path) -> None:
+    """The default renders no cleanup_devices key (#1776)."""
+    for inst in _load_ts_cleanup(tmp_path, ""):
+        assert "cleanup_devices" not in inst.config["tailscale"]
 
 
 def test_k3s_install_declares_the_kubeconfig_as_an_output(loader: PackageLoader) -> None:

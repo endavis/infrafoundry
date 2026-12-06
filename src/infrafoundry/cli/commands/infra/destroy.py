@@ -1,5 +1,8 @@
 """Destroy infrastructure command."""
 
+import logging
+from typing import Any
+
 import click
 
 from infrafoundry.core.orchestrator import Orchestrator
@@ -8,6 +11,8 @@ from ...decorators import with_orchestrator
 from ...progress import OperationTimer
 from ...utils import console
 from ._firewall import CLUSTER_HELP, DEVICE_HELP, FIREWALL_HELP, expand_provider_filter
+
+logger = logging.getLogger(__name__)
 
 
 @click.command()
@@ -114,6 +119,7 @@ def destroy(
             resource_desc = ""
         console.warning(f"About to DESTROY infrastructure for environment: {env}{resource_desc}")
         console.warning("This will permanently remove resources from your infrastructure.")
+        _print_tailnet_preview(orchestrator, env, resource_filter, provider_filter)
 
         if not click.confirm("Are you sure you want to destroy?", default=False):
             console.warning("Destroy cancelled.")
@@ -133,3 +139,20 @@ def destroy(
             provider_filter=provider_filter,
         )
     console.success(f"Destroy complete! ({timer.elapsed_str})")
+
+
+def _print_tailnet_preview(
+    orchestrator: Any,
+    env: str,
+    resource_filter: list[str] | None,
+    provider_filter: list[str] | None,
+) -> None:
+    """List the tailnet devices the destroy would remove; best effort, never blocks (#1776)."""
+    try:
+        lines = orchestrator.preview_destroy_tailnet_cleanup(env, resource_filter, provider_filter)
+        if not isinstance(lines, list):
+            return
+        for line in lines:
+            console.info(str(line))
+    except Exception:
+        logger.debug("Tailnet preview failed", exc_info=True)

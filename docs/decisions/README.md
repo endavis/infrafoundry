@@ -182,3 +182,4 @@ The Issue contains the full discussion; the ADR summarizes the outcome.
 | [0044](0044-glinet-tailscale-is-pinned-to-a-version-and-installed-by-apply-from-a-checksum-verified-build.md) | GL.iNet Tailscale is pinned to a version and installed by apply from a checksum-verified build | Accepted |
 | [0045](0045-kubernetes-restic-backups-are-restored-by-a-provider-command-that-runs-jobs-in-the-cluster.md) | Kubernetes restic backups are restored by a provider command that runs Jobs in the cluster | Accepted |
 | [0046](0046-transient-provider-instances-are-skipped-when-a-tcp-probe-finds-them-unreachable.md) | Transient provider instances are skipped when a TCP probe finds them unreachable | Accepted |
+| [0047](0047-a-hosting-instance-lists-the-extra-tailnet-devices-removed-when-it-is-destroyed.md) | A hosting instance lists the extra tailnet devices removed when it is destroyed | Accepted |

@@ -314,3 +314,42 @@ def test_empty_package_exits_nonzero_without_running(
     assert result.exit_code != 0
     assert "declares no resources" in result.output
     getattr(mock_orchestrator, command).assert_not_called()
+
+
+def test_destroy_prompt_previews_tailnet_devices(
+    cli_runner: CliRunner, mock_orchestrator: Mock
+) -> None:
+    """The confirmation lists the tailnet devices the destroy would remove (#1776)."""
+    mock_orchestrator.preview_destroy_tailnet_cleanup.return_value = [
+        "Tailnet device 'app' of 'node-a' is removed after destroy, only if offline"
+    ]
+    with patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator):
+        result = cli_runner.invoke(
+            main, ["infra", "destroy", "--env", "test", "--resource", "node-a"], input="n\n"
+        )
+
+    assert "Tailnet device 'app' of 'node-a'" in result.output
+    mock_orchestrator.preview_destroy_tailnet_cleanup.assert_called_once_with(
+        "test", ["node-a"], None
+    )
+
+
+def test_destroy_preview_failure_does_not_block(
+    cli_runner: CliRunner, mock_orchestrator: Mock
+) -> None:
+    """A failing preview never stops the destroy prompt (#1776)."""
+    mock_orchestrator.preview_destroy_tailnet_cleanup.side_effect = RuntimeError("boom")
+    with patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator):
+        result = cli_runner.invoke(main, ["infra", "destroy", "--env", "test"], input="y\n")
+
+    assert result.exit_code == 0
+    assert "Destroy complete!" in result.output
+
+
+def test_destroy_auto_approve_skips_the_preview(
+    cli_runner: CliRunner, mock_orchestrator: Mock
+) -> None:
+    with patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator):
+        cli_runner.invoke(main, ["infra", "destroy", "--env", "test", "--auto-approve"])
+
+    mock_orchestrator.preview_destroy_tailnet_cleanup.assert_not_called()

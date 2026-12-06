@@ -328,6 +328,9 @@ resources:
       hostname: node-a
       advertise_tags: [tag:example]
       remove_on_destroy: true
+      cleanup_devices:
+        - hostname: app
+          tags: [tag:k8s]
 ```
 
 | Field | Meaning |
@@ -341,6 +344,7 @@ resources:
 | `advertise_exit_node` | The node offers itself as an exit node. Default `false`. The module enables IP forwarding at runtime and InfraFoundry persists it in `/etc/sysctl.d/99-tailscale.conf` (IPv4 and IPv6), so it survives a reboot. Existing nodes need a rebuild to pick this up. Its `0.0.0.0/0` and `::/0` routes still need approval, for example with the tailscale provider's `device_subnet_routes`, unless an ACL `autoApprovers` entry covers them. Cloud-init instances only (AWS, OCI, Proxmox). |
 | `track`, `additional_parts` | Tailscale release track and extra cloud-init parts. |
 | `remove_on_destroy` | Remove the tailnet device when the instance is destroyed, or when `infra apply` replaces or deletes it. Default `true`. |
+| `cleanup_devices` | Other tailnet devices the instance hosts, each with an exact `hostname` and a non-empty `tags` list. Removed on destroy when offline. See [Removing devices the instance hosts](#removing-devices-the-instance-hosts). Default `[]`. |
 
 ### Removing the tailnet device on destroy or replace
 
@@ -355,6 +359,27 @@ After `foundry infra destroy` deletes an instance, InfraFoundry removes its devi
 - `infra plan` only lists the devices an apply would remove and never calls the API. `infra plan --dry-run` runs no Terraform plan, so it lists nothing.
 - The same skip rules and warn-only failures apply to an apply. A changed `hostname` is not matched against the old device, and rollback does not clean up.
 
+### Removing devices the instance hosts
+
+An instance can create tailnet devices it does not own, such as the Kubernetes operator and the proxies it starts for exposed services. They are not in Terraform state, so destroying the instance leaves them in the tailnet. List them under `cleanup_devices` on the instance's `tailscale:` block; for a cluster, put them on the control plane (the `k3s-cluster` blueprint's `ts_cleanup_devices` does this).
+
+```yaml
+tailscale:
+  advertise_tags: [tag:example]
+  auth: {oauth: {client_id_secret: tailscale.oauth_client_id, client_secret_secret: tailscale.oauth_client_secret}}
+  cleanup_devices:
+    - hostname: app
+      tags: [tag:k8s]
+```
+
+- **Destroy only.** The entries are acted on after `infra destroy` deleted the instance, so `-r`, `-p` and `-P` scope them like the instance's own device. An apply that replaces the instance ignores them.
+- **Exact match.** A device matches when its hostname equals `hostname` and it carries one of `tags` (both case-insensitive). There are no globs, and every entry needs tags. A device with a collision suffix such as `app-1` is a different hostname and needs its own entry.
+- **Offline only.** A matching device that is online, or whose online state cannot be read, is left in place and reported. The online check uses the API's `connectedToControl` field, falling back to `lastSeen` within 5 minutes. This was not verified against a live tailnet, so treat it as a safeguard and not a guarantee. An ephemeral device that disappears by itself needs no entry.
+- **Same credentials and opt-out.** The entries use the instance's OAuth credentials and `devices:core` scope, and `remove_on_destroy: false`, an auth-key block or a missing `client_id_secret` suppresses them too. Failures only print a warning.
+- **Preview.** The interactive `infra destroy` confirmation lists the devices from the configuration, with no API call, so it cannot say whether they exist or are online. `--auto-approve` skips it.
+
+The decision is recorded in [ADR-0047](../decisions/0047-a-hosting-instance-lists-the-extra-tailnet-devices-removed-when-it-is-destroyed.md).
+
 ## Running It
 
 ```bash
@@ -368,6 +393,7 @@ The Terraform provider is pinned to `~> 0.29.3` (at least 0.29.3, below 0.30.0).
 
 ## Related
 
+- [ADR-0047](../decisions/0047-a-hosting-instance-lists-the-extra-tailnet-devices-removed-when-it-is-destroyed.md)
 - [ADR-0020](../decisions/0020-wrap-the-official-tailscale-terraform-provider-for-tailnet-control-plane-management.md)
 - [Host Provider](host.md)
 - [OPNsense Resource Coverage: Tailscale](../development/opnsense-resource-coverage.md#tailscale-787)

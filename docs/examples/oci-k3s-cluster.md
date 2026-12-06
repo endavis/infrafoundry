@@ -182,6 +182,8 @@ foundry infra destroy --env oci-k3s
 foundry infra apply --env oci-k3s
 ```
 
+Devices the cluster creates itself, such as Kubernetes operator proxies, are not in Terraform state. List them in `ts_cleanup_devices` (hostname and tags per entry) and destroy removes the offline ones too; see [Removing devices the instance hosts](../providers/tailscale.md#removing-devices-the-instance-hosts).
+
 For how the device removal works and when it is skipped, see [Removing the tailnet device on destroy or replace](../providers/tailscale.md#removing-the-tailnet-device-on-destroy-or-replace).
 
 ## Ansible Roles

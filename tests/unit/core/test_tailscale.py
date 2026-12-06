@@ -16,6 +16,7 @@ without performing any network call.
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -28,7 +29,9 @@ from infrafoundry.core.tailscale import (
     TailnetDeviceCleanup,
     TailscaleSchemaError,
     create_auth_key,
+    describe_destroy_cleanup,
     device_matches,
+    device_online,
     ip_forwarding_part,
     plan_tailnet_cleanup,
     process_tailscale_config,
@@ -594,3 +597,184 @@ class TestMintErrorDetail:
             text = f"{info.value} {info.value!r}"
             assert "csec-secret" not in text
             assert "tok-secret" not in text
+
+
+# ---------------------------------------------------------------------------
+# cleanup_devices (issue #1776)
+# ---------------------------------------------------------------------------
+
+NOW = datetime(2030, 1, 1, 12, 0, tzinfo=UTC)
+EXTRA = {"hostname": "app", "tags": ["tag:k8s"]}
+
+
+def _resource_with_cleanup(entries: Any = None, **tailscale: Any) -> ResourceConfig:
+    resource = _oauth_resource()
+    if entries is not None:
+        resource.config["tailscale"]["cleanup_devices"] = entries
+    resource.config["tailscale"].update(tailscale)
+    return resource
+
+
+class TestCleanupDevicesSchema:
+    def test_defaults_to_empty(self) -> None:
+        cfg = process_tailscale_config(_oauth_resource(), base64_encode=False)
+        assert cfg is not None
+        assert cfg["cleanup_devices"] == []
+
+    def test_valid_entries_pass_through(self) -> None:
+        cfg = process_tailscale_config(_resource_with_cleanup([EXTRA]), base64_encode=False)
+        assert cfg is not None
+        assert cfg["cleanup_devices"] == [EXTRA]
+
+    @pytest.mark.parametrize(
+        "entries",
+        [
+            "app",
+            ["app"],
+            [{"tags": ["tag:k8s"]}],
+            [{"hostname": "", "tags": ["tag:k8s"]}],
+            [{"hostname": "app"}],
+            [{"hostname": "app", "tags": []}],
+            [{"hostname": "app", "tags": "tag:k8s"}],
+            [{"hostname": "app", "tags": ["k8s"]}],
+            [{"hostname": "app", "tags": ["tag:k8s"], "glob": "*"}],
+        ],
+    )
+    def test_rejects_invalid_shapes(self, entries: Any) -> None:
+        with pytest.raises(TailscaleSchemaError, match="cleanup_devices"):
+            process_tailscale_config(_resource_with_cleanup(entries), base64_encode=False)
+
+
+class TestPlanCleanupDevices:
+    def test_flag_off_ignores_entries(self) -> None:
+        targets, _ = plan_tailnet_cleanup([_resource_with_cleanup([EXTRA])])
+        assert [t.hostname for t in targets] == ["node-a"]
+
+    def test_flag_on_appends_skip_online_targets(self) -> None:
+        targets, _ = plan_tailnet_cleanup(
+            [_resource_with_cleanup([EXTRA])], include_cleanup_devices=True
+        )
+        assert [(t.hostname, t.tags, t.skip_online) for t in targets] == [
+            ("node-a", ("tag:example",), False),
+            ("app", ("tag:k8s",), True),
+        ]
+        assert targets[1].client_id_ref == "tailscale.oauth_client_id"
+
+    def test_opt_out_suppresses_entries(self) -> None:
+        resource = _resource_with_cleanup([EXTRA], remove_on_destroy=False)
+        targets, _ = plan_tailnet_cleanup([resource], include_cleanup_devices=True)
+        assert targets == []
+
+    def test_auth_key_suppresses_entries(self) -> None:
+        resource = ResourceConfig(
+            name="node-a",
+            type="instance",
+            provider="oci",
+            config={
+                "tailscale": {
+                    "auth": {"auth_key_secret": "tailscale.key"},
+                    "cleanup_devices": [EXTRA],
+                }
+            },
+        )
+        targets, _ = plan_tailnet_cleanup([resource], include_cleanup_devices=True)
+        assert targets == []
+
+    def test_missing_client_id_suppresses_entries(self) -> None:
+        resource = _oauth_resource(oauth={"client_secret_secret": "tailscale.oauth_client_secret"})
+        resource.config["tailscale"]["cleanup_devices"] = [EXTRA]
+        targets, _ = plan_tailnet_cleanup([resource], include_cleanup_devices=True)
+        assert targets == []
+
+    def test_duplicates_across_instances_collapse(self) -> None:
+        first = _resource_with_cleanup([EXTRA])
+        second = _resource_with_cleanup([EXTRA])
+        second.name = "node-b"
+        second.config["tailscale"]["hostname"] = "node-b"
+        targets, _ = plan_tailnet_cleanup([first, second], include_cleanup_devices=True)
+        assert sorted(t.hostname for t in targets) == ["app", "node-a", "node-b"]
+
+
+class TestDeviceOnline:
+    def test_connected_flag_wins(self) -> None:
+        old = (NOW - timedelta(days=1)).isoformat()
+        assert device_online({"connectedToControl": True, "lastSeen": old}, now=NOW) is True
+        assert (
+            device_online({"connectedToControl": False, "lastSeen": NOW.isoformat()}, now=NOW)
+            is False
+        )
+
+    def test_recent_last_seen_is_online(self) -> None:
+        seen = (NOW - timedelta(minutes=1)).isoformat().replace("+00:00", "Z")
+        assert device_online({"lastSeen": seen}, now=NOW) is True
+
+    def test_old_last_seen_is_offline(self) -> None:
+        seen = (NOW - timedelta(hours=1)).isoformat()
+        assert device_online({"lastSeen": seen}, now=NOW) is False
+
+    @pytest.mark.parametrize("device", [{}, {"lastSeen": "not a date"}, {"lastSeen": 5}])
+    def test_unknown(self, device: dict[str, Any]) -> None:
+        assert device_online(device, now=NOW) is None
+
+
+def _extra_target() -> Any:
+    return TailnetDeviceCleanup(
+        resource_name="node-a",
+        hostname="app",
+        tags=("tag:k8s",),
+        client_id_ref="tailscale.oauth_client_id",
+        client_secret_ref="tailscale.oauth_client_secret",
+        skip_online=True,
+    )
+
+
+def _device(device_id: str, host: str, tag: str, **extra: Any) -> dict[str, Any]:
+    return {"id": device_id, "hostname": host, "tags": [tag], **extra}
+
+
+class TestRemoveSkipOnline:
+    def test_offline_device_deleted(self) -> None:
+        session = _session([_device("1", "app", "tag:k8s", connectedToControl=False)])
+        report = remove_tailnet_devices([_extra_target()], SECRETS, session=session, now=NOW)
+        session.delete.assert_called_once()
+        assert len(report.removed) == 1
+
+    def test_online_device_skipped_and_reported(self) -> None:
+        session = _session([_device("1", "app", "tag:k8s", connectedToControl=True)])
+        report = remove_tailnet_devices([_extra_target()], SECRETS, session=session, now=NOW)
+        session.delete.assert_not_called()
+        assert "online" in report.skipped[0]
+
+    def test_unknown_state_skipped(self) -> None:
+        session = _session([_device("1", "app", "tag:k8s")])
+        report = remove_tailnet_devices([_extra_target()], SECRETS, session=session, now=NOW)
+        session.delete.assert_not_called()
+        assert "unknown" in report.skipped[0]
+
+    def test_instance_own_device_deleted_even_when_online(self) -> None:
+        session = _session([_device("1", "node-a", "tag:example", connectedToControl=True)])
+        report = remove_tailnet_devices([_target()], SECRETS, session=session, now=NOW)
+        session.delete.assert_called_once()
+        assert len(report.removed) == 1
+
+    def test_other_hostname_untouched(self) -> None:
+        session = _session([_device("1", "other", "tag:k8s", connectedToControl=False)])
+        remove_tailnet_devices([_extra_target()], SECRETS, session=session, now=NOW)
+        session.delete.assert_not_called()
+
+
+class TestDescribeDestroyCleanup:
+    def test_lists_instance_and_extra_devices_without_http(self, monkeypatch: Any) -> None:
+        def _boom(*args: Any, **kwargs: Any) -> None:
+            raise AssertionError("HTTP call")
+
+        monkeypatch.setattr(requests.Session, "request", _boom)
+        lines = describe_destroy_cleanup([_resource_with_cleanup([EXTRA])])
+        assert len(lines) == 2
+        assert "'node-a'" in lines[0]
+        assert "'app'" in lines[1]
+        assert "only if offline" in lines[1]
+
+    def test_no_tailscale_block_gives_nothing(self) -> None:
+        plain = ResourceConfig(name="x", type="instance", provider="oci", config={})
+        assert describe_destroy_cleanup([plain]) == []
