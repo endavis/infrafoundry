@@ -326,7 +326,11 @@ CronJob change, no restore Job and no access to the volume.
 !!! warning "The target directory is emptied"
     Before `restic restore` the Job deletes everything in `target`, because after a
     redeploy the application has already written files there and `restic restore` does
-    not remove extra files. The confirmation prompt says so.
+    not remove extra files. The confirmation prompt says so. The Job first checks that the
+    snapshot holds files at `snapshot_path`, either stored under the full path
+    (`restic backup /tmp/snap`) or at the snapshot root (`cd /tmp/snap && restic backup .`,
+    which restic records as `/tmp/snap` but stores at the root). It exits before emptying
+    `target` when it finds neither.
 
 **Failure.** From the suspend step on nothing is rolled back: the workload stays at 0
 replicas (or as it was) and the CronJob stays suspended, because starting an application

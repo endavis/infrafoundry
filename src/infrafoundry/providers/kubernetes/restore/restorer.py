@@ -17,7 +17,7 @@ from infrafoundry.core.exceptions import InfraFoundryError
 
 from .client import KubeOps
 from .jobs import job_name, restore_job, snapshots_job
-from .snapshots import Snapshot, parse_snapshots
+from .snapshots import Snapshot, parse_snapshots, rooted_path
 from .spec import RestoreError, RestoreSpec
 
 LOG_TAIL_LINES = 40
@@ -202,7 +202,9 @@ class ResticRestorer:
         def run_restore() -> None:
             name = job_name(spec.backup, "restore", self._stamp())
             self._say(f"restoring {snapshot.short_id} with Job {name} ...")
-            self._run_job("restore-job", restore_job(spec, name, snapshot.id), spec.job_timeout)
+            rooted = rooted_path(snapshot, spec.snapshot_path)
+            job = restore_job(spec, name, snapshot.id, rooted)
+            self._run_job("restore-job", job, spec.job_timeout)
 
         step("restore-job", "starting the restore Job ...", run_restore)
         step(

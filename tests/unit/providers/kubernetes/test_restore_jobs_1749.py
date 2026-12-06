@@ -83,9 +83,12 @@ def test_restore_job_mounts_the_claim_read_write_with_a_deadline() -> None:
 def test_script_cleans_before_restoring_then_chowns() -> None:
     lines = restore_script(spec_for(), SNAPSHOT_ID).splitlines()
     assert lines[0] == "set -eu"
-    assert lines[1] == "find /data -mindepth 1 -delete"
-    assert lines[2] == f"restic restore {SNAPSHOT_ID}:/tmp/snap --target /data"
-    assert lines[3] == "chown -R 1000:1000 /data"
+    assert lines[1].startswith(f"if restic ls {SNAPSHOT_ID} /tmp/snap | grep -q")
+    assert lines[1].endswith(f"src={SNAPSHOT_ID}:/tmp/snap")
+    assert lines[-4].startswith("else ") and lines[-4].endswith("exit 1; fi")
+    assert lines[-3] == "find /data -mindepth 1 -delete"
+    assert lines[-2] == 'restic restore "$src" --target /data'
+    assert lines[-1] == "chown -R 1000:1000 /data"
 
 
 def test_script_without_owner_has_no_chown() -> None:
@@ -94,7 +97,8 @@ def test_script_without_owner_has_no_chown() -> None:
 
 def test_script_quotes_every_interpolated_value() -> None:
     script = restore_script(spec_for(target="/data dir; rm -rf x"), SNAPSHOT_ID)
-    for line in script.splitlines()[1:]:
-        assert "/data dir; rm -rf x" in shlex.split(line) or "chown" in line
+    for line in script.splitlines():
+        if line.startswith(("find", "restic restore", "chown")):
+            assert "/data dir; rm -rf x" in shlex.split(line) or "chown" in line
     assert shlex.quote("/data dir; rm -rf x") in script
     assert "find '/data dir; rm -rf x' -mindepth 1 -delete" in script
