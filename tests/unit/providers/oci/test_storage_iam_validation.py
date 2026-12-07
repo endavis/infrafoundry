@@ -128,3 +128,45 @@ def test_user_email_invalid(email: Any) -> None:
     """An empty, non-string or @-less email is an error."""
     report = _run([_res("u", "iam_user", email=email)])
     assert _names(report, ValidationLevel.ERROR) == ["oci_iam_user_u_email"]
+
+
+def _keys(user: str, count: int, prefix: str = "k") -> list[ResourceConfig]:
+    return [_res(f"{prefix}{i}", "api_key", user=user) for i in range(count)]
+
+
+def test_api_key_valid() -> None:
+    """A key for a defined user is clean."""
+    report = _run([_res("u", "iam_user"), *_keys("u", 1)])
+    assert _names(report, ValidationLevel.ERROR) == []
+    assert _names(report, ValidationLevel.WARNING) == []
+
+
+def test_api_key_missing_and_unknown_user() -> None:
+    """A missing or undefined user is an error."""
+    report = _run([_res("a", "api_key"), _res("b", "api_key", user="ghost")])
+    assert _names(report, ValidationLevel.ERROR) == ["oci_api_key_a_user", "oci_api_key_b_user"]
+
+
+def test_api_key_limit() -> None:
+    """Four keys on one user error; three do not."""
+    assert _names(_run([_res("u", "iam_user"), *_keys("u", 3)]), ValidationLevel.ERROR) == []
+    report = _run([_res("u", "iam_user"), *_keys("u", 4)])
+    assert _names(report, ValidationLevel.ERROR) == [f"oci_api_key_k{i}_limit" for i in range(4)]
+
+
+def test_api_key_limit_counts_refs_without_double_counting() -> None:
+    """The limit counts the whole environment, and a key in both lists counts once."""
+    refs = [_res("u", "iam_user"), *_keys("u", 4)]
+    report = _run(_keys("u", 1), refs)
+    assert _names(report, ValidationLevel.ERROR) == ["oci_api_key_k0_limit"]
+    refs = [_res("u", "iam_user"), *_keys("u", 3)]
+    assert _names(_run(_keys("u", 3), refs), ValidationLevel.ERROR) == []
+
+
+def test_api_key_warnings() -> None:
+    """A bad output name and a compartment warn."""
+    report = _run([_res("u", "iam_user"), _res("Bad", "api_key", user="u", compartment=OCID)])
+    assert _names(report, ValidationLevel.WARNING) == [
+        "oci_api_key_Bad_name",
+        "oci_api_key_Bad_compartment",
+    ]

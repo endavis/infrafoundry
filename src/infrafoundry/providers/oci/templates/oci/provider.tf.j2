@@ -12,6 +12,12 @@ terraform {
       source  = "hashicorp/cloudinit"
       version = "~> 2.0"
     }
+{% if tls | default(false) %}
+    tls = {
+      source  = "hashicorp/tls"
+      version = "~> 4.0"
+    }
+{% endif %}
   }
 }
 

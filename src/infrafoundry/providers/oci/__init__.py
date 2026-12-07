@@ -201,7 +201,10 @@ class OCIProvider(
                 "terraform_secret_vars": terraform_secret_vars,
                 "private_key_password": has_key_password,
             },
-            provider_context={"private_key_password": has_key_password},
+            provider_context={
+                "private_key_password": has_key_password,
+                "tls": bool(resources_by_type.get("api_key")),
+            },
         )
 
         # Compartments come first in the file set; Terraform orders by reference.
@@ -228,7 +231,7 @@ class OCIProvider(
 
         if any(
             resources_by_type.get(t)
-            for t in ("iam_user", "iam_group", "iam_policy", "customer_secret_key")
+            for t in ("iam_user", "iam_group", "iam_policy", "customer_secret_key", "api_key")
         ):
             self.render_and_write_terraform(
                 "oci/iam.tf.j2",
@@ -237,6 +240,7 @@ class OCIProvider(
                     "groups": resources_by_type.get("iam_group", []),
                     "policies": resources_by_type.get("iam_policy", []),
                     "keys": resources_by_type.get("customer_secret_key", []),
+                    "api_keys": resources_by_type.get("api_key", []),
                 },
                 output_name="iam.tf",
             )
@@ -297,7 +301,7 @@ class OCIProvider(
     def _resolve_iam_refs(
         resources_by_type: dict[str, list[ResourceConfig]],
     ) -> dict[str, list[ResourceConfig]]:
-        """Resolve ``iam_group.members`` and ``customer_secret_key.user`` to Terraform names.
+        """Resolve ``iam_group.members`` and the ``user`` of keys to Terraform names.
 
         Raises:
             ConfigurationError: If a reference names an undefined ``iam_user``.
@@ -319,15 +323,16 @@ class OCIProvider(
             groups.append(item)
         if groups:
             resolved["iam_group"] = groups
-        keys: list[ResourceConfig] = []
-        for key in resources_by_type.get("customer_secret_key", []):
-            item = copy.deepcopy(key)
-            item.config["user_tf"] = lookup(
-                f"customer_secret_key '{item.name}'", item.config.get("user")
-            )
-            keys.append(item)
-        if keys:
-            resolved["customer_secret_key"] = keys
+        for type_name in ("customer_secret_key", "api_key"):
+            keys: list[ResourceConfig] = []
+            for key in resources_by_type.get(type_name, []):
+                item = copy.deepcopy(key)
+                item.config["user_tf"] = lookup(
+                    f"{type_name} '{item.name}'", item.config.get("user")
+                )
+                keys.append(item)
+            if keys:
+                resolved[type_name] = keys
         return resolved
 
     def _generate_vcn_terraform(
@@ -443,6 +448,7 @@ class OCIProvider(
             "iam_group",
             "iam_policy",
             "customer_secret_key",
+            "api_key",
         ]
 
     @override
@@ -457,6 +463,7 @@ class OCIProvider(
             "iam_group": ["oci_identity_group"],
             "iam_policy": ["oci_identity_policy"],
             "customer_secret_key": ["oci_identity_customer_secret_key"],
+            "api_key": ["oci_identity_api_key"],
         }
 
     @override

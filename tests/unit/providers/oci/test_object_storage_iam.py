@@ -185,3 +185,56 @@ class TestIam:
         tf_dir = provider.output_dir / "terraform" / "oci"
         for path in tf_dir.glob("*.tf"):
             assert "secret_key_value" not in path.read_text()
+
+
+class TestApiKey:
+    """API key rendering."""
+
+    def test_registration(self, provider: OCIProvider) -> None:
+        """The type is registered and mapped to its Terraform resource."""
+        assert "api_key" in provider.get_resource_types()
+        assert provider.get_terraform_resource_types()["api_key"] == ["oci_identity_api_key"]
+
+    def test_render_and_outputs(self, provider: OCIProvider) -> None:
+        """A key renders a TLS key and an API key with parseable outputs."""
+        provider.generate_terraform(
+            [
+                _res("controller-b", "iam_user"),
+                _res("controller-b-key", "api_key", user="controller-b"),
+                _res("second", "api_key", user="controller-b"),
+            ]
+        )
+        iam = _tf(provider, "iam.tf")
+        assert 'resource "tls_private_key" "controller_b_key"' in iam
+        assert "rsa_bits  = 2048" in iam
+        assert 'resource "oci_identity_api_key" "controller_b_key"' in iam
+        assert "user_id   = oci_identity_user.controller_b.id" in iam
+        assert "key_value = tls_private_key.controller_b_key.public_key_pem" in iam
+        out = _tf(provider, "outputs.tf")
+        for suffix in ("fingerprint", "user_ocid", "private_key"):
+            name = f"api_key_controller_b_key_{suffix}"
+            assert parse_output_ref(f"outputs.oci.{name}")
+            block = out.split(f'output "{name}"')[1].split("}")[0]
+            assert ("sensitive   = true" in block) is (suffix == "private_key")
+        assert out.count('output "tenancy_ocid"') == 1
+        assert "tls_private_key.controller_b_key.private_key_pem" in out
+        assert 'source  = "hashicorp/tls"' in _tf(provider, "provider.tf")
+
+    def test_absent_without_api_key(self, provider: OCIProvider) -> None:
+        """Without an api_key there is no tls provider and no tenancy output."""
+        provider.generate_terraform([_res("u", "iam_user")])
+        assert "hashicorp/tls" not in _tf(provider, "provider.tf")
+        assert 'output "tenancy_ocid"' not in _tf(provider, "outputs.tf")
+
+    def test_no_private_key_material(self, provider: OCIProvider) -> None:
+        """No generated file holds private key material."""
+        provider.generate_terraform([_res("u", "iam_user"), _res("k", "api_key", user="u")])
+        for path in (provider.output_dir / "terraform" / "oci").glob("*.tf"):
+            text = path.read_text()
+            assert "BEGIN" not in text
+            assert "PRIVATE KEY" not in text
+
+    def test_unknown_user_raises(self, provider: OCIProvider) -> None:
+        """An undefined user raises ConfigurationError."""
+        with pytest.raises(ConfigurationError):
+            provider.generate_terraform([_res("k", "api_key", user="ghost")])

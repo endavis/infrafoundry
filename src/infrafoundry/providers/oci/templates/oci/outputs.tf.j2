@@ -79,3 +79,32 @@ output "customer_secret_key_{{ r.name | to_terraform_name }}_secret" {
 
 {% endfor %}
 {% endif %}
+
+{% set api_keys = resources_by_type.get('api_key', []) %}
+{% if api_keys %}
+# The private key is also in the Terraform state; other providers read the values with
+# `outputs.oci.api_key_<name>_*` and `outputs.oci.tenancy_ocid` references.
+output "tenancy_ocid" {
+  description = "OCID of the tenancy"
+  value       = var.oci_tenancy_ocid
+}
+
+{% for r in api_keys %}
+output "api_key_{{ r.name | to_terraform_name }}_fingerprint" {
+  description = "Fingerprint of API key {{ r.name }}"
+  value       = oci_identity_api_key.{{ r.name | to_terraform_name }}.fingerprint
+}
+
+output "api_key_{{ r.name | to_terraform_name }}_user_ocid" {
+  description = "OCID of the user that owns API key {{ r.name }}"
+  value       = oci_identity_api_key.{{ r.name | to_terraform_name }}.user_id
+}
+
+output "api_key_{{ r.name | to_terraform_name }}_private_key" {
+  description = "Private key (PEM) of API key {{ r.name }}"
+  value       = tls_private_key.{{ r.name | to_terraform_name }}.private_key_pem
+  sensitive   = true
+}
+
+{% endfor %}
+{% endif %}
