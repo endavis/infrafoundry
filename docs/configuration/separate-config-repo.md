@@ -54,12 +54,13 @@ Keep InfraFoundry framework code and infrastructure configs in distinct reposito
   policies/                 # optional policy files
   notifications.yaml        # optional global notifications
   .sops.yaml                # per-env rules
-  .envrc.local              # personal overrides (git-ignored)
+  infrafoundry.env          # settings for running InfraFoundry against this repo (committed, no secrets)
   ```
 - **Binding repo to CLI:** Prefer `INFRAFOUNDRY_CONFIG_REPO`. Alternatively, pass `--config-dir /path/to/config` to each `infra` command.
 - **Access control:** Keep framework repo public/shared; keep config repo private with restricted key access.
 - **Versioning:** Framework and configs can version independently; rollback configs without changing framework version; run separate CI/CD pipelines.
 - **Multi-repo setups:** Use different config repos per tenant or environment; point `INFRAFOUNDRY_CONFIG_REPO` accordingly in direnv or shell exports.
+- **Per-config runtime settings:** Commit settings such as the state database connection (no password) and log level in the config repo's `infrafoundry.env`; the framework repo's `.envrc` loads them after `.envrc.local`. See [direnv Setup: per-config settings](../getting-started/direnv.md#per-config-settings-infrafoundryenv).
 
 ## Validation and Checks
 
@@ -77,8 +78,8 @@ Keep InfraFoundry framework code and infrastructure configs in distinct reposito
 
 - **Direnv binding:**
   ```bash
-  # .envrc.local in config repo
-  export INFRAFOUNDRY_CONFIG_REPO=$(pwd)
+  # .envrc.local in the framework repo
+  export INFRAFOUNDRY_CONFIG_REPO=$HOME/my-infra-config
   ```
 - **One-off command with explicit config dir:**
   ```bash
