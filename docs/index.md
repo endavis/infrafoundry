@@ -74,6 +74,7 @@ This index provides a structured overview of the available documentation.
 - **[DHCP VM Integration](guides/dhcp-vm-integration.md)**: Integrating DHCP services with Virtual Machines.
 - **[Age Key Management](guides/age-key-management.md)**: Managing Age encryption keys for secrets.
 - **[SSH Authentication](guides/ssh-authentication.md)**: Setting up and managing SSH authentication.
+- **[Multiple Controllers](guides/multiple-controllers.md)**: Sharing state and locks between more than one controller.
 - **[Troubleshooting](guides/troubleshooting.md)**: Common errors by symptom, with fixes.
 
 ## Development

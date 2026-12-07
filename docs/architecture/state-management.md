@@ -22,6 +22,7 @@ InfraFoundry manages three artifacts: Terraform state, the InfraFoundry state da
 
 - Deciding between local vs remote Terraform state backends.
 - Migrating InfraFoundry state from SQLite to PostgreSQL for multi-user teams.
+- Running InfraFoundry from more than one controller; see [Multiple Controllers](../guides/multiple-controllers.md).
 - Auditing, backing up, or restoring state artifacts.
 
 ## Quick Start
@@ -588,6 +589,7 @@ for the full rationale and trade-offs.
 - [Validation and Pre-Flight Checks](../usage/validation.md)
 - [Configuration Guide](../configuration/overview.md)
 - [Separate Config Repo](../configuration/separate-config-repo.md)
+- [Multiple Controllers](../guides/multiple-controllers.md)
 - [State Management Architecture](orchestrator-architecture.md)
 
 ## Troubleshooting

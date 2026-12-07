@@ -104,6 +104,7 @@ Keep InfraFoundry framework code and infrastructure configs in distinct reposito
 - [Configuration Guide](overview.md)
 - [Per-Environment Credentials](per-environment-credentials.md)
 - [Age Key Management Best Practices](../guides/age-key-management.md)
+- [Multiple Controllers](../guides/multiple-controllers.md)
 - [YAML-Only Configuration](yaml-only-config.md)
 - [Validation and Pre-Flight Checks](../usage/validation.md)
 
