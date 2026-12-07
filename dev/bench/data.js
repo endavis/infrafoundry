@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796682710014,
+  "lastUpdate": 1796684127301,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -9618,6 +9618,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000004911323029692416",
             "extra": "mean: 76.9440983150922 usec\nrounds: 13650"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2b1dbd10dbf7b188c4834e7f35764b6669430bff",
+          "message": "feat: let an oci iam_user turn off console login and other capabilities (merges PR #1827, addresses #1826)\n\nAn iam_user may declare capabilities (console_password, api_keys,\nauth_tokens, customer_secret_keys, smtp_credentials). They render as an\noci_identity_user_capabilities_management resource for that user, since\ncapabilities on oci_identity_user itself are read-only in the provider.\nOnly the given keys are set; a user without the block renders as before.\nThe validator rejects unknown keys and non-boolean values, and warns\nwhen an api_key or customer_secret_key belongs to a user whose matching\ncapability is false.\n\nAddresses #1826\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T22:54:38Z",
+          "tree_id": "ec6d0a8597167a8d01f879a2c3d4d666cadf8a27",
+          "url": "https://github.com/endavis/infrafoundry/commit/2b1dbd10dbf7b188c4834e7f35764b6669430bff"
+        },
+        "date": 1796684126260,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 95.92297178404719,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0003192729728120482",
+            "extra": "mean: 10.425031474747414 msec\nrounds: 99"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 13755.979008134924,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000005903081724247353",
+            "extra": "mean: 72.69566196696188 usec\nrounds: 14469"
           }
         ]
       }
