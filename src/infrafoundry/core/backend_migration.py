@@ -142,7 +142,10 @@ class BackendMigrator:
             before = self.runner.local_state_addresses(tf_dir)
         except TerraformError as e:
             return ProviderMigration(provider_id, "failed", detail=str(e))
-        if not before:
+        # A state file holding only outputs has no resources but terraform init still
+        # demands its migration, so the skip hinges on the file, not on the address list.
+        state_file = tf_dir / "terraform.tfstate"
+        if not state_file.is_file() or state_file.stat().st_size == 0:
             return ProviderMigration(provider_id, "skipped", detail="no local state")
 
         location = _location_label(backend, provider_id, provider)
@@ -161,7 +164,6 @@ class BackendMigrator:
                 detail="could not render backend.tf from the environment's backend settings",
             )
 
-        state_file = tf_dir / "terraform.tfstate"
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         backup = tf_dir / f"terraform.tfstate.pre-migrate-{stamp}.backup"
         shutil.copy2(state_file, backup)
