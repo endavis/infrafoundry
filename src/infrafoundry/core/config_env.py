@@ -13,6 +13,10 @@ The keys are matched as written: whitespace around a key (`` KEY=1``, ``KEY =1``
 line invalid, as in the loader. Lines are split on ``\\n`` only. The one intentional
 difference is CRLF tolerance: the shell loader keeps a trailing ``\\r`` in the value, this
 parser drops one so a file saved with Windows line endings still works.
+
+``apply_age_key_default`` mirrors the ``.envrc`` block that defaults ``SOPS_AGE_KEY_FILE`` to
+the config repository's ``secrets/age.key``, so the SOPS age key resolves the same way
+without direnv.
 """
 
 from __future__ import annotations
@@ -31,7 +35,12 @@ CONFIG_ENV_FILENAME = "infrafoundry.env"
 _KEY_RE = re.compile(r"[A-Z_][A-Z0-9_]*")
 
 #: Keys outside the ``INFRAFOUNDRY_`` prefix that the file may set.
-ALLOWED_EXTRA_KEYS: frozenset[str] = frozenset({"ANSIBLE_HOST_KEY_CHECKING", "OPNSENSE_VERIFY_SSL"})
+ALLOWED_EXTRA_KEYS: frozenset[str] = frozenset(
+    {"ANSIBLE_HOST_KEY_CHECKING", "OPNSENSE_VERIFY_SSL", "SOPS_AGE_KEY_FILE"}
+)
+
+#: Config-repository-relative path of the default SOPS age key.
+CONFIG_REPO_AGE_KEY = Path("secrets") / "age.key"
 
 
 def parse_config_env(text: str) -> dict[str, str]:
@@ -117,3 +126,31 @@ def load_config_env(
             target[key] = value
             result.applied.append(key)
     return result
+
+
+def apply_age_key_default(
+    config_repo: Path,
+    environ: MutableMapping[str, str] | None = None,
+) -> Path | None:
+    """Default ``SOPS_AGE_KEY_FILE`` to the config repository's ``secrets/age.key``.
+
+    Mirrors the ``.envrc`` block: nothing happens when the variable is already set (an empty
+    value counts as unset) or when the key file is absent. The path is made absolute so a
+    relative ``--config-dir`` still resolves when sops runs from another directory.
+
+    Args:
+        config_repo: Config repository root.
+        environ: Environment to update; defaults to ``os.environ``.
+
+    Returns:
+        The key path that was applied, or ``None`` when nothing was changed.
+    """
+    target = os.environ if environ is None else environ
+    if target.get("SOPS_AGE_KEY_FILE"):
+        return None
+    key_path = (config_repo / CONFIG_REPO_AGE_KEY).absolute()
+    if not key_path.is_file():
+        return None
+    target["SOPS_AGE_KEY_FILE"] = str(key_path)
+    logger.debug("Defaulted the SOPS age key file to %s", key_path)
+    return key_path

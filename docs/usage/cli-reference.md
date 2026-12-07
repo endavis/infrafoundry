@@ -225,7 +225,7 @@ Configuration repo management: environments, schemas, diffs, health, blueprints,
 
 ### `config doctor`
 
-Check configuration repository health across every environment: repo structure, environments, state backend, SOPS keys, state/filesystem consistency, blueprint validation. It calls no provider API and changes nothing. For live checks of one environment use `infra doctor`; see [Which command when](validation.md#which-command-when).
+Check configuration repository health across every environment: repo structure, environments, state backend, SOPS keys (the key in use and its source), state/filesystem consistency, blueprint validation. It calls no provider API and changes nothing. For live checks of one environment use `infra doctor`; see [Which command when](validation.md#which-command-when).
 
 ```bash
 foundry config doctor                 # basic health check

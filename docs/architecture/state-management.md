@@ -176,6 +176,7 @@ export INFRAFOUNDRY_STATE_PASSWORD_SECRET=secrets/state.yaml#postgres.app_passwo
 
 - Format: `<path relative to the config repository>#<dotted.key>`. The file is SOPS-encrypted; the key is looked up in the decrypted data. An absolute path, `..` or a symlink leaving the config repository is refused.
 - The config repository is `INFRAFOUNDRY_CONFIG_REPO`, else the current directory. `--config-dir` does not export that variable, so set it (or run from the config repository) when you rely on this setting.
+- Decryption uses `SOPS_AGE_KEY_FILE`, which defaults to the config repository's `secrets/age.key` with or without direnv; see [Direnv](../getting-started/direnv.md#sops-age-key).
 - Precedence: a password in the URL, then this secret, then libpq (`~/.pgpass`). SQLite and an unset setting change nothing.
 - The password is held in memory only. It is never logged, printed or written to disk, and errors name the setting and reference, not the value or the provider's message.
 - `foundry state copy-db --to <url>` applies the same setting to a target URL without a password.

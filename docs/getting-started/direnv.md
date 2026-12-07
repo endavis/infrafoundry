@@ -110,7 +110,10 @@ After `infrafoundry.env`, `.envrc` sets `SOPS_AGE_KEY_FILE` to `$INFRAFOUNDRY_CO
 
 - A value already set by `.envrc.local`, `infrafoundry.env` or your shell wins. Set it in `.envrc.local` only when this machine keeps the key outside the config repo.
 - With no `secrets/age.key` in the config repo, nothing is set and behaviour is unchanged.
-- The CLI still switches to an environment's own key (`secrets/<env>/age.key`) when one exists.
+- The CLI applies the same default itself at startup, after reading `infrafoundry.env`, so `foundry` run without direnv (systemd, cron, CI, `ssh host foundry ...`) finds the same key.
+- `infrafoundry.env` may set `SOPS_AGE_KEY_FILE`; that value wins over the default.
+- The CLI still switches to an environment's own key (`envs/<env>/age.key`) when one exists.
+- `foundry config doctor` reports the key in use and where it comes from: `SOPS_AGE_KEY_FILE`, the config repo default, or the SOPS default `~/.config/sops/age/keys.txt`.
 
 ## Validation and Checks
 

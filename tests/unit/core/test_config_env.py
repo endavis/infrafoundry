@@ -7,7 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from infrafoundry.core.config_env import is_allowed_key, load_config_env, parse_config_env
+from infrafoundry.core.config_env import (
+    apply_age_key_default,
+    is_allowed_key,
+    load_config_env,
+    parse_config_env,
+)
 
 
 @pytest.mark.unit
@@ -148,3 +153,68 @@ class TestLoadConfigEnv:
         assert result.exists
         assert result.error is not None
         assert env == {}
+
+
+@pytest.mark.unit
+class TestApplyAgeKeyDefault:
+    """``apply_age_key_default`` mirrors the .envrc default."""
+
+    @staticmethod
+    def _repo(tmp_path: Path, *, key: bool = True) -> Path:
+        repo = tmp_path / "repo"
+        (repo / "secrets").mkdir(parents=True)
+        if key:
+            (repo / "secrets" / "age.key").write_text("key")
+        return repo
+
+    def test_unset_with_file_applies(self, tmp_path: Path) -> None:
+        repo = self._repo(tmp_path)
+        env: dict[str, str] = {}
+        expected = repo / "secrets" / "age.key"
+        assert apply_age_key_default(repo, env) == expected
+        assert env["SOPS_AGE_KEY_FILE"] == str(expected)
+
+    def test_preset_unchanged(self, tmp_path: Path) -> None:
+        repo = self._repo(tmp_path)
+        env = {"SOPS_AGE_KEY_FILE": "preset"}
+        assert apply_age_key_default(repo, env) is None
+        assert env["SOPS_AGE_KEY_FILE"] == "preset"
+
+    def test_empty_counts_as_unset(self, tmp_path: Path) -> None:
+        repo = self._repo(tmp_path)
+        env = {"SOPS_AGE_KEY_FILE": ""}
+        assert apply_age_key_default(repo, env) == repo / "secrets" / "age.key"
+        assert env["SOPS_AGE_KEY_FILE"] == str(repo / "secrets" / "age.key")
+
+    def test_no_file_unchanged(self, tmp_path: Path) -> None:
+        env: dict[str, str] = {}
+        assert apply_age_key_default(self._repo(tmp_path, key=False), env) is None
+        assert env == {}
+
+    def test_directory_ignored(self, tmp_path: Path) -> None:
+        repo = self._repo(tmp_path, key=False)
+        (repo / "secrets" / "age.key").mkdir()
+        env: dict[str, str] = {}
+        assert apply_age_key_default(repo, env) is None
+        assert env == {}
+
+    def test_relative_repo_made_absolute(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._repo(tmp_path)
+        monkeypatch.chdir(tmp_path)
+        env: dict[str, str] = {}
+        applied = apply_age_key_default(Path("repo"), env)
+        expected = (tmp_path / "repo" / "secrets" / "age.key").absolute()
+        assert applied == expected
+        assert env["SOPS_AGE_KEY_FILE"] == str(expected)
+
+    def test_allowed_in_config_env_file(self, tmp_path: Path) -> None:
+        assert is_allowed_key("SOPS_AGE_KEY_FILE")
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        (repo / "infrafoundry.env").write_text("SOPS_AGE_KEY_FILE=custom.key\n")
+        env: dict[str, str] = {}
+        result = load_config_env(repo, env)
+        assert env == {"SOPS_AGE_KEY_FILE": "custom.key"}
+        assert result.unknown == []

@@ -10,6 +10,7 @@ import pytest
 import yaml
 from click.testing import CliRunner
 
+from infrafoundry.cli.commands.config.doctor import _check_sops_keys
 from infrafoundry.cli.commands.doctor_utils import CheckResult
 from infrafoundry.cli.main import main
 
@@ -423,3 +424,76 @@ class TestConfigDoctorConfigEnvFile:
     def test_absent_file_adds_no_check(self, cli_runner: CliRunner, temp_config_dir: Path) -> None:
         _, checks = self._run(cli_runner, temp_config_dir)
         assert "Config Environment File" not in checks
+
+
+@pytest.fixture
+def fake_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Point the home directory at an empty temp dir and clear SOPS_AGE_KEY_FILE."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("SOPS_AGE_KEY_FILE", "")
+    monkeypatch.delenv("SOPS_AGE_KEY_FILE")
+    monkeypatch.delenv("INFRAFOUNDRY_CONFIG_REPO", raising=False)
+    return home
+
+
+@pytest.mark.unit
+class TestCheckSopsKeys:
+    """``_check_sops_keys`` reports the key in use and its source."""
+
+    def test_env_var(
+        self, fake_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        key = tmp_path / "custom.key"
+        key.write_text("k")
+        monkeypatch.setenv("SOPS_AGE_KEY_FILE", str(key))
+        result = _check_sops_keys()
+        assert result.status == "ok"
+        assert result.message == f"{key} (SOPS_AGE_KEY_FILE)"
+
+    def test_config_repo_default(
+        self, fake_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        key = tmp_path / "repo" / "secrets" / "age.key"
+        key.parent.mkdir(parents=True)
+        key.write_text("k")
+        monkeypatch.setenv("SOPS_AGE_KEY_FILE", str(key))
+        result = _check_sops_keys(key)
+        assert result.status == "ok"
+        assert result.message == f"{key} (config repo default)"
+
+    def test_missing_env_file_warns(
+        self, fake_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("SOPS_AGE_KEY_FILE", str(tmp_path / "missing.key"))
+        result = _check_sops_keys()
+        assert result.status == "warning"
+        assert result.suggestion
+
+    def test_sops_default(self, fake_home: Path) -> None:
+        key = fake_home / ".config" / "sops" / "age" / "keys.txt"
+        key.parent.mkdir(parents=True)
+        key.write_text("k")
+        result = _check_sops_keys()
+        assert result.status == "ok"
+        assert result.message == f"{key} (SOPS default)"
+
+    def test_nothing_warns(self, fake_home: Path) -> None:
+        result = _check_sops_keys()
+        assert result.status == "warning"
+        assert result.message == "Not found"
+        assert result.suggestion
+        assert "secrets/age.key" in result.suggestion
+
+    def test_end_to_end_config_repo_default(
+        self, fake_home: Path, cli_runner: CliRunner, temp_config_dir: Path
+    ) -> None:
+        key = temp_config_dir / "secrets" / "age.key"
+        key.parent.mkdir()
+        key.write_text("k")
+        result = cli_runner.invoke(
+            main, ["-c", str(temp_config_dir), "config", "doctor", "--format", "json"]
+        )
+        assert "config repo default" in result.output, result.output
