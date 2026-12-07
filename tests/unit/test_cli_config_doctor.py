@@ -417,7 +417,7 @@ class TestConfigDoctorConfigEnvFile:
         _, checks = self._run(cli_runner, temp_config_dir)
         check = checks["Config Environment File"]
         assert check["status"] == "warning"
-        assert "db.example.com" in check["message"]
+        assert "postgresql://user:***@db.example.com/state" in check["message"]
         assert "hunter2" not in check["message"]
 
     def test_absent_file_adds_no_check(self, cli_runner: CliRunner, temp_config_dir: Path) -> None:
