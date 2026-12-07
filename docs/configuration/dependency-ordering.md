@@ -57,7 +57,7 @@ provider_order:
   - tailscale
 ```
 
-A provider that reads another provider's Terraform outputs through an `outputs.<provider>.<output>` reference (see [Kubernetes Secrets](../providers/kubernetes.md#secrets)) always runs after that provider, whatever `provider_order` says. `provider_order` stays the tie-break between providers with no such link, and destroy reverses the whole order. A cycle of such references is refused.
+A provider that reads another provider's Terraform outputs through an `outputs.<provider>.<output>` reference (see [Kubernetes Secrets](../providers/kubernetes.md#secrets), or a `host` entry's `ansible.vars` in [Variables From Other Providers](../providers/host.md#variables-from-other-providers)) always runs after that provider, whatever `provider_order` says. `provider_order` stays the tie-break between providers with no such link, and destroy reverses the whole order. A cycle of such references is refused.
 
 The sorting is done by `ExecutionPlanner.sort_providers`; the orchestrator builds the planner from the environment in `Orchestrator._create_execution_planner` and applies it in `Orchestrator._iter_provider_batches`.
 

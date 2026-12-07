@@ -12,6 +12,7 @@ from typing import Any
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.tailscale import TailscaleSchemaError, process_tailscale_config
 from infrafoundry.core.validation import ValidationLevel
+from infrafoundry.core.validation_helpers.terraform_secrets_validator import output_ref_problem
 
 KNOWN_KEYS = frozenset(
     {
@@ -34,6 +35,8 @@ _GROUP_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
 _HOSTNAME_RE = re.compile(rf"^{_LABEL}(?:\.{_LABEL})*$")
 _USER_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
+_VAR_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_OUTPUT_PREFIX = "outputs."
 
 
 @dataclass(frozen=True)
@@ -84,6 +87,67 @@ def tailscale_auth_ref(resource: ResourceConfig) -> str | None:
     return None
 
 
+def ansible_vars(resource: ResourceConfig) -> dict[str, Any]:
+    """Return a host's ``ansible.vars`` mapping, or an empty one when absent or malformed.
+
+    Args:
+        resource: A host resource.
+    """
+    ansible = (resource.config or {}).get("ansible")
+    values = ansible.get("vars") if isinstance(ansible, dict) else None
+    return dict(values) if isinstance(values, dict) else {}
+
+
+def ansible_output_refs(resource: ResourceConfig) -> list[str]:
+    """Return the ``outputs.<provider>.<output>`` references in a host's ``ansible.vars``.
+
+    Args:
+        resource: A host resource.
+
+    Returns:
+        Ordered, de-duplicated references.
+    """
+    refs = [
+        v
+        for v in ansible_vars(resource).values()
+        if isinstance(v, str) and v.startswith(_OUTPUT_PREFIX)
+    ]
+    return list(dict.fromkeys(refs))
+
+
+def _check_vars(name: str, values: Any) -> list[HostFinding]:
+    """Check the ``ansible.vars`` mapping of one host; messages never hold a value."""
+    err = ValidationLevel.ERROR
+    if not isinstance(values, dict):
+        return [HostFinding(name, err, f"Host '{name}' ansible.vars must be a mapping")]
+    findings: list[HostFinding] = []
+    for key, value in values.items():
+        if not isinstance(key, str) or not _VAR_NAME_RE.fullmatch(key):
+            findings.append(
+                HostFinding(
+                    name,
+                    err,
+                    f"Host '{name}' ansible.vars name {key!r} must match [A-Za-z_][A-Za-z0-9_]*",
+                )
+            )
+        elif isinstance(value, (dict, list)) or value is None:
+            findings.append(
+                HostFinding(
+                    name,
+                    err,
+                    f"Host '{name}' ansible.vars.{key} must be a scalar, an outputs.* "
+                    "reference or a secret:// URI",
+                )
+            )
+        elif isinstance(value, str) and value.startswith(_OUTPUT_PREFIX):
+            problem = output_ref_problem("host", value, True)
+            if problem is not None:
+                findings.append(
+                    HostFinding(name, err, f"Host '{name}' ansible.vars.{key}: {problem}")
+                )
+    return findings
+
+
 def _check_playbooks(name: str, ansible: Any, repo_root: Path | None) -> list[HostFinding]:
     """Check the ``ansible:`` block of one host."""
     err = ValidationLevel.ERROR
@@ -91,12 +155,14 @@ def _check_playbooks(name: str, ansible: Any, repo_root: Path | None) -> list[Ho
         return [HostFinding(name, err, f"Host '{name}' ansible must be a mapping")]
     findings: list[HostFinding] = []
     for key in ansible:
-        if key != "playbooks":
+        if key not in ("playbooks", "vars"):
             findings.append(
                 HostFinding(
                     name, ValidationLevel.WARNING, f"Host '{name}' ansible.{key} is unknown"
                 )
             )
+    if "vars" in ansible:
+        findings.extend(_check_vars(name, ansible["vars"]))
     playbooks = ansible.get("playbooks", [])
     if not isinstance(playbooks, list) or not all(isinstance(p, str) and p for p in playbooks):
         return [

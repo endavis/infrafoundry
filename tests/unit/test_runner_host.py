@@ -1,12 +1,17 @@
 """Tests for HostRunner."""
 
+import json
+import logging
+import stat
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from infrafoundry.core.exceptions import OutputReferenceError
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.runners.host_runner import AUTH_ENV_VAR, HostRunner
 from infrafoundry.providers.host import HostProvider
@@ -233,3 +238,143 @@ def test_apply_fails_when_host_was_never_generated(
     assert result["success"] is False
     assert "vps-01" in result["error"]
     run.assert_not_called()
+
+
+OUTPUT_VALUE = "sentinel-output-value-1817"  # pragma: allowlist secret
+_OUT_REF = "outputs.storage.db_password"
+_PATCH_OUTPUTS = "infrafoundry.providers.host.resolve_output_values"
+
+
+def _vars_host(**extra: Any) -> ResourceConfig:
+    ansible = {"playbooks": ["playbooks/base.yml"], "vars": {"db_password": _OUT_REF, "port": 1}}
+    return host("a", ansible=ansible, **extra)
+
+
+def _vars_patches() -> Any:
+    from contextlib import ExitStack
+
+    stack = ExitStack()
+    stack.enter_context(patch.object(HostProvider, "_iac_binary", return_value="tf"))
+    stack.enter_context(patch(_PATCH_OUTPUTS, return_value={_OUT_REF: OUTPUT_VALUE}))
+    return stack
+
+
+def test_vars_file_is_passed_to_host_playbook_only(
+    runner: HostRunner, provider: HostProvider
+) -> None:
+    _generate(provider, _vars_host(tailscale=tailscale_block()))
+    env = make_env({"tailscale": {"oauth_client_secret": SECRET_VALUE}})
+    seen: list[dict[str, Any]] = []
+
+    def fake_run(argv: list[str], **kwargs: Any) -> MagicMock:
+        if "-e" in argv:
+            path = Path(argv[argv.index("-e") + 1].removeprefix("@"))
+            seen.append(json.loads(path.read_text(encoding="utf-8")))
+            seen.append({"mode": stat.S_IMODE(path.stat().st_mode)})
+        return _ok()
+
+    with (
+        _vars_patches(),
+        patch.object(HostProvider, "_load_environment_config", return_value=env),
+        patch(PATCH_RUN, side_effect=fake_run) as run,
+    ):
+        result = runner.apply(provider)
+    assert result["success"]
+    enrollment, own = run.call_args_list
+    assert "-e" not in enrollment.args[0]
+    argv = own.args[0]
+    assert argv[-1].endswith("base.yml")
+    assert seen[0] == {"db_password": OUTPUT_VALUE, "port": 1}
+    assert OUTPUT_VALUE not in " ".join(argv)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="file mode bits are POSIX-only")
+def test_vars_file_is_mode_0600(runner: HostRunner, provider: HostProvider) -> None:
+    _generate(provider, _vars_host())
+    modes: list[int] = []
+
+    def fake_run(argv: list[str], **kwargs: Any) -> MagicMock:
+        path = Path(argv[argv.index("-e") + 1].removeprefix("@"))
+        modes.append(stat.S_IMODE(path.stat().st_mode))
+        return _ok()
+
+    with _vars_patches(), patch(PATCH_RUN, side_effect=fake_run):
+        runner.apply(provider)
+    assert modes == [0o600]
+
+
+@pytest.mark.parametrize("returncode", [0, 2])
+def test_vars_file_is_removed_after_the_runs(
+    runner: HostRunner, provider: HostProvider, returncode: int
+) -> None:
+    _generate(provider, _vars_host())
+    paths: list[Path] = []
+
+    def fake_run(argv: list[str], **kwargs: Any) -> MagicMock:
+        paths.append(Path(argv[argv.index("-e") + 1].removeprefix("@")))
+        return MagicMock(returncode=returncode)
+
+    with _vars_patches(), patch(PATCH_RUN, side_effect=fake_run):
+        runner.apply(provider)
+    assert paths
+    assert not paths[0].exists()
+    assert not paths[0].parent.exists()
+
+
+def test_unresolved_output_fails_without_running_ansible(
+    runner: HostRunner, provider: HostProvider
+) -> None:
+    _generate(provider, _vars_host())
+    err = OutputReferenceError(f"Cannot resolve '{_OUT_REF}': storage has no output")
+    with (
+        patch.object(HostProvider, "_iac_binary", return_value="tf"),
+        patch(_PATCH_OUTPUTS, side_effect=err),
+        patch(PATCH_RUN) as run,
+    ):
+        result = runner.apply(provider)
+    run.assert_not_called()
+    assert result["success"] is False
+    assert _OUT_REF in result["error"]
+
+
+def test_no_value_in_output_errors_or_logs(
+    runner: HostRunner,
+    provider: HostProvider,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _generate(provider, _vars_host())
+    with (
+        caplog.at_level(logging.DEBUG),
+        _vars_patches(),
+        patch(PATCH_RUN, return_value=MagicMock(returncode=2)),
+    ):
+        result = runner.apply(provider)
+    assert OUTPUT_VALUE not in result["error"]
+    assert OUTPUT_VALUE not in caplog.text
+    assert OUTPUT_VALUE not in capsys.readouterr().out
+
+
+def test_plan_resolves_leniently_and_never_runs_ansible(
+    runner: HostRunner, provider: HostProvider
+) -> None:
+    _generate(provider, _vars_host())
+    with (
+        patch.object(HostProvider, "_iac_binary", return_value="tf"),
+        patch(_PATCH_OUTPUTS, return_value={_OUT_REF: "x"}) as outputs,
+        patch(PATCH_RUN) as run,
+    ):
+        result = runner.plan(provider)
+    run.assert_not_called()
+    assert outputs.call_args.kwargs["strict"] is False
+    assert result["has_changes"] is True
+
+
+def test_hosts_without_vars_get_no_extra_vars_argument(
+    runner: HostRunner, provider: HostProvider
+) -> None:
+    _generate(provider, host("a", ansible={"playbooks": ["playbooks/base.yml"]}))
+    with patch(PATCH_RUN, return_value=_ok()) as run, patch(_PATCH_OUTPUTS) as outputs:
+        runner.apply(provider)
+    assert "-e" not in run.call_args.args[0]
+    outputs.assert_not_called()
