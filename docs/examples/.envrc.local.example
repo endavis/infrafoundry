@@ -27,9 +27,11 @@
 # Path to your configuration repository
 export INFRAFOUNDRY_CONFIG_REPO=/path/to/my-infrastructure-config
 
-# Note: SOPS age key is automatically set per-environment from:
-# secrets/{env}/age.key (e.g., secrets/dev/age.key, secrets/prod/age.key)
-# This allows each environment to have its own encryption key
+# SOPS age key: .envrc defaults SOPS_AGE_KEY_FILE to
+# $INFRAFOUNDRY_CONFIG_REPO/secrets/age.key when that file exists. Set it here
+# only if this machine keeps the key somewhere else:
+# export SOPS_AGE_KEY_FILE=/path/to/age.key
+# The CLI also switches to secrets/{env}/age.key when an environment has its own key.
 
 # ============================================================================
 # Optional Settings
