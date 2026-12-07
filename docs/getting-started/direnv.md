@@ -90,7 +90,16 @@ INFRAFOUNDRY_LOG_LEVEL=INFO
 OPNSENSE_VERIFY_SSL=false
 ```
 
-direnv watches the file, so editing it reloads the environment on the next prompt. Only direnv shells read it; runs without direnv (timers, cron, CI) do not.
+direnv watches the file, so editing it reloads the environment on the next prompt.
+
+#### Runs without direnv
+
+The CLI also reads `infrafoundry.env` itself, so `foundry` run by a systemd timer, cron, CI or `ssh host foundry ...` uses the same settings. It reads `<config repo>/infrafoundry.env` at startup, before any manager is created, once the config repo is known from `--config-dir` or `INFRAFOUNDRY_CONFIG_REPO`. With no config repo given, nothing is read.
+
+- The same parsing rules apply as in the direnv loader, so both agree on the file's content.
+- Only keys starting with `INFRAFOUNDRY_`, plus `ANSIBLE_HOST_KEY_CHECKING` and `OPNSENSE_VERIFY_SSL`, are applied. Any other key logs a warning and is not applied, so the file cannot change unrelated tools.
+- **Precedence:** CLI flag, then the process environment (including `.envrc.local`), then `infrafoundry.env`, then the built-in default. A variable already set is never overridden.
+- `foundry config doctor` lists the keys applied from the file, the keys ignored, and warns when the active state database differs from the one the file names (passwords are masked).
 
 ### SOPS age key
 

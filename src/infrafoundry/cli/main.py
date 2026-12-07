@@ -9,6 +9,7 @@ from dotenv import load_dotenv
 from rich.console import Console
 
 from infrafoundry.core.config import ConfigManager
+from infrafoundry.core.config_env import load_config_env
 from infrafoundry.core.events import EventManager
 from infrafoundry.core.orchestrator import Orchestrator, OrchestratorStrictConfig
 from infrafoundry.core.paths import output_root
@@ -403,6 +404,10 @@ def foundry(
         ctx.obj["config_dir"] = Path(config_repo)
     else:
         ctx.obj["config_dir"] = None
+
+    # Read the config repository's infrafoundry.env before any manager is created
+    config_env_dir = ctx.obj["config_dir"]
+    ctx.obj["config_env"] = load_config_env(Path(config_env_dir)) if config_env_dir else None
 
     strict_config = _build_strict_config(
         strict_mode,
