@@ -364,3 +364,62 @@ class TestCheckBlueprintsDetails:
         checks = {c["name"]: c for c in json.loads(result.output)["checks"]}
         assert checks["Blueprints"]["details"] == ["a/oci: w1"]
         assert "details" not in checks["State Backend"]
+
+
+@pytest.mark.unit
+class TestConfigDoctorConfigEnvFile:
+    """The infrafoundry.env check."""
+
+    _KEY = "INFRAFOUNDRY_STATE_CONNECTION"
+
+    def _run(
+        self, cli_runner: CliRunner, config_dir: Path
+    ) -> tuple[int, dict[str, dict[str, str]]]:
+        with (
+            patch(_STATE_BACKEND, return_value=_ok("State Backend")),
+            patch(_SOPS_KEYS, return_value=_ok("SOPS/Age Keys")),
+            patch(_CONSISTENCY, return_value=_ok("State Consistency")),
+            patch(_BLUEPRINTS, return_value=_ok("Blueprints")),
+        ):
+            result = cli_runner.invoke(
+                main, ["-c", str(config_dir), "config", "doctor", "--format", "json"]
+            )
+        checks = {c["name"]: c for c in json.loads(result.output)["checks"]}
+        return result.exit_code, checks
+
+    def test_ok_when_file_applied(
+        self, cli_runner: CliRunner, temp_config_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv(self._KEY, raising=False)
+        (temp_config_dir / "infrafoundry.env").write_text(f"{self._KEY}=sqlite:///x.db\n")
+        code, checks = self._run(cli_runner, temp_config_dir)
+        assert code == 0
+        assert checks["Config Environment File"]["status"] == "ok"
+        assert self._KEY in checks["Config Environment File"]["message"]
+
+    def test_unknown_key_warns(
+        self, cli_runner: CliRunner, temp_config_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("FOO_BAR", raising=False)
+        (temp_config_dir / "infrafoundry.env").write_text("FOO_BAR=1\n")
+        _, checks = self._run(cli_runner, temp_config_dir)
+        check = checks["Config Environment File"]
+        assert check["status"] == "warning"
+        assert "FOO_BAR" in check["message"]
+
+    def test_state_mismatch_warns_with_masked_password(
+        self, cli_runner: CliRunner, temp_config_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(self._KEY, "sqlite:///other.db")
+        (temp_config_dir / "infrafoundry.env").write_text(
+            f"{self._KEY}=postgresql://user:hunter2@db.example.com/state\n"
+        )
+        _, checks = self._run(cli_runner, temp_config_dir)
+        check = checks["Config Environment File"]
+        assert check["status"] == "warning"
+        assert "postgresql://user:***@db.example.com/state" in check["message"]
+        assert "hunter2" not in check["message"]
+
+    def test_absent_file_adds_no_check(self, cli_runner: CliRunner, temp_config_dir: Path) -> None:
+        _, checks = self._run(cli_runner, temp_config_dir)
+        assert "Config Environment File" not in checks

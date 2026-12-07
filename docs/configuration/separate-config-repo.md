@@ -61,7 +61,7 @@ Keep InfraFoundry framework code and infrastructure configs in distinct reposito
 - **Access control:** Keep framework repo public/shared; keep config repo private with restricted key access.
 - **Versioning:** Framework and configs can version independently; rollback configs without changing framework version; run separate CI/CD pipelines.
 - **Multi-repo setups:** Use different config repos per tenant or environment; point `INFRAFOUNDRY_CONFIG_REPO` accordingly in direnv or shell exports.
-- **Per-config runtime settings:** Commit settings such as the state database connection (no password) and log level in the config repo's `infrafoundry.env`; the framework repo's `.envrc` loads them after `.envrc.local`. See [direnv Setup: per-config settings](../getting-started/direnv.md#per-config-settings-infrafoundryenv).
+- **Per-config runtime settings:** Commit settings such as the state database connection (no password) and log level in the config repo's `infrafoundry.env`; the framework repo's `.envrc` loads them after `.envrc.local`. The CLI reads the file itself too, so runs without direnv (timers, cron, CI) get the same settings; see [Runs without direnv](../getting-started/direnv.md#runs-without-direnv). See [direnv Setup: per-config settings](../getting-started/direnv.md#per-config-settings-infrafoundryenv).
 
 ## Validation and Checks
 

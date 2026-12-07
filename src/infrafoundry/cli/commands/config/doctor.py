@@ -8,8 +8,10 @@ from pathlib import Path
 import click
 
 from infrafoundry.core.config import ConfigManager
+from infrafoundry.core.config_env import ConfigEnvResult
 from infrafoundry.core.exceptions import InfraFoundryError
 from infrafoundry.core.requirements.manager import RequirementsManager
+from infrafoundry.core.state.urls import display_url
 
 from ...utils import console as cli_console
 from ...utils import raise_cli_error
@@ -193,6 +195,50 @@ def _check_state_backend() -> CheckResult:
             message=f"Not initialized: {e}",
             suggestion="Run 'infra state init' to initialize state backend",
         )
+
+
+def _check_config_env(config_env: ConfigEnvResult | None) -> CheckResult | None:
+    """Report what the config repository's ``infrafoundry.env`` contributed.
+
+    Args:
+        config_env: Result of loading the file at startup, or ``None`` when no repo is set.
+
+    Returns:
+        A ``CheckResult``, or ``None`` when the file does not exist.
+    """
+    if config_env is None or not config_env.exists:
+        return None
+    name = "Config Environment File"
+    if config_env.error:
+        return CheckResult(
+            name=name,
+            status="warning",
+            message=f"Cannot read {config_env.path.name}: {config_env.error}",
+        )
+
+    problems: list[str] = []
+    if config_env.unknown:
+        problems.append(f"ignored non-InfraFoundry keys: {', '.join(sorted(config_env.unknown))}")
+    state_file = config_env.file_values.get("INFRAFOUNDRY_STATE_CONNECTION")
+    state_active = os.environ.get("INFRAFOUNDRY_STATE_CONNECTION")
+    if state_file and state_file != state_active:
+        active = display_url(state_active) if state_active else "default local SQLite"
+        problems.append(
+            f"state database is {active} but {config_env.path.name} names {display_url(state_file)}"
+        )
+
+    applied = ", ".join(sorted(config_env.applied)) or "none"
+    message = f"Applied from {config_env.path.name}: {applied}"
+    if config_env.already_set:
+        message += f"; already set in environment: {', '.join(sorted(config_env.already_set))}"
+    if problems:
+        return CheckResult(
+            name=name,
+            status="warning",
+            message=f"{message}; {'; '.join(problems)}",
+            suggestion="Unset the conflicting environment variable or fix the file",
+        )
+    return CheckResult(name=name, status="ok", message=message)
 
 
 def _check_sops_keys() -> CheckResult:
@@ -443,6 +489,9 @@ def doctor(ctx: click.Context, output_format: str, deep: bool) -> None:
         results.append(_check_config_repo(config_dir))
         results.append(_check_environments(config_dir))
         results.append(_check_state_backend())
+        env_file_check = _check_config_env(ctx.obj.get("config_env"))
+        if env_file_check is not None:
+            results.append(env_file_check)
         results.append(_check_sops_keys())
         results.append(_check_consistency(config_dir, deep))
         results.append(_check_blueprints())
