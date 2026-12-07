@@ -19,6 +19,7 @@ from infrafoundry.core.terraform_outputs import (
     output_refs,
     parse_output_ref,
     resolve_output_refs,
+    resolve_output_values,
 )
 
 REF = "outputs.tailscale.oauth_client_x_secret"
@@ -173,3 +174,34 @@ class TestDependencies:
         # A protocol-only provider plugin may not inherit ProviderBase's default hook.
         providers = {"plugin": object()}
         assert output_ref_dependencies(providers, None) == {}
+
+
+class TestResolveOutputValues:
+    """``resolve_output_values`` keys by reference, not by ``TF_VAR_*`` name (#1817)."""
+
+    def test_maps_reference_to_value_once_per_producer(self, root: Path) -> None:
+        (root / "storage" / ".terraform").mkdir(parents=True)
+        refs = [REF, "outputs.tailscale.other", "outputs.storage.bucket", REF]
+        outputs = {"oauth_client_x_secret": "a", "other": "b", "bucket": "c"}
+        with patch(
+            "infrafoundry.core.terraform_outputs.subprocess.run", return_value=_proc(outputs)
+        ) as run:
+            values = resolve_output_values(refs, tool_path="tf", terraform_root=root, strict=True)
+        assert values == {
+            REF: "a",
+            "outputs.tailscale.other": "b",
+            "outputs.storage.bucket": "c",
+        }
+        assert run.call_count == 2
+
+    def test_strict_raises_for_a_missing_output(self, root: Path) -> None:
+        with (
+            patch("infrafoundry.core.terraform_outputs.subprocess.run", return_value=_proc({})),
+            pytest.raises(OutputReferenceError, match=REF),
+        ):
+            resolve_output_values([REF], tool_path="tf", terraform_root=root, strict=True)
+
+    def test_lenient_gives_placeholder(self, root: Path) -> None:
+        with patch("infrafoundry.core.terraform_outputs.subprocess.run", return_value=_proc({})):
+            values = resolve_output_values([REF], tool_path="tf", terraform_root=root, strict=False)
+        assert values == {REF: PLACEHOLDER}

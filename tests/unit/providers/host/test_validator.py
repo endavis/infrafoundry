@@ -134,3 +134,42 @@ def test_playbook_existence_checked_with_repo_root(repo: Path) -> None:
 def test_default_probe_is_replaceable(probe_code: int) -> None:
     report = _validate([host()], lambda argv: probe_code)
     assert report.has_errors() is bool(probe_code)
+
+
+def _schema_messages(**ansible: object) -> list[str]:
+    from infrafoundry.providers.host.schema import check_host
+
+    return [f.message for f in check_host(host("a", ansible=ansible), None)]
+
+
+def test_ansible_vars_accepts_outputs_secret_and_scalars() -> None:
+    values = {
+        "db_password": "outputs.storage.db_password",
+        "token": "secret://example-vault/token",
+        "port": 5432,
+        "debug": False,
+        "label": "plain",
+    }
+    assert _schema_messages(vars=values) == []
+
+
+@pytest.mark.parametrize(
+    ("values", "fragment"),
+    [
+        (["a"], "ansible.vars must be a mapping"),
+        ({"bad-name": "x"}, "ansible.vars name 'bad-name'"),
+        ({"1abc": "x"}, "ansible.vars name '1abc'"),
+        ({"a": {"nested": 1}}, "ansible.vars.a must be a scalar"),
+        ({"a": ["x"]}, "ansible.vars.a must be a scalar"),
+        ({"a": None}, "ansible.vars.a must be a scalar"),
+        ({"a": "outputs.storage"}, "outputs.<provider>.<output>"),
+        ({"a": "outputs.host.thing"}, "own outputs"),
+    ],
+)
+def test_ansible_vars_rejections(values: object, fragment: str) -> None:
+    messages = _schema_messages(vars=values)
+    assert any(fragment in m for m in messages), messages
+
+
+def test_ansible_vars_key_is_not_reported_as_unknown() -> None:
+    assert _schema_messages(vars={"a": "x"}, bogus=1) == ["Host 'a' ansible.bogus is unknown"]

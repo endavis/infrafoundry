@@ -157,10 +157,10 @@ def _read_outputs(
     return None
 
 
-def resolve_output_refs(
+def resolve_output_values(
     refs: list[str], *, tool_path: str, terraform_root: Path, strict: bool
 ) -> dict[str, str]:
-    """Resolve output references into ``TF_VAR_*`` environment entries.
+    """Resolve output references into their values.
 
     Runs ``terraform output -json`` once per producer, in
     ``terraform_root / <producer>``.
@@ -173,7 +173,7 @@ def resolve_output_refs(
             :data:`PLACEHOLDER` and a warning (plan, destroy and validate).
 
     Returns:
-        ``TF_VAR_<sanitized ref>`` to value.
+        Each reference to its value (or :data:`PLACEHOLDER` when lenient and unresolved).
 
     Raises:
         OutputReferenceError: In strict mode, if a producer's outputs cannot be read, an
@@ -182,7 +182,7 @@ def resolve_output_refs(
     """
     parsed_refs = [(ref, parse_output_ref(ref)) for ref in dict.fromkeys(refs)]
     cache: dict[str, dict[str, Any] | None] = {}
-    env: dict[str, str] = {}
+    values: dict[str, str] = {}
     for ref, parsed in parsed_refs:
         if parsed.provider not in cache:
             cache[parsed.provider] = _read_outputs(
@@ -214,8 +214,33 @@ def resolve_output_refs(
                 parsed.provider,
             )
             value = PLACEHOLDER
-        env[f"TF_VAR_{sanitize_secret_ref_to_tf_var(ref)}"] = value
-    return env
+        values[ref] = value
+    return values
+
+
+def resolve_output_refs(
+    refs: list[str], *, tool_path: str, terraform_root: Path, strict: bool
+) -> dict[str, str]:
+    """Resolve output references into ``TF_VAR_*`` environment entries.
+
+    Args:
+        refs: ``outputs.<provider>.<output>`` references.
+        tool_path: Path to the terraform or tofu binary.
+        terraform_root: Directory holding one Terraform directory per provider.
+        strict: When True an unresolved reference raises; when False it gets
+            :data:`PLACEHOLDER` and a warning (plan, destroy and validate).
+
+    Returns:
+        ``TF_VAR_<sanitized ref>`` to value.
+
+    Raises:
+        OutputReferenceError: See :func:`resolve_output_values`.
+        InvalidConfigurationError: If a reference is malformed.
+    """
+    values = resolve_output_values(
+        refs, tool_path=tool_path, terraform_root=terraform_root, strict=strict
+    )
+    return {f"TF_VAR_{sanitize_secret_ref_to_tf_var(ref)}": v for ref, v in values.items()}
 
 
 __all__ = [
@@ -227,4 +252,5 @@ __all__ = [
     "output_refs",
     "parse_output_ref",
     "resolve_output_refs",
+    "resolve_output_values",
 ]

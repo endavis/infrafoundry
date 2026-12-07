@@ -40,6 +40,10 @@ host:
     ansible:
       playbooks:
         - playbooks/base.yml
+      vars:
+        db_password: outputs.storage.db_password   # another provider's Terraform output
+        backup_token: secret://env_secrets/backup.token
+        backup_bucket: example-backup               # a plain value
     tailscale:
       auth:
         oauth:
@@ -59,6 +63,7 @@ host:
 | `ssh_private_key_file` | Private key path passed to SSH and Ansible. |
 | `groups` | Ansible inventory groups. Names match `[A-Za-z_][A-Za-z0-9_]*`. |
 | `ansible.playbooks` | Playbooks run against the host, in order. Paths are relative to the config repo and must stay inside it. |
+| `ansible.vars` | Variables handed to the host's own playbooks: a name mapped to an `outputs.<provider>.<output>` reference, a `secret://` URI or a plain scalar. See [Variables From Other Providers](#variables-from-other-providers). |
 | `tailscale` | Enrollment block; see below. |
 
 Unknown keys are reported as warnings.
@@ -70,6 +75,20 @@ Unknown keys are reported as warnings.
 The host is a tracked resource. It appears in `infra deployed`, and `-r vps-01` and `-P host` scope a run to it. The first apply records a `create`, later ones an `update`, so `on_create` and `on_update` handlers fire. The generated Terraform is an empty `terraform {}` block, since nothing is managed through Terraform.
 
 The playbooks themselves must be idempotent: they run on every apply.
+
+## Variables From Other Providers
+
+`ansible.vars` maps an Ansible variable name (`[A-Za-z_][A-Za-z0-9_]*`) to one of:
+
+- `outputs.<provider>.<output>`: the string value of another provider's Terraform output, read with `terraform output -json` (or `tofu`, per the environment's `iac_tool`) in that provider's directory, as for the [Kubernetes provider](kubernetes.md#secrets). The producer is always applied first, whatever `provider_order` says (see [Dependency Ordering](../configuration/dependency-ordering.md)), and a host cannot name its own outputs.
+- a `secret://` URI, resolved through the environment's secret backends.
+- any other scalar (string, number, boolean), passed through unchanged.
+
+At apply, the values are written to a mode 0600 JSON file in a temporary directory and the host's own playbooks run as `ansible-playbook -i inventory.yml --limit <host> -e @<file> <playbook>`. Only the path is on the command line. The file is deleted when that host's runs finish, also on failure, and the values never reach `generated/`, the config repo, the logs or an error message. The Tailscale enrollment playbook does not receive the file. An output that cannot be read fails the host before any playbook runs, with the reference named.
+
+`infra plan` reads the outputs leniently: an output not yet applied gets a placeholder and a warning, and no playbook runs.
+
+Tasks that use these variables should set `no_log: true`, since Ansible prints task arguments otherwise.
 
 ## Tailscale
 
@@ -95,7 +114,7 @@ Removing a host from the YAML does not forget it. Run `infra destroy -r <host>` 
 
 ## Doctor
 
-`foundry infra doctor --env prod -P host` checks the schema, the `tailscale:` secret references, that `ansible-playbook` is installed (a warning when not), and that each host accepts an SSH login (`ssh -o BatchMode=yes -o ConnectTimeout=10 ... true`). The key must work without a prompt.
+`foundry infra doctor --env prod -P host` checks the schema (including `ansible.vars` names, values and `outputs.*` syntax; it does not read the outputs), the `tailscale:` secret references, that `ansible-playbook` is installed (a warning when not), and that each host accepts an SSH login (`ssh -o BatchMode=yes -o ConnectTimeout=10 ... true`). The key must work without a prompt.
 
 ## Not Covered
 

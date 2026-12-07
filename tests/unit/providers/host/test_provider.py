@@ -8,6 +8,7 @@ import pytest
 import yaml
 
 from infrafoundry.core.exceptions import SchemaValidationError
+from infrafoundry.core.terraform_outputs import PLACEHOLDER
 from infrafoundry.providers.host import HostProvider
 
 from .conftest import AUTH_REF, SECRET_VALUE, host, make_env, tailscale_block
@@ -197,3 +198,120 @@ def test_name_key_is_known_and_raises_no_warning(provider: HostProvider) -> None
     resource = host("vps-01")
     resource.config["name"] = "vps-01"
     assert check_host(resource, None) == []
+
+
+_VARS = {
+    "db_password": "outputs.storage.db_password",
+    "api_token": "secret://example-vault/token",
+    "port": 5432,
+    "dup": "outputs.storage.db_password",
+    "other": "outputs.network.gateway",
+}
+_PATCH_OUTPUTS = "infrafoundry.providers.host.resolve_output_values"
+
+
+def test_get_host_runs_carries_ansible_vars(provider: HostProvider) -> None:
+    provider.generate_host([host("a", ansible={"vars": _VARS}), host("b")])
+    runs = provider.get_host_runs()
+    assert dict(runs[0].ansible_vars) == _VARS
+    assert runs[1].ansible_vars == ()
+
+
+def test_output_refs_are_outputs_only_and_deduplicated(provider: HostProvider) -> None:
+    resources = [host("a", ansible={"vars": _VARS}), host("b", ansible={"vars": {"x": "y"}})]
+    assert provider.get_terraform_output_refs(resources) == [
+        "outputs.storage.db_password",
+        "outputs.network.gateway",
+    ]
+    assert provider.get_terraform_output_refs([]) == []
+    provider.generate_host(resources)
+    assert len(provider.get_terraform_output_refs()) == 2
+
+
+def test_output_refs_order_the_producer_first(provider: HostProvider) -> None:
+    from infrafoundry.core.terraform_outputs import output_ref_dependencies
+
+    resources = [host("a", ansible={"vars": _VARS})]
+    deps = output_ref_dependencies({"host": provider}, {"host": resources})
+    assert deps == {"host": {"storage", "network"}}
+
+
+def _run_for(provider: HostProvider) -> Any:
+    provider.generate_host([host("a", ansible={"vars": _VARS})])
+    return provider.get_host_runs()[0]
+
+
+def test_resolve_ansible_vars_strict(provider: HostProvider) -> None:
+    run = _run_for(provider)
+    env = make_env({})
+    lookup = patch("infrafoundry.providers.host.SecretRefLookup")
+    with (
+        patch.object(HostProvider, "_load_environment_config", return_value=env),
+        patch.object(HostProvider, "_iac_binary", return_value="tf"),
+        patch(
+            _PATCH_OUTPUTS,
+            return_value={"outputs.storage.db_password": "pw", "outputs.network.gateway": "gw"},
+        ) as outputs,
+        lookup as lookup_cls,
+    ):
+        lookup_cls.return_value.__enter__.return_value.lookup.return_value = SECRET_VALUE
+        values = provider.resolve_ansible_vars(run, strict=True)
+    assert values == {
+        "db_password": "pw",
+        "api_token": SECRET_VALUE,
+        "port": 5432,
+        "dup": "pw",
+        "other": "gw",
+    }
+    assert outputs.call_args.kwargs["strict"] is True
+    assert outputs.call_args.kwargs["terraform_root"] == provider.terraform_dir.parent
+
+
+def test_resolve_ansible_vars_missing_output_names_the_reference(provider: HostProvider) -> None:
+    from infrafoundry.core.exceptions import OutputReferenceError
+
+    run = _run_for(provider)
+    err = OutputReferenceError("Cannot resolve 'outputs.storage.db_password': no output")
+    with (
+        patch.object(HostProvider, "_iac_binary", return_value="tf"),
+        patch(_PATCH_OUTPUTS, side_effect=err),
+        pytest.raises(ValueError, match=r"Host 'a'.*outputs\.storage\.db_password"),
+    ):
+        provider.resolve_ansible_vars(run, strict=True)
+
+
+def test_resolve_ansible_vars_missing_binary_names_the_reference(provider: HostProvider) -> None:
+    run = _run_for(provider)
+    with (
+        patch.object(HostProvider, "_iac_binary", return_value="tf"),
+        patch(_PATCH_OUTPUTS, side_effect=FileNotFoundError("tf")),
+        pytest.raises(ValueError, match=r"outputs\.storage\.db_password"),
+    ):
+        provider.resolve_ansible_vars(run, strict=True)
+
+
+def test_resolve_ansible_vars_unresolved_secret_strict_and_lenient(
+    provider: HostProvider, caplog: pytest.LogCaptureFixture
+) -> None:
+    provider.generate_host([host("a", ansible={"vars": {"t": "secret://example-vault/token"}})])
+    run = provider.get_host_runs()[0]
+    with patch.object(HostProvider, "_load_environment_config", return_value=None):
+        with pytest.raises(ValueError, match="secret://example-vault/token"):
+            provider.resolve_ansible_vars(run, strict=True)
+        with caplog.at_level("WARNING"):
+            values = provider.resolve_ansible_vars(run, strict=False)
+    assert values == {"t": PLACEHOLDER}
+    assert "secret://example-vault/token" in caplog.text
+
+
+def test_resolve_ansible_vars_lenient_passes_strict_false(provider: HostProvider) -> None:
+    run = _run_for(provider)
+    both = {"outputs.storage.db_password": PLACEHOLDER, "outputs.network.gateway": PLACEHOLDER}
+    with (
+        patch.object(HostProvider, "_load_environment_config", return_value=None),
+        patch.object(HostProvider, "_iac_binary", return_value="tf"),
+        patch(_PATCH_OUTPUTS, return_value=both) as outputs,
+    ):
+        values = provider.resolve_ansible_vars(run, strict=False)
+    assert outputs.call_args.kwargs["strict"] is False
+    assert values["db_password"] == PLACEHOLDER

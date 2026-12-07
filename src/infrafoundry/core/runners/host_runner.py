@@ -10,14 +10,22 @@ contacts the machine.
 The Tailscale auth secret is passed to the enrollment playbook in one environment
 variable, for that subprocess only. It is never written to the inventory or to the
 controller's disk, and never appears in an error message.
+
+A host's ``ansible.vars`` (``outputs.*`` references, ``secret://`` URIs and literals) are
+resolved when its runs start and handed to the host's own playbooks as ``-e @<file>``: a
+mode-0600 JSON file in a temporary directory that is deleted when that host's runs finish,
+also on failure. Only the path is on the command line; the values never reach ``generated/``,
+the config repo, the logs or an error message. The enrollment playbook does not get the file.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shutil
 import subprocess  # nosec B404  # required for running ansible-playbook
+import tempfile
 from pathlib import Path
 from typing import Any, Protocol, cast, override
 
@@ -48,6 +56,10 @@ class _HostProvider(Protocol):
 
     def resolve_tailscale_auth(self, ref: str) -> str:
         """Return the secret a reference points at."""
+        ...
+
+    def resolve_ansible_vars(self, run: Any, *, strict: bool) -> dict[str, Any]:
+        """Return the host's ``ansible.vars`` resolved to values."""
         ...
 
 
@@ -130,6 +142,12 @@ class HostRunner(BaseRunner):
         runs = cast(_HostProvider, provider).get_host_runs(self._names(kwargs))
         if not runs:
             return PlanResult(success=True, has_changes=False, changes_summary="No changes")
+        for run in runs:
+            if run.ansible_vars:
+                try:  # warns about each unresolved reference; the values are discarded
+                    cast(_HostProvider, provider).resolve_ansible_vars(run, strict=False)
+                except ValueError as exc:
+                    logger.warning("%s", exc)
         names = ", ".join(r.name for r in runs)
         return PlanResult(
             success=True,
@@ -181,10 +199,9 @@ class HostRunner(BaseRunner):
         outcomes: list[ResourceOutcome] = []
         created = updated = 0
         for run in runs:
-            for playbook in run.playbooks:
-                error = self._run_playbook(provider, ansible_dir, run, playbook)
-                if error:
-                    return ApplyResult(success=False, error=error)
+            error = self._run_host(provider, ansible_dir, run)
+            if error:
+                return ApplyResult(success=False, error=error)
             action = "update" if run.name in known else "create"
             created += action == "create"
             updated += action == "update"
@@ -200,8 +217,39 @@ class HostRunner(BaseRunner):
         result["resource_outcomes_summary"] = [o.to_dict() for o in outcomes]
         return result
 
+    def _run_host(self, provider: ProviderBase, ansible_dir: Path, run: Any) -> str | None:
+        """Run every playbook of one host; return an error message or ``None``."""
+        if not run.ansible_vars:
+            return self._run_playbooks(provider, ansible_dir, run, None)
+        try:
+            values = cast(_HostProvider, provider).resolve_ansible_vars(run, strict=True)
+        except ValueError as exc:
+            return str(exc)
+        with tempfile.TemporaryDirectory(prefix="infrafoundry-vars-") as tmp:
+            vars_file = Path(tmp) / "vars.json"
+            fd = os.open(vars_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(values, handle)
+            return self._run_playbooks(provider, ansible_dir, run, vars_file)
+
+    def _run_playbooks(
+        self, provider: ProviderBase, ansible_dir: Path, run: Any, vars_file: Path | None
+    ) -> str | None:
+        """Run a host's playbooks in order; stop at the first error."""
+        for playbook in run.playbooks:
+            extra = vars_file if playbook != run.enrollment_playbook else None
+            error = self._run_playbook(provider, ansible_dir, run, playbook, extra)
+            if error:
+                return error
+        return None
+
     def _run_playbook(
-        self, provider: ProviderBase, ansible_dir: Path, run: Any, playbook: str
+        self,
+        provider: ProviderBase,
+        ansible_dir: Path,
+        run: Any,
+        playbook: str,
+        vars_file: Path | None = None,
     ) -> str | None:
         """Run one playbook against one host; return an error message or ``None``."""
         env: dict[str, str] | None = None
@@ -219,6 +267,7 @@ class HostRunner(BaseRunner):
             "inventory.yml",
             "--limit",
             run.name,
+            *(["-e", f"@{vars_file}"] if vars_file is not None else []),
             playbook,
         ]
         self.console.print(f"  [dim]host_ansible: {run.name}: {Path(playbook).name}[/dim]")

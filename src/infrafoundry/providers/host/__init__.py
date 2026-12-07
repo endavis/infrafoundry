@@ -9,6 +9,8 @@ forgets the host in the state database (ADR-0022).
 from __future__ import annotations
 
 import copy
+import logging
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, override
@@ -18,7 +20,7 @@ import yaml
 from infrafoundry.core.certs.install import CertificateTarget
 from infrafoundry.core.certs.ssh_installer import SshCertificateInstaller
 from infrafoundry.core.config.models import EnvironmentConfig
-from infrafoundry.core.exceptions import SchemaValidationError
+from infrafoundry.core.exceptions import OutputReferenceError, SchemaValidationError
 from infrafoundry.core.provider import ProviderBase, ResourceConfig
 from infrafoundry.core.provider_mixins import (
     ResourceGrouperMixin,
@@ -26,12 +28,21 @@ from infrafoundry.core.provider_mixins import (
     TerraformGeneratorMixin,
 )
 from infrafoundry.core.tailscale import process_tailscale_config
+from infrafoundry.core.terraform_outputs import PLACEHOLDER, resolve_output_values
 from infrafoundry.core.validation import ValidationLevel, ValidationReport
 from infrafoundry.secrets.environment import SecretRefLookup
 from infrafoundry.secrets.resolver import is_secret_uri
 
-from .schema import DEFAULT_SSH_PORT, check_hosts, tailscale_auth_ref
+from .schema import (
+    DEFAULT_SSH_PORT,
+    ansible_output_refs,
+    ansible_vars,
+    check_hosts,
+    tailscale_auth_ref,
+)
 from .validator import HostValidator
+
+logger = logging.getLogger(__name__)
 
 ENROLLMENT_PLAYBOOK = "tailscale.yml"
 """Name of the generated Tailscale enrollment playbook."""
@@ -45,6 +56,8 @@ class HostRun:
     playbooks: tuple[str, ...]
     tailscale_auth_ref: str | None = None
     enrollment_playbook: str | None = None
+    ansible_vars: tuple[tuple[str, Any], ...] = ()
+    """The host's ``ansible.vars`` as ordered ``(name, value-or-reference)`` pairs."""
 
 
 class HostProvider(
@@ -224,8 +237,105 @@ class HostProvider(
                 playbooks.append(enrollment)
             for playbook in (host.config.get("ansible") or {}).get("playbooks", []):
                 playbooks.append(str((self.repo_root / playbook).resolve()))
-            runs.append(HostRun(host.name, tuple(playbooks), ref, enrollment))
+            runs.append(
+                HostRun(
+                    host.name,
+                    tuple(playbooks),
+                    ref,
+                    enrollment,
+                    tuple(ansible_vars(host).items()),
+                )
+            )
         return runs
+
+    @override
+    def get_terraform_output_refs(self, resources: list[ResourceConfig] | None = None) -> list[str]:
+        """Return the ``outputs.<provider>.<output>`` refs in the hosts' ``ansible.vars`` (#1817).
+
+        Args:
+            resources: Resources to scan; ``None`` uses the last generation's hosts.
+
+        Returns:
+            Ordered, de-duplicated output references.
+        """
+        source = self._last_hosts if resources is None else resources
+        refs: list[str] = []
+        for resource in source:
+            if resource.type == "host":
+                refs.extend(ansible_output_refs(resource))
+        return list(dict.fromkeys(refs))
+
+    def _iac_binary(self) -> str:
+        """Return the path of the terraform or tofu binary the environment uses."""
+        env_config = self._load_environment_config()
+        tool = env_config.iac_tool.value if env_config is not None else "terraform"
+        name = "tofu" if tool == "opentofu" else tool
+        return shutil.which(name) or name
+
+    def resolve_ansible_vars(self, run: HostRun, *, strict: bool) -> dict[str, Any]:
+        """Resolve a host's ``ansible.vars`` into the values its playbooks receive.
+
+        ``outputs.*`` references come from the producer's Terraform outputs, ``secret://``
+        URIs from the secrets lookup, anything else is passed through.
+
+        Args:
+            run: The host run.
+            strict: When True an unresolved reference raises; when False it gets a
+                placeholder and a warning (plan).
+
+        Returns:
+            Variable name to value. Never logged.
+
+        Raises:
+            ValueError: If a reference does not resolve. The message names the variable
+                and the reference, never a value.
+        """
+        resolved: dict[str, Any] = {}
+        outputs = [
+            v for _, v in run.ansible_vars if isinstance(v, str) and v.startswith("outputs.")
+        ]
+        output_values: dict[str, str] = {}
+        if outputs:
+            try:
+                output_values = resolve_output_values(
+                    outputs,
+                    tool_path=self._iac_binary(),
+                    terraform_root=self.terraform_dir.parent,
+                    strict=strict,
+                )
+            except OutputReferenceError as exc:
+                raise ValueError(f"Host '{run.name}' ansible.vars: {exc}") from None
+            except OSError:
+                raise ValueError(
+                    f"Host '{run.name}' ansible.vars: the Terraform binary could not be run "
+                    f"to read {', '.join(dict.fromkeys(outputs))}"
+                ) from None
+        for name, value in run.ansible_vars:
+            if isinstance(value, str) and value.startswith("outputs."):
+                resolved[name] = output_values[value]
+            elif isinstance(value, str) and is_secret_uri(value):
+                resolved[name] = self._resolve_var_secret(run.name, name, value, strict)
+            else:
+                resolved[name] = value
+        return resolved
+
+    def _resolve_var_secret(self, host: str, var: str, ref: str, strict: bool) -> str:
+        """Return the value of a ``secret://`` reference; placeholder when lenient."""
+        env_config = self._load_environment_config()
+        problem = f"Host '{host}' ansible.vars.{var} secret '{ref}' does not resolve"
+        try:
+            if env_config is None:
+                raise KeyError("no environment")
+            with SecretRefLookup(env_config) as lookup:
+                value = lookup.lookup(ref)
+        except KeyError:
+            value = None
+        if value:
+            return str(value)
+        if strict:
+            raise ValueError(problem)
+        logger.warning("%s; using a placeholder for this command", problem)
+        return PLACEHOLDER
 
     def install_certificate(
         self, target: CertificateTarget, cert_pem: str, chain_pem: str, key_pem: str
