@@ -54,6 +54,7 @@ Keep InfraFoundry framework code and infrastructure configs in distinct reposito
   policies/                 # optional policy files
   notifications.yaml        # optional global notifications
   .sops.yaml                # per-env rules
+  secrets/age.key           # shared age key (git-ignored); .envrc points SOPS_AGE_KEY_FILE here
   infrafoundry.env          # settings for running InfraFoundry against this repo (committed, no secrets)
   ```
 - **Binding repo to CLI:** Prefer `INFRAFOUNDRY_CONFIG_REPO`. Alternatively, pass `--config-dir /path/to/config` to each `infra` command.

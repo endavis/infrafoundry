@@ -62,7 +62,7 @@ Cloning a config repo should give everything needed to run InfraFoundry against 
 
 | File | Scope | Holds |
 |------|-------|-------|
-| `.envrc.local` | One machine, git-ignored | `INFRAFOUNDRY_CONFIG_REPO`, `SOPS_AGE_KEY_FILE`, cache directories, personal tooling |
+| `.envrc.local` | One machine, git-ignored | `INFRAFOUNDRY_CONFIG_REPO`, cache directories, personal tooling, and `SOPS_AGE_KEY_FILE` only for a key kept outside the config repo |
 | `infrafoundry.env` | One config repo, committed | `INFRAFOUNDRY_STATE_BACKEND`, `INFRAFOUNDRY_STATE_CONNECTION` (no password), `INFRAFOUNDRY_LOG_LEVEL`, provider TLS flags such as `OPNSENSE_VERIFY_SSL`, `ANSIBLE_HOST_KEY_CHECKING` |
 
 The file is data, not a script:
@@ -91,6 +91,14 @@ OPNSENSE_VERIFY_SSL=false
 ```
 
 direnv watches the file, so editing it reloads the environment on the next prompt. Only direnv shells read it; runs without direnv (timers, cron, CI) do not.
+
+### SOPS age key
+
+After `infrafoundry.env`, `.envrc` sets `SOPS_AGE_KEY_FILE` to `$INFRAFOUNDRY_CONFIG_REPO/secrets/age.key` when the variable is unset and that file exists. Every directory that uses the config repo then finds the same key, with no path to copy between machines or repos.
+
+- A value already set by `.envrc.local`, `infrafoundry.env` or your shell wins. Set it in `.envrc.local` only when this machine keeps the key outside the config repo.
+- With no `secrets/age.key` in the config repo, nothing is set and behaviour is unchanged.
+- The CLI still switches to an environment's own key (`secrets/<env>/age.key`) when one exists.
 
 ## Validation and Checks
 
