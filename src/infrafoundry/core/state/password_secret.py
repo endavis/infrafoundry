@@ -140,5 +140,5 @@ def resolve_state_url(
     if url.get_backend_name() == "sqlite" or url.password:
         return connection_string
     password = _read_password(reference, env, loader or _sops_loader)
-    logger.debug("Resolved the state database password from %s", PASSWORD_SECRET_ENV)
+    logger.debug("Resolved the state database password from the configured SOPS secret")
     return url.set(password=password)
