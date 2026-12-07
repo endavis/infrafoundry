@@ -1687,3 +1687,144 @@ class TestOrphanCheck:
             runner, provider, state=["terraform_data.ova_vm_fw_test"], report_orphans=True
         )
         assert state_list.call_count == 1
+
+
+def _state_with_resources(path: Path) -> None:
+    path.write_text(
+        json.dumps(
+            {
+                "resources": [
+                    {"mode": "managed", "type": "t_a", "name": "x", "instances": [{}]},
+                    {"mode": "data", "type": "t_d", "name": "y", "instances": [{}]},
+                    {
+                        "module": "module.m",
+                        "mode": "managed",
+                        "type": "t_a",
+                        "name": "z",
+                        "instances": [{"index_key": 0}, {"index_key": "k"}],
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def _layout(tmp_path: Path) -> Path:
+    """Return generated/<env>/terraform/<provider> with a backend.tf."""
+    wd = tmp_path / "generated" / "prod" / "terraform" / "pve"
+    wd.mkdir(parents=True)
+    (wd / "backend.tf").write_text('terraform { backend "s3" {} }\n')
+    return wd
+
+
+def test_local_state_addresses_formats_each_kind(tmp_path: Path) -> None:
+    _state_with_resources(tmp_path / "terraform.tfstate")
+    assert TerraformRunner.local_state_addresses(tmp_path) == sorted(
+        ["t_a.x", "data.t_d.y", "module.m.t_a.z[0]", 'module.m.t_a.z["k"]']
+    )
+
+
+def test_local_state_addresses_missing_and_empty(tmp_path: Path) -> None:
+    assert TerraformRunner.local_state_addresses(tmp_path) == []
+    (tmp_path / "terraform.tfstate").write_text("")
+    assert TerraformRunner.local_state_addresses(tmp_path) == []
+
+
+def test_local_state_addresses_invalid_json_raises(tmp_path: Path) -> None:
+    (tmp_path / "terraform.tfstate").write_text("{not json")
+    with pytest.raises(TerraformError):
+        TerraformRunner.local_state_addresses(tmp_path)
+
+
+def test_recorded_backend_type(tmp_path: Path) -> None:
+    assert TerraformRunner.recorded_backend_type(tmp_path) is None
+    (tmp_path / ".terraform").mkdir()
+    recorded = tmp_path / ".terraform" / "terraform.tfstate"
+    recorded.write_text("{bad")
+    assert TerraformRunner.recorded_backend_type(tmp_path) is None
+    recorded.write_text(json.dumps({"backend": {"type": "s3"}}))
+    assert TerraformRunner.recorded_backend_type(tmp_path) == "s3"
+
+
+@pytest.mark.parametrize("recorded", ["local", None])
+def test_initialize_refuses_silent_switch_with_local_state(
+    runner: TerraformRunner, tmp_path: Path, recorded: str | None
+) -> None:
+    wd = _layout(tmp_path)
+    _state_with_resources(wd / "terraform.tfstate")
+    if recorded:
+        (wd / ".terraform").mkdir()
+        (wd / ".terraform" / "terraform.tfstate").write_text(
+            json.dumps({"backend": {"type": recorded}})
+        )
+    with (
+        patch("shutil.which", return_value="/usr/bin/terraform"),
+        patch("subprocess.run") as mock_run,
+    ):
+        result = runner.initialize(wd)
+    assert not result["success"]
+    assert "foundry state backend migrate --env prod" in result["error"]
+    mock_run.assert_not_called()
+
+
+def test_initialize_refuses_unreadable_local_state(runner: TerraformRunner, tmp_path: Path) -> None:
+    wd = _layout(tmp_path)
+    (wd / "terraform.tfstate").write_text("{broken")
+    with (
+        patch("shutil.which", return_value="/usr/bin/terraform"),
+        patch("subprocess.run") as mock_run,
+    ):
+        result = runner.initialize(wd)
+    assert not result["success"]
+    mock_run.assert_not_called()
+
+
+def test_initialize_reconfigures_when_local_state_is_empty(
+    runner: TerraformRunner, tmp_path: Path
+) -> None:
+    wd = _layout(tmp_path)
+    (wd / ".terraform").mkdir()
+    (wd / ".terraform" / "terraform.tfstate").write_text(json.dumps({"backend": {"type": "local"}}))
+    (wd / "terraform.tfstate").write_text(json.dumps({"resources": []}))
+    with (
+        patch("shutil.which", return_value="/usr/bin/terraform"),
+        patch("subprocess.run") as mock_run,
+    ):
+        mock_run.return_value = SimpleNamespace(returncode=0, stdout="", stderr="")
+        result = runner.initialize(wd)
+    assert result["success"]
+    assert "-reconfigure" in mock_run.call_args[0][0]
+
+
+def test_plan_is_refused_by_the_guard(
+    runner: TerraformRunner, provider: MagicMock, tmp_path: Path
+) -> None:
+    wd = _layout(tmp_path)
+    _state_with_resources(wd / "terraform.tfstate")
+    provider.terraform_dir = wd
+    with (
+        patch("shutil.which", return_value="/usr/bin/terraform"),
+        patch("subprocess.run") as mock_run,
+    ):
+        result = runner.plan(provider)
+    assert not result["success"]
+    assert "state backend migrate" in str(result.get("error"))
+    mock_run.assert_not_called()
+
+
+def test_initialize_migrate_state_force_copy_bypasses_guard(
+    runner: TerraformRunner, tmp_path: Path
+) -> None:
+    wd = _layout(tmp_path)
+    _state_with_resources(wd / "terraform.tfstate")
+    with (
+        patch("shutil.which", return_value="/usr/bin/terraform"),
+        patch("subprocess.run") as mock_run,
+    ):
+        mock_run.return_value = SimpleNamespace(returncode=0, stdout="", stderr="")
+        result = runner.initialize(wd, migrate_state=True, force_copy=True)
+    assert result["success"]
+    args = mock_run.call_args[0][0]
+    assert "-migrate-state" in args
+    assert "-force-copy" in args
