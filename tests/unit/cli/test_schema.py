@@ -183,3 +183,28 @@ class TestSchemaContent:
         assert "type" in props
         assert "provider" in props
         assert "config" in props
+
+    def test_resources_schema_accepts_aws_iam_resources(self) -> None:
+        """The free-form type/config model covers the aws IAM resource types."""
+        model = SCHEMA_MODELS["resources"]
+        doc = {
+            "resources": [
+                {"name": "svc-backup", "type": "iam_user", "provider": "aws", "config": {}},
+                {
+                    "name": "backup-access",
+                    "type": "iam_policy",
+                    "provider": "aws",
+                    "config": {
+                        "user": "svc-backup",
+                        "statements": [{"actions": ["s3:GetObject"], "resources": ["*"]}],
+                    },
+                },
+                {
+                    "name": "backup",
+                    "type": "iam_access_key",
+                    "provider": "aws",
+                    "config": {"user": "svc-backup"},
+                },
+            ]
+        }
+        assert len(model.model_validate(doc).resources) == 3  # type: ignore[attr-defined]

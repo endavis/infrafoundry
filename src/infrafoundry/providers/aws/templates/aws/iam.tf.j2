@@ -1,0 +1,32 @@
+# AWS IAM users, inline user policies and access keys
+
+{% for user in iam_users %}
+{% set c = user.config %}
+resource "aws_iam_user" "{{ user.name | to_terraform_name }}" {
+  name = {{ user.name | hcl_string }}
+
+  tags = {
+{% if c.get('description') %}
+    Description = {{ c.description | hcl_string }}
+{% endif %}
+{% for key, value in (c.get('tags') or {}).items() %}
+    {{ key | hcl_string }} = {{ value | hcl_string }}
+{% endfor %}
+  }
+}
+
+{% endfor %}
+{% for policy in iam_policies %}
+resource "aws_iam_user_policy" "{{ policy.name | to_terraform_name }}" {
+  name   = {{ policy.name | hcl_string }}
+  user   = aws_iam_user.{{ policy.config.user_tf }}.name
+  policy = jsonencode({{ policy.config.policy_document | hcl_json }})
+}
+
+{% endfor %}
+{% for key in iam_access_keys %}
+resource "aws_iam_access_key" "{{ key.name | to_terraform_name }}" {
+  user = aws_iam_user.{{ key.config.user_tf }}.name
+}
+
+{% endfor %}

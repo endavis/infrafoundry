@@ -73,6 +73,34 @@ def bucket(name: str = "example-tfstate-bucket", **extra: Any) -> ResourceConfig
     return res(name, "bucket", **extra)
 
 
+def iam_user(name: str = "svc-backup", **extra: Any) -> ResourceConfig:
+    """A valid IAM user."""
+    return res(name, "iam_user", **extra)
+
+
+def iam_policy(name: str = "backup-access", **extra: Any) -> ResourceConfig:
+    """A valid inline policy on the user ``svc-backup``."""
+    config: dict[str, Any] = {
+        "user": "svc-backup",
+        "statements": [
+            {
+                "sid": "ListBucket",
+                "actions": ["s3:ListBucket"],
+                "resources": ["arn:aws:s3:::example-tfstate-bucket"],
+            }
+        ],
+    }
+    config.update(extra)
+    return res(name, "iam_policy", **config)
+
+
+def iam_key(name: str = "backup", **extra: Any) -> ResourceConfig:
+    """A valid access key for the user ``svc-backup``."""
+    config: dict[str, Any] = {"user": "svc-backup"}
+    config.update(extra)
+    return res(name, "iam_access_key", **config)
+
+
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the host's AWS_* and override-gate variables out of every test."""

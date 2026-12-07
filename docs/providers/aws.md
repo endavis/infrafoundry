@@ -9,7 +9,7 @@ tags:
 
 # AWS Provider
 
-The AWS provider generates Terraform for the official `hashicorp/aws` provider. It manages EC2 instances, the security groups they use, EBS data volumes and S3 buckets, and can adopt resources that already exist.
+The AWS provider generates Terraform for the official `hashicorp/aws` provider. It manages EC2 instances, the security groups they use, EBS data volumes, S3 buckets and IAM users, and can adopt resources that already exist.
 
 ## Supported Resources
 
@@ -19,6 +19,9 @@ The AWS provider generates Terraform for the official `hashicorp/aws` provider. 
 | `instance` | `aws_instance`, `aws_ssm_parameter` (data) | EC2 instance with IMDSv2, an encrypted root volume, cloud-init and Tailscale |
 | `ebs_volume` | `aws_ebs_volume`, `aws_volume_attachment` | Data volume and its attachment to an instance |
 | `bucket` | `aws_s3_bucket`, `aws_s3_bucket_versioning`, `aws_s3_bucket_server_side_encryption_configuration`, `aws_s3_bucket_public_access_block`, `aws_s3_bucket_lifecycle_configuration` | S3 bucket with versioning, encryption and a public access block |
+| `iam_user` | `aws_iam_user` | IAM user; `description` becomes a `Description` tag |
+| `iam_policy` | `aws_iam_user_policy` | Inline policy on one `iam_user` |
+| `iam_access_key` | `aws_iam_access_key` | Access key of one `iam_user`; ID and secret are sensitive outputs |
 
 VPCs and subnets are referenced by ID; the provider does not create them.
 
@@ -225,6 +228,82 @@ bucket:
         time_amount: 90
 ```
 
+### IAM User, Policy and Access Key
+
+```yaml
+iam_user:
+  - name: svc-backup
+    description: Backup writer
+iam_policy:
+  - name: backup-access
+    user: svc-backup
+    statements:
+      - sid: ListBucket
+        actions: [s3:ListBucket]
+        resources: [arn:aws:s3:::example-tfstate-bucket]
+      - sid: ReadWrite
+        actions: [s3:GetObject, s3:PutObject]
+        resources: [arn:aws:s3:::example-tfstate-bucket/*]
+iam_access_key:
+  - name: backup
+    user: svc-backup
+```
+
+All three render into `iam.tf`. `iam_policy` and `iam_access_key` depend on the `iam_user` they name.
+
+`iam_user`:
+
+| Field | Required | Description |
+|-------|----------|-------------|
+| `name` | Yes | The user name. Up to 64 characters matching `^[A-Za-z][A-Za-z0-9_-]*$` |
+| `description` | No | Rendered as the `Description` tag; `aws_iam_user` has no description argument |
+| `tags` | No | Extra tags, a mapping of text to text |
+
+`iam_policy` (an inline policy, `aws_iam_user_policy`, on one user):
+
+| Field | Required | Description |
+|-------|----------|-------------|
+| `name` | Yes | The policy name. Up to 128 characters matching `^[A-Za-z][A-Za-z0-9_-]*$` |
+| `user` | Yes | Name of a declared `iam_user` |
+| `statements` | Yes | Non-empty list of statements, below |
+
+A statement takes `sid` (optional), `effect` (`Allow`, default, or `Deny`), `actions` and `resources` (each a non-empty list of non-empty strings). Other keys are rejected. The provider builds the policy document (`Version` `2012-10-17`) and renders it with `jsonencode`; a literal `${...}` in a value is escaped so Terraform does not interpolate it.
+
+`iam_access_key`:
+
+| Field | Required | Description |
+|-------|----------|-------------|
+| `name` | Yes | Names the key's outputs |
+| `user` | Yes | Name of a declared `iam_user` |
+
+#### IAM access key outputs
+
+| Output | Sensitive | Description |
+|--------|-----------|-------------|
+| `iam_access_key_<name>_id` | Yes | Access key ID |
+| `iam_access_key_<name>_secret` | Yes | Secret access key |
+
+`<name>` is the key's resource name with `-` replaced by `_`. A name that cannot match `^[a-z][a-z0-9_]*$` produces a validation warning, since it cannot be used in an `outputs.aws.*` reference.
+
+!!! danger "The secret is stored in Terraform state"
+    The secret access key is kept in plaintext in the Terraform state of this provider, and again in the state of any provider that consumes it. Use an encrypted remote backend.
+
+Another provider takes the values with an `outputs.aws.<output>` reference ([ADR-0029](../decisions/0029-providers-consume-other-providers-terraform-outputs-through-outputs-references.md)), for example in a Kubernetes secret:
+
+```yaml
+secrets:
+  - name: backup-s3
+    config:
+      namespace: backup
+      string_data_secrets:
+        AWS_ACCESS_KEY_ID: outputs.aws.iam_access_key_backup_id
+        AWS_SECRET_ACCESS_KEY: outputs.aws.iam_access_key_backup_secret
+```
+
+See [Kubernetes Secrets](kubernetes.md#secrets) for the rules.
+
+Not supported: `path`, `permissions_boundary`, `force_destroy`, access key status, managed policies, groups and roles.
+
 ## IPv6-only instances
 
 `ipv6_only: true` renders:
@@ -265,7 +344,7 @@ Set `import_id` on a security group, instance, volume or bucket and `foundry inf
 
 ## Validation
 
-`foundry infra doctor` and `foundry infra plan` check configuration only; no AWS API call is made. They reject credentials in settings, malformed or wrong-family CIDRs, a rule with both or neither CIDR, bad ports or protocols, duplicate rule names, unknown security group or instance references, a missing or doubled AMI source, mismatched availability zones, bad device names, invalid bucket names, bad lifecycle rules and unsupported transitions. A missing region is a warning.
+`foundry infra doctor` and `foundry infra plan` check configuration only; no AWS API call is made. They reject credentials in settings, malformed or wrong-family CIDRs, a rule with both or neither CIDR, bad ports or protocols, duplicate rule names, unknown security group or instance references, a missing or doubled AMI source, mismatched availability zones, bad device names, invalid bucket names, bad lifecycle rules and unsupported transitions, an IAM policy or key naming an undeclared `iam_user`, bad IAM names, and malformed policy statements. A key name unusable in an `outputs.aws.*` reference is a warning. A missing region is a warning.
 
 ## Generated Files
 
@@ -277,13 +356,14 @@ generated/{env}/terraform/aws/
 ├── instances.tf
 ├── ebs_volumes.tf
 ├── s3_buckets.tf
+├── iam.tf
 └── outputs.tf
 ```
 
-Outputs: `security_group_ids`, `instance_ids`, `instance_private_ips`, `instance_public_ips`, `instance_ipv6_addresses` and `ebs_volume_ids`, `bucket_names` and `bucket_arns`, each keyed by resource name.
+Outputs: `security_group_ids`, `instance_ids`, `instance_private_ips`, `instance_public_ips`, `instance_ipv6_addresses` and `ebs_volume_ids`, `bucket_names` and `bucket_arns`, each keyed by resource name. With `iam_access_key`, each key adds the sensitive `iam_access_key_<name>_id` and `iam_access_key_<name>_secret`.
 
 ## Out of scope
 
-VPCs, subnets and route tables, load balancers, IAM, Elastic IPs, Auto Scaling groups, and Ansible post-configuration. Credentials are never accepted in YAML.
+VPCs, subnets and route tables, load balancers, IAM groups, roles and managed policies, Elastic IPs, Auto Scaling groups, and Ansible post-configuration. Credentials are never accepted in YAML.
 
 See [ADR-0021](../decisions/0021-aws-provider-generates-hashicorpaws-terraform-with-credentials-from-the-standard-aws-chain.md).

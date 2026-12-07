@@ -17,6 +17,7 @@ from infrafoundry.core.validation_helpers import (
 from .validators import (
     BucketValidator,
     EbsVolumeValidator,
+    IamValidator,
     InstanceValidator,
     SecurityGroupValidator,
     SettingsValidator,
@@ -99,6 +100,7 @@ class AWSValidator:
                 InstanceValidator(self.report),
                 EbsVolumeValidator(self.report),
                 BucketValidator(self.report),
+                IamValidator(self.report),
             ),
             AWSConfigContext.from_resources(resources, reference_resources),
         )

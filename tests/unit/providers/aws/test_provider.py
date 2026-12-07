@@ -17,18 +17,32 @@ def test_registry_discovers_aws(tmp_path: Path) -> None:
 
 
 def test_metadata(provider: AWSProvider) -> None:
-    assert provider.get_resource_types() == ["security_group", "instance", "ebs_volume", "bucket"]
+    assert provider.get_resource_types() == [
+        "security_group",
+        "instance",
+        "ebs_volume",
+        "bucket",
+        "iam_user",
+        "iam_policy",
+        "iam_access_key",
+    ]
     assert provider.get_terraform_resource_types() == {
         "security_group": ["aws_security_group"],
         "instance": ["aws_instance"],
         "ebs_volume": ["aws_ebs_volume"],
         "bucket": ["aws_s3_bucket"],
+        "iam_user": ["aws_iam_user"],
+        "iam_policy": ["aws_iam_user_policy"],
+        "iam_access_key": ["aws_iam_access_key"],
     }
     assert provider.get_dependencies() == {
         "security_group": [],
         "instance": ["security_group"],
         "ebs_volume": ["instance"],
         "bucket": [],
+        "iam_user": [],
+        "iam_policy": ["iam_user"],
+        "iam_access_key": ["iam_user"],
     }
 
 
