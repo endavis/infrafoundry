@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796657488197,
+  "lastUpdate": 1796658580820,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -9276,6 +9276,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000025993213660750103",
             "extra": "mean: 84.03035566406862 usec\nrounds: 13718"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0715c8d589e97c1b84dd4e3e8444a5b7b42ffce4",
+          "message": "feat: default the sops age key to the config repository's secrets/age.key without direnv (merges PR #1810, addresses #1806)\n\nAt startup, after infrafoundry.env is read, foundry sets SOPS_AGE_KEY_FILE to\n<config repo>/secrets/age.key (made absolute) when the variable is unset or empty and the\nfile exists, mirroring the .envrc block. A value already set wins; infrafoundry.env may now\nset SOPS_AGE_KEY_FILE. The per-environment envs/<env>/age.key override is unchanged.\n\nconfig doctor's SOPS/Age Keys check reports the key in use and its source:\nSOPS_AGE_KEY_FILE, config repo default, or SOPS default.\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T15:48:47Z",
+          "tree_id": "312193dabe7fc50a014fa9b9b80e113ed64fb111",
+          "url": "https://github.com/endavis/infrafoundry/commit/0715c8d589e97c1b84dd4e3e8444a5b7b42ffce4"
+        },
+        "date": 1796658579870,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 83.24712391665363,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00008581484992502632",
+            "extra": "mean: 12.01242701190725 msec\nrounds: 84"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12892.159135870497,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000004963704961140087",
+            "extra": "mean: 77.56652624754298 usec\nrounds: 13887"
           }
         ]
       }
