@@ -87,6 +87,32 @@ def test_skips_provider_without_local_state(tmp_path: Path) -> None:
     runner.initialize.assert_not_called()
 
 
+def test_dry_run_reports_zero_resource_state_file(tmp_path: Path) -> None:
+    provider = _provider(tmp_path, "pve", {"pve"}, resources=0)
+    (provider.terraform_dir / "terraform.tfstate").write_text(
+        json.dumps({"resources": [], "outputs": {"x": {"value": 1}}})
+    )
+    runner = _runner()
+    (result,) = _migrator(runner).run({"pve": provider}, _backend(), dry_run=True)
+    assert result.status == "would_migrate"
+    assert result.resources == 0
+    runner.initialize.assert_not_called()
+
+
+def test_migrates_zero_resource_state_file(tmp_path: Path) -> None:
+    provider = _provider(tmp_path, "pve", {"pve"}, resources=0)
+    state_file = provider.terraform_dir / "terraform.tfstate"
+    state_file.write_text(json.dumps({"resources": [], "outputs": {"x": {"value": 1}}}))
+    runner = _runner(state_list=[])
+    (result,) = _migrator(runner).run({"pve": provider}, _backend(), dry_run=False)
+    assert result.status == "migrated"
+    assert result.resources == 0
+    assert result.backup is not None
+    assert result.backup.exists()
+    assert not state_file.exists()
+    runner.initialize.assert_called_once()
+
+
 def test_skips_provider_already_on_remote_backend(tmp_path: Path) -> None:
     provider = _provider(tmp_path, "pve", {"pve"})
     (provider.terraform_dir / ".terraform").mkdir()

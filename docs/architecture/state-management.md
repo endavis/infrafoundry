@@ -376,6 +376,10 @@ the local file. Only after that check does it remove the local `terraform.tfstat
 The run stops at the first failure and leaves the remaining providers untouched, with the local state
 and the backup of the failed provider in place.
 
+A provider is skipped as "no local state" only when its `terraform.tfstate` is missing or empty. A
+state file that holds outputs but no resources is still migrated (with a resource count of 0), since
+`terraform init` demands its migration too.
+
 Only local to remote is supported. `--to local` is refused, and a provider already on a remote
 backend is skipped; a move between remote locations stays a manual `terraform init -migrate-state`.
 
