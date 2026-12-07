@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796676951010,
+  "lastUpdate": 1796679481318,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -9466,6 +9466,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000009491370946751414",
             "extra": "mean: 84.32474582445026 usec\nrounds: 15147"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "eec1e324ab611b51f565fa692b59cb3a525f671d",
+          "message": "feat: let host playbooks consume outputs references as variables (merges PR #1819, addresses #1817)\n\nAdd ansible.vars to host entries. Values may be outputs.<provider>.<name>\nreferences, secret:// URIs or literals. The runner writes the resolved\nvalues to a mode-0600 extra-vars file passed with -e @path and deletes it\nafter the run. The producer provider is ordered first; apply fails on a\nmissing output, plan uses a placeholder with a warning.\n\nAddresses #1817\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T21:37:14Z",
+          "tree_id": "d3fc976a3ec5d702d17a2abf987595b36791fd3b",
+          "url": "https://github.com/endavis/infrafoundry/commit/eec1e324ab611b51f565fa692b59cb3a525f671d"
+        },
+        "date": 1796679479855,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 66.5629524544294,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00046114994889625936",
+            "extra": "mean: 15.023372057972102 msec\nrounds: 69"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10183.526831996864,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000013492199240409672",
+            "extra": "mean: 98.19780676160032 usec\nrounds: 11033"
           }
         ]
       }
