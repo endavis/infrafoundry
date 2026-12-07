@@ -257,10 +257,17 @@ class OCIProvider(
         self.render_outputs_terraform(resources_by_type)
 
     def _has_key_password(self) -> bool:
-        """Return whether ``provider_settings.oci.pass_phrase`` is set (value is not read out)."""
-        env_config = self._load_environment_config()
-        settings = env_config.get_provider_settings("oci") if env_config else None
-        return bool(settings and settings.get("pass_phrase"))
+        """Return whether the key passphrase resolves to a non-empty value.
+
+        Uses the resolution ``get_terraform_env_vars`` applies, so a ``secret://`` URI
+        that resolves to an empty string counts as unset and the variable is not declared
+        (#1828). The value is never read out. An unresolvable URI raises
+        ``SecretResolutionError`` here, as it would when the env vars are built for apply.
+        """
+        env_vars = self.build_terraform_env_vars(
+            provider_name="oci", mapping=self._OCI_SECRET_TFVARS
+        )
+        return bool(env_vars)
 
     @staticmethod
     def _resolve_compartments(

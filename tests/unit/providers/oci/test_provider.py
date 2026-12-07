@@ -563,3 +563,33 @@ def test_no_pass_phrase_leaves_generated_files_unchanged(
     assert "private_key_password" not in (tf_dir / "provider.tf").read_text()
     assert "oci_private_key_password" not in (tf_dir / "variables.tf").read_text()
     assert "TF_VAR_oci_private_key_password" not in provider.get_terraform_env_vars()
+
+
+def test_pass_phrase_uri_resolving_empty_declares_no_variable(
+    provider: OCIProvider, tmp_dirs: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A secret://env pass_phrase whose variable is empty is treated as unset (#1828)."""
+    monkeypatch.setenv("OCI_KEY_PASSPHRASE_TEST", "")
+    tf_dir = _generate_with_settings(
+        provider,
+        tmp_dirs,
+        _BASE_SETTINGS + "    pass_phrase: secret://env/OCI_KEY_PASSPHRASE_TEST\n",
+    )
+    assert "private_key_password" not in (tf_dir / "provider.tf").read_text()
+    assert "oci_private_key_password" not in (tf_dir / "variables.tf").read_text()
+    assert "TF_VAR_oci_private_key_password" not in provider.get_terraform_env_vars()
+
+
+def test_pass_phrase_uri_resolving_set_declares_variable(
+    provider: OCIProvider, tmp_dirs: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A secret://env pass_phrase with a value declares the variable and the env var."""
+    monkeypatch.setenv("OCI_KEY_PASSPHRASE_TEST", "placeholder-pass-phrase")
+    tf_dir = _generate_with_settings(
+        provider,
+        tmp_dirs,
+        _BASE_SETTINGS + "    pass_phrase: secret://env/OCI_KEY_PASSPHRASE_TEST\n",
+    )
+    assert 'variable "oci_private_key_password"' in (tf_dir / "variables.tf").read_text()
+    env_vars = provider.get_terraform_env_vars()
+    assert env_vars["TF_VAR_oci_private_key_password"] == "placeholder-pass-phrase"
