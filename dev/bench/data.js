@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796645049315,
+  "lastUpdate": 1796645856105,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -9200,6 +9200,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000004941646108854867",
             "extra": "mean: 78.40823141329942 usec\nrounds: 13975"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6f07113027e32225158d58a5c174ba65cfcd5f0a",
+          "message": "feat: resolve the state database password from the config repository's sops secrets (merges PR #1805, addresses #1800)\n\n* feat: resolve the state database password from the config repository's sops secrets\n\nAdd INFRAFOUNDRY_STATE_PASSWORD_SECRET=<path relative to the config repo>#<dotted.key>.\nWhen a PostgreSQL state URL has no password, StateManager decrypts the named\nkey through SecretManager and sets the password on the URL in memory only.\nPrecedence: password in the URL, the named secret, then libpq (~/.pgpass).\nErrors name the setting and the reference, never the value. state copy-db --to\npicks the setting up through StateManager.\n\nAddresses #1800\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\n* fix: log the state password resolution without naming the secret setting\n\nCodeQL (py/clear-text-logging-sensitive-data) flagged the debug line\nbecause the logged constant name contains PASSWORD and SECRET. It only\never held the variable name; log a fixed message instead.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T12:16:47Z",
+          "tree_id": "7f2f9532371d5ddd722382afaa8a84538f3268bd",
+          "url": "https://github.com/endavis/infrafoundry/commit/6f07113027e32225158d58a5c174ba65cfcd5f0a"
+        },
+        "date": 1796645855078,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 64.48752434880743,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0004868762282975547",
+            "extra": "mean: 15.506875323529039 msec\nrounds: 68"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10560.387341246022,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000009610680294738771",
+            "extra": "mean: 94.69349633552456 usec\nrounds: 11325"
           }
         ]
       }
