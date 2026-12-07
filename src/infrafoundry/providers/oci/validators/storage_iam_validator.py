@@ -20,7 +20,16 @@ LIFECYCLE_UNITS = ("DAYS", "YEARS")
 
 _OUTPUT_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 MAX_API_KEYS_PER_USER = 3
+USER_CAPABILITIES = (
+    "console_password",
+    "api_keys",
+    "auth_tokens",
+    "customer_secret_keys",
+    "smtp_credentials",
+)
 _TENANCY_TYPES = ("iam_user", "iam_group", "customer_secret_key", "api_key")
+#: Key resource types; each needs the user capability named after its plural (``<type>s``).
+_KEY_TYPES = ("api_key", "customer_secret_key")
 
 
 class StorageIamValidator(SpecializedValidator[OCIStorageIamContext]):
@@ -55,6 +64,7 @@ class StorageIamValidator(SpecializedValidator[OCIStorageIamContext]):
         # Counted over the whole environment so the limit holds on a filtered subset.
         api_keys = {(r.name, r.config.get("user")) for r in pool if r.type == "api_key"}
         key_counts = Counter(user for _, user in api_keys)
+        self._capability_conflicts(pool, resources)
         for res in resources:
             if res.type == "bucket":
                 self._bucket(res)
@@ -131,7 +141,50 @@ class StorageIamValidator(SpecializedValidator[OCIStorageIamContext]):
                 f"allowed: {', '.join(LIFECYCLE_UNITS)}",
             )
 
+    def _capabilities(self, res: ResourceConfig) -> None:
+        caps = res.config.get("capabilities")
+        if caps is None:
+            return
+        check = f"oci_iam_user_{res.name}_capabilities"
+        if not isinstance(caps, dict):
+            self._error(check, f"User '{res.name}' capabilities must be a mapping")
+            return
+        for key, value in caps.items():
+            if key not in USER_CAPABILITIES:
+                self._error(
+                    f"{check}_{key}",
+                    f"User '{res.name}' has unknown capability '{key}'; "
+                    f"allowed: {', '.join(USER_CAPABILITIES)}",
+                )
+            elif not isinstance(value, bool):
+                self._error(
+                    f"{check}_{key}",
+                    f"User '{res.name}' capability '{key}' must be true or false",
+                )
+
+    def _capability_conflicts(
+        self, pool: list[ResourceConfig], resources: list[ResourceConfig]
+    ) -> None:
+        """Warn on a key resource whose user disables the matching capability."""
+        disabled = {
+            (r.name, cap): True
+            for r in pool
+            if r.type == "iam_user" and isinstance(r.config.get("capabilities"), dict)
+            for cap in (f"{t}s" for t in _KEY_TYPES)
+            if r.config["capabilities"].get(cap) is False
+        }
+        for r in resources:
+            cap = f"{r.type}s" if r.type in _KEY_TYPES else None
+            if cap and (r.config.get("user"), cap) in disabled:
+                self._add(
+                    f"oci_{r.type}_{r.name}_capability",
+                    f"{r.type} '{r.name}' belongs to user '{r.config.get('user')}' whose "
+                    f"capability '{cap}' is false; OCI will not let the key be used",
+                    ValidationLevel.WARNING,
+                )
+
     def _user(self, res: ResourceConfig) -> None:
+        self._capabilities(res)
         if "email" not in res.config:
             return
         email = res.config["email"]
