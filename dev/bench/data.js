@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796645856105,
+  "lastUpdate": 1796657488197,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -9238,6 +9238,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000009610680294738771",
             "extra": "mean: 94.69349633552456 usec\nrounds: 11325"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a14d2db6a9818acf616cc166c325752f3511871d",
+          "message": "chore: synchronize with pyproject-template cff4fcb (merges PR #1808, addresses #1807)\n\nSyncs pyproject-template from c414996 to cff4fcb. Takes the following\ntemplate improvements:\n- endavis/pyproject-template#1372 (doit tasks renamed to <target>_<action>, ADR-9033)\n- endavis/pyproject-template#1374 (doc command guard: every `doit <name>` in docs is a real task)\n- endavis/pyproject-template#1353 (one tracking issue for surviving mutants)\n- endavis/pyproject-template#1371 (doit repo_actions_policy)\n- endavis/pyproject-template#1368 (Actions event policy for the dependabot workflows)\n- endavis/pyproject-template#1364 (distinct dependabot catch-all group names)\n- endavis/pyproject-template#1360 (helper annotations for tests/ as a package)\n- endavis/pyproject-template#1359, #1355 (mutant-killing test, filelock bump)\n- setup-uv 10.4.2 and minor dependency floors; uv.lock moves no major version\n\nLocal tasks follow the rule too: plan/apply/destroy become\ninfra_plan/infra_apply/infra_destroy (an `infra` target is added to\nNAMING_TARGETS), lint_blueprints becomes code_lint_blueprints and\ntest_integration becomes code_test_integration. Local docs, .copilot\ncommands, scripts and the hook test use the new names.\n\nThe mutants report job needs [mutate, merge], since the sharded run's\ncombined artifact comes from merge. The tests.* helper imports stay:\nupstream's #1351 fix assumes a global ignore_missing_imports. Each local\ndeviation is recorded in docs/development/pyproject-template-divergences.md.\n\nBREAKING CHANGE: doit task names changed with no aliases, for example\n`doit check` is now `doit code_check`, `doit pr` is `doit pr_create`,\n`doit issue` is `doit issue_create` and `doit plan` is `doit infra_plan`.\nSee ADR-9033 for the full table.\n\nAddresses #1807\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1seJg9hP5oAAH8MdRKN\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T15:30:31Z",
+          "tree_id": "71f902168aa8314e82b61dc7523a078235b58b19",
+          "url": "https://github.com/endavis/infrafoundry/commit/a14d2db6a9818acf616cc166c325752f3511871d"
+        },
+        "date": 1796657487144,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 79.71442086909838,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0007849787137730792",
+            "extra": "mean: 12.54478159782572 msec\nrounds: 92"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 11900.461352296763,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000025993213660750103",
+            "extra": "mean: 84.03035566406862 usec\nrounds: 13718"
           }
         ]
       }
