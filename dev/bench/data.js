@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796642800241,
+  "lastUpdate": 1796645049315,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -9162,6 +9162,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000006206139817166376",
             "extra": "mean: 78.01698993087504 usec\nrounds: 13904"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "38cd71fa04f3251757e16c7d536083e80638fd71",
+          "message": "feat: read the config repository's infrafoundry.env without direnv (merges PR #1804, addresses #1799)\n\n* feat: read the config repository's infrafoundry.env without direnv\n\nThe CLI now reads <config repo>/infrafoundry.env at startup, once the\nconfig repository is resolved and before any manager is created, so\ntimers, cron and CI use the same settings as a direnv shell.\n\nThe parser follows the .envrc loader rules from #1798. Only\nINFRAFOUNDRY_* plus an explicit allow-list are applied, keys already\nset in the environment win, and unknown keys warn and are not applied.\nconfig doctor reports the keys taken from the file and warns on a state\ndatabase mismatch.\n\nAddresses #1799\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\n* fix: match the .envrc loader's key rules in the infrafoundry.env parser\n\nDo not strip whitespace around the key, so \" KEY=1\" and \"KEY =1\" are\nrejected as the shell loader rejects them. Split lines on \"\\n\" only and\nread the file without newline translation. CRLF tolerance (one trailing\n\"\\r\" dropped) is the one intentional difference and is documented.\n\nAddresses #1799\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\n* test: assert the full masked url in the doctor state mismatch check\n\nAddresses #1799\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T12:03:12Z",
+          "tree_id": "ef3bf9af79cf4e11b2717d81ddf314cf6791c69e",
+          "url": "https://github.com/endavis/infrafoundry/commit/38cd71fa04f3251757e16c7d536083e80638fd71"
+        },
+        "date": 1796645048348,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 81.70116222500288,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0006069525971134426",
+            "extra": "mean: 12.239727964285578 msec\nrounds: 84"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12753.762991144094,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000004941646108854867",
+            "extra": "mean: 78.40823141329942 usec\nrounds: 13975"
           }
         ]
       }
