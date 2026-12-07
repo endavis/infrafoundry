@@ -241,33 +241,45 @@ def _check_config_env(config_env: ConfigEnvResult | None) -> CheckResult | None:
     return CheckResult(name=name, status="ok", message=message)
 
 
-def _check_sops_keys() -> CheckResult:
-    """Check if SOPS/age keys are configured.
+def _check_sops_keys(config_age_key: Path | None = None) -> CheckResult:
+    """Check if SOPS/age keys are configured and report which source supplies the key.
+
+    Args:
+        config_age_key: The config repository key foundry applied at startup, if any.
 
     Returns:
-        A ``CheckResult`` describing SOPS key availability.
+        A ``CheckResult`` describing SOPS key availability and its source.
     """
-    age_key_file = Path.home() / ".config" / "sops" / "age" / "keys.txt"
-    if age_key_file.exists():
-        return CheckResult(
-            name="SOPS/Age Keys",
-            status="ok",
-            message=f"Found at {age_key_file}",
+    name = "SOPS/Age Keys"
+    env_value = os.getenv("SOPS_AGE_KEY_FILE")
+    if env_value:
+        key_path = Path(env_value)
+        if not key_path.is_file():
+            return CheckResult(
+                name=name,
+                status="warning",
+                message=f"{key_path} does not exist",
+                suggestion="Point SOPS_AGE_KEY_FILE at an existing age key file",
+            )
+        source = (
+            "config repo default"
+            if config_age_key is not None and key_path == config_age_key
+            else "SOPS_AGE_KEY_FILE"
         )
+        return CheckResult(name=name, status="ok", message=f"{key_path} ({source})")
 
-    sops_key_file = os.getenv("SOPS_AGE_KEY_FILE")
-    if sops_key_file and Path(sops_key_file).exists():
-        return CheckResult(
-            name="SOPS/Age Keys",
-            status="ok",
-            message=f"Found via SOPS_AGE_KEY_FILE: {sops_key_file}",
-        )
+    default_key = Path.home() / ".config" / "sops" / "age" / "keys.txt"
+    if default_key.exists():
+        return CheckResult(name=name, status="ok", message=f"{default_key} (SOPS default)")
 
     return CheckResult(
-        name="SOPS/Age Keys",
+        name=name,
         status="warning",
         message="Not found",
-        suggestion="Run 'age-keygen' and configure SOPS_AGE_KEY_FILE",
+        suggestion=(
+            "Run 'age-keygen', save the key as the config repository's secrets/age.key "
+            "or set SOPS_AGE_KEY_FILE"
+        ),
     )
 
 
@@ -492,7 +504,7 @@ def doctor(ctx: click.Context, output_format: str, deep: bool) -> None:
         env_file_check = _check_config_env(ctx.obj.get("config_env"))
         if env_file_check is not None:
             results.append(env_file_check)
-        results.append(_check_sops_keys())
+        results.append(_check_sops_keys(ctx.obj.get("age_key_default")))
         results.append(_check_consistency(config_dir, deep))
         results.append(_check_blueprints())
         results.extend(_check_requirements(config_dir))
