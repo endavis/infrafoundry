@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796680096903,
+  "lastUpdate": 1796681774147,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -9542,6 +9542,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000007384258484974452",
             "extra": "mean: 94.21959706190448 usec\nrounds: 11436"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f524679a892d5c566f1aa94c8b50b874b76939f0",
+          "message": "feat: add an api_key resource to the oci provider (merges PR #1823, addresses #1822)\n\nAn api_key renders a tls_private_key (RSA 2048) and an\noci_identity_api_key on the named iam_user. The fingerprint, user OCID,\ntenancy OCID and the private key (sensitive) are outputs, so another\nprovider or a host's ansible.vars can consume them through outputs.oci.*.\nhashicorp/tls is required only when an api_key is declared. The\nvalidator rejects a missing or unknown user and more than three keys per\nuser, counted across the whole environment.\n\nAddresses #1822\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T22:15:21Z",
+          "tree_id": "f582ee13f12f15a7135e1cbd6a8314afc19c5dab",
+          "url": "https://github.com/endavis/infrafoundry/commit/f524679a892d5c566f1aa94c8b50b874b76939f0"
+        },
+        "date": 1796681773474,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 71.28211839443813,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00038590689071797533",
+            "extra": "mean: 14.028763770270135 msec\nrounds: 74"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 11269.20682961891,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000006776485106954131",
+            "extra": "mean: 88.73738987305613 usec\nrounds: 12363"
           }
         ]
       }
