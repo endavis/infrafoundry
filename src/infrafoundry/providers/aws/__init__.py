@@ -1,7 +1,8 @@
 """AWS provider for InfraFoundry.
 
 Generates ``hashicorp/aws`` Terraform for EC2 instances, security groups,
-EBS volumes and S3 buckets. Credentials come from Terraform's standard AWS chain; only the
+EBS volumes, S3 buckets and IAM users, policies and access keys.
+Credentials come from Terraform's standard AWS chain; only the
 region and profile are passed through ``provider_settings.aws``.
 """
 
@@ -12,7 +13,7 @@ from pathlib import Path
 from typing import Any, ClassVar, override
 
 from infrafoundry.core.config.models import EnvironmentConfig
-from infrafoundry.core.exceptions import SchemaValidationError
+from infrafoundry.core.exceptions import ConfigurationError, SchemaValidationError
 from infrafoundry.core.provider import ProviderBase, ResourceConfig
 from infrafoundry.core.provider_mixins import (
     CloudInitMixin,
@@ -29,6 +30,7 @@ from .validator import AWSValidator, check_tailscale_blocks, env_region_set
 from .validators import (
     BucketValidator,
     EbsVolumeValidator,
+    IamValidator,
     InstanceValidator,
     SecurityGroupValidator,
     SettingsValidator,
@@ -115,7 +117,15 @@ class AWSProvider(
     @override
     def get_resource_types(self) -> list[str]:
         """Get supported resource types."""
-        return ["security_group", "instance", "ebs_volume", "bucket"]
+        return [
+            "security_group",
+            "instance",
+            "ebs_volume",
+            "bucket",
+            "iam_user",
+            "iam_policy",
+            "iam_access_key",
+        ]
 
     @override
     def get_terraform_resource_types(self) -> dict[str, list[str]]:
@@ -125,6 +135,9 @@ class AWSProvider(
             "instance": ["aws_instance"],
             "ebs_volume": ["aws_ebs_volume"],
             "bucket": ["aws_s3_bucket"],
+            "iam_user": ["aws_iam_user"],
+            "iam_policy": ["aws_iam_user_policy"],
+            "iam_access_key": ["aws_iam_access_key"],
         }
 
     @override
@@ -135,6 +148,9 @@ class AWSProvider(
             "instance": ["security_group"],
             "ebs_volume": ["instance"],
             "bucket": [],
+            "iam_user": [],
+            "iam_policy": ["iam_user"],
+            "iam_access_key": ["iam_user"],
         }
 
     @override
@@ -185,6 +201,7 @@ class AWSProvider(
         """Generate Terraform configuration for AWS resources."""
         resources_by_type = self.prepare_terraform_generation(resources)
         self._validate_resource_configs(resources)
+        resources_by_type = self._resolve_iam_refs(resources_by_type)
 
         # Process instances first so ``tailscale:`` blocks populate
         # ``terraform_secrets`` before the secret variables are collected.
@@ -227,7 +244,67 @@ class AWSProvider(
                 context={"buckets": buckets},
                 output_name="s3_buckets.tf",
             )
+        iam_users = resources_by_type.get("iam_user", [])
+        iam_policies = resources_by_type.get("iam_policy", [])
+        iam_keys = resources_by_type.get("iam_access_key", [])
+        if iam_users or iam_policies or iam_keys:
+            self.render_and_write_terraform(
+                "aws/iam.tf.j2",
+                context={
+                    "iam_users": iam_users,
+                    "iam_policies": iam_policies,
+                    "iam_access_keys": iam_keys,
+                },
+                output_name="iam.tf",
+            )
         self.render_outputs_terraform(resources_by_type)
+
+    @staticmethod
+    def _policy_document(statements: list[dict[str, Any]]) -> dict[str, Any]:
+        """Build the IAM policy document for an ``iam_policy``'s statements."""
+        rendered: list[dict[str, Any]] = []
+        for s in statements:
+            item: dict[str, Any] = {}
+            if s.get("sid"):
+                item["Sid"] = s["sid"]
+            item["Effect"] = s.get("effect", "Allow")
+            item["Action"] = list(s["actions"])
+            item["Resource"] = list(s["resources"])
+            rendered.append(item)
+        return {"Version": "2012-10-17", "Statement": rendered}
+
+    @classmethod
+    def _resolve_iam_refs(
+        cls, resources_by_type: dict[str, list[ResourceConfig]]
+    ) -> dict[str, list[ResourceConfig]]:
+        """Resolve the ``user`` of policies and keys, and build the policy documents.
+
+        Sets ``user_tf`` on policies and keys and ``policy_document`` on policies, on
+        deep copies.
+
+        Raises:
+            ConfigurationError: If a reference names an undefined ``iam_user``.
+        """
+        users = {u.name for u in resources_by_type.get("iam_user", [])}
+        resolved = dict(resources_by_type)
+        for type_name in ("iam_policy", "iam_access_key"):
+            copies: list[ResourceConfig] = []
+            for resource in resources_by_type.get(type_name, []):
+                item = copy.deepcopy(resource)
+                ref = item.config.get("user")
+                if not isinstance(ref, str) or ref not in users:
+                    raise ConfigurationError(
+                        f"AWS {type_name} '{item.name}' references undefined iam_user '{ref}'"
+                    )
+                item.config["user_tf"] = ref.replace("-", "_")
+                if type_name == "iam_policy":
+                    item.config["policy_document"] = cls._policy_document(
+                        item.config.get("statements") or []
+                    )
+                copies.append(item)
+            if copies:
+                resolved[type_name] = copies
+        return resolved
 
     def _process_cloud_init_snippets(self, instance: ResourceConfig) -> ResourceConfig:
         """Merge cloud-init snippets or the tailscale module into the instance config.
@@ -273,6 +350,7 @@ class AWSProvider(
                 InstanceValidator(report),
                 EbsVolumeValidator(report),
                 BucketValidator(report),
+                IamValidator(report),
             ),
             AWSConfigContext.from_resources(resources),
         )

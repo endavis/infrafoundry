@@ -15,10 +15,12 @@ class AWSConfigContext(ValidationContext):
 
     Attributes:
         security_group_names: Names of the declared ``security_group`` resources.
+        iam_user_names: Names of the declared ``iam_user`` resources.
         instances_by_name: Declared ``instance`` resources keyed by name.
     """
 
     security_group_names: frozenset[str] = frozenset()
+    iam_user_names: frozenset[str] = frozenset()
     instances_by_name: dict[str, ResourceConfig] = field(default_factory=dict)
 
     @classmethod
@@ -42,6 +44,7 @@ class AWSConfigContext(ValidationContext):
             resources=resources,
             reference_resources=list(reference_resources or []),
             security_group_names=frozenset(r.name for r in pool if r.type == "security_group"),
+            iam_user_names=frozenset(r.name for r in pool if r.type == "iam_user"),
             instances_by_name={r.name: r for r in pool if r.type == "instance"},
         )
 

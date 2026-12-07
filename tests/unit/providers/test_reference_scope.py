@@ -206,6 +206,11 @@ def test_aws_context_indexes_include_reference_resources() -> None:
     ctx = AWSConfigContext.from_resources([vol], [sg, inst, vol])
     assert ctx.security_group_names == {"example-sg"}
     assert set(ctx.instances_by_name) == {"example-vm"}
+    user = ResourceConfig(name="example-user", type="iam_user", provider="aws", config={})
+    key = ResourceConfig(name="key", type="iam_access_key", provider="aws", config={})
+    ictx = AWSConfigContext.from_resources([key], [user, key])
+    assert ictx.iam_user_names == {"example-user"}
+    assert AWSConfigContext.from_resources([key]).iam_user_names == frozenset()
     assert ctx.resources == [vol]
     assert AWSConfigContext.from_resources([vol]).security_group_names == frozenset()
     with patch("infrafoundry.providers.aws.validator.run_validators") as run:
