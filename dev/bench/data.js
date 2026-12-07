@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796661926737,
+  "lastUpdate": 1796663166303,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -9352,6 +9352,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000006749372312400006",
             "extra": "mean: 95.07515221630412 usec\nrounds: 11280"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6fe5b1b5c3d09e8f2687c23ec72cd9453754c098",
+          "message": "fix: warn about a moved state location once and only for existing remote state (merges PR #1812, addresses #1796)\n\nThe per-provider state location warning (#1464) printed twice, once styled\nand once through the logger's console handler, on every run that loaded\nresources, even for providers that never had remote state. It also pointed\nonly at a manual terraform init -migrate-state.\n\n- The orchestrator now logs the message at debug level and shows each\n  (env, provider, location) warning at most once per process.\n- It warns only when the provider's recorded backend\n  (.terraform/terraform.tfstate) is the configured remote type at the\n  bare location the derived location leaves behind. Local-only,\n  uninitialised and already-moved providers get no warning.\n- The message names the fixes in order of effort: pin with\n  backend.bare_key_provider, use {provider}, or move the state with\n  terraform init -migrate-state.\n- read_recorded_backend in core/backend_keys.py is the one parser of the\n  recorded backend; TerraformRunner.recorded_backend_type delegates to it.\n\nTwo existing tests asserted the old behaviour and were rewritten to the new\ncontract, with the repo admin's approval. state-management.md and ADR-0025\ndescribe the new rule.\n\nAddresses #1796\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T17:05:15Z",
+          "tree_id": "0f2cf1826dbf5b1b99cf5ce455868728449e806a",
+          "url": "https://github.com/endavis/infrafoundry/commit/6fe5b1b5c3d09e8f2687c23ec72cd9453754c098"
+        },
+        "date": 1796663165425,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 44.29231581574942,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0008750861265298445",
+            "extra": "mean: 22.577279638298364 msec\nrounds: 47"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6053.731273650717,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000021556806779993254",
+            "extra": "mean: 165.18737862590118 usec\nrounds: 6550"
           }
         ]
       }
