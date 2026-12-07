@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796641413490,
+  "lastUpdate": 1796642800241,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -9124,6 +9124,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000010664493695396352",
             "extra": "mean: 170.1256283341379 usec\nrounds: 6261"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "28fef93bc2089b13450dbbc74a8e3f2ab349daee",
+          "message": "chore: default the sops age key to the config repository's secrets/age.key (merges PR #1803, addresses #1802)\n\nAfter the infrafoundry.env loader, .envrc sets SOPS_AGE_KEY_FILE to\n$INFRAFOUNDRY_CONFIG_REPO/secrets/age.key when it is unset and the file\nexists, so every directory that uses a config repo finds the same key\ninstead of each machine hard-coding the path in .envrc.local. A value\nalready set wins; without the file nothing changes. The CLI's per-env key\nswitch still applies on top.\n\ntests/test_envrc_age_key.py runs the marked block from .envrc in bash. The\ndirenv guide, the config-repo layout, the .envrc.local example and the\ntemplate divergence entry describe the default.\n\nAddresses #1802\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T11:25:44Z",
+          "tree_id": "7b6ff075a47c05edc28b839ae3fadc8fb263b98c",
+          "url": "https://github.com/endavis/infrafoundry/commit/28fef93bc2089b13450dbbc74a8e3f2ab349daee"
+        },
+        "date": 1796642799287,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 82.97876449642285,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00007571963973045033",
+            "extra": "mean: 12.051276083329839 msec\nrounds: 84"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12817.720869339157,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000006206139817166376",
+            "extra": "mean: 78.01698993087504 usec\nrounds: 13904"
           }
         ]
       }
