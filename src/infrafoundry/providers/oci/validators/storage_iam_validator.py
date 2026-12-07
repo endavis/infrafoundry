@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from typing import override
 
 from infrafoundry.core.protocols import SpecializedValidator
@@ -18,7 +19,8 @@ LIFECYCLE_ACTIONS = ("DELETE", "ARCHIVE", "INFREQUENT_ACCESS", "ABORT")
 LIFECYCLE_UNITS = ("DAYS", "YEARS")
 
 _OUTPUT_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
-_TENANCY_TYPES = ("iam_user", "iam_group", "customer_secret_key")
+MAX_API_KEYS_PER_USER = 3
+_TENANCY_TYPES = ("iam_user", "iam_group", "customer_secret_key", "api_key")
 
 
 class StorageIamValidator(SpecializedValidator[OCIStorageIamContext]):
@@ -50,6 +52,9 @@ class StorageIamValidator(SpecializedValidator[OCIStorageIamContext]):
         pool = [*context.reference_resources, *resources]
         users = {r.name for r in pool if r.type == "iam_user"}
         compartments = {r.name for r in pool if r.type == "compartment"}
+        # Counted over the whole environment so the limit holds on a filtered subset.
+        api_keys = {(r.name, r.config.get("user")) for r in pool if r.type == "api_key"}
+        key_counts = Counter(user for _, user in api_keys)
         for res in resources:
             if res.type == "bucket":
                 self._bucket(res)
@@ -61,6 +66,8 @@ class StorageIamValidator(SpecializedValidator[OCIStorageIamContext]):
                 self._policy(res, compartments)
             elif res.type == "customer_secret_key":
                 self._key(res, users)
+            elif res.type == "api_key":
+                self._api_key(res, users, key_counts)
             if res.type in _TENANCY_TYPES and res.config.get("compartment"):
                 self._add(
                     f"oci_{res.type}_{res.name}_compartment",
@@ -175,5 +182,26 @@ class StorageIamValidator(SpecializedValidator[OCIStorageIamContext]):
                 f"Customer secret key '{res.name}' cannot be referenced as "
                 f"outputs.oci.customer_secret_key_<name>_secret: its output name must match "
                 f"{_OUTPUT_NAME.pattern}",
+                ValidationLevel.WARNING,
+            )
+
+    def _api_key(self, res: ResourceConfig, users: set[str], key_counts: Counter[object]) -> None:
+        user = res.config.get("user")
+        if not user or user not in users:
+            self._error(
+                f"oci_api_key_{res.name}_user",
+                f"API key '{res.name}' references user '{user}' which is not a defined iam_user",
+            )
+        elif key_counts[user] > MAX_API_KEYS_PER_USER:
+            self._error(
+                f"oci_api_key_{res.name}_limit",
+                f"User '{user}' has {key_counts[user]} API keys; OCI allows at most "
+                f"{MAX_API_KEYS_PER_USER} per user",
+            )
+        if not _OUTPUT_NAME.match(res.name.replace("-", "_")):
+            self._add(
+                f"oci_api_key_{res.name}_name",
+                f"API key '{res.name}' cannot be referenced as outputs.oci.api_key_<name>_*: "
+                f"its output name must match {_OUTPUT_NAME.pattern}",
                 ValidationLevel.WARNING,
             )

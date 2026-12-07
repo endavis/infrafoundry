@@ -1,4 +1,4 @@
-# OCI IAM users, groups, policies and customer secret keys
+# OCI IAM users, groups, policies, customer secret keys and API keys
 
 {% for user in users %}
 resource "oci_identity_user" "{{ user.name | to_terraform_name }}" {
@@ -50,6 +50,19 @@ resource "oci_identity_policy" "{{ policy.name | to_terraform_name }}" {
 resource "oci_identity_customer_secret_key" "{{ key.name | to_terraform_name }}" {
   display_name = {{ key.name | tojson }}
   user_id      = oci_identity_user.{{ key.config.user_tf }}.id
+}
+
+{% endfor %}
+{% for key in api_keys %}
+# The private key is generated here and lives only in the Terraform state.
+resource "tls_private_key" "{{ key.name | to_terraform_name }}" {
+  algorithm = "RSA"
+  rsa_bits  = 2048
+}
+
+resource "oci_identity_api_key" "{{ key.name | to_terraform_name }}" {
+  user_id   = oci_identity_user.{{ key.config.user_tf }}.id
+  key_value = tls_private_key.{{ key.name | to_terraform_name }}.public_key_pem
 }
 
 {% endfor %}
