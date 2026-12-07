@@ -30,9 +30,9 @@ You are a senior coding partner. Your goal is efficient, tested, and compliant c
 - **Plan First:** Before writing code, you MUST present a checklist:
   1. Implementation Plan
   2. Test Plan (Mandatory)
-  3. Validation Plan (`doit check`)
+  3. Validation Plan (`doit code_check`)
 - **No Shortcuts:** Tests are created *with* the implementation, not after.
-- **Pre-Commit Validation:** Run `doit check` locally *before* staging files to avoid pre-commit hook failures.
+- **Pre-Commit Validation:** Run `doit code_check` locally *before* staging files to avoid pre-commit hook failures.
 
 ### 3. Error Recovery Protocol
 - **Stop on Error:** If an action fails or you realize a mistake, **STOP**. Do not attempt to "fix it quickly" or revert silently.
@@ -227,9 +227,9 @@ Generated artifacts should be reviewed (and optionally validated with native Ter
 ## Development & Testing
 
 - **Use `uv` for Python package management**
-- **Run tests:** `doit test` or `uv run pytest`
-- **Format/lint:** `doit format`, `doit lint`
-- **Coverage:** `doit coverage`
+- **Run tests:** `doit code_test` or `uv run pytest`
+- **Format/lint:** `doit code_format`, `doit code_lint`
+- **Coverage:** `doit code_coverage`
 - **Add dependencies:** `uv pip install <package>`
 - **Temporary files:** Use `tmp/` (git-ignored); keep root directory clean
 
@@ -307,9 +307,9 @@ InfraFoundry is synced from pyproject-template. Know which layer a file belongs 
 - **Dev tooling from the template**: `tools/doit/`, `tools/hooks/`, the AI config roots and their tests. Local changes here are divergences; record them in [pyproject-template Divergences](docs/development/pyproject-template-divergences.md) so a template sync does not undo them.
 - **Template management**: `tools/pyproject_template/`, `bootstrap.py` and `.config/pyproject_template/`. Used only to sync with the template.
 
-**ADR numbering:** template decisions use the 9XXX series (`doit adr --template`), project decisions the 0001 series (`doit adr`). See [docs/decisions/README.md](docs/decisions/README.md).
+**ADR numbering:** template decisions use the 9XXX series (`doit adr_create --template`), project decisions the 0001 series (`doit adr_create`). See [docs/decisions/README.md](docs/decisions/README.md).
 
-**Docs and AI config are test-guarded.** Editing docs, `AGENTS.md`, rule files or agent commands and skills can fail `doit check`, for example in `tests/test_cross_agent_contract.py` or the strict docs build. A change to one agent's command, skill or rule must be mirrored across `.claude/`, `.github/` and `.agents/`; edit shared skills in `.agents/skills/` and regenerate the Claude copies with `doit skills_sync`.
+**Docs and AI config are test-guarded.** Editing docs, `AGENTS.md`, rule files or agent commands and skills can fail `doit code_check`, for example in `tests/test_cross_agent_contract.py` or the strict docs build. A change to one agent's command, skill or rule must be mirrored across `.claude/`, `.github/` and `.agents/`; edit shared skills in `.agents/skills/` and regenerate the Claude copies with `doit agent_skills_sync`.
 
 ## Common Pitfalls
 
@@ -384,20 +384,20 @@ The tool hierarchy (prefer higher over lower):
 
 | Task | Preferred Tool | Do NOT Use |
 | :--- | :--- | :--- |
-| Run all checks (test, lint, type) | `doit check` | `pytest`, `ruff`, `mypy` separately |
-| Run tests only | `doit test` | `pytest` directly |
-| Run tests with coverage | `doit coverage` | `pytest --cov` directly |
-| Lint code | `doit lint` | `ruff check` directly |
-| Format code | `doit format` | `ruff format` directly |
-| Type-check | `doit type_check` | `mypy` directly |
-| Security audit | `doit audit` | `pip-audit` directly |
-| Create issues | `doit issue --type=<type>` | `gh issue create` |
-| Create PRs | `doit pr` | `gh pr create` |
+| Run all checks (test, lint, type) | `doit code_check` | `pytest`, `ruff`, `mypy` separately |
+| Run tests only | `doit code_test` | `pytest` directly |
+| Run tests with coverage | `doit code_coverage` | `pytest --cov` directly |
+| Lint code | `doit code_lint` | `ruff check` directly |
+| Format code | `doit code_format` | `ruff format` directly |
+| Type-check | `doit code_type_check` | `mypy` directly |
+| Security audit | `doit deps_audit` | `pip-audit` directly |
+| Create issues | `doit issue_create --type=<type>` | `gh issue create` |
+| Create PRs | `doit pr_create` | `gh pr create` |
 | Merge PRs | `doit pr_merge` | `gh pr merge` |
-| Create ADRs | `doit adr` | Manual file creation |
-| Sync GitHub labels | `doit labels_sync` | `gh label create` / `gh label edit` manually |
-| Commit (AI agents) | `git commit` with a conventional message (`-F <file>`) | `doit commit` (humans at a terminal only), `git commit` without format |
-| Create a worktree | `doit worktree --branch=<branch>` | `git worktree add` by hand |
+| Create ADRs | `doit adr_create` | Manual file creation |
+| Sync GitHub labels | `doit repo_labels_sync` | `gh label create` / `gh label edit` manually |
+| Commit (AI agents) | `git commit` with a conventional message (`-F <file>`) | `doit code_commit` (humans at a terminal only), `git commit` without format |
+| Create a worktree | `doit worktree_create --branch=<branch>` | `git worktree add` by hand |
 | Install/add packages | `uv add <pkg>` | `pip install` |
 | Sync dependencies | `doit install_dev` | plain `uv sync`, `pip install -r` |
 | Run Python scripts | `uv run <script>` | `python` directly |
@@ -407,10 +407,10 @@ The tool hierarchy (prefer higher over lower):
 | GitHub API queries | `gh api` | `curl` to GitHub API |
 | Build docs | `doit docs_build` | `mkdocs build` directly |
 | Serve docs locally | `doit docs_serve` | `mkdocs serve` directly |
-| Release | `doit release` | Manual changelog + PR |
+| Release | `doit release_create` | Manual changelog + PR |
 | Tag after release PR merge | `doit release_tag` | Manual tag + push |
-| Mutation testing | `doit mutate` | `mutmut` directly |
-| Generate SBOM | `doit sbom` | `cyclonedx-py` directly |
+| Mutation testing | `doit code_mutate` | `mutmut` directly |
+| Generate SBOM | `doit deps_sbom` | `cyclonedx-py` directly |
 
 ### When Raw Commands Are Appropriate
 
@@ -503,7 +503,7 @@ Where `<agent-type>` is one of: `claude`, `copilot`, `codex`, `antigravity`, or 
 
 **Exception:** `tmp/checkpoints/` is the one location outside `tmp/agents/<agent-type>/`. Checkpoints written by `/checkpoint` are portable project-state captures meant to be readable by any agent — Claude can write a checkpoint and Codex or Copilot can restore from it.
 
-**Worktrees are not temporary files.** A worktree lives until its PR merges, so it goes in `worktrees/` (gitignored), never under `tmp/`, which `doit cleanup` empties. Create one with `doit worktree`. Inside it, run commands through `uv run` and never pass `--active`, which installs the worktree into the main checkout's `.venv`. Merge its PR from the main checkout with `uv run doit pr_merge --pr=<number>`, which removes the worktree.
+**Worktrees are not temporary files.** A worktree lives until its PR merges, so it goes in `worktrees/` (gitignored), never under `tmp/`, which `doit code_cleanup` empties. Create one with `doit worktree_create`. Inside it, run commands through `uv run` and never pass `--active`, which installs the worktree into the main checkout's `.venv`. Merge its PR from the main checkout with `uv run doit pr_merge --pr=<number>`, which removes the worktree.
 
 ## Token Efficiency
 - **Be Concise:** Minimal text output.
@@ -511,7 +511,7 @@ Where `<agent-type>` is one of: `claude`, `copilot`, `codex`, `antigravity`, or 
 - **No Speculation:** Don't read files you don't need.
 
 ## Critical Reminders
-- **Flow:** Issue (`doit issue`) -> **`git checkout main && git pull`** -> Branch -> Commit -> PR (`doit pr`) -> Merge (`doit pr_merge`). NEVER commit to main. Pull `main` before branching — local `main` may be behind the remote (e.g., after dependabot PRs merged via the web UI). `doit pr` enforces this by aborting if the branch is behind `origin/main`; pass `--no-update-check` to override. Saying "implement issue N", or approving work on an issue, runs this whole flow through branch (in its own worktree under `worktrees/`), commit, and PR in one go via the `implement-issue` skill — it still never touches `main` or the merge step.
+- **Flow:** Issue (`doit issue_create`) -> **`git checkout main && git pull`** -> Branch -> Commit -> PR (`doit pr_create`) -> Merge (`doit pr_merge`). NEVER commit to main. Pull `main` before branching — local `main` may be behind the remote (e.g., after dependabot PRs merged via the web UI). `doit pr_create` enforces this by aborting if the branch is behind `origin/main`; pass `--no-update-check` to override. Saying "implement issue N", or approving work on an issue, runs this whole flow through branch (in its own worktree under `worktrees/`), commit, and PR in one go via the `implement-issue` skill — it still never touches `main` or the merge step.
 - **Scope:** Never mix refactoring, features, and docs in one PR. Create separate branches.
 - **Verify:** Check file paths (`ls`) and branch (`git status`) before assuming they exist.
 - **Security:** NEVER bypass security checks (e.g., `--no-verify`, ignoring secrets).
@@ -522,20 +522,20 @@ Where `<agent-type>` is one of: `claude`, `copilot`, `codex`, `antigravity`, or 
 - **Version:** Source of truth is Git tags. Never edit `pyproject.toml` version.
 - **Tests:** Creating code = Creating tests. No exceptions. Never modify a failing test to make it pass — stop, explain why it broke, and discuss with the user whether the code or the test should change.
 - **Commits:** One logical change per commit. Use conventional commits.
-- **Releases:** Never run `doit release` without explicit command.
-- **PRs:** Use `doit pr` to create PRs and `doit pr_merge` to merge with proper commit format. Issues are not automatically closed. Outside `merge-pr`, ask the user if they would like the related issue closed — pass `--auto-close` to `doit pr_merge` to close linked issues in one step. The `implement-issue` skill commits with `git commit` (not `doit commit`, which is interactive) and opens the PR itself with `doit pr` — it never applies `ready-to-merge`, merges, or closes the issue; those steps remain the user's.
+- **Releases:** Never run `doit release_create` without explicit command.
+- **PRs:** Use `doit pr_create` to create PRs and `doit pr_merge` to merge with proper commit format. Issues are not automatically closed. Outside `merge-pr`, ask the user if they would like the related issue closed — pass `--auto-close` to `doit pr_merge` to close linked issues in one step. The `implement-issue` skill commits with `git commit` (not `doit code_commit`, which is interactive) and opens the PR itself with `doit pr_create` — it never applies `ready-to-merge`, merges, or closes the issue; those steps remain the user's.
 - **The Merge Gate action:** is a manual action for the user to add to a PR. It requires the ready-to-merge label and should never be added by automation. Exception: the dependabot auto-merge workflow (`.github/workflows/dependabot-automerge.yml`) applies the `ready-to-merge` label to qualifying dependabot PRs only. AI agents may apply the label only when the human has set `ALLOW_AI_READY_TO_MERGE=1` in the shell that launched the AI CLI (see `docs/development/ai/command-blocking.md`).
-- **Issues:** Use `doit issue --type=<type>` to create issues (types: feat, fix, refactor, docs, chore). Labels are auto-applied. Manually close after PR merge with comment "Addressed in PR #XXX". Issues are not closed automatically when PRs are merged.
-- **ADRs:** When implementing architectural decisions (typically `feat` or `refactor`, rarely `fix`), update related ADRs in `docs/decisions/` to add the issue link. Create new ADRs for significant decisions using `doit adr`. Every ADR must link to the documentation in `docs/` that describes the implementation. Docs and chore issues do not need ADRs. Issues with the `needs-adr` label require an ADR before the PR can be merged.
+- **Issues:** Use `doit issue_create --type=<type>` to create issues (types: feat, fix, refactor, docs, chore). Labels are auto-applied. Manually close after PR merge with comment "Addressed in PR #XXX". Issues are not closed automatically when PRs are merged.
+- **ADRs:** When implementing architectural decisions (typically `feat` or `refactor`, rarely `fix`), update related ADRs in `docs/decisions/` to add the issue link. Create new ADRs for significant decisions using `doit adr_create`. Every ADR must link to the documentation in `docs/` that describes the implementation. Docs and chore issues do not need ADRs. Issues with the `needs-adr` label require an ADR before the PR can be merged.
 
 ## Development Workflow
 
-**Rule:** All changes must originate from a GitHub Issue, documentation changes included. The only exceptions are release PRs (`release/v*` branches opened by `doit release`) and Dependabot PRs.
+**Rule:** All changes must originate from a GitHub Issue, documentation changes included. The only exceptions are release PRs (`release/v*` branches opened by `doit release_create`) and Dependabot PRs.
 
 ### Issue-Driven Development Flow
 
 1. **Issue:** Ensure a GitHub Issue exists for the code task
-   - Use `doit issue --type=<type>` to create issues
+   - Use `doit issue_create --type=<type>` to create issues
    - Required fields ensure all necessary information is captured
    - Auto-labeling helps with project management and triage
 
@@ -549,7 +549,7 @@ Where `<agent-type>` is one of: `claude`, `copilot`, `codex`, `antigravity`, or 
    - Enforced by pre-commit hooks locally and PR checks in CI
 
 4. **Pull Request:** Submit a PR from your branch to `main`
-   - Use `doit pr` to create PRs with proper formatting
+   - Use `doit pr_create` to create PRs with proper formatting
    - Reference the issue in PR description (e.g., "Addresses #42")
    - PR title must follow conventional commit format
 
@@ -569,33 +569,33 @@ Each issue type requires specific sections. Use `--body-file` for complex bodies
 
 ```bash
 # Feature request (requires: Problem, Proposed Solution)
-doit issue --type=feat --title="feat: add caching" \
+doit issue_create --type=feat --title="feat: add caching" \
   --body="## Problem\nDescribe the problem\n\n## Proposed Solution\nDescribe the solution"
 
 # Bug report (requires: Bug Description, Steps to Reproduce, Expected vs Actual Behavior)
-doit issue --type=fix --title="fix: crash on empty config" \
+doit issue_create --type=fix --title="fix: crash on empty config" \
   --body="## Bug Description\nWhat happened\n\n## Steps to Reproduce\n1. Step one\n\n## Expected vs Actual Behavior\nExpected X, got Y"
 
 # Refactor (requires: Current Code Issue, Proposed Improvement)
-doit issue --type=refactor --title="refactor: extract validation" \
+doit issue_create --type=refactor --title="refactor: extract validation" \
   --body="## Current Code Issue\nDuplicated logic\n\n## Proposed Improvement\nExtract to mixin"
 
 # Documentation (requires: Description)
-doit issue --type=docs --title="docs: add provider guide" \
+doit issue_create --type=docs --title="docs: add provider guide" \
   --body="## Description\nAdd guide for creating custom providers"
 
 # Chore (requires: Description)
-doit issue --type=chore --title="chore: update dependencies" \
+doit issue_create --type=chore --title="chore: update dependencies" \
   --body="## Description\nUpdate all dependencies to latest versions"
 ```
 
 #### PR Creation
 ```bash
-doit pr --title="feat: add caching" --body="## Summary\nAdded caching support\n\nAddresses #123"
-doit pr --title="fix: handle null" --body-file=pr.md
+doit pr_create --title="feat: add caching" --body="## Summary\nAdded caching support\n\nAddresses #123"
+doit pr_create --title="fix: handle null" --body-file=pr.md
 ```
 
-`doit pr` auto-pushes the current branch to `origin` if it has no upstream. Pass `--no-push` to skip the auto-push (the task aborts instead).
+`doit pr_create` auto-pushes the current branch to `origin` if it has no upstream. Pass `--no-push` to skip the auto-push (the task aborts instead).
 
 #### PR Merge
 ```bash
@@ -606,7 +606,7 @@ doit pr_merge --pr=123 --auto-close  # Also close linked issues after merge
 
 #### ADR Creation
 ```bash
-doit adr --title="Use Redis for caching" \
+doit adr_create --title="Use Redis for caching" \
   --body="## Status\nAccepted\n\n## Context\nNeed caching\n\n## Decision\nUse Redis"
 ```
 
@@ -678,7 +678,7 @@ chore: update dependencies to latest versions
    ```
 
 2. **Document in PR Description** with migration guide
-3. **Don't edit CHANGELOG.md:** `doit release` writes it from the commit messages (`cz bump --changelog`), `BREAKING CHANGE:` footer included
+3. **Don't edit CHANGELOG.md:** `doit release_create` writes it from the commit messages (`cz bump --changelog`), `BREAKING CHANGE:` footer included
 4. **Version Bump:** Breaking changes bump MINOR before 1.0 and MAJOR from 1.0 on; set `major_version_zero = false` in `[tool.commitizen]` before releasing 1.0
 
 ## Pull Request Guidelines
@@ -744,12 +744,12 @@ docs: update provider implementation guide (merges PR #29, addresses #25)
 ### Running CI Checks Locally
 ```bash
 # Run all checks
-doit check coverage
+doit code_check coverage
 
 # Individual checks
-doit lint
-doit format
-doit coverage
+doit code_lint
+doit code_format
+doit code_coverage
 ```
 
 ## AI Agent Guidelines
@@ -782,7 +782,7 @@ doit coverage
 
 Before creating a PR, verify:
 
-- [ ] `doit check` passes (tests, lint, type-check, security)
+- [ ] `doit code_check` passes (tests, lint, type-check, security)
 - [ ] Branch name follows convention: `<type>/<issue>-<description>`
 - [ ] Commits follow conventional format: `<type>: <subject>`
 - [ ] PR title follows conventional format: `<type>: <subject>`
@@ -796,7 +796,7 @@ Before creating a PR, verify:
 
 - Maintain ≥69% coverage
 - Add/update tests when refactoring or adding features; use fixtures and mocks
-- Commands: `uv run pytest`, `doit test`, `doit coverage`
+- Commands: `uv run pytest`, `doit code_test`, `doit code_coverage`
 
 ## Help & Resources
 

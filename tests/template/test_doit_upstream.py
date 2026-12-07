@@ -1,4 +1,4 @@
-"""Tests for the pure helpers behind `doit issue --upstream` (#1090)."""
+"""Tests for the pure helpers behind `doit issue_create --upstream` (#1090)."""
 
 from __future__ import annotations
 
@@ -91,9 +91,9 @@ class TestSecurityMatch:
         "text",
         [
             "security-triage skill crashes",
-            "doit audit fails",
+            "doit deps_audit fails",
             "the security extra is missing",
-            "doit security prints nothing",
+            "doit code_security prints nothing",
         ],
     )
     def test_allows_ordinary_bugs(self, text: str) -> None:

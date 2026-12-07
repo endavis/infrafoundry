@@ -97,7 +97,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - id: setup-uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
           enable-cache: true
@@ -188,7 +188,7 @@ jobs:
           python-version: ${{ needs.setup.outputs.newest }}
 
       - id: setup-uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
           enable-cache: true
@@ -287,7 +287,7 @@ jobs:
           python-version: ${{ needs.setup.outputs.newest }}
 
       - id: setup-uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
           enable-cache: true
@@ -335,7 +335,7 @@ jobs:
           python-version: ${{ needs.setup.outputs.newest }}
 
       - id: setup-uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
           enable-cache: true
@@ -369,43 +369,43 @@ jobs:
       # every failing check at once instead of one per push (#952).
       - name: Check environment drift
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uv run doit env_check
+        run: uv run doit deps_check
 
       - name: Check code formatting
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uv run doit format_check
+        run: uv run doit code_format_check
 
       - name: Run linting
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uv run doit lint
+        run: uv run doit code_lint
 
       - name: Lint blueprints
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uv run doit lint_blueprints
+        run: uv run doit code_lint_blueprints
 
       - name: Run type checking
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uv run doit type_check
+        run: uv run doit code_type_check
 
       - name: Find dead code
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uv run doit deadcode
+        run: uv run doit code_deadcode
 
       - name: Run security scan
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uv run doit security
+        run: uv run doit code_security
 
       - name: Run spell check
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uv run doit spell_check
+        run: uv run doit code_spell_check
 
       - name: Run dependency audit
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uv run doit audit
+        run: uv run doit deps_audit
 
       - name: Check the built wheel
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uv run doit wheel_check
+        run: uv run doit package_wheel_check
 
   ci-complete:
     if: always()

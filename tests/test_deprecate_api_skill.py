@@ -6,9 +6,9 @@ pytest configuration (`--strict-config --strict-markers`, no `filterwarnings`) w
 catch a shim that quietly stops warning (#832).
 
 Two surfaces carry it -- `.agents/skills/` for Codex, Antigravity and Copilot, `.claude/skills/`
-for Claude (generated from the former by `doit skills_sync`, byte for byte) -- and whichever agent
-the user drives decides which body applies. A step present in one and missing from the other is a
-control that fires for some users and not others. The bodies are identical since #972; what is
+for Claude (generated from the former by `doit agent_skills_sync`, byte for byte) -- and whichever
+agent the user drives decides which body applies. A step present in one and missing from the other
+is a control that fires for some users and not others. The bodies are identical since #972; what is
 asserted here is the contract and its ordering.
 
 Scoped to the agents a project actually wires, per `tests/agent_roster.py` (#690).
@@ -64,7 +64,7 @@ CONTRACT: tuple[tuple[str, str], ...] = (
     ("exit code is not the signal", "read the output, not the exit code"),
     ("no hand-edited changelog", "`CHANGELOG.md`"),
     ("no hand-edited version", "the version in `pyproject.toml`"),
-    ("changelog step reconciled with policy", "that step is carried out by `doit release`"),
+    ("changelog step reconciled with policy", "that step is carried out by `doit release_create`"),
     ("checks the live setting instead of asserting it", "Check `major_version_zero` in"),
     (
         "true is the shipped default, bumps minor",
@@ -72,11 +72,11 @@ CONTRACT: tuple[tuple[str, str], ...] = (
     ),
     (
         "the release refuses 1.0 while it is on, cited to the tracking issue",
-        "`doit release` refuses to release 1.0 or later until the setting is `false` (#881)",
+        "`doit release_create` refuses to release 1.0 or later until the setting is `false` (#881)",
     ),
     ("false bumps major", "with `false`, it bumps MAJOR"),
     ("tell the user rather than edit config", "Do not edit `pyproject.toml` to change it"),
-    ("doit release generates it", "`doit release`"),
+    ("doit release_create generates it", "`doit release_create`"),
     ("breaking change footer", "`BREAKING CHANGE:`"),
     ("migration guide handoff", "carries the migration guide"),
     ("phases are separate prs", "Treat the two phases as separate PRs"),

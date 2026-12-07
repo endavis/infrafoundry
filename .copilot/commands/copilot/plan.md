@@ -67,7 +67,7 @@ Brief description of what will be done.
 - [ ] ADR needed: yes/no (if yes, brief description)
 
 ### Validation
-- [ ] `doit check` passes
+- [ ] `doit code_check` passes
 - [ ] Manual verification steps
 
 ### Risks and Considerations

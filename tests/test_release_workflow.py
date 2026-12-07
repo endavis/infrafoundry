@@ -7,7 +7,7 @@ twine (called by the publish jobs) inspects every file in `packages-dir` and
 rejects anything that isn't a `.whl` or `.tar.gz` with `InvalidDistribution`
 (see pyproject-template#665).
 
-A second guard (pyproject-template#837) checks the `build` job runs `doit wheel_check`
+A second guard (pyproject-template#837) checks the `build` job runs `doit package_wheel_check`
 against the built artifacts — after `uv build`, before the `dist` artifact uploads —
 so a packaging regression (missing module, broken entry point, missing
 `py.typed`) fails the release before it ships.
@@ -92,20 +92,20 @@ class TestBuildArtifactsSeparation:
 
 
 class TestWheelCheckOrdering:
-    """`doit wheel_check` must run on the real artifact, before it uploads (issue #837)."""
+    """`doit package_wheel_check` must run on the real artifact, before it uploads (issue #837)."""
 
     def _wheel_check_index(self, steps: list[dict[Any, Any]]) -> int:
         for index, step in enumerate(steps):
-            if "doit wheel_check" in str(step.get("run", "")):
+            if "doit package_wheel_check" in str(step.get("run", "")):
                 return index
-        raise AssertionError("build job has no step running `doit wheel_check`")
+        raise AssertionError("build job has no step running `doit package_wheel_check`")
 
     def test_build_job_runs_wheel_check(self) -> None:
         """The step exists at all, and targets the already-built dist/ wheel."""
         steps = _steps_for_job("build")
         index = self._wheel_check_index(steps)
         assert "--dist=dist" in str(steps[index].get("run", "")), (
-            "wheel_check must check the dist/ wheel that actually gets uploaded, "
+            "package_wheel_check must check the dist/ wheel that actually gets uploaded, "
             "not rebuild a fresh one"
         )
 
@@ -114,7 +114,7 @@ class TestWheelCheckOrdering:
         wheel_check_index = self._wheel_check_index(steps)
         build_index = next(i for i, s in enumerate(steps) if "uv build" in str(s.get("run", "")))
         assert build_index < wheel_check_index, (
-            "wheel_check must run after the wheel it checks has been built"
+            "package_wheel_check must run after the wheel it checks has been built"
         )
 
     def test_wheel_check_runs_before_dist_upload(self) -> None:
@@ -127,6 +127,6 @@ class TestWheelCheckOrdering:
             and s.get("with", {}).get("name") == "dist"
         )
         assert wheel_check_index < dist_upload_index, (
-            "wheel_check must run before the dist artifact — built from the same "
+            "package_wheel_check must run before the dist artifact — built from the same "
             "dist/ directory — is uploaded"
         )

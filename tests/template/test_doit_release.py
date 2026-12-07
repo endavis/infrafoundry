@@ -5,9 +5,9 @@ the release tasks (issue #631). ``_extract_version_from_release_pr`` is the
 version-parsing helper factored out of ``task_release_tag`` to support
 PEP440 and semver-style pre-release suffixes (issue #632 Phase A).
 ``_build_cz_get_next_cmd`` is the command-list builder factored out of
-``task_release`` so ``--prerelease`` can be threaded through to
+``task_release_create`` so ``--prerelease`` can be threaded through to
 ``cz bump --get-next`` (issue #632 Phase B). The task functions themselves
-(``task_release``, etc.) have no existing test coverage and are out of scope
+(``task_release_create``, etc.) have no existing test coverage and are out of scope
 per the plan.
 """
 
@@ -40,7 +40,7 @@ from tools.doit.release import (
     _repo_has_version_tags,
     _version_files_from_pyproject,
     _version_provider_is_scm,
-    task_release,
+    task_release_create,
     task_release_tag,
     validate_issue_links,
     validate_merge_commits,
@@ -490,7 +490,7 @@ class TestRunTeed:
 class TestExtractVersionFromReleasePR:
     """Tests for ``_extract_version_from_release_pr``.
 
-    Covers the PR-title / branch-name shapes produced by ``task_release``
+    Covers the PR-title / branch-name shapes produced by ``task_release_create``
     (and the shapes a maintainer might hand-write), including PEP440 and
     semver-style pre-release suffixes that the previous regex in
     ``task_release_tag`` rejected (issue #632).
@@ -696,7 +696,7 @@ class TestValidateMergeCommits:
         assert validate_merge_commits(self._silent_console()) is False
 
     def test_prints_a_bracketed_subject_verbatim(self, monkeypatch: MonkeyPatch) -> None:
-        """A subject is text, not markup: `[/tmp]` crashed `doit release` here (#900).
+        """A subject is text, not markup: `[/tmp]` crashed `doit release_create` here (#900).
 
         Escaped, it still lost the backslash before `[1]` and turned `:sparkles:` into an emoji
         (#914).
@@ -829,7 +829,7 @@ class TestRepoHasVersionTags:
 
 
 class TestTaskReleaseActionSignature:
-    """Regression tests for ``task_release`` CLI-param wiring (issue #650).
+    """Regression tests for ``task_release_create`` CLI-param wiring (issue #650).
 
     doit's ``params`` parsing populates values for the **action function**,
     not the outer task-creator function. If the action doesn't accept the
@@ -842,11 +842,11 @@ class TestTaskReleaseActionSignature:
         """The first action must accept ``increment`` and ``prerelease`` kwargs."""
         import inspect
 
-        from tools.doit.release import task_release
+        from tools.doit.release import task_release_create
 
-        result = task_release()
+        result = task_release_create()
         actions = result["actions"]
-        assert actions, "task_release must return at least one action"
+        assert actions, "task_release_create must return at least one action"
         action = actions[0]
         sig = inspect.signature(action)
         assert "increment" in sig.parameters, (
@@ -863,9 +863,9 @@ class TestTaskReleaseActionSignature:
         """
         import inspect
 
-        from tools.doit.release import task_release
+        from tools.doit.release import task_release_create
 
-        result = task_release()
+        result = task_release_create()
         action = result["actions"][0]
         sig_params = set(inspect.signature(action).parameters)
         cli_param_names = {p["name"] for p in result["params"]}
@@ -883,7 +883,7 @@ class TestReleaseTagGhSearch:
     qualifier separator (like ``head:``, ``author:``), returning zero results
     for literal title substrings containing colons. ``head:release/`` is
     GitHub's intended syntax and matches the head-branch naming convention
-    ``doit release`` uses for release branches.
+    ``doit release_create`` uses for release branches.
     """
 
     def test_gh_search_uses_head_prefix_not_title_colon_substring(self) -> None:
@@ -913,7 +913,7 @@ class _ReachedCzBuild(Exception):  # noqa: N818  # sentinel, not a runtime error
 
 class TestCreateReleasePrValidation:
     """Tests for the ``--prerelease`` / ``--increment`` validation in
-    ``task_release``'s action (issue #475).
+    ``task_release_create``'s action (issue #475).
 
     The mutex that rejected ``--prerelease`` + ``--increment`` has been
     removed; cz itself accepts both flags (increment forces the base bump,
@@ -934,7 +934,7 @@ class TestCreateReleasePrValidation:
 
         - ``subprocess.run``: branch=main, status clean, all other calls no-op.
         - ``run_streamed``: return ``None`` (used for ``git pull`` and
-          ``doit check``).
+          ``doit code_check``).
         - ``validate_merge_commits`` / ``validate_issue_links``: return ``True``.
         - ``_build_cz_get_next_cmd``: raise ``_ReachedCzBuild`` so the flow
           stops before subprocess ever runs cz.
@@ -982,10 +982,10 @@ class TestCreateReleasePrValidation:
         sentinel-raising stub. If the mutex had still been in place, the action
         would have called ``sys.exit(1)`` before reaching that call.
         """
-        from tools.doit.release import task_release
+        from tools.doit.release import task_release_create
 
         self._patch_precz_subprocess_calls(monkeypatch)
-        action = task_release()["actions"][0]
+        action = task_release_create()["actions"][0]
 
         # The sentinel proves the flow reached cz; SystemExit would mean the
         # mutex (or some earlier validation) rejected the combination.
@@ -999,10 +999,10 @@ class TestCreateReleasePrValidation:
         sits immediately above the removed mutex block. This test ensures it
         was not dropped along with the mutex.
         """
-        from tools.doit.release import task_release
+        from tools.doit.release import task_release_create
 
         self._patch_precz_subprocess_calls(monkeypatch)
-        action = task_release()["actions"][0]
+        action = task_release_create()["actions"][0]
 
         with pytest.raises(SystemExit):
             action(prerelease="gamma")
@@ -1019,7 +1019,7 @@ class TestCreateReleasePrValidation:
         Here the helper returns a marker command instead of raising, so the flow
         passes the print and stops at the cz call.
         """
-        from tools.doit.release import task_release
+        from tools.doit.release import task_release_create
 
         self._patch_precz_subprocess_calls(monkeypatch)
         monkeypatch.setattr("tools.doit.release._build_cz_get_next_cmd", lambda *_: ["cz-next"])
@@ -1033,7 +1033,7 @@ class TestCreateReleasePrValidation:
             return subprocess.CompletedProcess(args=cmd, returncode=0, stdout=stdout, stderr="")
 
         monkeypatch.setattr("tools.doit.release.subprocess.run", run)
-        action = task_release()["actions"][0]
+        action = task_release_create()["actions"][0]
 
         with pytest.raises(_ReachedCzBuild):
             action(increment=increment)
@@ -1205,8 +1205,8 @@ class TestValidateIssueLinks:
 
 
 def _release_action() -> Callable[..., None]:
-    """Return the `create_release_pr` action that `doit release` runs."""
-    action: Callable[..., None] = task_release()["actions"][0]
+    """Return the `create_release_pr` action that `doit release_create` runs."""
+    action: Callable[..., None] = task_release_create()["actions"][0]
     return action
 
 
@@ -1217,7 +1217,7 @@ def _tag_action() -> Callable[..., None]:
 
 
 class TestCreateReleasePrGuards:
-    """`doit release` refuses before it mutates anything (#708).
+    """`doit release_create` refuses before it mutates anything (#708).
 
     AGENTS.md says never to run this without an explicit instruction, so the
     guards that stop it early are the part worth pinning.
@@ -1274,7 +1274,7 @@ class TestCreateReleasePrGuards:
     def test_rejects_an_unknown_increment_value(self, value: str) -> None:
         """cz takes only MAJOR, MINOR or PATCH, so the task stops before it pulls (#917).
 
-        It used to pull and run `doit check` first, and only cz's own parser caught the value.
+        It used to pull and run `doit code_check` first, and only cz's own parser caught the value.
         """
         with (
             patch(
@@ -1561,7 +1561,7 @@ _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
 class TestReleaseRefusesMajorVersionZeroFromOne:
-    """`doit release` stops at 1.0 or later while major_version_zero is on (#881).
+    """`doit release_create` stops at 1.0 or later while major_version_zero is on (#881).
 
     commitizen applies the setting at every version, so from 1.0 on every breaking
     change would bump MINOR. The check runs once the next version is known, before

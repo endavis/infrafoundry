@@ -34,7 +34,7 @@ def test_implement_skips_branch_creation_on_the_issue_branch() -> None:
 
 def test_the_walkthrough_names_the_branch_for_the_issue() -> None:
     """Otherwise "implement issue 42" does not recognize the worktree's branch."""
-    assert re.search(r"doit worktree --branch=[a-z]+/42-", _section())
+    assert re.search(r"doit worktree_create --branch=[a-z]+/42-", _section())
 
 
 def test_the_walkthrough_merges_a_worktree_pr_by_number() -> None:

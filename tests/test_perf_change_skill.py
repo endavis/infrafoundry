@@ -2,7 +2,7 @@
 
 `.claude/rules/verified-claims.md` exists because an agent will otherwise report a speedup it
 read off the code rather than measured. This project already ships the tools to measure one --
-`tests/benchmarks/`, `doit benchmark`, `doit benchmark_save`, `doit benchmark_compare`, and a CI
+`tests/benchmarks/`, `doit benchmark_run`, `doit benchmark_save`, `doit benchmark_compare`, and a CI
 workflow that tracks results over time -- but shipped no procedure that drives them in the order
 that keeps a claimed speedup honest (#836).
 
@@ -13,9 +13,9 @@ the oldest run instead of the one just taken. #840 (merged as `c9f664f`) made
 as-is (rather than working around the pin) trustworthy.
 
 Two surfaces carry it -- `.agents/skills/` for Codex, Antigravity and Copilot, `.claude/skills/`
-for Claude (generated from the former by `doit skills_sync`, byte for byte) -- and whichever agent
-the user drives decides which body applies. A step present in one and missing from the other is a
-control that fires for some users and not others. The bodies are identical since #972; what is
+for Claude (generated from the former by `doit agent_skills_sync`, byte for byte) -- and whichever
+agent the user drives decides which body applies. A step present in one and missing from the other
+is a control that fires for some users and not others. The bodies are identical since #972; what is
 asserted here is the contract and its ordering.
 
 Scoped to the agents a project actually wires, per `tests/agent_roster.py` (#690).
@@ -64,7 +64,7 @@ CONTRACT: tuple[tuple[str, str], ...] = (
     ("the compare confirmation line", "Comparing against benchmarks from"),
     ("no unmeasured speedup claims", "No speedup figure without it."),
     ("no reaching for a better number", "rerun until the number looks better"),
-    ("the validation command", "doit check"),
+    ("the validation command", "doit code_check"),
     ("the correctness gate", "a faster wrong answer is a regression"),
     ("never edit a failing test", "Never edit a test to make it pass."),
     ("comparison kept in the PR", "PR description"),
@@ -87,7 +87,7 @@ BENCHMARK_GATE = (
     "optimizing it.**"
 )
 COMPARE_GATE = "**No speedup figure without it.**"
-CHECK_GATE = "**`doit check` must pass; a faster wrong answer is a regression.**"
+CHECK_GATE = "**`doit code_check` must pass; a faster wrong answer is a regression.**"
 
 # A fence whose contents are commands for the agent to run.
 SHELL_FENCE = re.compile(r"```(?:bash|sh|shell|zsh|console)\s*$")

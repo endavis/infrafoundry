@@ -30,9 +30,9 @@ CI runs lint/format, tests, coverage, and quality checks to guard against regres
 
 Local commands:
 ```bash
-doit format && doit lint
-doit test
-doit coverage
+doit code_format && doit code_lint
+doit code_test
+doit code_coverage
 ```
 
 ## Python Version Support Policy
@@ -133,7 +133,7 @@ versions, raw `pytest` instead of `doit`, and mutable action tags this project's
 | `setup` | Builds the test matrix from `.github/python-versions.json` |
 | `test` | `pytest`, called directly, on each Python version in the matrix on `ubuntu-latest` (Linux only, [ADR-0001](../decisions/0001-linux-only-ci-testing.md)), after installing Terraform, OpenTofu, age and sops. It does not measure coverage. It prints the duration of each test over 0.05s (`--durations-min=0.05`), writes a JUnit report and uploads it as the `junit-test-<python>` artifact (see [Run diagnostics](#run-diagnostics)). |
 | `coverage` | `pytest --cov` on the newest Python on `ubuntu-latest`, in parallel with `test`, after the same tool installs, plus the opt-in Codecov upload (the only job holding `id-token: write`). It logs which coverage core ran (`COVERAGE_DEBUG=core`) and prints the duration of each test over 0.05s (`--durations-min=0.05`), and uploads its JUnit report as the `junit-coverage` artifact. Skipped on `full_matrix` runs, which test only the middle versions. |
-| `lint` | `doit env_check`, `doit format_check`, `doit lint`, `doit lint_blueprints`, `doit type_check`, `doit deadcode`, `doit security`, `doit spell_check`, `doit audit` and `doit wheel_check`, on `ubuntu-latest`. Each runs even when one before it failed, so CI reports every failing check at once. A failure in any of them fails CI. |
+| `lint` | `doit deps_check`, `doit code_format_check`, `doit code_lint`, `doit code_lint_blueprints`, `doit code_type_check`, `doit code_deadcode`, `doit code_security`, `doit code_spell_check`, `doit deps_audit` and `doit package_wheel_check`, on `ubuntu-latest`. Each runs even when one before it failed, so CI reports every failing check at once. A failure in any of them fails CI. |
 | `docs` | `doit docs_build`, described below |
 | `ci-complete` | Fails if any other job (`test`, `coverage`, `lint`, `docs`) failed; a skipped job passes. It gives the run one result to require ([ADR-9013](../decisions/9013-python-version-support-policy.md)). |
 
@@ -266,12 +266,12 @@ the same statements with the same tests: a spawned project now sees the number t
 sees, rather than one 19 points lower that it had no way to raise. There is one figure to track,
 not two.
 
-Run `doit coverage` for the current value. The gate is `fail_under` in `pyproject.toml` — 70 at the
+Run `doit code_coverage` for the current value. The gate is `fail_under` in `pyproject.toml` — 70 at the
 time of writing — and CI fails below it.
 
 Statement counts and percentages are deliberately **not** quoted here. They move with every merge:
 the figures this section used to carry were stale within days, and a number in prose that no test
-reads is a number that will be wrong (endavis/pyproject-template#754). `pyproject.toml` holds the threshold, `doit coverage`
+reads is a number that will be wrong (endavis/pyproject-template#754). `pyproject.toml` holds the threshold, `doit code_coverage`
 reports the measurement, and both are checked.
 
 #### Keep coverage hermetic
@@ -308,7 +308,7 @@ addopts = [
 
 ### PR Comments
 
-No workflow here uses a coverage-comment action. Coverage is reported by `doit coverage` locally,
+No workflow here uses a coverage-comment action. Coverage is reported by `doit code_coverage` locally,
 by the CI job's output and by the Codecov upload; the gate is `fail_under` in `pyproject.toml`.
 
 If you add one to your own project, pin it to a commit SHA like every other external action — see
@@ -326,7 +326,7 @@ uploads its JSON.
 
 ```bash
 # Run all tests
-doit test
+doit code_test
 
 # Run specific test file
 uv run pytest tests/test_config.py
@@ -338,7 +338,7 @@ uv run pytest tests/test_config.py::test_load_config
 uv run pytest -v
 
 # Run with coverage
-doit coverage
+doit code_coverage
 
 # Generate HTML coverage report
 uv run pytest --cov=src --cov-report=html
@@ -349,26 +349,26 @@ xdg-open htmlcov/index.html  # Open in browser
 
 ```bash
 # Format code
-doit format
+doit code_format
 
 # Check formatting (CI mode)
-doit format_check
+doit code_format_check
 
 # Lint code
-doit lint
+doit code_lint
 
 # Type check
-doit type_check
+doit code_type_check
 
 # Run all quality checks
-doit check
+doit code_check
 ```
 
 ### Coverage Analysis
 
 ```bash
 # Run with coverage
-doit coverage
+doit code_coverage
 
 # View coverage report
 xdg-open tmp/htmlcov/index.html
@@ -433,17 +433,17 @@ after a `git pull` or branch switch. Removed in endavis/pyproject-template#1033:
 from whatever is checked out, so a `post-merge`/`post-checkout` hook — ours or one an untrusted
 branch supplies in its own copy of the file — ran before anyone had reviewed that branch. `doit
 pre_commit_install` now uninstalls both hook types from repos that installed them before this
-change. `doit check` and `doit test` warn instead, without failing, when `uv.lock` has drifted from
+change. `doit code_check` and `doit code_test` warn instead, without failing, when `uv.lock` has drifted from
 the installed environment — see `tools/doit/base.py::warn_if_env_drifted`.
 
 ### Continuous Integration Checklist
 
 Before pushing to CI:
-- [ ] Run `doit format` to format code
-- [ ] Run `doit lint` to check for issues
-- [ ] Run `doit type_check` to verify types
-- [ ] Run `doit test` to ensure tests pass
-- [ ] Run `doit coverage` to check coverage threshold
+- [ ] Run `doit code_format` to format code
+- [ ] Run `doit code_lint` to check for issues
+- [ ] Run `doit code_type_check` to verify types
+- [ ] Run `doit code_test` to ensure tests pass
+- [ ] Run `doit code_coverage` to check coverage threshold
 - [ ] Run `doit docs_build` to verify the documentation build succeeds
 - [ ] Review changes and commit messages
 
@@ -550,7 +550,7 @@ pytest -m "not slow"  # Skip slow tests
 
 ```bash
 # Generate coverage report
-doit coverage
+doit code_coverage
 
 # View HTML coverage report
 xdg-open tmp/htmlcov/index.html
@@ -775,7 +775,7 @@ This project uses [mutmut](https://mutmut.readthedocs.io/) for mutation testing.
 
 ```bash
 # Run mutation testing (generates results and prints summary)
-doit mutate
+doit code_mutate
 
 # View text results again without re-running
 uv run mutmut results
@@ -784,7 +784,7 @@ uv run mutmut results
 uv run mutmut results --all true
 ```
 
-`uv run mutmut results`, the last action of `doit mutate`, lists only the mutants the tests did not kill. `--all true` adds the killed ones. Neither prints a mutation score. The weekly CI run works the score out from the full list (see [CI Schedule](#ci-schedule)).
+`uv run mutmut results`, the last action of `doit code_mutate`, lists only the mutants the tests did not kill. `--all true` adds the killed ones. Neither prints a mutation score. The weekly CI run works the score out from the full list (see [CI Schedule](#ci-schedule)).
 
 ### Which Tests Run
 
@@ -812,6 +812,8 @@ The **Mutation results** step lists the mutants the tests did not kill, counts t
 One job could not test every mutant within its time limit, so the run is split into 8 shards (#1786). `tools/mutation_shards.py` gives each matrix job the mutmut patterns of its share of the package, balanced by source size, and each job has its own 180-minute limit for the `Run mutmut` step. A `merge` job then combines the shards' results into one log, step summary and score. A shard that fails does not stop the others.
 
 Each shard uploads its results as the `mutation-results-<n>` artifact, and the `merge` job uploads the combined listing as `mutation-results`. The file inside both is `mutmut-results.txt`, with 90-day retention. It lists every mutant with its status, killed ones included. You can also trigger the workflow manually from the Actions tab using the `workflow_dispatch` event.
+
+After a successful run, the `report` job runs `tools/mutation_issue.py` on the downloaded artifact (#1352). It keeps one open issue titled `🧬 Surviving mutants from the weekly mutation run`, labeled `automated` and `needs-triage`, that lists the mutants with status `survived` or `no tests`, with the score, the run URL and the date. Later runs update that issue and comment on it. A run with no such mutant comments on it and closes it, and does nothing when none is open. An empty or missing results file changes nothing. A run whose `mutate` job failed skips `report`. Triage the listed mutants with the `mutation-triage` skill. `issues: write` is granted to `report` only.
 
 ## Benchmark Tracking
 
@@ -874,8 +876,8 @@ This step is optional and not required for the core tracking functionality.
 
 **Symptom**: Formatting or linting errors in CI
 **Fix**:
-- Run `doit format` locally to auto-format
-- Run `doit lint` to see all violations
+- Run `doit code_format` locally to auto-format
+- Run `doit code_lint` to see all violations
 - Address violations or add exceptions to `pyproject.toml`
 
 ### Mypy Type Errors

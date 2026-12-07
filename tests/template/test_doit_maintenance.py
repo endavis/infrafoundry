@@ -1,4 +1,4 @@
-"""`doit cleanup` and `doit completions_install` print the paths they touch as text (#920).
+"""`doit code_cleanup` and `doit shell_completions_install` print touched paths as text (#920).
 
 Rich read them as markup: it dropped `[x]`, crashed on `[/x]`, dropped the backslash before `[1]`
 and turned `:memo:` into an emoji.
@@ -20,9 +20,9 @@ from tools.doit.maintenance import (
     _force_remove,
     _remove_readonly,
     _rmtree,
-    task_cleanup,
-    task_completions_install,
-    task_update_deps,
+    task_code_cleanup,
+    task_deps_update,
+    task_shell_completions_install,
 )
 
 # FORCE_COLOR makes Rich color captured output, and the codes split substrings such as `[x]`.
@@ -58,7 +58,7 @@ class TestCleanup:
         (package / "__pycache__").mkdir(parents=True)
         (package / "stale.pyc").write_bytes(b"")
 
-        _run(task_cleanup)
+        _run(task_code_cleanup)
 
         # os.walk(".") reaches them one directory at a time, joined with os.sep.
         found = os.path.join(".", *package.parts)
@@ -87,7 +87,7 @@ class TestCleanup:
         monkeypatch.setenv("COLUMNS", "1000")
         Path(f"{name}.egg-info").mkdir()
 
-        _run(task_cleanup)
+        _run(task_code_cleanup)
 
         assert f"  Removing {name}.egg-info..." in _lines(capsys)
         assert not Path(f"{name}.egg-info").exists()
@@ -106,7 +106,7 @@ class TestCleanupLeavesTheUvCache:
             patch("tools.doit.maintenance.subprocess.run") as mock_run,
             patch("tools.doit.maintenance.subprocess.check_call") as mock_call,
         ):
-            _run(task_cleanup)
+            _run(task_code_cleanup)
 
         assert not (tmp_path / "tmp" / ".uv_cache").exists()
         assert mock_run.call_count == 0
@@ -123,7 +123,7 @@ class TestUpdateDepsEnvironment:
         with patch("tools.doit.maintenance.subprocess.run") as mock_run:
             mock_run.return_value.returncode = 1  # stop after the sync
             with pytest.raises(SystemExit):
-                _run(task_update_deps)
+                _run(task_deps_update)
         return [call.kwargs.get("env") for call in mock_run.call_args_list]
 
     def test_unset_injects_no_cache_dir(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -163,8 +163,8 @@ class TestCompletionsInstall:
         monkeypatch.chdir(project)
         monkeypatch.setenv("COLUMNS", "1000")
 
-        _run(task_completions_install)  # adds the lines
-        _run(task_completions_install)  # finds them, and prints them for adding by hand
+        _run(task_shell_completions_install)  # adds the lines
+        _run(task_shell_completions_install)  # finds them, and prints them for adding by hand
 
         out = _ANSI.sub("", capsys.readouterr().out)
         lines = out.splitlines()
@@ -258,7 +258,7 @@ class TestCleanupReadOnly:
             f.write_text("x", encoding="utf-8")
             f.chmod(stat.S_IREAD)
 
-        _run(task_cleanup)
+        _run(task_code_cleanup)
 
         assert sorted(p.name for p in tmp_dir.iterdir()) == [".gitkeep"]
 
@@ -289,7 +289,7 @@ class TestCleanupReadOnly:
             patch("os.unlink", refuse_once(real_unlink)),
             patch("os.remove", refuse_once(real_remove)),
         ):
-            _run(task_cleanup)
+            _run(task_code_cleanup)
 
         assert len(refused) == 2
         assert sorted(p.name for p in tmp_dir.iterdir()) == [".gitkeep"]

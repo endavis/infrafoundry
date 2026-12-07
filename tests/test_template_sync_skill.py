@@ -2,7 +2,7 @@
 
 `template-sync` ships on two surfaces — `.agents/skills/template-sync/SKILL.md`
 for Codex, Antigravity and Copilot, `.claude/skills/template-sync/SKILL.md` for
-Claude (generated from the former by `doit skills_sync`, byte for byte).
+Claude (generated from the former by `doit agent_skills_sync`, byte for byte).
 Whichever agent the user happens to be driving decides which body applies, so
 a step present in one and missing from the other is not a documentation
 inconsistency; it is a control that fires for some users and not others.
@@ -44,7 +44,7 @@ CONTRACT: tuple[tuple[str, str], ...] = (
     # say so, because an agent that does not stop will "sync" the upstream to
     # itself and report success.
     ("self-repo refusal", "endavis/pyproject-template"),
-    ("tracking issue", "doit issue --type=chore"),
+    ("tracking issue", "doit issue_create --type=chore"),
     ("tooling refresh", "bootstrap.py | python3 - --sync"),
     ("drift check", "manage.py --yes check"),
     ("staged upgrade", "--template-version"),
@@ -54,7 +54,7 @@ CONTRACT: tuple[tuple[str, str], ...] = (
     ("plan posted to the issue", "gh issue comment"),
     ("sync-state marking", "manage.py --yes sync"),
     ("pre-commit reinstall", "doit pre_commit_install"),
-    ("validation command", "doit check"),
+    ("validation command", "doit code_check"),
     ("never edit a failing test", "Never edit a test to make it pass"),
     ("finalize handoff", "implement-issue"),
 )

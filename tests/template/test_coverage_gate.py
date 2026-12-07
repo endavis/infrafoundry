@@ -90,7 +90,7 @@ def test_threshold_is_enforced_and_not_aspirational() -> None:
 
 
 def test_coverage_invocations_are_config_driven() -> None:
-    """Neither `doit coverage` nor CI may hardcode the scope on the command line.
+    """Neither `doit code_coverage` nor CI may hardcode the scope on the command line.
 
     A `--cov=<name>` flag overrides `[tool.coverage.run] source`, so a stale
     flag silently narrows the gate while pyproject.toml still looks correct.

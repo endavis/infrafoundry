@@ -309,7 +309,7 @@ _VALID_BODY = (
 
 
 class TestCreatedAdrEnding:
-    """The ADR `doit adr` writes ends with exactly one newline (#859).
+    """The ADR `doit adr_create` writes ends with exactly one newline (#859).
 
     `end-of-file-fixer` rewrites a file that ends with more, which fails the
     commit and makes the author stage and commit again.
@@ -317,10 +317,10 @@ class TestCreatedAdrEnding:
 
     @staticmethod
     def _create(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **source: str) -> str:
-        """Run `doit adr --template` with *source* (body or body_file); return the ADR text."""
+        """Run `doit adr_create --template` with *source* (body or body_file); return the ADR."""
         adr_dir = tmp_path / "decisions"
         monkeypatch.setattr(adr_module, "ADR_DIR", adr_dir)
-        action = adr_module.task_adr()["actions"][0]
+        action = adr_module.task_adr_create()["actions"][0]
         action(title="End with one newline", template=True, **source)
         (adr,) = adr_dir.glob("9*.md")
         return adr.read_text(encoding="utf-8")
@@ -345,7 +345,7 @@ class TestCreatedAdrEnding:
 
 
 class TestCreatedAdrFrontmatter:
-    """The ADR `doit adr` writes starts with the template's frontmatter, filled in (#841).
+    """The ADR `doit adr_create` writes starts with the template's frontmatter, filled in (#841).
 
     `docs/TABLE_OF_CONTENTS.md` is generated from each document's frontmatter,
     so an ADR without it is listed bare and reaches no audience section.
@@ -355,10 +355,10 @@ class TestCreatedAdrFrontmatter:
     def _create(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, title: str = "Use Redis", **source: str
     ) -> str:
-        """Run `doit adr --template` with *source* (body or body_file); return the ADR text."""
+        """Run `doit adr_create --template` with *source* (body or body_file); return the ADR."""
         adr_dir = tmp_path / "decisions"
         monkeypatch.setattr(adr_module, "ADR_DIR", adr_dir)
-        action = adr_module.task_adr()["actions"][0]
+        action = adr_module.task_adr_create()["actions"][0]
         action(title=title, template=True, **source)
         (adr,) = adr_dir.glob("9*.md")
         return adr.read_text(encoding="utf-8")
@@ -466,7 +466,7 @@ class TestCreatedAdrFrontmatter:
 
 
 class TestReadBodyFile:
-    """`doit adr --body-file` reads through its own `_read_body_file`."""
+    """`doit adr_create --body-file` reads through its own `_read_body_file`."""
 
     @pytest.mark.parametrize("name", ["[x].md", "[/x].md", r"C:\notes\[1].md", ":memo:.md"])
     def test_missing_file_keeps_a_bracketed_path(
@@ -551,7 +551,7 @@ class _RegisterBase:
     @staticmethod
     def _run(capsys: pytest.CaptureFixture[str], **kwargs: str | bool) -> str:
         kwargs.setdefault("title", "Use Redis")
-        adr_module.task_adr()["actions"][0](**kwargs)
+        adr_module.task_adr_create()["actions"][0](**kwargs)
         return _ANSI.sub("", capsys.readouterr().out)
 
     @staticmethod
@@ -606,7 +606,7 @@ class TestBodyHeadingPlaceholder(_RegisterBase):
 
 
 class TestRegisterInIndexAndNav(_RegisterBase):
-    """`doit adr` adds the ADR to the README index and the mkdocs nav (#1245)."""
+    """`doit adr_create` adds the ADR to the README index and the mkdocs nav (#1245)."""
 
     def test_template_adr(
         self,

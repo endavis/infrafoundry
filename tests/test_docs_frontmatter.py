@@ -44,7 +44,7 @@ def test_doc_has_frontmatter_with_a_description(path: Path) -> None:
 
 @pytest.mark.parametrize("path", ADRS, ids=lambda p: p.name)
 def test_adr_replaces_the_template_description(path: Path) -> None:
-    """`doit adr` copies the template's placeholder in; the author writes the real one."""
+    """`doit adr_create` copies the template's placeholder in; the author writes the real one."""
     placeholder = _frontmatter(ADR_TEMPLATE)["description"]
 
     assert _frontmatter(path).get("description") != placeholder

@@ -5,7 +5,7 @@ from typing import Any
 from doit.tools import title_with_actions
 
 
-def task_plan() -> dict[str, Any]:
+def task_infra_plan() -> dict[str, Any]:
     """Generate and plan infrastructure (dry-run)."""
     return {
         "actions": ["infra plan --env %(env)s --dry-run"],
@@ -14,7 +14,7 @@ def task_plan() -> dict[str, Any]:
     }
 
 
-def task_apply() -> dict[str, Any]:
+def task_infra_apply() -> dict[str, Any]:
     """Apply infrastructure changes."""
     return {
         "actions": ["infra apply --env %(env)s"],
@@ -23,7 +23,7 @@ def task_apply() -> dict[str, Any]:
     }
 
 
-def task_destroy() -> dict[str, Any]:
+def task_infra_destroy() -> dict[str, Any]:
     """Destroy infrastructure."""
     return {
         "actions": ["infra destroy --env %(env)s"],

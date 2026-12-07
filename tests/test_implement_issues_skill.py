@@ -44,7 +44,7 @@ def test_frontmatter_and_registration() -> None:
 
 def test_preflight_comes_before_worktree_creation() -> None:
     text = _text()
-    create = text.index("uv run doit worktree --branch=<type>/<n>-")
+    create = text.index("uv run doit worktree_create --branch=<type>/<n>-")
     assert text.index("gh issue view") < create
     assert text.index("overlap") < create
     assert text.index("check only") < create
@@ -135,7 +135,7 @@ def test_per_issue_prompt_stops_after_push() -> None:
     """Phase 1 agents commit and push but open no PR (#1139)."""
     step3 = _section("### Step 3:", "### Step 4:")
     assert "git push -u origin" in step3
-    assert "Do not run `doit pr` or Step 7" in step3
+    assert "Do not run `doit pr_create` or Step 7" in step3
     assert "open the PR and run the CI loop" not in step3
 
 
@@ -153,7 +153,7 @@ def test_phase_2_opens_prs_one_at_a_time() -> None:
     for needle in (
         "git rebase origin/main",
         "--force-with-lease origin <branch>",
-        "uv run doit pr",
+        "uv run doit pr_create",
         "at most 3 rounds",
         "gh pr view <pr> --json state",
     ):
@@ -163,7 +163,7 @@ def test_phase_2_opens_prs_one_at_a_time() -> None:
         for n in (
             "git rebase origin/main",
             "--force-with-lease",
-            "uv run doit pr",
+            "uv run doit pr_create",
         )
     ]
     assert order == sorted(order)
@@ -172,7 +172,7 @@ def test_phase_2_opens_prs_one_at_a_time() -> None:
 def test_phase_2_leaves_rebased_branch_to_ci() -> None:
     step4 = " ".join(_step4().split())
     assert "merge-base --is-ancestor origin/main HEAD" in step4
-    assert "Do not run `uv run doit check` again" in step4
+    assert "Do not run `uv run doit code_check` again" in step4
     assert "re-check" not in step4
     assert "brought changes" not in step4
     assert "CI checked the rebased branch" in step4

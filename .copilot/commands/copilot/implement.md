@@ -71,7 +71,7 @@ Execute the implementation directly in the current context:
 
 ### Step 4: Run validation
 
-1. Run `doit check` and iterate on any failures until they are resolved.
+1. Run `doit code_check` and iterate on any failures until they are resolved.
 
 ### Step 5: Present changes to user
 

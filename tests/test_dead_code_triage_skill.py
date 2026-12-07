@@ -1,13 +1,13 @@
 """The two `dead-code-triage` bodies must agree on how a vulture finding is triaged.
 
-`doit check` runs `doit deadcode` as one of its `task_dep` (`tools/doit/quality.py`), so a
+`doit code_check` runs `doit code_deadcode` as one of its `task_dep` (`tools/doit/quality.py`), so a
 vulture finding blocks the check for every agent. Vulture cannot tell a genuine dead import
 from one an interface, a framework, or the type checker still needs, so an agent that "fixes"
 every finding by deleting or blanket-whitelisting it breaks real code or hides a real bug (#835).
 
 Two surfaces carry the triage steps -- `.agents/skills/` for Codex, Antigravity and Copilot,
-`.claude/skills/` for Claude (generated from the former by `doit skills_sync`, byte for byte) --
-and whichever agent the user drives decides which body applies. A step present in one and missing
+`.claude/skills/` for Claude (generated from the former by `doit agent_skills_sync`, byte for byte)
+-- and whichever agent the user drives decides which body applies. A step present in one and missing
 from the other is a control that fires for some users and not others. The bodies are identical
 since #972; what is asserted here is the contract and its ordering.
 
@@ -54,8 +54,8 @@ CONTRACT: tuple[tuple[str, str], ...] = (
     ("the underscore-prefix escape", "`_`-prefixed"),
     ("the underscore-prefix example", "`def handler(event, _context)`"),
     ("asking when unsure", "ask the user rather than guessing"),
-    ("the validation command", "doit deadcode"),
-    ("full validation", "doit check"),
+    ("the validation command", "doit code_deadcode"),
+    ("full validation", "doit code_check"),
     ("scratch files", "tmp/agents/"),
 )
 
@@ -206,5 +206,5 @@ def test_shared_skill_declares_the_frontmatter_agents_activate_on() -> None:
     assert "description:" in frontmatter
     # The description is the whole activation surface: it must name what an agent
     # would be doing when it needs this, not just the skill's title.
-    for phrase in ("vulture", "doit check", "doit deadcode"):
+    for phrase in ("vulture", "doit code_check", "doit code_deadcode"):
         assert phrase in frontmatter.lower(), f"description never mentions {phrase!r}"

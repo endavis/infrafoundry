@@ -68,11 +68,11 @@ class TestDiscoverTasks:
         discovered = discover_tasks()
 
         # Check some known tasks exist
-        assert "task_build" in discovered
-        assert "task_check" in discovered
-        assert "task_test" in discovered
-        assert "task_lint" in discovered
-        assert "task_benchmark" in discovered
+        assert "task_package_build" in discovered
+        assert "task_code_check" in discovered
+        assert "task_code_test" in discovered
+        assert "task_code_lint" in discovered
+        assert "task_benchmark_run" in discovered
 
     def test_all_discovered_tasks_are_callable(self) -> None:
         """Test that all discovered task_* items are callable."""
@@ -96,8 +96,8 @@ class TestDiscoverTasks:
         discovered = discover_tasks()
 
         # Test a few known tasks return proper dict structure
-        task_build = discovered["task_build"]
-        result = task_build()
+        task_package_build = discovered["task_package_build"]
+        result = task_package_build()
 
         assert isinstance(result, dict)
         assert "actions" in result or "task_dep" in result

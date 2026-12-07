@@ -1,16 +1,16 @@
 """The two `security-triage` bodies must agree, and neither may silence a finding for free.
 
-`doit check` runs both scanners unconditionally (`task_check` in `tools/doit/quality.py`), so a
-bandit or pip-audit finding blocks an agent mid-task. The shortest way past one is a suppression:
-bandit takes a bare `# nosec` that silences every test on the line, or a `[tool.bandit] skips` entry
-that disables a test repository-wide; pip-audit findings have no sanctioned way through `doit audit`
-at all. Without a skill, the fastest path for an agent under pressure to get to green is exactly the
-one that checks nothing (#834).
+`doit code_check` runs both scanners unconditionally (`task_code_check` in
+`tools/doit/quality.py`), so a bandit or pip-audit finding blocks an agent mid-task. The shortest
+way past one is a suppression: bandit takes a bare `# nosec` that silences every test on the line,
+or a `[tool.bandit] skips` entry that disables a test repository-wide; pip-audit findings have no
+sanctioned way through `doit deps_audit` at all. Without a skill, the fastest path for an agent
+under pressure to get to green is exactly the one that checks nothing (#834).
 
 Two surfaces carry it -- `.agents/skills/` for Codex, Antigravity and Copilot, `.claude/skills/`
-for Claude (generated from the former by `doit skills_sync`, byte for byte) -- and whichever agent
-the user drives decides which body applies. A step present in one and missing from the other is a
-control that fires for some users and not others. The bodies are identical since #972; what is
+for Claude (generated from the former by `doit agent_skills_sync`, byte for byte) -- and whichever
+agent the user drives decides which body applies. A step present in one and missing from the other
+is a control that fires for some users and not others. The bodies are identical since #972; what is
 asserted here is the contract and its ordering.
 
 Scoped to the agents a project actually wires, per `tests/agent_roster.py` (#690).
@@ -49,9 +49,9 @@ STEPS: tuple[str, ...] = (
 # (label, substring) pairs both bodies must carry. Literal substrings rather than regexes,
 # matching the convention in `test_add_dependency_skill.py`.
 CONTRACT: tuple[tuple[str, str], ...] = (
-    ("the bandit task", "`doit security`"),
-    ("the pip-audit task", "`doit audit`"),
-    ("doit check runs both", "`doit check`"),
+    ("the bandit task", "`doit code_security`"),
+    ("the pip-audit task", "`doit deps_audit`"),
+    ("doit code_check runs both", "`doit code_check`"),
     ("the security-extra trap", "a pass that checked nothing"),
     ("the install fix", "`doit install_dev`"),
     ("never extra-security alone", "never `uv sync --extra security` alone"),
@@ -195,7 +195,8 @@ def test_the_contract_scanner_detects_a_violation() -> None:
 def test_the_steps_run_in_the_same_order_on_every_surface() -> None:
     """Run, triage bandit, triage pip-audit, validate, record -- in that order, on every surface.
 
-    Validating before triage means `doit check` is judged against findings nobody has looked at yet.
+    Validating before triage means `doit code_check` is judged against findings nobody
+    has looked at yet.
     Recording after hand-off means the justification never makes it into the PR.
     """
     out_of_order = []
@@ -550,12 +551,14 @@ def test_exclude_dirs_cannot_match_inside_scanned_trees() -> None:
         for name in _tracked_python_files()
         if name.startswith(("src/", "tools/")) and _bandit_never_reads(name, exclude_dirs)
     ]
-    assert not dropped, "exclude_dirs drops files `doit security` must scan:\n" + "\n".join(dropped)
+    assert not dropped, "exclude_dirs drops files `doit code_security` must scan:\n" + "\n".join(
+        dropped
+    )
 
 
 @requires_bandit
 def test_doit_security_scans_every_tracked_file_under_src_and_tools() -> None:
-    """Run bandit as `doit security` does and check each tracked file was scanned (#1249)."""
+    """Run bandit as `doit code_security` does and check each tracked file was scanned (#1249)."""
     result = subprocess.run(
         [
             sys.executable,

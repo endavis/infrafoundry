@@ -12,23 +12,23 @@ from typing import ClassVar
 import pytest
 
 from tools.doit import testing
-from tools.doit.testing import task_test, usable_cpu_count
+from tools.doit.testing import task_code_test, usable_cpu_count
 
 
 class TestTaskTest:
-    """``task_test`` depends on ``env_check`` first (#1033).
+    """``task_code_test`` depends on ``deps_check`` first (#1033).
 
-    ``env_check`` warns, without failing, when the environment has drifted
+    ``deps_check`` warns, without failing, when the environment has drifted
     from ``uv.lock`` — the replacement for the ``post-merge``/``post-checkout``
     pre-commit hooks that used to auto-sync on checkout.
     """
 
     def test_depends_on_env_check(self) -> None:
-        assert "env_check" in task_test()["task_dep"]
+        assert "deps_check" in task_code_test()["task_dep"]
 
     @staticmethod
     def _tokens() -> list[str]:
-        action = task_test()["actions"][0]
+        action = task_code_test()["actions"][0]
         assert isinstance(action, str)
         return shlex.split(action)
 
@@ -65,7 +65,7 @@ class TestTaskTest:
         assert not {"-v", "-vv", "--verbose"} & set(tokens)
 
     def test_verbosity_is_zero(self) -> None:
-        assert task_test()["verbosity"] == 0
+        assert task_code_test()["verbosity"] == 0
 
 
 class TestUsableCpuCount:

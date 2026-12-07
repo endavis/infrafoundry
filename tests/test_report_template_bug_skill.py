@@ -4,7 +4,7 @@ An agent in a project made from the template that finds a bug in shipped tooling
 options: patch it locally (the fix drifts and is lost on the next sync), hand it to a human, or run
 `gh issue create -R`, which the command hook blocks. The skill is the fourth, and its steps are the
 control: diff against the recorded commit, reproduce, check the version, look for a duplicate, stop
-on a security finding, file with `doit issue --upstream`, leave the local file alone.
+on a security finding, file with `doit issue_create --upstream`, leave the local file alone.
 
 Scoped to the agents a project actually wires, per `tests/agent_roster.py` (#690).
 """
@@ -45,7 +45,7 @@ CONTRACT: tuple[tuple[int, str, str], ...] = (
     (4, "comment instead of filing", "add the reproduction as a comment"),
     (5, "nothing public", "file nothing public"),
     (5, "the security policy", "security/policy"),
-    (6, "the filing command", "doit issue --upstream --type=fix"),
+    (6, "the filing command", "doit issue_create --upstream --type=fix"),
     (7, "no silent patch", "Do not silently patch the template file"),
     (7, "a marked stopgap links the issue", "links the upstream issue"),
 )

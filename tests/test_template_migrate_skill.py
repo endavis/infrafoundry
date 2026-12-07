@@ -11,7 +11,7 @@ that, and it is the reason this module exists separately from
 
 The rest follows the same reasoning as that module: two surfaces --
 `.agents/skills/` for Codex, Antigravity and Copilot, `.claude/skills/` for
-Claude (generated from the former by `doit skills_sync`, byte for byte) --
+Claude (generated from the former by `doit agent_skills_sync`, byte for byte) --
 and whichever agent the user drives decides which body applies, so a step
 present in one and missing from the other is a control that fires for some
 users and not others. The bodies are identical since #972; what is asserted
@@ -56,7 +56,7 @@ CONTRACT: tuple[tuple[str, str], ...] = (
     ("the merge-gate label trap", "ready-to-merge"),
     ("pre-commit reinstall", "doit pre_commit_install"),
     ("github-side configuration", "manage.py repo"),
-    ("validation command", "doit check"),
+    ("validation command", "doit code_check"),
     ("never edit a failing test", "Never edit a test to make it pass"),
     ("why this plans rather than migrates", "#783"),
 )

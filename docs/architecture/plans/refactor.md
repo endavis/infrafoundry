@@ -264,8 +264,8 @@ tags:
 
 ## Verification Plan
 
-1. **Unit tests:** `doit test` - maintain 69%+ coverage
-2. **Type checking:** `doit check` - no mypy errors
+1. **Unit tests:** `doit code_test` - maintain 69%+ coverage
+2. **Type checking:** `doit code_check` - no mypy errors
 3. **Manual testing:**
    - All CLI commands still work
    - Provider ordering is correct
