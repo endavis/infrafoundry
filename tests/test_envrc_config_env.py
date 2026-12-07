@@ -54,7 +54,7 @@ def _run(config_repo: Path | None, env_file: str | None, preset: dict[str, str])
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), **preset}
     if config_repo is not None:
         env["INFRAFOUNDRY_CONFIG_REPO"] = str(config_repo)
-    result = subprocess.run(  # nosec B603  # fixed argv; the script comes from the repo's own .envrc
+    result = subprocess.run(
         ["bash", "-c", script],
         capture_output=True,
         check=True,
