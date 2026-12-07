@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796679481318,
+  "lastUpdate": 1796680096903,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -9504,6 +9504,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000013492199240409672",
             "extra": "mean: 98.19780676160032 usec\nrounds: 11033"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "955347b4693c9ac2524642be04b5c7ed51462fc1",
+          "message": "feat: add iam user, policy and access key resources to the aws provider (merges PR #1820, addresses #1818)\n\nAdd iam_user, iam_policy (inline user policy) and iam_access_key to the\naws provider, rendered into iam.tf. Access key id and secret are\nsensitive Terraform outputs consumable as outputs.aws.*. A new\nIamValidator checks user references and policy statement shape.\n\nAddresses #1818\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T21:47:30Z",
+          "tree_id": "6f5729c30a916558ddca6b470fc5eafdb4b9b170",
+          "url": "https://github.com/endavis/infrafoundry/commit/955347b4693c9ac2524642be04b5c7ed51462fc1"
+        },
+        "date": 1796680095609,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 64.28010424989253,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0005209603772969061",
+            "extra": "mean: 15.556913164179754 msec\nrounds: 67"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10613.50325392473,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000007384258484974452",
+            "extra": "mean: 94.21959706190448 usec\nrounds: 11436"
           }
         ]
       }
