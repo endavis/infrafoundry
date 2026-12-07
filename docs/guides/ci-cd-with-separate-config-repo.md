@@ -345,9 +345,9 @@ jobs:
           python-version: '3.11'
       - run: pip install uv
       - run: uv pip install --system -e .[dev]
-      - run: doit test
-      - run: doit lint
-      - run: doit format
+      - run: doit code_test
+      - run: doit code_lint
+      - run: doit code_format
 ```
 
 ## Best Practices

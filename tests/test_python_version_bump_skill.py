@@ -7,9 +7,9 @@ settings without asking, or that a user drives on one host but not another, make
 them silently on whichever surface skipped the gate.
 
 Two surfaces carry it -- `.agents/skills/` for Codex, Antigravity and Copilot, `.claude/skills/`
-for Claude (generated from the former by `doit skills_sync`, byte for byte) -- and whichever agent
-the user drives decides which body applies. A step present in one and missing from the other is a
-control that fires for some users and not others. The bodies are identical since #972; what is
+for Claude (generated from the former by `doit agent_skills_sync`, byte for byte) -- and whichever
+agent the user drives decides which body applies. A step present in one and missing from the other
+is a control that fires for some users and not others. The bodies are identical since #972; what is
 asserted here is the contract and its ordering.
 
 Scoped to the agents a project actually wires, per `tests/agent_roster.py` (#690).
@@ -66,7 +66,10 @@ CONTRACT: tuple[tuple[str, str], ...] = (
         "bump semantics depend on major_version_zero (#881)",
         "MAJOR only once that setting is false (#881)",
     ),
-    ("changelog is generated, not hand-edited", "`doit release` generates it from commit history"),
+    (
+        "changelog is generated, not hand-edited",
+        "`doit release_create` generates it from commit history",
+    ),
     ("last-compatible tag example", "`v1.2.3-py310-final`"),
     ("tag names an existing release", "not one this commit creates"),
     ("lock regeneration", "`uv lock`"),
@@ -74,7 +77,7 @@ CONTRACT: tuple[tuple[str, str], ...] = (
     # `doit` itself is gone until this runs (a pre-commit hook failed on it in #833's worktree).
     ("dev environment rebuilt after the interpreter changes", "Run `uv sync --all-extras --dev`."),
     ("lock hook name", "Validate uv.lock matches pyproject.toml"),
-    ("lint reports, format fixes", "`doit lint` only"),
+    ("lint reports, format fixes", "`doit code_lint` only"),
     ("dead branch removal", "`sys.version_info`"),
     (
         "prose-consistency grep command",
@@ -83,7 +86,7 @@ CONTRACT: tuple[tuple[str, str], ...] = (
     ("prose sort: update bucket", "A statement of this project's supported floor or range."),
     ("prose sort: leave bucket", "sample output and test data"),
     ("no lock needed for a newest bump", "leaves `uv lock --check` at exit 0"),
-    ("full validation", "`doit check`"),
+    ("full validation", "`doit code_check`"),
 )
 
 # Sentences both bodies carry word for word, so neither can be softened on one surface. The first
@@ -220,7 +223,7 @@ def test_the_gate_sentence_checker_detects_a_violation() -> None:
 def test_uv_lock_and_doit_lint_are_synced_before_the_final_validation() -> None:
     """Step 5 (sync derived state) must precede Step 6 (validate and commit) on every surface.
 
-    Running `doit check` before `uv lock` leaves a lockfile the pre-commit hook rejects; the
+    Running `doit code_check` before `uv lock` leaves a lockfile the pre-commit hook rejects; the
     steps must stay in this order, which `test_the_steps_run_in_the_same_order_on_every_surface`
     already enforces structurally. This adds the semantic check: the sync actions themselves
     appear inside Step 5, not folded into Step 6.
@@ -228,7 +231,7 @@ def test_uv_lock_and_doit_lint_are_synced_before_the_final_validation() -> None:
     out_of_order = []
     for surface, text in _existing_bodies():
         sync_step = _step(text, 5)
-        if "uv lock" not in sync_step or "doit lint" not in sync_step:
+        if "uv lock" not in sync_step or "doit code_lint" not in sync_step:
             out_of_order.append(surface)
 
     assert not out_of_order, f"these bodies do not sync derived state in Step 5: {out_of_order}"

@@ -1,15 +1,15 @@
 """The two `mutation-triage` bodies must agree, and neither may pin the mutation over behavior.
 
-Both `doit mutate` and `doit coverage` are informational about the gap this skill closes: a
-surviving mutant does not fail `doit mutate`, locally or in the weekly workflow, and a line
-`doit coverage` marks ``Missing`` does not fail `doit check` unless it drags the total under
-`fail_under`. Nothing stops a survivor being declared equivalent with no reason, or "killed" by
-a test that pins the mutated literal instead of real behavior -- both look like progress and
+Both `doit code_mutate` and `doit code_coverage` are informational about the gap this skill closes:
+a surviving mutant does not fail `doit code_mutate`, locally or in the weekly workflow, and a line
+`doit code_coverage` marks ``Missing`` does not fail `doit code_check` unless it drags the total
+under `fail_under`. Nothing stops a survivor being declared equivalent with no reason, or "killed"
+by a test that pins the mutated literal instead of real behavior -- both look like progress and
 prove nothing (#830).
 
 Two surfaces carry the workflow -- `.agents/skills/` for Codex, Antigravity and Copilot,
-`.claude/skills/` for Claude (generated from the former by `doit skills_sync`, byte for byte) --
-and whichever agent the user drives decides which body applies. A step, or a gate sentence,
+`.claude/skills/` for Claude (generated from the former by `doit agent_skills_sync`, byte for byte)
+-- and whichever agent the user drives decides which body applies. A step, or a gate sentence,
 present in one and missing from the other is a control that fires for some users and not others.
 The bodies are identical since #972; what is asserted here is the contract and its ordering --
 the same approach `test_add_dependency_skill.py` takes for `add-dependency` (#829).
@@ -52,7 +52,7 @@ CONTRACT: tuple[tuple[str, str], ...] = (
     ("method mutant naming", "`xǁ<Class>ǁ<method>__mutmut_<n>`"),
     ("pattern-scoped run example", "`<package>.<module>.*`"),
     ("out-of-scope status is expected, not a failure", "`not checked`"),
-    ("full unscoped run", "`doit mutate` instead when the scope is empty"),
+    ("full unscoped run", "`doit code_mutate` instead when the scope is empty"),
     ("inspect command", "`uv run mutmut show <MUTANT_NAME>`"),
     ("equivalent classification", "**Equivalent.**"),
     ("missing-assertion classification", "**Missing assertion.**"),
@@ -79,7 +79,7 @@ CONTRACT: tuple[tuple[str, str], ...] = (
         "portable-tests pointer",
         "Before writing an exact-value assertion, check it against the `portable-tests` rule.",
     ),
-    ("hand-off gate", "passes `doit check`, hand off to"),
+    ("hand-off gate", "passes `doit code_check`, hand off to"),
 )
 
 # Sentences both bodies carry word for word, keyed by the step they must appear in.

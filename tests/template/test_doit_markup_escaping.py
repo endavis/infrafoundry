@@ -3,8 +3,8 @@
 Rich reads a ``str`` passed to ``console.print`` or ``Panel`` as markup, and replaces emoji
 shortcodes in it. A ``[`` followed by a lowercase letter, ``#``, ``/`` or ``@`` opens a tag. Rich
 drops a tag it does not know and raises ``MarkupError`` on a closing tag with no opener. So git's
-``[rejected]`` vanished from ``doit pr``'s push error, and a commit subject holding ``[/tmp]``
-crashed its check that the branch is not behind ``main`` (#900).
+``[rejected]`` vanished from ``doit pr_create``'s push error, and a commit subject holding
+``[/tmp]`` crashed its check that the branch is not behind ``main`` (#900).
 
 ``rich.markup.escape()`` stops the tags, but not the rest. Rich still drops a backslash before a
 ``[`` that opens no tag, so a Windows path lost a separator. It still turned ``:sparkles:`` in a

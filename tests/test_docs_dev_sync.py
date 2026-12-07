@@ -32,7 +32,10 @@ SECURITY_ONLY = re.compile(r"\buv sync\b[^;&|#'\"`\n]*--extra[ =]security")
 RUNTIME_SYNCS: dict[tuple[str, str], str] = {
     ("docs/development/extensions.md", "RUN uv sync --no-dev"): "a production Dockerfile",
     ("docs/examples/api.md", "RUN uv sync --frozen --no-dev"): "a production Dockerfile",
-    ("docs/development/doit-tasks-reference.md", "uv sync"): "the `install` task's equivalent",
+    (
+        "docs/development/doit-tasks-reference.md",
+        "uv sync",
+    ): "the `install_project` task's equivalent",
     ("docs/development/release-and-automation.md", "uv sync"): "the run-the-program-only option",
 }
 
@@ -112,7 +115,7 @@ def test_the_scanner_reads_only_fenced_commands(tmp_path: Path) -> None:
         "```bash\n"
         "# uv sync here is a comment\n"
         "uv sync  # removes the dev tools\n"
-        "uv sync --all-extras --dev && doit check\n"
+        "uv sync --all-extras --dev && doit code_check\n"
         "```\n"
         "uv sync outside a fence\n",
         encoding="utf-8",
@@ -125,7 +128,7 @@ def test_the_scanner_reads_only_fenced_commands(tmp_path: Path) -> None:
 
     assert found == [
         ("docs/setup.md", "uv sync  # removes the dev tools"),
-        ("docs/setup.md", "uv sync --all-extras --dev && doit check"),
+        ("docs/setup.md", "uv sync --all-extras --dev && doit code_check"),
     ]
     assert [_is_dev_sync(line) for _, line in found] == [False, True]
 

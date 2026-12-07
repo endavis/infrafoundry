@@ -118,7 +118,7 @@ A **transient `STEM_TO_DOTTED` translation map** in the loader (added Phase 1, r
 
 ### Phasing — six framework phases plus operator conversion
 
-Each phase ships as its own PR; each leaves `doit check` green; each is independently reviewable.
+Each phase ships as its own PR; each leaves `doit code_check` green; each is independently reviewable.
 
 - **Phase 0 — ADR (this document).** Lock the convention before code lands. Single PR, docs only.
 - **Phase 1 — Type rename + dispatch.** Internal `ResourceConfig.type` strings rename to dotted paths everywhere (~50 test files). Provider dispatch dict keys become dotted. Old flat YAML still parses via the temporary `STEM_TO_DOTTED` lookup. No schema change yet.
@@ -152,7 +152,7 @@ Each phase ships as its own PR; each leaves `doit check` green; each is independ
 
 4. **Cross-plugin refs to plugins not yet loaded.** Plugin discovery order may not match referencing order. Resolution is deferred to *after* full env load, not during per-file parse — `_xref.py` runs against a fully-populated index. Unresolvable refs are deferred-warning, not hard-fail.
 
-5. **Migrate output format drift.** Phase 4 golden-file tests prevent drift; `doit check` runs after every component update.
+5. **Migrate output format drift.** Phase 4 golden-file tests prevent drift; `doit code_check` runs after every component update.
 
 6. **Jinja2 in nested keys.** Loader's `_render_resource_file` already runs before structural parsing (existing behavior at `package_loader.py:412–422`); nested parsing happens on rendered YAML so Jinja expressions in keys round-trip correctly.
 
@@ -176,8 +176,8 @@ The following feature issues were drafted against the flat schema and require bo
 
 Per-PR (Phases 1–5):
 
-1. `doit check` — tests + lint + mypy + format + spelling
-2. `doit coverage` — ≥69%
+1. `doit code_check` — tests + lint + mypy + format + spelling
+2. `doit code_coverage` — ≥69%
 3. Targeted: `uv run pytest tests/unit/providers/opnsense/ tests/unit/core/config/`
 
 End-to-end (after Phase 5 + Phase 6 conversion):

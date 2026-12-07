@@ -1,4 +1,4 @@
-"""Tests for tools/doit/docs.py ``task_spell_check`` wiring around ``bootstrap.py``.
+"""Tests for tools/doit/docs.py ``task_code_spell_check`` wiring around ``bootstrap.py``.
 
 Verifies that the spell-check task (codespell) includes ``bootstrap.py`` when
 it exists at the cwd (template repo) and excludes it when it has been removed
@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from tools.doit.docs import task_spell_check
+from tools.doit.docs import task_code_spell_check
 
 
 def _touch(tmp_path: Path, rel: str) -> Path:
@@ -23,7 +23,7 @@ def _touch(tmp_path: Path, rel: str) -> Path:
 
 
 class TestTaskSpellCheck:
-    """``task_spell_check`` includes bootstrap.py iff it exists at cwd."""
+    """``task_code_spell_check`` includes bootstrap.py iff it exists at cwd."""
 
     def test_includes_bootstrap_py_when_present(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -31,7 +31,7 @@ class TestTaskSpellCheck:
         monkeypatch.chdir(tmp_path)
         _touch(tmp_path, "bootstrap.py")
 
-        task = task_spell_check()
+        task = task_code_spell_check()
         action = task["actions"][0]
         assert isinstance(action, str)
         assert " bootstrap.py" in action
@@ -43,7 +43,7 @@ class TestTaskSpellCheck:
     ) -> None:
         monkeypatch.chdir(tmp_path)
 
-        task = task_spell_check()
+        task = task_code_spell_check()
         action = task["actions"][0]
         assert isinstance(action, str)
         assert "bootstrap.py" not in action

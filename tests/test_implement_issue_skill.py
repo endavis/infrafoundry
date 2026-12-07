@@ -219,11 +219,12 @@ def test_coder_brief_has_a_checking_budget_without_doit_check() -> None:
     assert "revert check" in coder
     assert "`git show HEAD:<path>`" in coder
     assert "WIP commit" in coder
-    assert "`uv run doit lint`" in coder
-    assert "`uv run doit type_check`" in coder
+    assert "`uv run doit code_lint`" in coder
+    assert "`uv run doit code_type_check`" in coder
     assert "no extra mutmut runs, no flakiness reruns" in coder
     assert (
-        "Do not run\n   `uv run doit check`; the full `doit check` runs once, in Step 5." in coder
+        "Do not run\n   `uv run doit code_check`; the full `doit code_check` runs once, in Step 5."
+        in coder
     )
     assert "every check command you ran" in coder
 
@@ -231,7 +232,7 @@ def test_coder_brief_has_a_checking_budget_without_doit_check() -> None:
 def test_step_5_owns_the_single_full_check() -> None:
     text = _skill_text()
     step5 = _section(text, "### Step 5:", "### Step 6:")
-    assert "uv run doit check" in step5
+    assert "uv run doit code_check" in step5
     assert "once" in step5
     assert "verified-claims" in step5
     step4 = _section(text, "### Step 4:", "### Step 5:")
@@ -241,9 +242,9 @@ def test_step_5_owns_the_single_full_check() -> None:
 def test_implement_worker_leaves_doit_check_to_step_5() -> None:
     text = IMPLEMENT_WORKER.read_text(encoding="utf-8")
     description = str(_frontmatter(text)["description"])
-    assert "runs `doit check`" not in description
+    assert "runs `doit code_check`" not in description
     assert "Step 5" in text
-    assert "Do NOT run `uv run doit check`" in text
+    assert "Do NOT run `uv run doit code_check`" in text
 
 
 def test_implement_planner_also_runs_the_plan_review_brief() -> None:

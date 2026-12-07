@@ -29,7 +29,7 @@ class TestWarnIfEnvDrifted:
     Replaces the ``uv-sync-on-pull``/``uv-sync-on-checkout`` pre-commit hooks,
     which auto-ran ``uv sync`` on ``git checkout``/``git pull`` before anyone
     had reviewed the branch. This runs only when a developer runs ``doit
-    check``/``doit test`` themselves, and only warns -- it never syncs.
+    code_check``/``doit code_test`` themselves, and only warns -- it never syncs.
     """
 
     def test_runs_the_check_only_command(self) -> None:

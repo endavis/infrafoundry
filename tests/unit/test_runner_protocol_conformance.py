@@ -4,7 +4,7 @@ The runners returned ``dict[str, Any]`` and took ``auto_approve`` through
 ``**kwargs``, so none was assignable to ``Plannable``, ``Applyable`` or
 ``Destroyable`` under mypy. The runtime ``isinstance`` check only compares
 attribute names and could not catch that. The ``_as_*`` helpers return each
-runner typed as the protocol, so ``doit type_check`` fails here if an
+runner typed as the protocol, so ``doit code_type_check`` fails here if an
 implementation drifts again; the tests cover the runtime side.
 """
 

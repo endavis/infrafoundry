@@ -37,7 +37,7 @@ jobs:
           PYTHON_VERSION: ${{ steps.pv.outputs.newest }}
         run: echo "UV_PYTHON=${PYTHON_VERSION}" >> "$GITHUB_ENV"
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
           enable-cache: true
@@ -242,3 +242,32 @@ jobs:
           name: mutation-results
           path: tmp/mutmut-results.txt
           retention-days: 90
+
+  # Its own job so `issues: write` never reaches `mutate`, which runs project
+  # code. It runs only after a successful run: a failed mutmut run leaves the
+  # tracking issue alone (#1352). It reads the combined artifact the `merge`
+  # job uploads, so it needs every shard and the merge to succeed (#1807).
+  report:
+    name: Report surviving mutants
+    needs: [mutate, merge]
+    if: ${{ needs.mutate.result == 'success' && needs.merge.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download mutation results
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mutation-results
+          path: tmp
+
+      - name: Open, update or close the surviving-mutants issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OWNER: ${{ github.repository_owner }}
+        run: python3 tools/mutation_issue.py tmp/mutmut-results.txt --run-url "${RUN_URL}" --owner "${OWNER}"

@@ -28,7 +28,7 @@ Guidelines for exceptions, typing, structure, testing, and docs to keep InfraFou
 
 - Use typed functions with explicit return types.
 - Prefer specific exceptions; use `InfraFoundryError` hierarchy.
-- Run `doit format && doit lint && uv run pytest` before submitting.
+- Run `doit code_format && doit code_lint && uv run pytest` before submitting.
 
 ## Coding Standards
 
@@ -42,7 +42,7 @@ Guidelines for exceptions, typing, structure, testing, and docs to keep InfraFou
 ## Testing
 
 - Minimum coverage target: ≥69%.
-- Commands: `uv run pytest` or `doit test`; coverage: `doit coverage`.
+- Commands: `uv run pytest` or `doit code_test`; coverage: `doit code_coverage`.
 - Add/adjust tests when changing behavior; use fixtures/mocks for isolation.
 
 ## Documentation
@@ -52,8 +52,8 @@ Guidelines for exceptions, typing, structure, testing, and docs to keep InfraFou
 
 ## Validation and Checks
 
-- Run formatting/linting: `doit format`, `doit lint`.
-- Run tests/coverage: `uv run pytest` or `doit coverage`.
+- Run formatting/linting: `doit code_format`, `doit code_lint`.
+- Run tests/coverage: `uv run pytest` or `doit code_coverage`.
 - Ensure imports remain backward compatible when moving modules (update `__init__.py`).
 
 ## Examples
@@ -86,7 +86,7 @@ Guidelines for exceptions, typing, structure, testing, and docs to keep InfraFou
 
 ## Troubleshooting
 
-- **Symptom:** Lint/format failures. **Fix:** Run `doit format && doit lint` and address violations.
+- **Symptom:** Lint/format failures. **Fix:** Run `doit code_format && doit code_lint` and address violations.
 - **Symptom:** Coverage drop. **Fix:** Add/adjust tests for new code paths.
 - **Symptom:** Import breakage after refactor. **Fix:** Update `__init__.py` re-exports and verify dependent imports.
 

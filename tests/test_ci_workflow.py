@@ -17,7 +17,7 @@ pyproject-template#424:
    dispatch the full-matrix run via ``uses: ./.github/workflows/ci.yml``.
 
 A fourth was added for issue #952: the ``lint`` job runs every check
-``doit check`` runs (``test`` aside), and each runs even when one before it
+``doit code_check`` runs (``test`` aside), and each runs even when one before it
 failed, so a PR shows every failing check at once.
 """
 
@@ -187,14 +187,14 @@ class TestLintJob:
     """The lint job runs each check and reports every failing one (#952)."""
 
     def test_lint_runs_every_check_but_test(self) -> None:
-        """Every ``doit check`` task runs in CI; ``test`` and ``docs_build`` have own jobs.
+        """Every ``doit code_check`` task runs in CI; ``code_test``, ``docs_build`` have own jobs.
 
-        ``deadcode`` was in ``task_check`` but in no CI job, so a PR could add
+        ``code_deadcode`` was in ``task_code_check`` but in no CI job, so a PR could add
         dead code that only the daily check caught.
         """
-        from tools.doit.quality import task_check
+        from tools.doit.quality import task_code_check
 
-        expected = set(task_check()["task_dep"]) - {"test", "docs_build"}
+        expected = set(task_code_check()["task_dep"]) - {"code_test", "docs_build"}
         run = {step["run"].split("doit ", 1)[1].split()[0] for step in _lint_check_steps()}
         assert run == expected
 

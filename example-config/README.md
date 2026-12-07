@@ -290,7 +290,7 @@ jobs:
 curl -LsSf https://astral.sh/uv/install.sh | sh
 
 # Install dependencies
-doit install
+doit install_project
 doit install_deps
 
 # Or install individual tools

@@ -14,9 +14,9 @@ from rich.console import Console
 
 from .base import install_check_or_skip, run_streamed, verbatim
 
-# Where `doit worktree` creates worktrees, relative to the main checkout. It is
+# Where `doit worktree_create` creates worktrees, relative to the main checkout. It is
 # gitignored and skipped by the repo-wide test walkers. Not under tmp/, which
-# `doit cleanup` empties (#854).
+# `doit code_cleanup` empties (#854).
 WORKTREES_DIR = "worktrees"
 
 # Ignored files a worktree can always rebuild, matched against the last part of
@@ -55,7 +55,7 @@ _NEVER_SHARED = (".git", ".venv")
 _MOUNTINFO = Path("/proc/self/mountinfo")
 
 
-def task_commit() -> dict[str, Any]:
+def task_code_commit() -> dict[str, Any]:
     """Interactive commit with commitizen (ensures conventional commit format)."""
     return {
         "actions": [
@@ -69,7 +69,7 @@ def task_commit() -> dict[str, Any]:
     }
 
 
-def task_bump() -> dict[str, Any]:
+def task_release_bump() -> dict[str, Any]:
     """Bump version automatically based on conventional commits."""
     return {
         "actions": [
@@ -83,7 +83,7 @@ def task_bump() -> dict[str, Any]:
     }
 
 
-def task_changelog() -> dict[str, Any]:
+def task_release_changelog() -> dict[str, Any]:
     """Generate CHANGELOG from conventional commits."""
     return {
         "actions": [
@@ -429,7 +429,7 @@ def remove_merged_worktree(worktree: Path, branch: str, merged_head: str, consol
     if not worktree.resolve().is_relative_to(managed.resolve()):
         console.print(
             verbatim(
-                f"{branch} is checked out in {worktree}, which `doit worktree` did not "
+                f"{branch} is checked out in {worktree}, which `doit worktree_create` did not "
                 "create. Left the worktree and the branch in place.",
                 "yellow",
             ),
@@ -557,17 +557,17 @@ def _link_shared(root: Path, path: Path, console: Console) -> None:
         console.print(verbatim(f"Linked {link} -> {target}", "green"))
 
 
-def task_worktree() -> dict[str, Any]:
+def task_worktree_create() -> dict[str, Any]:
     """Create a git worktree in ``worktrees/<branch>`` with its own environment.
 
     The branch starts from a freshly fetched ``origin/main`` with no upstream,
-    so ``doit pr`` pushes it. ``uv sync --all-extras --dev`` then builds the
+    so ``doit pr_create`` pushes it. ``uv sync --all-extras --dev`` then builds the
     worktree's own ``.venv`` with ``VIRTUAL_ENV`` unset: an inherited
     ``VIRTUAL_ENV`` names the main checkout's environment, which a worktree
     must neither use nor change (#854).
 
     Examples:
-        doit worktree --branch=feat/42-add-export
+        doit worktree_create --branch=feat/42-add-export
     """
 
     def create_worktree(branch: str | None = None) -> None:
@@ -635,7 +635,7 @@ def task_worktree() -> dict[str, Any]:
         console.print()
         console.print("[bold]Work there through uv run, which uses the worktree's .venv:[/bold]")
         console.print(verbatim(f"  cd {path}"))
-        console.print("  uv run doit check")
+        console.print("  uv run doit code_check")
         console.print(
             "[dim]Never pass --active: it installs the worktree into the main .venv.[/dim]"
         )

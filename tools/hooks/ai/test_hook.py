@@ -52,7 +52,7 @@ EOF
         "heredoc with --admin",
     ),
     (
-        '''doit pr --body="$(cat <<'EOF'
+        '''doit pr_create --body="$(cat <<'EOF'
 ## Blocked Patterns
 - `--admin` (bypasses branch protection)
 - `rm -rf ~` (destructive)
@@ -111,15 +111,15 @@ EOF
     ("uv run pytest", "ALLOW", "uv run"),
     ("uv pip list", "ALLOW", "uv pip list"),
     ("uv remove requests", "ALLOW", "uv remove"),
-    # === SHOULD BLOCK - doit release (releases require user to run manually) ===
-    ("doit release", "BLOCK", "doit release"),
-    ("doit release --dry-run", "BLOCK", "doit release dry-run"),
+    # === SHOULD BLOCK - doit release_create (releases require user to run manually) ===
+    ("doit release_create", "BLOCK", "doit release_create"),
+    ("doit release_create --dry-run", "BLOCK", "doit release_create dry-run"),
     ("doit release_tag", "BLOCK", "doit release_tag"),
     # === SHOULD ALLOW - Other doit commands ===
-    ("doit check", "ALLOW", "doit check"),
-    ("doit test", "ALLOW", "doit test"),
-    ("doit pr", "ALLOW", "doit pr"),
-    ("doit issue --type=fix", "ALLOW", "doit issue"),
+    ("doit code_check", "ALLOW", "doit code_check"),
+    ("doit code_test", "ALLOW", "doit code_test"),
+    ("doit pr_create", "ALLOW", "doit pr_create"),
+    ("doit issue_create --type=fix", "ALLOW", "doit issue_create"),
     # === SHOULD BLOCK - Governance labels (no env var) ===
     ("gh pr edit 123 --add-label ready-to-merge", "BLOCK", "add ready-to-merge"),
     ("gh pr edit --add-label ready-to-merge", "BLOCK", "add ready-to-merge no PR"),
@@ -128,7 +128,7 @@ EOF
     ("gh pr edit 123 --add-label bug", "ALLOW", "add bug label"),
     ("gh pr edit 123 --add-label enhancement", "ALLOW", "add enhancement label"),
     # === SHOULD BLOCK - Nested/chained commands ===
-    ("cd /path && doit release", "BLOCK", "chained doit release"),
+    ("cd /path && doit release_create", "BLOCK", "chained doit release_create"),
     ("cd /path && gh pr create --fill", "BLOCK", "chained gh pr create"),
     ("cd /path && uv add requests", "BLOCK", "chained uv add"),
     ("cd /path && git push --force origin main", "BLOCK", "chained force push main"),
@@ -136,7 +136,7 @@ EOF
     ("git status; git push origin --delete main", "BLOCK", "semicolon delete main"),
     ("git log; git branch -D main", "BLOCK", "semicolon branch -D main"),
     # === SHOULD ALLOW - Nested/chained safe commands ===
-    ("cd /path && doit check", "ALLOW", "chained doit check"),
+    ("cd /path && doit code_check", "ALLOW", "chained doit code_check"),
     ("cd /path && git status", "ALLOW", "chained git status"),
     ("git status; git push origin feat/branch", "ALLOW", "semicolon push feature"),
     # === SHOULD ALLOW - Other gh commands ===

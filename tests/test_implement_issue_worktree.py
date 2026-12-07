@@ -25,7 +25,7 @@ def _step1() -> str:
 
 
 def test_step1_creates_the_worktree_with_doit() -> None:
-    assert re.search(r"uv run doit worktree --branch=<type>/<n>-", _step1())
+    assert re.search(r"uv run doit worktree_create --branch=<type>/<n>-", _step1())
 
 
 def test_step1_resumes_an_existing_worktree() -> None:
@@ -45,7 +45,7 @@ def test_step1_stops_when_a_branch_exists_without_a_worktree() -> None:
 
 
 def test_every_context_dir_is_inside_the_worktree() -> None:
-    outs = re.findall(r"delegation_context[^\n]*--out=(\S+)", _skill())
+    outs = re.findall(r"agent_context[^\n]*--out=(\S+)", _skill())
     assert outs
     local = [o for o in outs if "<context-dir>" not in o]
     assert local
@@ -54,7 +54,7 @@ def test_every_context_dir_is_inside_the_worktree() -> None:
 
 def test_later_steps_run_through_uv_run_and_never_active() -> None:
     text = _skill()
-    for command in ("uv run doit check", "uv run doit docs_build", "uv run doit pr "):
+    for command in ("uv run doit code_check", "uv run doit docs_build", "uv run doit pr_create "):
         assert command in text
     for line in text.splitlines():
         if "--active" in line:

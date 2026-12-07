@@ -1,13 +1,13 @@
 """Tests for tools/doit/git.py task wiring.
 
-Verifies that ``task_commit``, ``task_bump``, and ``task_changelog`` gate
+Verifies that ``task_code_commit``, ``task_release_bump``, and ``task_release_changelog`` gate
 their ``cz`` invocations on an import probe of ``commitizen`` in the
 project venv (via ``install_check_or_skip``, no POSIX shell: #1291) so real failures —
 pre-commit hook rejections,
 tag/version bump failures, changelog generation failures — propagate
 instead of being swallowed by the legacy ``|| echo 'not installed'`` pattern.
 
-Addresses issue #527. ``TestWorktree`` covers ``doit worktree`` (#854).
+Addresses issue #527. ``TestWorktree`` covers ``doit worktree_create`` (#854).
 ``TestWorktreeForBranch`` and ``TestRemoveMergedWorktree`` cover how
 ``doit pr_merge`` finds and removes a merged PR's worktree (#863).
 """
@@ -37,11 +37,11 @@ from tools.doit.git import (
     _project_shared,
     _worktree_mounts,
     remove_merged_worktree,
-    task_bump,
-    task_changelog,
-    task_commit,
+    task_code_commit,
     task_pre_commit_install,
-    task_worktree,
+    task_release_bump,
+    task_release_changelog,
+    task_worktree_create,
     worktree_for_branch,
 )
 
@@ -72,9 +72,9 @@ class TestGitTaskGates:
     @pytest.mark.parametrize(
         ("task", "command"),
         [
-            (task_commit, "uv run cz commit"),
-            (task_bump, "uv run cz bump"),
-            (task_changelog, "uv run cz changelog"),
+            (task_code_commit, "uv run cz commit"),
+            (task_release_bump, "uv run cz bump"),
+            (task_release_changelog, "uv run cz changelog"),
         ],
     )
     def test_gates_on_commitizen_package(
@@ -163,7 +163,7 @@ def _fake_git(
 
 
 class TestWorktree:
-    """`doit worktree` — a checkout with its own environment (#854)."""
+    """`doit worktree_create` — a checkout with its own environment (#854)."""
 
     BRANCH = "feat/42-add-export"
 
@@ -179,7 +179,7 @@ class TestWorktree:
 
     @staticmethod
     def _create(branch: str | None) -> None:
-        action: Callable[..., None] = task_worktree()["actions"][0]
+        action: Callable[..., None] = task_worktree_create()["actions"][0]
         action(branch=branch)
 
     @staticmethod
@@ -189,7 +189,7 @@ class TestWorktree:
     def test_branches_from_a_fresh_origin_main_without_tracking(
         self, mocks: tuple[MagicMock, MagicMock], tmp_path: Path
     ) -> None:
-        """No upstream, so `doit pr` pushes the branch rather than trusting origin/main."""
+        """No upstream, so `doit pr_create` pushes the branch rather than trusting origin/main."""
         mock_run, _ = mocks
         self._create(self.BRANCH)
 
@@ -259,7 +259,7 @@ class TestWorktree:
         out = capsys.readouterr().out
         path = tmp_path / "worktrees" / self.BRANCH
         assert f"cd {path}" in out
-        assert "uv run doit check" in out
+        assert "uv run doit code_check" in out
         assert "Never pass --active" in out
         assert f"git worktree remove {path}" in out
 
@@ -357,7 +357,7 @@ class TestWorktree:
     def test_fetch_failure_warns_and_still_creates(
         self, mocks: tuple[MagicMock, MagicMock], capsys: pytest.CaptureFixture[str]
     ) -> None:
-        """Offline, the last fetched origin/main is still a sound base; `doit pr` checks later."""
+        """Offline, the last fetched origin/main is a sound base; `doit pr_create` checks later."""
         mock_run, mock_sync = mocks
         error = subprocess.CalledProcessError(128, ["git"], stderr="could not resolve host")
         mock_run.side_effect = _fake_git(fail={"fetch": error})
@@ -397,7 +397,7 @@ class TestWorktree:
 
 
 def test_main_checkout_is_the_first_listed_worktree() -> None:
-    """Run from a linked worktree, `doit worktree` still creates beside the main checkout."""
+    """Run from a linked worktree, `doit worktree_create` still creates beside the main checkout."""
     porcelain = (
         "worktree /src/project\nHEAD abc\nbranch refs/heads/main\n\n"
         "worktree /src/project/worktrees/feat/1-x\nHEAD def\nbranch refs/heads/feat/1-x\n"
@@ -1085,7 +1085,7 @@ class TestProjectShared:
 
 
 class TestLinkShared:
-    """`doit worktree` links shared names to the main checkout, with real git (#1716)."""
+    """`doit worktree_create` links shared names to the main checkout, with real git (#1716)."""
 
     BRANCH = "feat/1-add-export"
 

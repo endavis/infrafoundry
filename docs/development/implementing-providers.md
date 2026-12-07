@@ -705,7 +705,7 @@ Cloud-init snippets are loaded from `envs/{env}/cloud-init/` and support variabl
 - [ ] Unit tests for each specialized validator
 - [ ] Unit tests for main validator orchestration
 - [ ] Integration test in `tests/unit/test_provider_validation.py`
-- [ ] All tests pass: `doit check`
+- [ ] All tests pass: `doit code_check`
 
 ### Registration
 

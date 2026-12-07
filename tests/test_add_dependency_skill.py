@@ -7,7 +7,7 @@ a skill, an agent that needs a package mid-task hits the hook and asks the user
 to run `uv add x` with none of the rest done.
 
 Two surfaces carry it -- `.agents/skills/` for Codex, Antigravity and Copilot,
-`.claude/skills/` for Claude (generated from the former by `doit skills_sync`,
+`.claude/skills/` for Claude (generated from the former by `doit agent_skills_sync`,
 byte for byte) -- and whichever agent the user drives decides which body
 applies. A step present in one and missing from the other is a control that
 fires for some users and not others. The bodies are identical since #972; what
@@ -57,10 +57,10 @@ CONTRACT: tuple[tuple[str, str], ...] = (
     ("stub lookup", "https://pypi.org/pypi/types-<package>/json"),
     ("lower-bounded command", "`>=` lower bound"),
     ("override for an untyped package", "[[tool.mypy.overrides]]"),
-    ("license task", "doit licenses"),
-    ("audit task", "doit audit"),
+    ("license task", "doit deps_licenses"),
+    ("audit task", "doit deps_audit"),
     ("the security-extra trap", "a pass that checked nothing"),
-    ("full validation", "doit check"),
+    ("full validation", "doit code_check"),
     ("no other install route", "`uv pip install`"),
     ("never edit a failing test", "Never edit a test to make it pass."),
     ("justification kept in the PR", "PR description"),
@@ -219,11 +219,13 @@ def test_typing_is_settled_before_doit_check() -> None:
     for surface, text in _existing_bodies():
         finish = _step(text, 5)
         override = finish.find("[[tool.mypy.overrides]]")
-        check = finish.find("doit check")
+        check = finish.find("doit code_check")
         if override == -1 or check == -1 or override > check:
             out_of_order.append(surface)
 
-    assert not out_of_order, f"these bodies run doit check before settling typing: {out_of_order}"
+    assert not out_of_order, (
+        f"these bodies run doit code_check before settling typing: {out_of_order}"
+    )
 
 
 def test_the_policy_pointer_is_one_the_pointer_checks_can_see() -> None:

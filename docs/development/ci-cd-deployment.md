@@ -52,10 +52,10 @@ For test automation and code quality CI, see [CI/CD Testing Guide](ci-cd-testing
 
 **Local Testing:**
 ```bash
-doit test          # Run all tests
-doit coverage      # Full coverage report
-doit lint          # Run linting
-doit format        # Format code
+doit code_test          # Run all tests
+doit code_coverage      # Full coverage report
+doit code_lint          # Run linting
+doit code_format        # Format code
 ```
 
 ---

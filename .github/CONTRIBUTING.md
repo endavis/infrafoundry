@@ -74,14 +74,14 @@ doit list
 
 Common commands:
 ```bash
-doit test          # Run tests
-doit coverage      # Run tests with coverage
-doit lint          # Run linting
-doit format        # Format code
-doit type_check    # Run type checking
-doit check         # Run all checks
-doit benchmark     # Run performance benchmarks
-doit cleanup       # Clean build artifacts
+doit code_test          # Run tests
+doit code_coverage      # Run tests with coverage
+doit code_lint          # Run linting
+doit code_format        # Format code
+doit code_type_check    # Run type checking
+doit code_check         # Run all checks
+doit benchmark_run     # Run performance benchmarks
+doit code_cleanup       # Clean build artifacts
 ```
 
 ## How to Contribute
@@ -206,10 +206,10 @@ from infrafoundry import module
 
 ```bash
 # Run all tests
-doit test
+doit code_test
 
 # Run with coverage
-doit coverage
+doit code_coverage
 
 # Run specific test file
 uv run pytest tests/test_example.py
@@ -268,7 +268,7 @@ same change and needs the same approval.
 | :--- | :--- | :--- |
 | `[project] dependencies` | What code under `src/` imports at runtime. It ships to every user of the package, so keep it minimal. | `uv add <package>` |
 | `[project.optional-dependencies] dev` | Tests, linting, type checking, docs, and `doit` tasks. Type stubs go here, even for a runtime package. | `uv add --optional dev <package>` |
-| `[project.optional-dependencies] security` | The tools behind `doit audit`, `doit security`, `doit licenses` and `doit sbom`. | `uv add --optional security <package>` |
+| `[project.optional-dependencies] security` | The tools behind `doit deps_audit`, `doit code_security`, `doit deps_licenses` and `doit deps_sbom`. | `uv add --optional security <package>` |
 
 There is no `[dependency-groups]` table. uv's `--dev` flags act on a `dev` dependency *group*,
 not on the `dev` extra above.
@@ -290,13 +290,13 @@ inline types nor stubs fails with `[import-untyped]`. Either:
 Both tasks need the `security` extra, which `doit install_dev` installs with the other development
 tools. Then run:
 
-- `doit audit` — `pip-audit` checks the environment for dependencies with known
+- `doit deps_audit` — `pip-audit` checks the environment for dependencies with known
   vulnerabilities.
-- `doit licenses` — `pip-licenses` lists every installed package by license. Confirm the new
+- `doit deps_licenses` — `pip-licenses` lists every installed package by license. Confirm the new
   package, and anything it pulls in, is compatible with the project's license.
 
 Without the extra, both tasks print an install hint and exit 0, a pass that checked nothing.
-`doit check` runs `audit` but not `licenses`.
+`doit code_check` runs `deps_audit` but not `deps_licenses`.
 
 ## Commit Guidelines
 
@@ -361,7 +361,7 @@ git commit -F tmp/agents/claude/commit-752.md
 ```
 
 This matches how every other long-form body in this project is passed —
-`doit issue --body-file=`, `doit pr --body-file=`, `doit adr --body-file=`.
+`doit issue_create --body-file=`, `doit pr_create --body-file=`, `doit adr_create --body-file=`.
 
 It is also the only reliable way to write a message *about* the enforcement system. A heredoc
 (`git commit -F - <<EOF`) is scanned by the dangerous-command hook as command arguments, so a
@@ -435,7 +435,7 @@ This is acceptable because:
 
 1. **Run all checks locally:**
    ```bash
-   doit check
+   doit code_check
    ```
 
 2. **Use conventional commit messages** - Your commit messages (`feat:`, `fix:`, etc.) automatically become changelog entries during release. See [Commit Guidelines](#commit-guidelines).
@@ -527,7 +527,7 @@ This project uses **semantic versioning** derived automatically from git tags vi
 
 - **No manual version editing** - Version is determined by git tags
 - **Tag format:** `v<major>.<minor>.<patch>` (e.g., `v1.2.3`)
-- **Pre-release format:** PEP440 `v<version><type><n>` (e.g., `v1.2.3a0`, `v1.2.3b1`, `v1.2.3rc0`, `v1.2.3.dev0`) — emitted by commitizen via `doit release --prerelease=...`
+- **Pre-release format:** PEP440 `v<version><type><n>` (e.g., `v1.2.3a0`, `v1.2.3b1`, `v1.2.3rc0`, `v1.2.3.dev0`) — emitted by commitizen via `doit release_create --prerelease=...`
 
 Version bumping is handled by [commitizen](https://commitizen-tools.github.io/commitizen/) based on conventional commit history:
 
@@ -540,25 +540,25 @@ Version bumping is handled by [commitizen](https://commitizen-tools.github.io/co
 The table assumes `major_version_zero = false` in `[tool.commitizen]`. The template ships it as
 `true` for a project still on 0.x, where a `BREAKING CHANGE:` bumps MINOR (0.3.0 → 0.4.0).
 commitizen applies the setting at every version, not only below 1.0, so set it to `false` before
-the 1.0.0 release: `doit release` refuses to release 1.0.0 or later while it is `true`.
-`doit release --increment=MAJOR` then cuts 1.0.0 from 0.x.
+the 1.0.0 release: `doit release_create` refuses to release 1.0.0 or later while it is `true`.
+`doit release_create --increment=MAJOR` then cuts 1.0.0 from 0.x.
 
 ### Release Workflow
 
 All releases — production and pre-release — go through a pull request.
-`doit release` opens the release PR; a reviewer merges it; `doit release_tag`
+`doit release_create` opens the release PR; a reviewer merges it; `doit release_tag`
 then tags `main` and triggers the publish workflow. Direct-to-`main` release
 commands are not supported.
 
 ```bash
 # Step 1: open a release PR
-doit release                       # auto-detect next version from commits
-doit release --increment=major     # force MAJOR (1.0.0 → 2.0.0)
-doit release --increment=minor     # force MINOR
-doit release --increment=patch     # force PATCH
-doit release --prerelease=alpha    # open a pre-release PR (1.0.0 → 1.0.1a0)
-doit release --prerelease=beta
-doit release --prerelease=rc
+doit release_create                       # auto-detect next version from commits
+doit release_create --increment=major     # force MAJOR (1.0.0 → 2.0.0)
+doit release_create --increment=minor     # force MINOR
+doit release_create --increment=patch     # force PATCH
+doit release_create --prerelease=alpha    # open a pre-release PR (1.0.0 → 1.0.1a0)
+doit release_create --prerelease=beta
+doit release_create --prerelease=rc
 
 # --> reviewer merges the PR --
 
@@ -572,7 +572,7 @@ doit release_tag
 specific bump type (e.g. `--prerelease=alpha --increment=minor` → `1.1.0a0`).
 See [issue #475](https://github.com/endavis/pyproject-template/issues/475).
 
-**What `doit release` does:**
+**What `doit release_create` does:**
 
 1. Verifies you're on `main`
 2. Validates `--prerelease` (must be empty, `alpha`, `beta`, or `rc`), `--issue` (must be empty or a number) and `--increment` (must be empty, `MAJOR`, `MINOR` or `PATCH`, in any case)
@@ -580,7 +580,7 @@ See [issue #475](https://github.com/endavis/pyproject-template/issues/475).
 4. Pulls latest changes from remote
 5. Validates merge commit format (governance check)
 6. Validates issue links in commits
-7. Runs all checks (`doit check`)
+7. Runs all checks (`doit code_check`)
 8. Determines the next version using commitizen (`cz bump --get-next`)
 9. Creates a `release/vX.Y.Z` branch and updates `CHANGELOG.md`
 10. Commits the changelog, pushes the branch, and opens PR `release: vX.Y.Z`
@@ -803,10 +803,10 @@ After the release PR is merged:
 ### Typical Release Cycle
 
 1. **Development:** Features merged to `main` via PRs
-2. **Alpha testing:** `doit release --prerelease=alpha` → merge PR → `doit release_tag` → Test on TestPyPI
-3. **Beta testing:** `doit release --prerelease=beta` → merge PR → `doit release_tag` → Wider testing
-4. **Release candidate:** `doit release --prerelease=rc` → merge PR → `doit release_tag` → Final testing
-5. **Production:** `doit release` → merge PR → `doit release_tag` → Publish to PyPI
+2. **Alpha testing:** `doit release_create --prerelease=alpha` → merge PR → `doit release_tag` → Test on TestPyPI
+3. **Beta testing:** `doit release_create --prerelease=beta` → merge PR → `doit release_tag` → Wider testing
+4. **Release candidate:** `doit release_create --prerelease=rc` → merge PR → `doit release_tag` → Final testing
+5. **Production:** `doit release_create` → merge PR → `doit release_tag` → Publish to PyPI
 
 ### Troubleshooting
 
@@ -817,7 +817,7 @@ After the release PR is merged:
 - Switch to main: `git checkout main && git pull`
 
 **"Pre-release checks failed"**
-- Run `doit check` and fix any issues before retrying
+- Run `doit code_check` and fix any issues before retrying
 
 **"commitizen bump failed"**
 - Ensure commits follow conventional format
@@ -857,7 +857,7 @@ Use the feature request template (`.github/ISSUE_TEMPLATE/feature_request.yml`):
 
 ## Development Workflow
 
-**MANDATORY RULE:** All changes must originate from a GitHub Issue, documentation changes included. The only exceptions are release PRs (`release/v*` branches opened by `doit release`) and Dependabot PRs.
+**MANDATORY RULE:** All changes must originate from a GitHub Issue, documentation changes included. The only exceptions are release PRs (`release/v*` branches opened by `doit release_create`) and Dependabot PRs.
 
 ### Issue-Driven Development
 
@@ -875,15 +875,15 @@ Every code change must be linked to a GitHub Issue. This ensures:
 **Create issue using doit (recommended):**
 ```bash
 # Interactive: Opens $EDITOR with template
-doit issue --type=feat       # For new features
-doit issue --type=fix        # For bugs and defects
-doit issue --type=refactor   # For code refactoring
-doit issue --type=docs       # For documentation
-doit issue --type=chore      # For maintenance tasks
+doit issue_create --type=feat       # For new features
+doit issue_create --type=fix        # For bugs and defects
+doit issue_create --type=refactor   # For code refactoring
+doit issue_create --type=docs       # For documentation
+doit issue_create --type=chore      # For maintenance tasks
 
 # Non-interactive: For AI agents or scripts
-doit issue --type=feat --title="feat: add export" --body-file=issue.md
-doit issue --type=docs --title="docs: add guide" --body="## Description\n..."
+doit issue_create --type=feat --title="feat: add export" --body-file=issue.md
+doit issue_create --type=docs --title="docs: add guide" --body="## Description\n..."
 ```
 
 The title must be `<type>: <subject>` or `<type>(<scope>): <subject>`, with the same `<type>` as
@@ -933,21 +933,21 @@ git checkout -b feat/42-add-feature
 **When your checkout holds other work,** create the branch in a worktree instead:
 
 ```bash
-doit worktree --branch=feat/42-add-feature
+doit worktree_create --branch=feat/42-add-feature
 ```
 
 The worktree goes in `worktrees/feat/42-add-feature` (gitignored), with its own `.venv`. Inside it,
-run everything through `uv run` (`uv run doit check`, `uv run doit pr`) and never pass `--active`,
+run everything through `uv run` (`uv run doit code_check`, `uv run doit pr_create`) and never pass `--active`,
 which installs the worktree into the main checkout's `.venv`. Merge the PR from the main checkout
 with `uv run doit pr_merge --pr=<number>`, which then removes the worktree and its branch and
 fast-forwards `main`. See
-[`doit worktree`](../docs/development/doit-tasks-reference.md#worktree).
+[`doit worktree_create`](../docs/development/doit-tasks-reference.md#worktree_create).
 
 #### 3. **Commit:** Use Conventional Commits
 
 **Format:** `<type>: <subject>`
 
-Humans at a terminal can use `doit commit` for interactive commit creation with commitizen.
+Humans at a terminal can use `doit code_commit` for interactive commit creation with commitizen.
 AI agents use `git commit` with a message in this format (see [Passing the Message](#passing-the-message)), since commitizen's prompts need a terminal.
 
 **Enforced by:**
@@ -959,14 +959,14 @@ AI agents use `git commit` with a message in this format (see [Passing the Messa
 **Create PR using doit (recommended):**
 ```bash
 # Interactive: Opens $EDITOR with template
-doit pr
+doit pr_create
 
 # Non-interactive: For AI agents or scripts
-doit pr --title="feat: add export" --body-file=pr.md
-doit pr --title="feat: add export" --body="## Description\n..."
+doit pr_create --title="feat: add export" --body-file=pr.md
+doit pr_create --title="feat: add export" --body="## Description\n..."
 
 # Create as draft
-doit pr --draft
+doit pr_create --draft
 ```
 
 Features:
@@ -979,10 +979,10 @@ merges, branch B from A and open B's PR against A's branch. The PR then shows on
 
 ```bash
 git checkout -b feat/43-use-parser feat/42-add-parser
-doit pr --base=feat/42-add-parser --title="feat: use the parser" --body-file=pr.md
+doit pr_create --base=feat/42-add-parser --title="feat: use the parser" --body-file=pr.md
 ```
 
-`doit pr` then checks that B is up to date with `origin/feat/42-add-parser` instead of
+`doit pr_create` then checks that B is up to date with `origin/feat/42-add-parser` instead of
 `origin/main`. While B targets A's branch, `ci.yml` and `merge-gate.yml` do not run on it (both
 filter on `branches: [main]`), and `doit pr_merge` refuses it.
 
@@ -1096,11 +1096,11 @@ Use the `needs-adr` label on issues that require an ADR. This signals that:
 **Create a new ADR:**
 ```bash
 # Interactive (opens editor)
-doit adr --title="Use Redis for caching"
+doit adr_create --title="Use Redis for caching"
 
 # Non-interactive (for scripts/AI)
-doit adr --title="Use Redis" --body-file=adr.md
-doit adr --title="Use Redis" --body="## Status\nAccepted\n..."
+doit adr_create --title="Use Redis" --body-file=adr.md
+doit adr_create --title="Use Redis" --body="## Status\nAccepted\n..."
 ```
 
 **ADR requirements:**

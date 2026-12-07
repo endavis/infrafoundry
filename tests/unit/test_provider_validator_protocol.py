@@ -4,7 +4,7 @@ The protocol declared ``env_config: EnvironmentData`` while every validator
 stores an ``EnvironmentConfig``, so none was assignable to it under mypy. The
 runtime ``isinstance`` check only compares attribute names and could not catch
 that. ``_as_protocol`` returns each validator as ``ProviderValidator``, so
-``doit type_check`` fails here if an implementation drifts from the protocol
+``doit code_type_check`` fails here if an implementation drifts from the protocol
 again; the test itself covers the runtime side.
 """
 

@@ -172,8 +172,8 @@ Add `fail_on_missing` option to secret resolution.
 
 After implementation, verify with:
 
-1. **Unit tests**: `doit test` - all tests pass, 69%+ coverage
-2. **Type checking**: `doit check` - no mypy errors
+1. **Unit tests**: `doit code_test` - all tests pass, 69%+ coverage
+2. **Type checking**: `doit code_check` - no mypy errors
 3. **Manual testing**:
    - `infra plan --env test` - verify providers execute in configured order
    - `infra apply --env test` - verify parallel applies respects batches

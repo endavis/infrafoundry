@@ -47,6 +47,13 @@ def _job() -> dict[str, Any]:
     return job
 
 
+def _jobs() -> dict[str, Any]:
+    """Return every job of the workflow, by name."""
+    data: dict[str, Any] = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
+    jobs: dict[str, Any] = data["jobs"]
+    return jobs
+
+
 def _steps() -> list[dict[str, Any]]:
     steps: list[dict[str, Any]] = _job()["steps"]
     return steps
@@ -376,3 +383,40 @@ def test_the_merge_without_shard_files_gives_no_score(tmp_path: Path) -> None:
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert "%" not in result.stdout
+
+
+def test_report_runs_only_after_a_successful_mutate_job() -> None:
+    """A failed mutmut run must leave the tracking issue alone (#1352).
+
+    The run is sharded here, so ``report`` also waits for ``merge``, which uploads
+    the combined results, and needs it to succeed (#1807).
+    """
+    report = _jobs()["report"]
+
+    assert report["needs"] == ["mutate", "merge"]
+    assert "needs.mutate.result == 'success'" in report["if"]
+    assert "needs.merge.result == 'success'" in report["if"]
+    assert "always()" not in report["if"]
+
+
+def test_only_report_can_write_issues() -> None:
+    """``mutate`` runs project code, so it keeps read-only permissions."""
+    data: dict[str, Any] = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
+    assert data["permissions"] == {"contents": "read"}
+    writers = [n for n, j in _jobs().items() if "issues" in j.get("permissions", {})]
+    assert writers == ["report"]
+    assert _jobs()["report"]["permissions"]["issues"] == "write"
+    assert "permissions" not in _jobs()["mutate"]
+
+
+def test_report_reads_the_uploaded_artifact() -> None:
+    """The download names the merge job's artifact, and the script gets the file inside it."""
+    (upload,) = [s for s in _merge_steps() if "upload-artifact" in s.get("uses", "")]
+    steps = _jobs()["report"]["steps"]
+    (download,) = [s for s in steps if "download-artifact" in s.get("uses", "")]
+    (run,) = [s for s in steps if "mutation_issue.py" in s.get("run", "")]
+
+    assert download["with"]["name"] == upload["with"]["name"]
+    assert f"{download['with']['path']}/mutmut-results.txt" in run["run"]
+    assert upload["with"]["path"].endswith("mutmut-results.txt")
+    assert {"GH_TOKEN", "GH_REPO", "RUN_URL", "OWNER"} <= set(run["env"])

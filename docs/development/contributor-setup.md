@@ -93,7 +93,7 @@ Set any `INFRAFOUNDRY_*` variables you need by hand with `export`.
 | pre-commit | Git hooks that run these checks before each commit |
 | MkDocs, mkdocs-material | Documentation site generator and theme |
 
-`uv run doit check` runs format, lint, type check and tests together.
+`uv run doit code_check` runs format, lint, type check and tests together.
 
 ## Where to Go Next
 

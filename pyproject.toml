@@ -34,17 +34,17 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "codespell>=2.4.3",
-    "commitizen>=4.20.0",
+    "commitizen>=4.20.1",
     "coverage-badge>=1.1.0",
     "doit>=0.36.0",
-    "hypothesis>=6.170.17",
+    "hypothesis>=6.170.26",
     "mkdocs-material>=9.8.2",
     "mkdocstrings[python]>=1.0.8",
-    "mutmut>=3.8.1",
+    "mutmut>=3.9.0",
     "mypy>=2.4.1",
     "pre-commit>=4.7.0",
     "pymdown-extensions>=13.1.2",
-    "pyproject-fmt>=2.31.2",
+    "pyproject-fmt>=2.31.3",
     "pyright>=1.1.414",
     "pytest>=9.2.0",
     "pytest-benchmark>=5.3.1",
@@ -624,7 +624,7 @@ useLibraryCodeForTypes = true
 reportMissingImports = true
 reportMissingTypeStubs = false
 
-# `doit worktree` links these names in a new worktree to the main checkout's own, so a
+# `doit worktree_create` links these names in a new worktree to the main checkout's own, so a
 # worktree sees the Terraform state under generated/ (#1716, ADR-9031).
 [tool.pyproject-template.worktree]
 shared = ["generated"]

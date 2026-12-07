@@ -8,7 +8,7 @@ that only checks a call does not raise, or that restates the implementation unde
 different name, passes forever and finds nothing.
 
 Two surfaces carry it -- `.agents/skills/` for Codex, Antigravity and Copilot,
-`.claude/skills/` for Claude (generated from the former by `doit skills_sync`,
+`.claude/skills/` for Claude (generated from the former by `doit agent_skills_sync`,
 byte for byte) -- and whichever agent the user drives decides which body
 applies. A step present in one and missing from the other is a control that
 fires for some users and not others. The bodies are identical since #972;
@@ -76,7 +76,7 @@ CONTRACT: tuple[tuple[str, str], ...] = (
     ("the database location", "`.hypothesis/examples/`"),
     ("the database is per machine", "only on the machine and checkout that found it"),
     ("scoped validation", "uv run pytest -m property"),
-    ("full validation", "doit check"),
+    ("full validation", "doit code_check"),
     ("never edit a failing test", "Never edit a test to make it pass."),
 )
 

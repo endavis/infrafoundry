@@ -3,19 +3,19 @@
 from unittest.mock import MagicMock, patch
 
 from tools.doit.install import (
-    task_env_check,
-    task_install,
+    task_deps_check,
     task_install_dev,
     task_install_gh,
     task_install_jq,
+    task_install_project,
 )
 
 
 class TestTaskEnvCheck:
-    """``task_env_check`` wires the drift-warning helper as a doit task (#1033)."""
+    """``task_deps_check`` wires the drift-warning helper as a doit task (#1033)."""
 
     def test_returns_valid_doit_task(self) -> None:
-        result = task_env_check()
+        result = task_deps_check()
         assert isinstance(result, dict)
         assert "actions" in result
         assert "title" in result
@@ -23,23 +23,23 @@ class TestTaskEnvCheck:
     def test_action_is_warn_if_env_drifted(self) -> None:
         from tools.doit.base import warn_if_env_drifted
 
-        result = task_env_check()
+        result = task_deps_check()
         assert result["actions"] == [warn_if_env_drifted]
 
 
 class TestTaskInstall:
-    """Tests for task_install function."""
+    """Tests for task_install_project function."""
 
     def test_returns_valid_doit_task(self) -> None:
-        """Test that task_install returns a valid doit task dict."""
-        result = task_install()
+        """Test that task_install_project returns a valid doit task dict."""
+        result = task_install_project()
         assert isinstance(result, dict)
         assert "actions" in result
         assert "title" in result
 
     def test_actions_contain_uv_sync(self) -> None:
         """Test that actions include uv sync."""
-        result = task_install()
+        result = task_install_project()
         assert "uv sync" in result["actions"]
 
 

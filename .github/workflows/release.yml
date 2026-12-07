@@ -35,7 +35,7 @@ jobs:
           PYTHON_VERSION: ${{ steps.pv.outputs.newest }}
         run: echo "UV_PYTHON=${PYTHON_VERSION}" >> "$GITHUB_ENV"
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
 
@@ -64,7 +64,7 @@ jobs:
         run: uv build
 
       - name: Check the built wheel
-        run: uv run doit wheel_check --dist=dist
+        run: uv run doit package_wheel_check --dist=dist
 
       - name: Install security extras for SBOM generation
         run: uv sync --extra security

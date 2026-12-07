@@ -1,21 +1,21 @@
 """Tests for benchmark.py doit tasks."""
 
-from tools.doit.benchmark import task_benchmark, task_benchmark_compare, task_benchmark_save
+from tools.doit.benchmark import task_benchmark_compare, task_benchmark_run, task_benchmark_save
 
 
 class TestTaskBenchmark:
-    """Tests for task_benchmark function."""
+    """Tests for task_benchmark_run function."""
 
     def test_returns_valid_doit_task(self) -> None:
-        """Test that task_benchmark returns a valid doit task dict."""
-        result = task_benchmark()
+        """Test that task_benchmark_run returns a valid doit task dict."""
+        result = task_benchmark_run()
         assert isinstance(result, dict)
         assert "actions" in result
         assert "title" in result
 
     def test_actions_contain_benchmark_flags(self) -> None:
         """Test that actions include benchmark-specific flags."""
-        result = task_benchmark()
+        result = task_benchmark_run()
         action = result["actions"][0]
         assert "--benchmark-enable" in action
         assert "--benchmark-only" in action

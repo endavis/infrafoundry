@@ -206,7 +206,7 @@ class TestGetPrTemplate:
         assert "## Checklist" in result
 
     def test_asks_for_no_changelog_edit(self) -> None:
-        """`doit release` writes CHANGELOG.md, so every PR left that checkbox unticked (#890)."""
+        """`doit release_create` writes CHANGELOG.md; PRs left that box unticked (#890)."""
         assert "CHANGELOG" not in get_pr_template()
 
     def test_caching_returns_same_instance(self) -> None:
