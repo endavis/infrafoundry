@@ -147,6 +147,15 @@ class TestBuildSecretResolver:
             assert resolver.resolve("secret://env_secrets/a/b") == "v"
             assert sorted(resolver._backend_configs) == ["env_secrets"]
 
+    def test_allow_env_adds_env_backend(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("PLACEHOLDER_VAR", "placeholder-value")
+        env = EnvironmentConfig(name="t", secrets={"a": {"b": "v"}})
+        assert configured_backends(env, allow_env=True) == {"env_secrets", "env"}
+        with build_secret_resolver(env, allow_env=True) as resolver:
+            assert resolver.resolve("secret://env/PLACEHOLDER_VAR") == "placeholder-value"
+        with build_secret_resolver(env) as resolver, pytest.raises(SecretResolutionError):
+            resolver.resolve("secret://env/PLACEHOLDER_VAR")
+
     def test_with_block_is_lazy(self, stub: StubBw, monkeypatch: pytest.MonkeyPatch) -> None:
         for name in ("BW_CLIENTID", "BW_CLIENTSECRET", "BW_PASSWORD"):
             monkeypatch.delenv(name)
@@ -238,6 +247,26 @@ class TestSecretRefLookup:
             assert lookup.problem(ref) is not None
             with pytest.raises(KeyError, match="not configured"):
                 lookup.lookup(ref)
+
+    def test_bridge_env_uri_stays_closed_when_variable_set(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("PLACEHOLDER_VAR", "placeholder-value")
+        with SecretRefLookup(env_with_vault()) as lookup:
+            assert "not configured" in (lookup.problem("secret://env/PLACEHOLDER_VAR") or "")
+
+    def test_env_branch_with_allow_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("OCI_USER_OCID", "placeholder-value")
+        monkeypatch.delenv("PLACEHOLDER_UNSET", raising=False)
+        with SecretRefLookup(env_with_vault(), allow_env=True) as lookup:
+            assert lookup.problem("secret://env/OCI_USER_OCID") is None
+            assert lookup.problem("secret://env/oci/user_ocid") is None
+            assert lookup.lookup("secret://env/oci/user_ocid") == "placeholder-value"
+            assert "'PLACEHOLDER_UNSET' is not set" in (
+                lookup.problem("secret://env/PLACEHOLDER_UNSET") or ""
+            )
+            assert lookup.problem("secret://env/PLACEHOLDER_UNSET", check_presence=False) is None
+            assert "must name a variable" in (lookup.problem("secret://env/a/") or "")
 
     def test_bitwarden_needs_block(self) -> None:
         env = EnvironmentConfig(name="t", secrets={})

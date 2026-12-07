@@ -119,6 +119,19 @@ Each environment uses a single SOPS-encrypted `settings.yaml` to define metadata
       - Separate fields: `api_token_id: "user@pve!tokenid"` + `api_token_secret: "secret"`
 - **Generated outputs:** Provider credentials are passed to Terraform as `TF_VAR_*` environment variables (no `.tfvars` files are generated). Ansible vars are populated automatically.
 
+### Secret URIs in provider settings
+
+A `provider_settings` value may be a `secret://` URI instead of a literal. `secret://env_secrets/<path>` reads the decrypted SOPS secrets, `secret://bitwarden/<item>/<field>` reads Vaultwarden (see [Vaultwarden Secrets](secrets-vaultwarden.md#where-provider-settings-resolve)) and `secret://env/<VAR>` reads the controller's environment. The last one keeps per-controller identity out of a shared `settings.yaml`:
+
+```yaml
+provider_settings:
+  oci:
+    user_ocid: secret://env/OCI_USER_OCID
+    fingerprint: secret://env/OCI_FINGERPRINT
+    private_key_path: secret://env/OCI_PRIVATE_KEY_PATH
+    pass_phrase: secret://env/OCI_PASS_PHRASE
+```
+
 ## Validation and Checks
 
 - Run `foundry infra doctor --env <env>` to confirm structure and credentials.

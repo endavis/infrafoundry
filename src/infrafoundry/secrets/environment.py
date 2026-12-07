@@ -6,7 +6,9 @@ through this module, so a backend added to ``settings.yaml`` works everywhere at
 
 Backends configured for an environment: ``env_secrets`` (the decrypted ``secrets.yaml``) always,
 and ``bitwarden`` when ``secret_backends.bitwarden`` is set. ``env`` and ``file`` are deliberately
-not opened to config fields or to the Terraform/Ansible bridges.
+not opened to config fields or to the Terraform/Ansible bridges. Provider settings alone may
+also use ``secret://env/<VAR>`` (the controller's environment), through ``allow_env=True``, so a
+shared ``settings.yaml`` can leave per-controller identity to each machine.
 
 Provider settings resolve at each consumer, never when the environment config loads, so ``bw``
 starts only when a bitwarden URI is actually resolved. :func:`resolved_provider_settings` and
@@ -20,10 +22,12 @@ resolved; sibling entries stay raw, so one instance's unresolvable URI never fai
 from __future__ import annotations
 
 import copy
+import os
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from infrafoundry.core.provider_instances import instance_name, instance_spec, split_provider_id
+from infrafoundry.secrets.backends.env import env_var_name
 from infrafoundry.secrets.resolver import (
     SecretResolutionError,
     SecretResolver,
@@ -37,16 +41,26 @@ if TYPE_CHECKING:
     from infrafoundry.core.config.models import EnvironmentConfig
 
 
-def configured_backends(env_config: EnvironmentConfig) -> frozenset[str]:
-    """Return the ``secret://`` backend names configured for the environment."""
+def configured_backends(
+    env_config: EnvironmentConfig, *, allow_env: bool = False
+) -> frozenset[str]:
+    """Return the ``secret://`` backend names configured for the environment.
+
+    ``env`` (the process environment) is included only with ``allow_env``, which provider
+    settings pass and the bridges and config fields do not.
+    """
     names = {"env_secrets"}
+    if allow_env:
+        names.add("env")
     backends = getattr(env_config, "secret_backends", None)
     if backends is not None and backends.bitwarden is not None:
         names.add("bitwarden")
     return frozenset(names)
 
 
-def build_secret_resolver(env_config: EnvironmentConfig) -> SecretResolver:
+def build_secret_resolver(
+    env_config: EnvironmentConfig, *, allow_env: bool = False
+) -> SecretResolver:
     """Return a resolver configured for the environment.
 
     Backends are instantiated on first use, so a ``bitwarden`` block costs nothing (no ``bw``
@@ -54,11 +68,14 @@ def build_secret_resolver(env_config: EnvironmentConfig) -> SecretResolver:
 
     Args:
         env_config: The environment, with its decrypted ``secrets`` populated.
+        allow_env: Also configure the ``env`` backend (provider settings only).
 
     Returns:
         A resolver; the caller closes it.
     """
     resolver = SecretResolver()
+    if allow_env:
+        resolver.configure_backend("env", {})
     env_secrets = env_config.secrets if env_config.secrets is not None else {}
     resolver.configure_backend("env_secrets", {"secrets": env_secrets})
     backends = env_config.secret_backends
@@ -102,7 +119,7 @@ def resolve_secret_settings(
         return None
     if not _contains_secret_uri(settings):
         return copy.deepcopy(dict(settings))
-    resolver = build_secret_resolver(env_config)
+    resolver = build_secret_resolver(env_config, allow_env=True)
     try:
         return resolver.resolve_config(dict(settings))
     finally:
@@ -196,7 +213,7 @@ def provider_settings_secret_problems(
     if not raw:
         return []
     problems: list[str] = []
-    lookup = SecretRefLookup(env_config)
+    lookup = SecretRefLookup(env_config, allow_env=True)
 
     def walk(node: Any, path: str) -> None:
         if isinstance(node, str):
@@ -228,9 +245,10 @@ class SecretRefLookup:
         ...     value = lookup.lookup("secret://env_secrets/db/password")
     """
 
-    def __init__(self, env_config: EnvironmentConfig) -> None:
-        """Bind the lookup to an environment."""
+    def __init__(self, env_config: EnvironmentConfig, *, allow_env: bool = False) -> None:
+        """Bind the lookup to an environment; ``allow_env`` opens ``secret://env`` (settings)."""
         self._env_config = env_config
+        self._allow_env = allow_env
         self._flat: dict[str, str] | None = None
         self._resolver: SecretResolver | None = None
 
@@ -275,9 +293,17 @@ class SecretRefLookup:
             backend, key = parse_secret_uri(ref)
         except SecretResolutionError:
             return "malformed secret URI, expected secret://<backend>/<key>"
-        allowed = configured_backends(self._env_config)
+        allowed = configured_backends(self._env_config, allow_env=self._allow_env)
         if backend not in allowed:
             return f"backend '{backend}' is not configured (configured: {sorted(allowed)})"
+        if backend == "env":
+            if not check_presence:
+                return None
+            if not key or key.startswith("/") or key.endswith("/"):
+                return "env key must name a variable"
+            if env_var_name(key) not in os.environ:
+                return f"environment variable '{env_var_name(key)}' is not set"
+            return None
         if backend == "env_secrets":
             if not check_presence:
                 return None
@@ -313,7 +339,7 @@ class SecretRefLookup:
         if reason is not None:
             raise KeyError(reason)
         if self._resolver is None:
-            self._resolver = build_secret_resolver(self._env_config)
+            self._resolver = build_secret_resolver(self._env_config, allow_env=self._allow_env)
         try:
             return self._resolver.resolve(ref)
         except SecretResolutionError as exc:

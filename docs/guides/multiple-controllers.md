@@ -44,6 +44,7 @@ Two controllers on those defaults each see only their own history. Nothing stops
 | State database: deployments, resources, history, audit trail, environment locks | Shared | PostgreSQL | `foundry state copy-db --to <url>` |
 | SOPS age key (`secrets/age.key`, git-ignored) | Per controller | Each machine's copy of the config repo | Copy it over a secure channel |
 | SSH keys and `known_hosts` | Per controller | `~/.ssh/` | Generate per machine, or copy |
+| Per-controller provider identity (for example OCI user, fingerprint and key path) | Per controller | The controller's shell or `.envrc.local`, read through `secret://env/<VAR>` in `settings.yaml` | Set the variables on each machine |
 | Secret-backend sessions (Vaultwarden, cloud CLI logins) | Per controller | The backend's own cache | Log in on each machine |
 | Python environment and tool versions (Terraform/OpenTofu, Ansible, SOPS, age) | Per controller | The machine | Install the same versions; check with `foundry doctor` |
 | `generated/` | Neither | The framework checkout | Nothing to move: it is rebuilt by `infra plan` |
@@ -133,6 +134,7 @@ A controller can decrypt every secret in the config repo and reach every managed
 - **Give the database its own role.** Use a PostgreSQL role for InfraFoundry alone, with a password from SOPS (`INFRAFOUNDRY_STATE_PASSWORD_SECRET`), and allow connections from the controllers only.
 - **Scope Terraform backend credentials** to the state bucket or container. Turn on versioning where the backend supports it.
 - **Keep a break-glass controller current.** Pull the config repo and update tools on a schedule. A controller that is months behind can plan against an old config.
+- **Give each controller its own API key** where the provider allows it (for example an OCI API key per controller), so one machine's key can be revoked alone.
 - **Revoke access when a controller retires.** Remove its database access and backend credentials. If the age key may have leaked, rotate it with `foundry secrets rotate`.
 
 ## Validation and Checks
@@ -154,6 +156,22 @@ A controller can decrypt every secret in the config repo and reach every managed
 INFRAFOUNDRY_STATE_BACKEND=postgresql
 INFRAFOUNDRY_STATE_CONNECTION=postgresql+psycopg://infrafoundry@db.example.com:5432/infrafoundry
 INFRAFOUNDRY_STATE_PASSWORD_SECRET=secrets/state.yaml#postgres.app_password
+```
+
+A shared `settings.yaml` that leaves per-controller identity to each machine, with the variables set in the controller's shell or `.envrc.local` (not in the shared `infrafoundry.env`):
+
+```yaml
+provider_settings:
+  oci:
+    user_ocid: secret://env/OCI_USER_OCID
+    fingerprint: secret://env/OCI_FINGERPRINT
+    private_key_path: secret://env/OCI_PRIVATE_KEY_PATH
+```
+
+```bash
+export OCI_USER_OCID=ocid1.user.oc1..example
+export OCI_FINGERPRINT=aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99
+export OCI_PRIVATE_KEY_PATH=/path/to/oci_api_key.pem
 ```
 
 A scheduled job on a controller without direnv:

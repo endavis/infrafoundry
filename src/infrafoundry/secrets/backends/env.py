@@ -24,6 +24,22 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def env_var_name(key: str, prefix: str = "") -> str:
+    """Return the environment variable name a secret key maps to.
+
+    Slashes become underscores and the key is uppercased, so ``oci/user_ocid`` reads
+    ``OCI_USER_OCID``.
+
+    Args:
+        key: Secret key (e.g., "proxmox/token").
+        prefix: Optional prefix put in front of the name.
+
+    Returns:
+        The environment variable name.
+    """
+    return prefix + key.replace("/", "_").upper()
+
+
 class EnvSecretBackend:
     """Secret backend that reads from environment variables.
 
@@ -72,9 +88,7 @@ class EnvSecretBackend:
             >>> backend._key_to_env('db/password')
             'APP_DB_PASSWORD'
         """
-        # Replace slashes with underscores and convert to uppercase
-        env_key = key.replace("/", "_").upper()
-        return self.prefix + env_key
+        return env_var_name(key, self.prefix)
 
     def get_secret(self, key: str) -> str:
         """Retrieve a secret from environment variables.
