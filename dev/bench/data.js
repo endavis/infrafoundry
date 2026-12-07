@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796666244258,
+  "lastUpdate": 1796676951010,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -9428,6 +9428,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00001190892290536243",
             "extra": "mean: 125.30394982122347 usec\nrounds: 8669"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "97505b6dd5aac82ea02e205c2ddb28cf2ddd191f",
+          "message": "fix: migrate local state that holds outputs but no resources (merges PR #1816, addresses #1815)\n\nstate backend migrate skipped a provider as \"no local state\" when its\nterraform.tfstate listed no resources, yet terraform init still demands\nthe migration of that file, so infra plan failed at init. The skip now\ndepends on the state file being missing or empty.\n\nAddresses #1815\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T20:55:04Z",
+          "tree_id": "2a7527e861b1fb111ed313ee6c1bf803d1df3824",
+          "url": "https://github.com/endavis/infrafoundry/commit/97505b6dd5aac82ea02e205c2ddb28cf2ddd191f"
+        },
+        "date": 1796676950138,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 89.14803532648585,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0001228697869028546",
+            "extra": "mean: 11.21729712088114 msec\nrounds: 91"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 11858.915081485446,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000009491370946751414",
+            "extra": "mean: 84.32474582445026 usec\nrounds: 15147"
           }
         ]
       }
