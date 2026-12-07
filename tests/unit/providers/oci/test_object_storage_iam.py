@@ -130,6 +130,37 @@ class TestIam:
         provider.generate_terraform([_res("u", "iam_user")])
         assert "email" not in _tf(provider, "iam.tf")
 
+    def test_capabilities_rendered_only_when_set(self, provider: OCIProvider) -> None:
+        """Only the given capabilities render; no block without the mapping."""
+        provider.generate_terraform([_res("u", "iam_user")])
+        assert "capabilities" not in _tf(provider, "iam.tf")
+        provider.generate_terraform(
+            [_res("u", "iam_user", capabilities={"console_password": False, "api_keys": True})]
+        )
+        content = _tf(provider, "iam.tf")
+        assert 'resource "oci_identity_user_capabilities_management" "u"' in content
+        assert "user_id = oci_identity_user.u.id" in content
+        user_block = content.split('resource "oci_identity_user" "u"')[1].split("\n}\n")[0]
+        assert "capabilities" not in user_block
+        assert "can_use_console_password = false" in content
+        assert "can_use_api_keys = true" in content
+        assert "can_use_auth_tokens" not in content
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "console_password",
+            "api_keys",
+            "auth_tokens",
+            "customer_secret_keys",
+            "smtp_credentials",
+        ],
+    )
+    def test_capability_key_mapping(self, provider: OCIProvider, key: str) -> None:
+        """Each key maps to its can_use_ attribute."""
+        provider.generate_terraform([_res("u", "iam_user", capabilities={key: False})])
+        assert f"can_use_{key} = false" in _tf(provider, "iam.tf")
+
     def test_unknown_member_raises(self, provider: OCIProvider) -> None:
         """An undefined member raises ConfigurationError."""
         with pytest.raises(ConfigurationError):

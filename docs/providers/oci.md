@@ -249,6 +249,9 @@ bucket:
 iam_user:
   - name: backup-writer
     email: backup-writer@example.com  # required in Identity Domains tenancies
+    capabilities:
+      console_password: false         # machine user: no interactive login
+      customer_secret_keys: true
 
 iam_group:
   - name: backup-writers
@@ -275,6 +278,7 @@ api_key:
 | `bucket` | `lifecycle` | No | List of rules. `name` (unique), `action`, `time_amount` (positive integer) and `time_unit` are required; `prefix`, `target` and `enabled` are optional |
 | `iam_user`, `iam_group` | `description` | No | Default `Managed by InfraFoundry` |
 | `iam_user` | `email` | No | Primary email of the user. Tenancies that use Identity Domains require it; without it OCI rejects the user with "The primary email must be specified." Must contain `@` |
+| `iam_user` | `capabilities` | No | Mapping of booleans applied through a separate `oci_identity_user_capabilities_management` resource (the `oci_identity_user` resource has no writable capabilities): `console_password`, `api_keys`, `auth_tokens`, `customer_secret_keys`, `smtp_credentials` (each maps to `can_use_<key>`). Only the keys given are rendered; omitted ones keep OCI's default. Unknown keys and non-boolean values are errors; an `api_key` or `customer_secret_key` whose user disables the matching capability is a warning. Set `console_password: false` on machine users: by default OCI grants the console password, and in an Identity Domains tenancy the user's email then receives an activation mail that invites a password, giving the machine identity an interactive console login |
 | `iam_group` | `members` | No | Names of `iam_user` resources |
 | `iam_policy` | `statements` | Yes | Non-empty list, written to the policy unchanged |
 | `iam_policy` | `compartment` | No | Compartment name or OCID (default: the tenancy root) |

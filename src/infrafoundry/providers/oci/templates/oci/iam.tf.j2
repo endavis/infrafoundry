@@ -10,6 +10,18 @@ resource "oci_identity_user" "{{ user.name | to_terraform_name }}" {
 {% endif %}
 }
 
+{% set caps = user.config.get('capabilities') or {} %}
+{% set cap_keys = ['console_password', 'api_keys', 'auth_tokens', 'customer_secret_keys',
+                   'smtp_credentials'] %}
+{% if cap_keys | select('in', caps) | list %}
+resource "oci_identity_user_capabilities_management" "{{ user.name | to_terraform_name }}" {
+  user_id = oci_identity_user.{{ user.name | to_terraform_name }}.id
+{% for cap in cap_keys if cap in caps %}
+  can_use_{{ cap }} = {{ 'true' if caps[cap] else 'false' }}
+{% endfor %}
+}
+
+{% endif %}
 {% endfor %}
 {% for group in groups %}
 resource "oci_identity_group" "{{ group.name | to_terraform_name }}" {

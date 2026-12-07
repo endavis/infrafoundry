@@ -170,3 +170,57 @@ def test_api_key_warnings() -> None:
         "oci_api_key_Bad_name",
         "oci_api_key_Bad_compartment",
     ]
+
+
+def test_user_capabilities_valid() -> None:
+    """Known keys with boolean values are accepted."""
+    report = _run([_res("u", "iam_user", capabilities={"console_password": False})])
+    assert _names(report, ValidationLevel.ERROR) == []
+
+
+def test_user_capabilities_invalid() -> None:
+    """Unknown keys, non-boolean values and a non-mapping are errors."""
+    report = _run(
+        [
+            _res(
+                "u",
+                "iam_user",
+                capabilities={"bogus": True, "api_keys": "no", "db_credentials": True},
+            ),
+            _res("v", "iam_user", capabilities=["api_keys"]),
+        ]
+    )
+    assert sorted(_names(report, ValidationLevel.ERROR)) == [
+        "oci_iam_user_u_capabilities_api_keys",
+        "oci_iam_user_u_capabilities_bogus",
+        "oci_iam_user_u_capabilities_db_credentials",
+        "oci_iam_user_v_capabilities",
+    ]
+
+
+def test_key_with_disabled_capability_warns() -> None:
+    """A key resource whose user disables the matching capability warns."""
+    report = _run(
+        [
+            _res("u", "iam_user", capabilities={"api_keys": False, "customer_secret_keys": False}),
+            _res("a", "api_key", user="u"),
+            _res("s", "customer_secret_key", user="u"),
+        ]
+    )
+    assert _names(report, ValidationLevel.ERROR) == []
+    assert sorted(_names(report, ValidationLevel.WARNING)) == [
+        "oci_api_key_a_capability",
+        "oci_customer_secret_key_s_capability",
+    ]
+
+
+def test_key_with_enabled_capability_no_warning() -> None:
+    """Enabled or unset capabilities do not warn."""
+    report = _run(
+        [
+            _res("u", "iam_user", capabilities={"api_keys": True}),
+            _res("a", "api_key", user="u"),
+            _res("s", "customer_secret_key", user="u"),
+        ]
+    )
+    assert _names(report, ValidationLevel.WARNING) == []
