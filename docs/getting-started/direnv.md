@@ -49,11 +49,48 @@ tags:
 ## Configuration Details
 
 - **Files:**
-  - `.envrc` — framework defaults (committed).
-  - `.envrc.local` — personal overrides (git-ignored).
-  - `docs/examples/.envrc.local.example` — starter template.
-- **Behavior:** Entering the repo loads `.envrc` then `.envrc.local`; leaving unloads them. Credentials remain local.
+  - `.envrc`: framework defaults (committed).
+  - `.envrc.local`: this machine's settings (git-ignored).
+  - `$INFRAFOUNDRY_CONFIG_REPO/infrafoundry.env`: settings for running InfraFoundry against that config repo (committed in the config repo).
+  - `docs/examples/.envrc.local.example`: starter template.
+- **Behavior:** Entering the repo loads `.envrc`, then `.envrc.local`, then the config repo's `infrafoundry.env`. Leaving the repo unloads them all. Credentials remain local.
 - **Customizations:** Set `INFRAFOUNDRY_*`, provider credentials, Terraform/Ansible flags, or choose a Python version (`layout python python3.11`).
+
+### Per-config settings: `infrafoundry.env`
+
+Cloning a config repo should give everything needed to run InfraFoundry against it. Put the settings that belong to the config in an `infrafoundry.env` file at the config repo's root, and keep only machine settings in `.envrc.local`.
+
+| File | Scope | Holds |
+|------|-------|-------|
+| `.envrc.local` | One machine, git-ignored | `INFRAFOUNDRY_CONFIG_REPO`, `SOPS_AGE_KEY_FILE`, cache directories, personal tooling |
+| `infrafoundry.env` | One config repo, committed | `INFRAFOUNDRY_STATE_BACKEND`, `INFRAFOUNDRY_STATE_CONNECTION` (no password), `INFRAFOUNDRY_LOG_LEVEL`, provider TLS flags such as `OPNSENSE_VERIFY_SSL`, `ANSIBLE_HOST_KEY_CHECKING` |
+
+The file is data, not a script:
+
+- Each line is `KEY=VALUE`. Keys use upper-case letters, digits and `_`. Lines starting with `#`, blank lines and anything else are skipped.
+- Values are taken literally. Surrounding double quotes are removed, but `$VAR`, `$(...)` and backticks are never expanded or run, so a commit to the config repo cannot run code on your machine.
+- **Never put secrets in it.** It is committed with the config repo.
+
+**Precedence:** `.envrc.local` is read first, because it names the config repo. The loader then skips any key that is already set, so the order is:
+
+1. `.envrc.local`
+2. the shell you started from (a variable you exported before entering the directory)
+3. `infrafoundry.env`
+4. InfraFoundry's built-in defaults
+
+A machine can override a config default by setting it in `.envrc.local`. If a value from `infrafoundry.env` does not take effect, check whether the same variable is already exported in your shell.
+
+Example `infrafoundry.env`:
+
+```bash
+# Settings for running InfraFoundry against this config repo. No secrets here.
+INFRAFOUNDRY_STATE_BACKEND=postgresql
+INFRAFOUNDRY_STATE_CONNECTION=postgresql+psycopg://infrafoundry@db.example.com:5432/infrafoundry
+INFRAFOUNDRY_LOG_LEVEL=INFO
+OPNSENSE_VERIFY_SSL=false
+```
+
+direnv watches the file, so editing it reloads the environment on the next prompt. Only direnv shells read it; runs without direnv (timers, cron, CI) do not.
 
 ## Validation and Checks
 
@@ -85,6 +122,7 @@ tags:
 ## Troubleshooting
 
 - **Symptom:** `.envrc.local` not applied. **Fix:** Ensure the file exists, run `direnv allow`, then `direnv reload`.
+- **Symptom:** A value in `infrafoundry.env` is ignored. **Fix:** The same variable is already set by `.envrc.local` or your shell, and that wins. Check with `printenv NAME`, unset it or remove it from `.envrc.local`, then `direnv reload`. Also check that the key is upper-case and the line has no leading space.
 - **Symptom:** Wrong Python version. **Fix:** Adjust `layout python ...` in `.envrc.local` and reload.
 - **Symptom:** CI picks up direnv settings. **Fix:** Do not use direnv in CI; rely on CI env vars or `ci/setup-ci.sh`.
 
