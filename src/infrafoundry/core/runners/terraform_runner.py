@@ -12,6 +12,7 @@ from typing import IO, Any, cast, override
 from rich.console import Console
 from rich.markup import escape
 
+from infrafoundry.core.backend_keys import read_recorded_backend
 from infrafoundry.core.exceptions import (
     FilteredDestroyRefusedError,
     OrphanedResourceConflictError,
@@ -187,15 +188,8 @@ class TerraformRunner(BaseRunner):
             ``backend.type`` from ``.terraform/terraform.tfstate``, or ``None`` when the
             file is missing, unreadable or records no backend.
         """
-        recorded = working_dir / ".terraform" / "terraform.tfstate"
-        try:
-            data = json.loads(recorded.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return None
-        if not isinstance(data, dict):
-            return None
-        backend = data.get("backend")
-        if not isinstance(backend, dict):
+        backend = read_recorded_backend(working_dir)
+        if backend is None:
             return None
         backend_type = backend.get("type")
         return backend_type if isinstance(backend_type, str) else None

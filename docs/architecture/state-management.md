@@ -331,12 +331,18 @@ the same location as a full plan. Adding a second provider therefore moves the f
 location. In any multi-provider environment set `bare_key_provider` or use `{provider}` for a stable
 location.
 
-Nothing moves existing state. When the automatic rule changes a location, the run prints a warning
-with the provider, the old and the new location. To keep the existing state, run
-`foundry state backend migrate` for a provider that still holds local state (see
-[Migrating Local State to a Remote Backend](#migrating-local-state-to-a-remote-backend)), or pin that
-provider with `bare_key_provider`. A move between two remote locations stays manual: run
-`terraform init -migrate-state` in `generated/<env>/terraform/<provider>/` after `plan`.
+Nothing moves existing state. The run warns once per provider, and only when that provider's working
+directory (`generated/<env>/terraform/<provider>/`) already uses remote state at the configured
+(bare) location, which the derived location would leave behind. A provider that still holds local
+state, was never initialised or already sits at the derived location gets no warning;
+`foundry state backend migrate` moves local state straight to the derived location (see
+[Migrating Local State to a Remote Backend](#migrating-local-state-to-a-remote-backend)). To keep
+state that is already remote, in order of effort:
+
+1. Pin the provider with `bare_key_provider`. Nothing moves.
+2. Write `{provider}` into the location field.
+3. Move the state by hand: run `terraform init -migrate-state` in
+   `generated/<env>/terraform/<provider>/` after `plan`.
 
 ```yaml
 backend:

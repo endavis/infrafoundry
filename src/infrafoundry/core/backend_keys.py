@@ -18,9 +18,11 @@ Nothing moves existing state; ``migration_warning`` tells the operator how.
 from __future__ import annotations
 
 import copy
+import json
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from infrafoundry.core.config.backend_config import BackendConfig, BackendType
@@ -156,16 +158,76 @@ def backend_provider_ids(
     )
 
 
-def migration_warning(location: BackendLocation) -> str:
-    """Return the warning telling an operator a provider's state location moved."""
+def read_recorded_backend(working_dir: Path) -> dict[str, Any] | None:
+    """Return the ``backend`` block Terraform recorded for a working directory.
+
+    Args:
+        working_dir: Terraform working directory.
+
+    Returns:
+        ``backend`` from ``.terraform/terraform.tfstate``, or ``None`` when the file is
+        missing, unreadable, not a JSON object or records no backend.
+    """
+    recorded = working_dir / ".terraform" / "terraform.tfstate"
+    try:
+        data = json.loads(recorded.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    backend = data.get("backend")
+    return backend if isinstance(backend, dict) else None
+
+
+def _recorded_location(field: str, config: Mapping[str, Any]) -> str | None:
+    if not field.startswith("workspaces."):
+        return _get(dict(config), field)
+    workspaces = config.get("workspaces")
+    # The shape Terraform records for the remote backend is unverified: accept a mapping
+    # or a one-element list of mappings.
+    if isinstance(workspaces, list) and len(workspaces) == 1:
+        workspaces = workspaces[0]
+    if not isinstance(workspaces, dict):
+        return None
+    return _get({"workspaces": workspaces}, field)
+
+
+def holds_bare_remote_state(
+    location: BackendLocation,
+    backend_type: BackendType,
+    recorded: Mapping[str, Any] | None,
+) -> bool:
+    """Return True when a provider's recorded remote state sits at the bare location.
+
+    Args:
+        location: The provider's resolved location.
+        backend_type: The environment's configured backend type.
+        recorded: The backend Terraform recorded for the provider, or ``None``.
+
+    Returns:
+        True only when the recorded backend is the configured remote type and its
+        location equals ``location.old``, which the derived location would leave behind.
+    """
+    if recorded is None or location.field is None or location.old is None:
+        return False
+    if backend_type == BackendType.LOCAL or recorded.get("type") != backend_type.value:
+        return False
+    config = recorded.get("config")
+    if not isinstance(config, dict):
+        return False
+    return _recorded_location(location.field, config) == location.old
+
+
+def migration_warning(location: BackendLocation, *, env_name: str) -> str:
+    """Return the warning telling an operator a provider's remote state is left behind."""
     return (
         f"Provider '{location.provider_id}' now renders its remote state at "
-        f"'{location.new}' (was '{location.old}') because several providers of this "
-        f"environment render a backend. To keep the existing state, run "
-        f"`terraform init -migrate-state` in generated/<env>/terraform/"
-        f"{location.provider_id}/ after `plan`, or pin the provider that keeps the old "
-        f"location with `backend.bare_key_provider`, or set the location with "
-        f"'{PROVIDER_PLACEHOLDER}'."
+        f"'{location.new}', but its existing remote state is at '{location.old}': "
+        f"several providers of this environment render a backend, so each gets its own "
+        f"location. To keep using the existing state, pin this provider with "
+        f"`backend.bare_key_provider: {location.provider_id}`, or set the location with "
+        f"'{PROVIDER_PLACEHOLDER}', or move the state with `terraform init -migrate-state` "
+        f"in generated/{env_name}/terraform/{location.provider_id}/ after `plan`."
     )
 
 

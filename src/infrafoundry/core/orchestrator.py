@@ -16,7 +16,9 @@ from infrafoundry.core.audit import AuditLogger
 from infrafoundry.core.backend_keys import (
     assign_backend_peers,
     backend_provider_ids,
+    holds_bare_remote_state,
     migration_warning,
+    read_recorded_backend,
 )
 from infrafoundry.core.config import ConfigManager
 from infrafoundry.core.config.backend_config import BackendConfig
@@ -108,6 +110,8 @@ class Orchestrator:
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.console = Console()
         self.strict_config = strict_config or OrchestratorStrictConfig()
+        # (env, provider id, new location) warnings already shown in this process (#1796)
+        self._backend_warnings_shown: set[tuple[str, str, str | None]] = set()
 
         # Initialize state, event, policy, and notification managers
         self.state_manager = state_manager or StateManager()
@@ -353,9 +357,18 @@ class Orchestrator:
 
         # Tell each provider which providers share the environment's remote state (#1464)
         for location in assign_backend_peers(self.providers, resources_by_provider, backend):
-            message = migration_warning(location)
+            if backend is None:
+                continue
+            tf_dir = self.output_dir / env_name / "terraform" / location.provider_id
+            if not holds_bare_remote_state(location, backend.type, read_recorded_backend(tf_dir)):
+                continue
+            shown = (env_name, location.provider_id, location.new)
+            if shown in self._backend_warnings_shown:
+                continue
+            self._backend_warnings_shown.add(shown)
+            message = migration_warning(location, env_name=env_name)
             self.console.print(f"[yellow]Warning: {message}[/yellow]")
-            logger.warning(message)
+            logger.debug(message)
             emit_warning("backend_state_key", message)
 
         # Register package events discovered during resource loading
