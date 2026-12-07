@@ -901,18 +901,18 @@ Manage Terraform backend configuration.
 foundry state backend validate --env prod
 
 # Migrate state between backends
+foundry state backend migrate --env prod --dry-run
 foundry state backend migrate --env prod
-foundry state backend migrate --env prod --from local --to s3
-foundry state backend migrate --env prod --auto-approve
+foundry state backend migrate --env prod -P opnsense --auto-approve
 ```
 
 **Subcommands:**
 
 - `validate` -- `-e/--env TEXT` (required)
-- `migrate` -- `-e/--env TEXT` (required), `--from [local|s3|gcs|azurerm|postgres|remote]`, `--to [local|s3|gcs|azurerm|postgres|remote]`, `--auto-approve`
+- `migrate` -- `-e/--env TEXT` (required), `--from [local|s3|gcs|azurerm|postgres|remote]`, `--to [local|s3|gcs|azurerm|postgres|remote]`, `-P/--provider TEXT` (repeatable), `--dry-run`, `--auto-approve`
 
 !!! note
-    `migrate` is not yet implemented. When several providers share a remote backend, each gets its own state location; to move existing state to it, run `terraform init -migrate-state` in `generated/<env>/terraform/<provider>/`. See [Several Providers in One Environment](../architecture/state-management.md#several-providers-in-one-environment).
+    `migrate` moves local state into the configured remote backend, one provider at a time, with a backup and a check afterwards; it stops at the first failure. Only local to remote is supported: `--to local` and a remote `--from` are refused. See [Migrating Local State to a Remote Backend](../architecture/state-management.md#migrating-local-state-to-a-remote-backend).
 
 ### `state audit`
 
@@ -1186,7 +1186,7 @@ foundry
 |   +-- backup [-o dir] [-g]
 |   +-- backend
 |   |   +-- validate -e <env>
-|   |   +-- migrate -e <env> [--from backend] [--to backend] [--auto-approve]
+|   |   +-- migrate -e <env> [--from backend] [--to backend] [-P provider] [--dry-run] [--auto-approve]
 |   +-- audit
 |       +-- list [-e env] [-u user] [-a action] [--since] [--until] [-n limit] [--format text|json]
 |       +-- export -o <file> [-f json|csv] [-e env] [-u user] [-a action] [--since] [--until]

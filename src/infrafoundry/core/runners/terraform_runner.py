@@ -98,6 +98,7 @@ class TerraformRunner(BaseRunner):
             **kwargs: Additional terraform init options:
                 - reconfigure (bool): Force reconfiguration of backend
                 - migrate_state (bool): Migrate state to new backend
+                - force_copy (bool): Copy state without prompting (with migrate_state)
                 - upgrade (bool): Upgrade provider plugins
 
         Returns:
@@ -118,31 +119,25 @@ class TerraformRunner(BaseRunner):
         migrate_state = kwargs.get("migrate_state", False)
         upgrade = kwargs.get("upgrade", False)
 
-        # If already initialized, sniff the state file to detect a backend
-        # swap so we can preemptively add -reconfigure (terraform would
-        # otherwise error on the first re-init after a swap).
-        if is_initialized and not (reconfigure or migrate_state or upgrade):
-            terraform_state = working_dir / ".terraform" / "terraform.tfstate"
-            if terraform_state.exists():
-                import json
+        # Refuse a silent backend switch: backend.tf is rendered but the working state is
+        # still local and holds resources. `terraform init -reconfigure` would leave that
+        # state behind and the next apply would recreate everything (#1794).
+        recorded = self.recorded_backend_type(working_dir)
+        if has_backend and recorded in (None, "local") and not (reconfigure or migrate_state):
+            refusal = self._refuse_local_state(working_dir)
+            if refusal is not None:
+                return refusal
 
-                try:
-                    with open(terraform_state, encoding="utf-8") as f:
-                        state_data = json.load(f)
-                        backend_type = state_data.get("backend", {}).get("type")
-
-                        # If we have a backend.tf but state shows local backend (or no backend),
-                        # or we don't have backend.tf but state shows remote backend,
-                        # we need to reconfigure
-                        if (has_backend and backend_type == "local") or (
-                            not has_backend and backend_type and backend_type != "local"
-                        ):
-                            reconfigure = True
-                            self.console.print(
-                                "[yellow]Backend configuration changed, reconfiguring...[/yellow]"
-                            )
-                except (json.JSONDecodeError, FileNotFoundError):
-                    pass
+        # If already initialized, sniff the recorded backend to detect a swap so we can
+        # preemptively add -reconfigure (terraform would otherwise error on the first
+        # re-init after a swap): a backend.tf with local recorded state (or no backend.tf with
+        # with local recorded state, or no backend.tf with a remote recorded backend.
+        backend_swapped = (has_backend and recorded == "local") or (
+            not has_backend and recorded and recorded != "local"
+        )
+        if is_initialized and not (reconfigure or migrate_state or upgrade) and backend_swapped:
+            reconfigure = True
+            self.console.print("[yellow]Backend configuration changed, reconfiguring...[/yellow]")
 
         # Always run terraform init. It's idempotent for unchanged configs
         # and cheap (~100ms no-op). Running it unconditionally avoids a
@@ -153,6 +148,8 @@ class TerraformRunner(BaseRunner):
             cmd.append("-reconfigure")
         if migrate_state:
             cmd.append("-migrate-state")
+            if kwargs.get("force_copy", False):
+                cmd.append("-force-copy")
         if upgrade:
             cmd.append("-upgrade")
 
@@ -178,6 +175,102 @@ class TerraformRunner(BaseRunner):
             return {"success": True, "output": result.stdout}
         except subprocess.CalledProcessError as e:
             return {"success": False, "error": str(e), "output": e.stderr}
+
+    @staticmethod
+    def recorded_backend_type(working_dir: Path) -> str | None:
+        """Return the backend type Terraform recorded for a working directory.
+
+        Args:
+            working_dir: Terraform working directory.
+
+        Returns:
+            ``backend.type`` from ``.terraform/terraform.tfstate``, or ``None`` when the
+            file is missing, unreadable or records no backend.
+        """
+        recorded = working_dir / ".terraform" / "terraform.tfstate"
+        try:
+            data = json.loads(recorded.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        backend = data.get("backend")
+        if not isinstance(backend, dict):
+            return None
+        backend_type = backend.get("type")
+        return backend_type if isinstance(backend_type, str) else None
+
+    @staticmethod
+    def local_state_addresses(working_dir: Path) -> list[str]:
+        """List the resource addresses held by the local ``terraform.tfstate``.
+
+        Args:
+            working_dir: Terraform working directory.
+
+        Returns:
+            Sorted ``terraform state list`` style addresses; empty when the file is
+            missing or empty.
+
+        Raises:
+            TerraformError: If the file is not valid state JSON.
+        """
+        state_file = working_dir / "terraform.tfstate"
+        try:
+            text = state_file.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return []
+        except OSError as e:
+            raise TerraformError(f"Cannot read {state_file}: {e}") from e
+        if not text.strip():
+            return []
+        try:
+            data = json.loads(text)
+        except ValueError as e:
+            raise TerraformError(f"Local state {state_file} is not valid JSON: {e}") from e
+        resources = data.get("resources") if isinstance(data, dict) else None
+        if not isinstance(resources, list):
+            return []
+        addresses: list[str] = []
+        for res in resources:
+            if not isinstance(res, dict):
+                continue
+            base = ""
+            if res.get("module"):
+                base += f"{res['module']}."
+            if res.get("mode") == "data":
+                base += "data."
+            base += f"{res.get('type', '')}.{res.get('name', '')}"
+            instances = res.get("instances")
+            if not isinstance(instances, list):
+                continue
+            for inst in instances:
+                key = inst.get("index_key") if isinstance(inst, dict) else None
+                if isinstance(key, bool) or key is None:
+                    addresses.append(base)
+                elif isinstance(key, int):
+                    addresses.append(f"{base}[{key}]")
+                else:
+                    addresses.append(f'{base}["{key}"]')
+        return sorted(addresses)
+
+    def _refuse_local_state(self, working_dir: Path) -> dict[str, Any] | None:
+        """Return a failure result when the local state holds resources, else ``None``."""
+        try:
+            addresses = self.local_state_addresses(working_dir)
+            problem = f"holds {len(addresses)} resource(s)" if addresses else None
+        except TerraformError as e:
+            problem = f"cannot be read ({e})"
+        if problem is None:
+            return None
+        env = working_dir.parent.parent.name
+        msg = (
+            f"{working_dir} renders a remote backend, but its local terraform.tfstate "
+            f"{problem}. Running terraform init would leave that state behind and the "
+            f"next apply would recreate the resources. Move it first with: "
+            f"foundry state backend migrate --env {env}"
+        )
+        logger.error(msg)
+        return {"success": False, "error": msg, "output": ""}
 
     def plan(self, provider: ProviderBase, **kwargs: Any) -> PlanResult:
         """Generate Terraform execution plan.

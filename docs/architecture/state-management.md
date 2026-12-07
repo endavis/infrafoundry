@@ -316,8 +316,10 @@ location.
 
 Nothing moves existing state. When the automatic rule changes a location, the run prints a warning
 with the provider, the old and the new location. To keep the existing state, run
-`terraform init -migrate-state` in `generated/<env>/terraform/<provider>/` after `plan`, or pin that
-provider with `bare_key_provider`. `foundry state backend migrate` is still a stub and does not do this.
+`foundry state backend migrate` for a provider that still holds local state (see
+[Migrating Local State to a Remote Backend](#migrating-local-state-to-a-remote-backend)), or pin that
+provider with `bare_key_provider`. A move between two remote locations stays manual: run
+`terraform init -migrate-state` in `generated/<env>/terraform/<provider>/` after `plan`.
 
 ```yaml
 backend:
@@ -329,13 +331,40 @@ backend:
     region: us-east-1
 ```
 
+### Migrating Local State to a Remote Backend
+
+`plan`, `apply` and `destroy` refuse to continue when a provider directory has a `backend.tf` but its
+Terraform working state is still local and holds resources: `terraform init` would leave that state
+behind and the next apply would recreate everything. The error names the migrate command.
+
+To move the state:
+
+1. Add the `backend:` block to `settings.yaml`.
+2. Preview: `foundry state backend migrate --env prod --dry-run` lists each provider, its local
+   resource count and the remote location it goes to.
+3. Run `foundry state backend migrate --env prod` (add `-P <provider>` to limit it, `--auto-approve`
+   to skip the prompt). The environment lock is held while it runs.
+4. Run `foundry infra plan --env prod`; it should show no changes.
+
+For each provider the command renders `backend.tf` exactly as `infra plan` does, copies
+`terraform.tfstate` to `terraform.tfstate.pre-migrate-<UTC timestamp>.backup`, runs
+`terraform init -migrate-state -force-copy`, then checks that the remote lists the same resources as
+the local file. Only after that check does it remove the local `terraform.tfstate`; the backup stays.
+The run stops at the first failure and leaves the remaining providers untouched, with the local state
+and the backup of the failed provider in place.
+
+Only local to remote is supported. `--to local` is refused, and a provider already on a remote
+backend is skipped; a move between remote locations stays a manual `terraform init -migrate-state`.
+
 ### Backend Reconfiguration
 
 InfraFoundry automatically detects backend configuration changes and triggers reconfiguration:
 
 1. **Change Detection:** Compares `backend.tf` with `.terraform/terraform.tfstate`
-2. **Automatic Reconfiguration:** Runs `terraform init -reconfigure` when backend type changes
-3. **Manual Migration:** Use `foundry state backend migrate --env <env>` to migrate state between backends
+2. **Automatic Reconfiguration:** Runs `terraform init -reconfigure` when the backend type changes
+   and no local state would be left behind
+3. **Refusal:** When the local `terraform.tfstate` holds resources, `plan`, `apply` and `destroy`
+   fail instead; migrate the state first (see above)
 
 ### State Locking
 
@@ -514,9 +543,9 @@ for the full rationale and trade-offs.
   # 2. Run plan to generate backend.tf
   foundry infra plan --env prod
 
-  # 3. Terraform will prompt to migrate state
-  # Or use manual migration command
-  foundry state backend migrate --env prod --from local --to s3
+  # 3. Move the local state (plan refuses to run until then)
+  foundry state backend migrate --env prod --dry-run
+  foundry state backend migrate --env prod
   ```
 
 - **Validate backend configuration:**
@@ -558,7 +587,7 @@ for the full rationale and trade-offs.
 - **Symptom:** Terraform fails to initialize with backend error. **Fix:** Verify credentials for backend (AWS credentials for S3, GCP credentials for GCS, etc.); check network connectivity to backend service; ensure backend resources exist (S3 bucket, DynamoDB table, etc.).
 - **Symptom:** State locking timeout. **Fix:** Check if another process holds the lock; verify DynamoDB table exists for S3 backend; ensure locking is supported for backend type; manually break lock if process crashed: `cd generated/{env}/terraform/{provider} && terraform force-unlock <lock-id>`.
 - **Symptom:** Backend reconfiguration loop. **Fix:** Check if backend configuration in `settings.yaml` matches generated `backend.tf`; remove `.terraform/` directory and re-run `foundry infra plan --env <env>`; verify no conflicting backend configurations.
-- **Symptom:** State migration fails between backends. **Fix:** Use `foundry state backend migrate --env <env> --from <old> --to <new>` with `--auto-approve` for non-interactive migration; ensure both old and new backends are accessible; backup state before migration.
+- **Symptom:** State migration fails between backends. **Fix:** Local to remote: `foundry state backend migrate --env <env>` (`--auto-approve` for non-interactive use); the local state is backed up first and the run stops at the first failure. Remote to remote stays a manual `terraform init -migrate-state`.
 
 ---
 

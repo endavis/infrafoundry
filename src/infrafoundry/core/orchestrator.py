@@ -13,14 +13,18 @@ from typing import Any
 from rich.console import Console
 
 from infrafoundry.core.audit import AuditLogger
-from infrafoundry.core.backend_keys import assign_backend_peers, migration_warning
+from infrafoundry.core.backend_keys import (
+    assign_backend_peers,
+    backend_provider_ids,
+    migration_warning,
+)
 from infrafoundry.core.config import ConfigManager
 from infrafoundry.core.config.backend_config import BackendConfig
 from infrafoundry.core.dependencies import DependencyGraph
 from infrafoundry.core.deployment_executor import DeploymentExecutor, default_max_workers
 from infrafoundry.core.drift_detector import DriftDetector
 from infrafoundry.core.events import Event, EventManager, EventType
-from infrafoundry.core.exceptions import ResourceFilterError
+from infrafoundry.core.exceptions import ProviderFilterError, ResourceFilterError
 from infrafoundry.core.execution_planner import ExecutionPlanner
 from infrafoundry.core.hooks import HookManager
 from infrafoundry.core.notifications import NotificationManager
@@ -628,6 +632,41 @@ class Orchestrator:
         return self.validation_orchestrator.validate(
             env_name, resource_filter, verbose, provider_filter=provider_filter
         )
+
+    def backend_providers(
+        self, env_name: str, provider_filter: list[str] | None = None
+    ) -> dict[str, ProviderBase]:
+        """Return the providers that render a Terraform backend, ready to render it.
+
+        The peer set behind each provider's state location comes from the unfiltered
+        resources, so ``provider_filter`` never changes a location (ADR-0025).
+
+        Args:
+            env_name: Environment name.
+            provider_filter: Provider ids to keep; ``None`` or empty keeps all.
+
+        Returns:
+            Providers by id, sorted, with the environment set.
+
+        Raises:
+            ProviderFilterError: If a filtered id is not a backend-rendering provider
+                of the environment.
+        """
+        _, resources_by_provider = self._load_resources(env_name)
+        peers = sorted(backend_provider_ids(self.providers, resources_by_provider))
+        wanted = peers
+        if provider_filter:
+            requested = list(dict.fromkeys(provider_filter))
+            unknown = [pid for pid in requested if pid not in peers]
+            if unknown:
+                raise ProviderFilterError(requested=unknown, available=peers)
+            wanted = [pid for pid in peers if pid in requested]
+        selected: dict[str, ProviderBase] = {}
+        for pid in wanted:
+            provider = self.providers[pid]
+            provider.set_environment(env_name)
+            selected[pid] = provider
+        return selected
 
     @contextmanager
     def environment_lock(

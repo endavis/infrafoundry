@@ -39,6 +39,7 @@ Alternatives rejected:
 
 - Issue #1464: providers in one environment share one remote terraform state key
 - Issue #1450: several OPNsense firewalls per environment
+- Issue #1794: `state backend migrate` moves local state to the derived locations
 
 ## Related Documentation
 

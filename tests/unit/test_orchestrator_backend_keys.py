@@ -11,7 +11,7 @@ import pytest
 from infrafoundry.core.config import ConfigManager
 from infrafoundry.core.config.backend_config import BackendConfig
 from infrafoundry.core.config.models import EnvironmentConfig
-from infrafoundry.core.exceptions import InvalidConfigurationError
+from infrafoundry.core.exceptions import InvalidConfigurationError, ProviderFilterError
 from infrafoundry.core.orchestrator import Orchestrator
 from infrafoundry.core.provider import ResourceConfig
 
@@ -117,3 +117,33 @@ def test_two_opnsense_instances_render_different_keys(tmp_path: Path) -> None:
         keys.append(next(line for line in text.splitlines() if line.strip().startswith("key")))
     assert keys[0] != keys[1]
     assert "opnsense@fw-b" in keys[1]
+
+
+def test_backend_providers_returns_all_with_environment_set(tmp_path: Path) -> None:
+    orchestrator = _orchestrator(tmp_path, ["opnsense@fw-b", "opnsense"], _backend())
+    selected = orchestrator.backend_providers("dev")
+    assert list(selected) == ["opnsense", "opnsense@fw-b"]
+    for provider in selected.values():
+        provider.set_environment.assert_called_once_with("dev")
+        assert provider.backend_peer_ids == {"opnsense", "opnsense@fw-b"}
+
+
+def test_backend_providers_filter_keeps_the_full_peer_set(tmp_path: Path) -> None:
+    orchestrator = _orchestrator(tmp_path, ["opnsense", "opnsense@fw-b"], _backend())
+    selected = orchestrator.backend_providers("dev", ["opnsense@fw-b"])
+    assert list(selected) == ["opnsense@fw-b"]
+    assert selected["opnsense@fw-b"].backend_peer_ids == {"opnsense", "opnsense@fw-b"}
+
+
+def test_backend_providers_unknown_filter_raises(tmp_path: Path) -> None:
+    orchestrator = _orchestrator(tmp_path, ["opnsense"], _backend())
+    with pytest.raises(ProviderFilterError):
+        orchestrator.backend_providers("dev", ["nope"])
+
+
+def test_backend_providers_excludes_providers_without_a_backend(tmp_path: Path) -> None:
+    orchestrator = _orchestrator(tmp_path, ["opnsense", "mikrotik"], _backend())
+    orchestrator.providers["mikrotik"].renders_terraform_backend = False
+    assert list(orchestrator.backend_providers("dev")) == ["opnsense"]
+    with pytest.raises(ProviderFilterError):
+        orchestrator.backend_providers("dev", ["mikrotik"])
