@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796681774147,
+  "lastUpdate": 1796682710014,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -9580,6 +9580,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000006776485106954131",
             "extra": "mean: 88.73738987305613 usec\nrounds: 12363"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "aab9c598d4f726b7cdd1840f3785c2437f1325a5",
+          "message": "feat: resolve secret://env uris in provider settings (merges PR #1825, addresses #1824)\n\nProvider settings may now read a value from the controller's\nenvironment with secret://env/<VAR>, so a shared settings.yaml can leave\nper-controller identity, such as an OCI user and API key, to each\nmachine. The env backend is opened for settings only: the\nterraform_secrets and Tailscale-auth bridges, collectors and OPNsense\ncomponent fields still reject it. Offline checks report an unset\nvariable; resolution errors name the URI and variable, never a value.\n\nAddresses #1824\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T22:31:04Z",
+          "tree_id": "e28e663574e5fc32ece62205a28259fa0b0f7648",
+          "url": "https://github.com/endavis/infrafoundry/commit/aab9c598d4f726b7cdd1840f3785c2437f1325a5"
+        },
+        "date": 1796682708741,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 85.28310486040854,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0007099631559101718",
+            "extra": "mean: 11.725651893617158 msec\nrounds: 94"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12996.44835533611,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000004911323029692416",
+            "extra": "mean: 76.9440983150922 usec\nrounds: 13650"
           }
         ]
       }
