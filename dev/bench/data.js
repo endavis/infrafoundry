@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796636327520,
+  "lastUpdate": 1796641413490,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -9086,6 +9086,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000003918618806857261",
             "extra": "mean: 77.07649604148128 usec\nrounds: 13894"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "35e193887444a68b924d77d89d999f0e012ae048",
+          "message": "chore: load per-config settings from the config repository's infrafoundry.env (merges PR #1801, addresses #1798)\n\n* chore: load per-config settings from the config repository's infrafoundry.env\n\nAfter .envrc.local, .envrc reads $INFRAFOUNDRY_CONFIG_REPO/infrafoundry.env:\nKEY=VALUE data that is never sourced or eval'd. It skips lines without \"=\"\nand keys that are not upper-case identifiers, strips surrounding double\nquotes, and leaves any key that .envrc.local or the parent shell already set.\nCloning a config repo now carries its runtime settings (state database\nconnection without password, log level, TLS flags), and .envrc.local keeps\nonly machine settings.\n\ntests/test_envrc_config_env.py cuts the loader block out of .envrc by its\nmarkers and runs it in bash. The docs describe both files and the\nprecedence, and the .envrc template divergence is recorded.\n\nAddresses #1798\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\n* chore: drop a nosec comment bandit never reads\n\nAddresses #1798\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T11:02:49Z",
+          "tree_id": "aa14e2bd231d831b383f392761cf7baf850145ca",
+          "url": "https://github.com/endavis/infrafoundry/commit/35e193887444a68b924d77d89d999f0e012ae048"
+        },
+        "date": 1796641412671,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 44.060815362263405,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00019491081125818426",
+            "extra": "mean: 22.695903191488963 msec\nrounds: 47"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 5878.009150014332,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000010664493695396352",
+            "extra": "mean: 170.1256283341379 usec\nrounds: 6261"
           }
         ]
       }
