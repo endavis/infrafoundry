@@ -855,7 +855,7 @@ Procedure: rename the config repo directory and `settings.yaml` name first, run 
 
 ### `state copy-db`
 
-Copy the whole state database into another backend, normally SQLite to PostgreSQL, and verify it. The current database is only read, and the command never switches backends; it prints the `INFRAFOUNDRY_STATE_BACKEND` and `INFRAFOUNDRY_STATE_CONNECTION` lines to set (password masked). Needs `infrafoundry[postgres]` for PostgreSQL; use `postgresql+psycopg://` URLs.
+Copy the whole state database into another backend, normally SQLite to PostgreSQL, and verify it. The current database is only read, and the command never switches backends; it prints the `INFRAFOUNDRY_STATE_BACKEND` and `INFRAFOUNDRY_STATE_CONNECTION` lines to set (password masked). A `--to` URL without a password gets it from `INFRAFOUNDRY_STATE_PASSWORD_SECRET` when set; see [State Management](../architecture/state-management.md#password-from-a-sops-secret). Needs `infrafoundry[postgres]` for PostgreSQL; use `postgresql+psycopg://` URLs.
 
 ```bash
 foundry state copy-db --to postgresql+psycopg://user:password@db.example.com:5432/infrafoundry --dry-run

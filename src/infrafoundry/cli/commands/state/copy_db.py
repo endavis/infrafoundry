@@ -85,7 +85,8 @@ def _print_report(report: CopyReport) -> None:
     help=(
         "Connection URL of the target database, for example "
         "postgresql+psycopg://user:password@db.example.com:5432/infrafoundry. "
-        "Also read from INFRAFOUNDRY_STATE_COPY_TO so the password stays off the command line."
+        "Also read from INFRAFOUNDRY_STATE_COPY_TO so the password stays off the command line. "
+        "A URL without a password gets it from INFRAFOUNDRY_STATE_PASSWORD_SECRET when set."
     ),
 )
 @click.option(
@@ -200,3 +201,8 @@ def copy_db(
     )
     click.echo(f"export INFRAFOUNDRY_STATE_BACKEND={target_url.get_backend_name()}")
     click.echo(f"export INFRAFOUNDRY_STATE_CONNECTION='{display_url(target_url)}'")
+    console.info(
+        "To keep the password out of the URL, drop it and set INFRAFOUNDRY_STATE_PASSWORD_SECRET "
+        "to '<file in the config repository>#<key>' (for example "
+        "secrets/state.yaml#postgres.app_password)."
+    )
