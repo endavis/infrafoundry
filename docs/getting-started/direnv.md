@@ -63,7 +63,7 @@ Cloning a config repo should give everything needed to run InfraFoundry against 
 | File | Scope | Holds |
 |------|-------|-------|
 | `.envrc.local` | One machine, git-ignored | `INFRAFOUNDRY_CONFIG_REPO`, cache directories, personal tooling, and `SOPS_AGE_KEY_FILE` only for a key kept outside the config repo |
-| `infrafoundry.env` | One config repo, committed | `INFRAFOUNDRY_STATE_BACKEND`, `INFRAFOUNDRY_STATE_CONNECTION` (no password), `INFRAFOUNDRY_LOG_LEVEL`, provider TLS flags such as `OPNSENSE_VERIFY_SSL`, `ANSIBLE_HOST_KEY_CHECKING` |
+| `infrafoundry.env` | One config repo, committed | `INFRAFOUNDRY_STATE_BACKEND`, `INFRAFOUNDRY_STATE_CONNECTION` (no password), `INFRAFOUNDRY_STATE_PASSWORD_SECRET`, `INFRAFOUNDRY_LOG_LEVEL`, provider TLS flags such as `OPNSENSE_VERIFY_SSL`, `ANSIBLE_HOST_KEY_CHECKING` |
 
 The file is data, not a script:
 
@@ -86,9 +86,12 @@ Example `infrafoundry.env`:
 # Settings for running InfraFoundry against this config repo. No secrets here.
 INFRAFOUNDRY_STATE_BACKEND=postgresql
 INFRAFOUNDRY_STATE_CONNECTION=postgresql+psycopg://infrafoundry@db.example.com:5432/infrafoundry
+INFRAFOUNDRY_STATE_PASSWORD_SECRET=secrets/state.yaml#postgres.app_password
 INFRAFOUNDRY_LOG_LEVEL=INFO
 OPNSENSE_VERIFY_SSL=false
 ```
+
+`INFRAFOUNDRY_STATE_PASSWORD_SECRET` names only where the password lives (a SOPS file in the config repo and a key in it), never the password. See [State Management](../architecture/state-management.md#password-from-a-sops-secret). The path is relative to `INFRAFOUNDRY_CONFIG_REPO`, which `--config-dir` does not export; without it the current directory is used.
 
 direnv watches the file, so editing it reloads the environment on the next prompt.
 

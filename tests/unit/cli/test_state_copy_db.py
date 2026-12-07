@@ -15,6 +15,7 @@ from sqlalchemy.exc import NoSuchModuleError
 from infrafoundry.cli.main import main
 from infrafoundry.core.state import StateManager
 from infrafoundry.core.state.models import DeploymentLock, DeploymentStatus, ResourceState
+from infrafoundry.core.state.password_secret import resolve_state_url
 
 _MODULE = "infrafoundry.cli.commands.state.copy_db"
 
@@ -184,3 +185,34 @@ def test_declining_the_prompt_copies_nothing(
     assert result.exit_code == 0
     assert "Copy cancelled" in result.output
     assert not target.exists()
+
+
+def test_target_without_password_gets_secret_and_output_hides_it(
+    manager: StateManager, config_dir: Path, tmp_path: Path
+) -> None:
+    secret = "pw-copy-db-value"  # fake value used only to check for leaks
+    seen: list[str | None] = []
+    stand_in = StateManager(_url(tmp_path / "copy.db"))
+
+    def fake_open(target_url: Any) -> StateManager:
+        resolved = resolve_state_url(
+            target_url.render_as_string(hide_password=False),
+            environ={
+                "INFRAFOUNDRY_STATE_PASSWORD_SECRET": "secrets/state.yaml#postgres.app_password",
+                "INFRAFOUNDRY_CONFIG_REPO": str(config_dir),
+            },
+            loader=lambda _d, _f, _k: secret,
+        )
+        seen.append(resolved.password if not isinstance(resolved, str) else None)
+        return stand_in
+
+    (config_dir / "secrets").mkdir()
+    (config_dir / "secrets" / "state.yaml").write_text("x: y\n")
+    url = "postgresql+psycopg://user@db.example.com:5432/infrafoundry"
+    with patch(f"{_MODULE}._open_target", side_effect=fake_open):
+        result = _run(config_dir, "--to", url, "--yes")
+
+    assert result.exit_code == 0, result.output
+    assert seen == [secret]
+    assert secret not in result.output
+    assert "INFRAFOUNDRY_STATE_PASSWORD_SECRET" in result.output

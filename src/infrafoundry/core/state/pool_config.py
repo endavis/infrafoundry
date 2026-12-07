@@ -10,7 +10,7 @@ import logging
 import os
 from typing import Any
 
-from sqlalchemy.engine import make_url
+from sqlalchemy.engine import URL, make_url
 
 logger = logging.getLogger(__name__)
 
@@ -51,16 +51,17 @@ def _read_int_env(kwarg: str) -> int:
     return value
 
 
-def build_engine_kwargs(connection_string: str) -> dict[str, Any]:
+def build_engine_kwargs(connection_string: str | URL) -> dict[str, Any]:
     """Build extra ``create_engine`` keyword arguments for a connection string.
 
     Args:
-        connection_string: SQLAlchemy database URL.
+        connection_string: SQLAlchemy database URL or connection string.
 
     Returns:
         An empty dict for SQLite; pool settings and ``pool_pre_ping`` otherwise.
     """
-    if make_url(connection_string).get_backend_name() == "sqlite":
+    url = connection_string if isinstance(connection_string, URL) else make_url(connection_string)
+    if url.get_backend_name() == "sqlite":
         return {}
     kwargs: dict[str, Any] = {kwarg: _read_int_env(kwarg) for kwarg in POOL_ENV_VARS}
     kwargs["pool_pre_ping"] = True

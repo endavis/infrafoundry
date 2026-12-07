@@ -321,6 +321,7 @@ def _isolated_state_db(
     monkeypatch.setenv("INFRAFOUNDRY_STATE_HOME", str(tmp_path_factory.mktemp("state-home")))
     monkeypatch.delenv("INFRAFOUNDRY_STATE_BACKEND", raising=False)
     monkeypatch.delenv("INFRAFOUNDRY_STATE_CONNECTION", raising=False)
+    monkeypatch.delenv("INFRAFOUNDRY_STATE_PASSWORD_SECRET", raising=False)
 
 
 @pytest.fixture

@@ -165,6 +165,21 @@ Locks: the command refuses while any unexpired deployment lock exists in the sou
 tables the current models do not know are reported and skipped; columns missing in an older
 source file are left to the target defaults.
 
+### Password from a SOPS Secret
+
+Keep the PostgreSQL password out of the URL and out of the environment:
+
+```bash
+export INFRAFOUNDRY_STATE_CONNECTION=postgresql+psycopg://infrafoundry@db.example.com:5432/infrafoundry
+export INFRAFOUNDRY_STATE_PASSWORD_SECRET=secrets/state.yaml#postgres.app_password
+```
+
+- Format: `<path relative to the config repository>#<dotted.key>`. The file is SOPS-encrypted; the key is looked up in the decrypted data. An absolute path, `..` or a symlink leaving the config repository is refused.
+- The config repository is `INFRAFOUNDRY_CONFIG_REPO`, else the current directory. `--config-dir` does not export that variable, so set it (or run from the config repository) when you rely on this setting.
+- Precedence: a password in the URL, then this secret, then libpq (`~/.pgpass`). SQLite and an unset setting change nothing.
+- The password is held in memory only. It is never logged, printed or written to disk, and errors name the setting and reference, not the value or the provider's message.
+- `foundry state copy-db --to <url>` applies the same setting to a target URL without a password.
+
 ### Reconciling Stale Planned Rows
 
 Plans written before #1417 left `PLANNED` rows over deployed resources, so `infra deployed` showed them as `planned`. `foundry state reconcile --env prod` appends a fresh `ACTIVE` row for each such resource under one `reconcile` deployment, in one transaction (`StateManager.reconcile_planned`, [ADR-0007](../decisions/0007-repository-pattern-for-state.md)). It appends rather than deletes, keeping the `resources` table append-only ([ADR-0018](../decisions/0018-opnsense-direct-api-deletes-are-limited-to-the-managed-set.md)), and records a `state_reconciled` audit entry. See the [CLI reference](../usage/cli-reference.md#state-reconcile) for the selection rule and options.

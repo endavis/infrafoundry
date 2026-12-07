@@ -24,6 +24,7 @@ from infrafoundry.core.state.models import (
     Resource,
     ResourceState,
 )
+from infrafoundry.core.state.password_secret import resolve_state_url
 from infrafoundry.core.state.pending_on_create import PendingKind, PendingOnCreate
 from infrafoundry.core.state.pending_on_create import get_pending as _get_pending
 from infrafoundry.core.state.pending_on_create import record_done as _record_done
@@ -72,7 +73,8 @@ class StateManager(BaseManager):
         self._log_debug(
             f"Initializing StateManager with connection: {display_url(connection_string)}"
         )
-        self.engine = create_engine(connection_string, **build_engine_kwargs(connection_string))
+        target = resolve_state_url(connection_string)
+        self.engine = create_engine(target, **build_engine_kwargs(target))
         self.SessionLocal = sessionmaker(bind=self.engine)
 
         # Initialize repositories
