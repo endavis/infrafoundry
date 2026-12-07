@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796663166303,
+  "lastUpdate": 1796666244258,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -9390,6 +9390,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000021556806779993254",
             "extra": "mean: 165.18737862590118 usec\nrounds: 6550"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "033ada7b4c2a536f82e2db8afe3abafb0400c396",
+          "message": "fix: print state backend migrate backup paths below the report table (merges PR #1813, addresses #1797)\n\nThe Detail column carried the absolute backup path, which wrapped over many\nlines in an 80-column terminal. The table now holds only the detail text,\nand each provider with a backup gets one line after it,\n\"Backup for <provider>: <absolute path>\", printed with soft wrap so the\npath stays on one line and can be copied.\n\nAddresses #1797\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T17:56:26Z",
+          "tree_id": "78aa604ae60fda6c6d54a11a130281234810b2b5",
+          "url": "https://github.com/endavis/infrafoundry/commit/033ada7b4c2a536f82e2db8afe3abafb0400c396"
+        },
+        "date": 1796666243260,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 50.81775100324254,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0005641791429841811",
+            "extra": "mean: 19.67816324528397 msec\nrounds: 53"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 7980.594398075583,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00001190892290536243",
+            "extra": "mean: 125.30394982122347 usec\nrounds: 8669"
           }
         ]
       }
