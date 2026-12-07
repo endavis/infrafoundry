@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796658580820,
+  "lastUpdate": 1796661926737,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -9314,6 +9314,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000004963704961140087",
             "extra": "mean: 77.56652624754298 usec\nrounds: 13887"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2b92970dc8666d950557f1f9ad33731101d8f3a6",
+          "message": "docs: add a guide for running infrafoundry from more than one controller (merges PR #1811, addresses #1763)\n\nNew guide docs/guides/multiple-controllers.md: what is shared (config repo,\nTerraform state on a locking remote backend, the state database on\nPostgreSQL) versus kept per controller (age key, SSH keys, secret-backend\nsessions, tools; generated/ is rebuilt), the switch-over order with\nverification, how environment and Terraform locks behave across\ncontrollers, and security for an additional controller.\n\nLinked from mkdocs nav, docs/index.md, state-management.md and\nseparate-config-repo.md. direnv.md's list of keys infrafoundry.env may set\nnow includes SOPS_AGE_KEY_FILE (added in #1806).\n\nAddresses #1763\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T16:44:33Z",
+          "tree_id": "aa94dc3501c941123b9e3fe67924d318e9ec235a",
+          "url": "https://github.com/endavis/infrafoundry/commit/2b92970dc8666d950557f1f9ad33731101d8f3a6"
+        },
+        "date": 1796661925544,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 63.76577277677507,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00023841643682108132",
+            "extra": "mean: 15.682394432836269 msec\nrounds: 67"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10517.99525626753,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000006749372312400006",
+            "extra": "mean: 95.07515221630412 usec\nrounds: 11280"
           }
         ]
       }
