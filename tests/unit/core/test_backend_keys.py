@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
 
@@ -10,7 +12,9 @@ import pytest
 from infrafoundry.core.backend_keys import (
     assign_backend_peers,
     backend_provider_ids,
+    holds_bare_remote_state,
     migration_warning,
+    read_recorded_backend,
     resolve_backend_location,
 )
 from infrafoundry.core.config.backend_config import BackendConfig, BackendType
@@ -143,8 +147,64 @@ def test_assignment_is_order_independent_and_sorted() -> None:
     assert run([A, B]) == run([B, A]) == sorted([A, B])
 
 
-def test_warning_names_provider_keys_and_migration() -> None:
+def test_warning_names_provider_keys_and_fixes() -> None:
     location = resolve_backend_location(_backend("s3"), B, BOTH)
-    text = migration_warning(location)
-    for part in (B, location.old or "", location.new or "", "terraform init -migrate-state"):
+    text = migration_warning(location, env_name="dev")
+    parts = (
+        B,
+        location.old or "",
+        location.new or "",
+        f"backend.bare_key_provider: {B}",
+        "{provider}",
+        "terraform init -migrate-state",
+        f"generated/dev/terraform/{B}/",
+    )
+    for part in parts:
         assert part in text
+    assert "state backend migrate" not in text
+
+
+def _write_recorded(tmp_path: Path, content: str) -> Path:
+    (tmp_path / ".terraform").mkdir()
+    (tmp_path / ".terraform" / "terraform.tfstate").write_text(content, encoding="utf-8")
+    return tmp_path
+
+
+@pytest.mark.parametrize("content", [None, "{not json", "[1, 2]", "{}", '{"backend": "s3"}'])
+def test_read_recorded_backend_returns_none(tmp_path: Path, content: str | None) -> None:
+    if content is not None:
+        _write_recorded(tmp_path, content)
+    assert read_recorded_backend(tmp_path) is None
+
+
+def test_read_recorded_backend_returns_the_backend(tmp_path: Path) -> None:
+    backend = {"type": "s3", "config": {"key": "k"}}
+    _write_recorded(tmp_path, json.dumps({"version": 3, "backend": backend}))
+    assert read_recorded_backend(tmp_path) == backend
+
+
+def _held(kind: str, recorded: dict[str, Any] | None, provider: str = B) -> bool:
+    backend = _backend(kind)
+    location = resolve_backend_location(backend, provider, BOTH)
+    return holds_bare_remote_state(location, backend.type, recorded)
+
+
+def test_holds_bare_remote_state_cases() -> None:
+    bare = {"type": "s3", "config": {"key": "infra/dev/terraform.tfstate"}}
+    assert _held("s3", bare)
+    assert not _held("s3", None)
+    assert not _held("s3", {"type": "local", "config": {"path": "x"}})
+    assert not _held("s3", {"type": "gcs", "config": {"key": "infra/dev/terraform.tfstate"}})
+    assert not _held("s3", {"type": "s3", "config": {"key": f"infra/dev/{B}/terraform.tfstate"}})
+    assert not _held("s3", {"type": "s3"})
+    assert not _held("s3", {"type": "s3", "config": "oops"})
+
+
+def test_holds_bare_remote_state_gcs_prefix() -> None:
+    assert _held("gcs", {"type": "gcs", "config": {"prefix": "infra/dev/"}})
+
+
+@pytest.mark.parametrize("workspaces", [{"name": "dev"}, [{"name": "dev"}]])
+def test_holds_bare_remote_state_remote_workspaces(workspaces: Any) -> None:
+    assert _held("remote", {"type": "remote", "config": {"workspaces": workspaces}})
+    assert not _held("remote", {"type": "remote", "config": {"workspaces": "dev"}})

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import logging
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
@@ -38,19 +40,73 @@ def _orchestrator(tmp_path: Path, provider_ids: list[str], backend: BackendConfi
     return orchestrator
 
 
-def test_peers_are_set_and_warning_emitted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+BARE_KEY = "dev/terraform.tfstate"
+DERIVED_KEY = "dev/opnsense@fw-b/terraform.tfstate"
+
+
+def _record(tmp_path: Path, pid: str, key: str, type_: str = "s3") -> None:
+    state = tmp_path / "out" / "dev" / "terraform" / pid / ".terraform" / "terraform.tfstate"
+    state.parent.mkdir(parents=True)
+    backend = {
+        "type": type_,
+        "config": {"bucket": "example-tfstate", "key": key, "region": "r"},
+    }
+    state.write_text(json.dumps({"version": 3, "backend": backend}), encoding="utf-8")
+
+
+def test_peers_are_set_and_warning_emitted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     warnings_file = tmp_path / "warnings.jsonl"
     monkeypatch.setenv("INFRAFOUNDRY_WARNINGS_FILE", str(warnings_file))
+    _record(tmp_path, "opnsense@fw-b", BARE_KEY)
+    orchestrator = _orchestrator(tmp_path, ["opnsense", "opnsense@fw-b"], _backend())
+    orchestrator.console = Mock()
+    with caplog.at_level(logging.WARNING):
+        orchestrator._load_resources("dev")
+    for provider in orchestrator.providers.values():
+        assert provider.backend_peer_ids == {"opnsense", "opnsense@fw-b"}
+    lines = warnings_file.read_text().splitlines()
+    assert len(lines) == 1
+    assert "opnsense@fw-b" in lines[0]
+    assert DERIVED_KEY in lines[0]
+    assert "terraform init -migrate-state" in lines[0]
+    orchestrator.console.print.assert_called_once()
+    assert "Warning" in orchestrator.console.print.call_args.args[0]
+    assert not [r for r in caplog.records if "opnsense@fw-b" in r.getMessage()]
+
+
+def test_warning_is_shown_once_per_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    warnings_file = tmp_path / "warnings.jsonl"
+    monkeypatch.setenv("INFRAFOUNDRY_WARNINGS_FILE", str(warnings_file))
+    _record(tmp_path, "opnsense@fw-b", BARE_KEY)
     orchestrator = _orchestrator(tmp_path, ["opnsense", "opnsense@fw-b"], _backend())
     orchestrator.console = Mock()
     orchestrator._load_resources("dev")
-    for provider in orchestrator.providers.values():
-        assert provider.backend_peer_ids == {"opnsense", "opnsense@fw-b"}
-    text = warnings_file.read_text()
-    assert "opnsense@fw-b" in text
-    assert "dev/opnsense@fw-b/terraform.tfstate" in text
-    assert "terraform init -migrate-state" in text
-    orchestrator.console.print.assert_called()
+    orchestrator._load_resources("dev")
+    assert len(warnings_file.read_text().splitlines()) == 1
+    orchestrator.console.print.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("key", "type_"),
+    [(None, "s3"), (BARE_KEY, "local"), (DERIVED_KEY, "s3")],
+    ids=["never-initialised", "local-only", "already-derived"],
+)
+def test_no_warning_without_remote_state_at_the_bare_location(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str | None, type_: str
+) -> None:
+    warnings_file = tmp_path / "warnings.jsonl"
+    monkeypatch.setenv("INFRAFOUNDRY_WARNINGS_FILE", str(warnings_file))
+    if key is not None:
+        _record(tmp_path, "opnsense@fw-b", key, type_)
+    orchestrator = _orchestrator(tmp_path, ["opnsense", "opnsense@fw-b"], _backend())
+    orchestrator.console = Mock()
+    orchestrator._load_resources("dev")
+    assert not warnings_file.exists()
+    orchestrator.console.print.assert_not_called()
 
 
 def test_no_warning_for_single_provider(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -66,6 +122,7 @@ def test_no_warning_for_the_pinned_provider_only(
 ) -> None:
     warnings_file = tmp_path / "warnings.jsonl"
     monkeypatch.setenv("INFRAFOUNDRY_WARNINGS_FILE", str(warnings_file))
+    _record(tmp_path, "opnsense@fw-b", BARE_KEY)
     orchestrator = _orchestrator(tmp_path, ["opnsense", "opnsense@fw-b"], _backend("opnsense"))
     orchestrator._load_resources("dev")
     assert len(warnings_file.read_text().splitlines()) == 1

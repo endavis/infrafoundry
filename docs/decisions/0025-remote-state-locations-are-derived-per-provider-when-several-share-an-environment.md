@@ -24,7 +24,7 @@ The location is derived per provider, and only when it must be.
 - **Pin:** `backend.bare_key_provider` names the one provider that keeps the configured location. It must be a provider that has resources in the environment.
 - **Placeholder:** a `{provider}` token in the location field replaces the automatic rule entirely, for single and multi-provider environments alike.
 - **Peer set:** the orchestrator computes it once per environment from the unfiltered resources and injects it into every provider, so `-P` never changes a key. `HostProvider` does not render a backend and is not a peer.
-- **No state moves:** when the automatic rule moves a location, a warning names the provider, old and new location and the `terraform init -migrate-state` step. The local backend is untouched.
+- **No state moves:** a warning fires, once per provider, only when the provider's recorded backend is remote, of the configured type, and at the old (bare) location that the automatic rule moves away from. It names the provider, old and new location and the fixes: pin with `bare_key_provider`, use `{provider}`, or run `terraform init -migrate-state`. Providers on local state, never initialised or already at the derived location get no warning. The local backend is untouched.
 
 ## Rationale
 Deriving the key keeps the common single-provider case unchanged and makes the multi-provider case safe by default. The peer set comes from configured resources, so adding a second provider moves the first provider's key; the warning reports it, and `bare_key_provider` or `{provider}` give a stable location.
@@ -40,6 +40,7 @@ Alternatives rejected:
 - Issue #1464: providers in one environment share one remote terraform state key
 - Issue #1450: several OPNsense firewalls per environment
 - Issue #1794: `state backend migrate` moves local state to the derived locations
+- Issue #1796: the state location warning prints once and only for existing remote state at the old location
 
 ## Related Documentation
 
