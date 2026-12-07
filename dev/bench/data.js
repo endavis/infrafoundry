@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796594351387,
+  "lastUpdate": 1796636327520,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -9048,6 +9048,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.0000105592691744773",
             "extra": "mean: 79.9387927529735 usec\nrounds: 13771"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c05865e339310e52620354255bedaa857fc2392e",
+          "message": "feat: implement state backend migrate and refuse silent backend switches (merges PR #1795, addresses #1794)\n\nstate backend migrate moves each provider's local Terraform state to the\nenvironment's configured remote backend:\n- it renders backend.tf as infra plan does, with the per-provider locations;\n- it backs up terraform.tfstate, then runs terraform init -migrate-state\n  -force-copy;\n- it checks that the remote state lists the same addresses, removes the local\n  state file, and stops at the first failure.\nIt takes -P and --dry-run, holds the environment lock, and rejects --to local.\n\nTerraformRunner.initialize no longer reconfigures silently. When a directory\ngains a backend while its local state still holds resources, it refuses and\nnames state backend migrate. Directories with no or empty local state keep\n-reconfigure.\n\nAddresses #1794\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1satPZzcTqThwpZAogj\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T09:38:05Z",
+          "tree_id": "e2cdf7158e4fad2bb0fd0d0af4fa78a9811bd40b",
+          "url": "https://github.com/endavis/infrafoundry/commit/c05865e339310e52620354255bedaa857fc2392e"
+        },
+        "date": 1796636326755,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 89.41791773879638,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0016635569488637938",
+            "extra": "mean: 11.183440917525672 msec\nrounds: 97"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12974.123777783265,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000003918618806857261",
+            "extra": "mean: 77.07649604148128 usec\nrounds: 13894"
           }
         ]
       }
