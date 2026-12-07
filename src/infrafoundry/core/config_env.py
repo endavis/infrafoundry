@@ -8,6 +8,11 @@ The parser follows the ``.envrc`` loader's rules: split on the first ``=``, skip
 without ``=``, keys match ``^[A-Z_][A-Z0-9_]*$``, one leading and one trailing ``"`` are
 stripped, values are literal (no expansion, no command execution) and the first duplicate
 wins. python-dotenv is deliberately not used because its parser differs from the loader.
+
+The keys are matched as written: whitespace around a key (`` KEY=1``, ``KEY =1``) makes the
+line invalid, as in the loader. Lines are split on ``\\n`` only. The one intentional
+difference is CRLF tolerance: the shell loader keeps a trailing ``\\r`` in the value, this
+parser drops one so a file saved with Windows line endings still works.
 """
 
 from __future__ import annotations
@@ -23,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 CONFIG_ENV_FILENAME = "infrafoundry.env"
 
-_KEY_RE = re.compile(r"^[A-Z_][A-Z0-9_]*$")
+_KEY_RE = re.compile(r"[A-Z_][A-Z0-9_]*")
 
 #: Keys outside the ``INFRAFOUNDRY_`` prefix that the file may set.
 ALLOWED_EXTRA_KEYS: frozenset[str] = frozenset({"ANSIBLE_HOST_KEY_CHECKING", "OPNSENSE_VERIFY_SSL"})
@@ -32,22 +37,24 @@ ALLOWED_EXTRA_KEYS: frozenset[str] = frozenset({"ANSIBLE_HOST_KEY_CHECKING", "OP
 def parse_config_env(text: str) -> dict[str, str]:
     """Parse ``infrafoundry.env`` content with the ``.envrc`` loader's rules.
 
+    Differs from the shell loader only in tolerating CRLF: one trailing ``\\r`` per line is
+    dropped, where the loader would keep it in the value.
+
     Args:
-        text: File content.
+        text: File content, read without newline translation.
 
     Returns:
         Mapping of key to literal value; the first occurrence of a key wins.
     """
     values: dict[str, str] = {}
-    for raw in text.splitlines():
-        line = raw.rstrip("\r")
+    for raw in text.split("\n"):
+        line = raw.removesuffix("\r")
         if "=" not in line:
             continue
         key, _, value = line.partition("=")
-        key = key.strip()
-        if not _KEY_RE.match(key):
+        if not _KEY_RE.fullmatch(key):
             continue
-        value = value.removeprefix('"').removesuffix('"')
+        value = value.removesuffix('"').removeprefix('"')
         values.setdefault(key, value)
     return values
 
@@ -93,7 +100,7 @@ def load_config_env(
         return result
     result.exists = True
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8", newline="")
     except (OSError, UnicodeDecodeError) as exc:
         result.error = str(exc)
         logger.warning("Cannot read %s: %s", path, exc)

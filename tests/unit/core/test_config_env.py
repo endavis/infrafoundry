@@ -25,6 +25,31 @@ class TestParseConfigEnv:
     def test_malformed_keys_skipped(self, line: str) -> None:
         assert parse_config_env(line) == {}
 
+    @pytest.mark.parametrize(
+        "line",
+        [" INDENTED=1", "\tINDENTED=1", "KEY =1", "KEY\t=1", "KEY =", "KEY\n=1"],
+    )
+    def test_whitespace_around_key_rejected_like_the_loader(self, line: str) -> None:
+        assert parse_config_env(line + "\n") == {}
+
+    def test_whitespace_in_value_kept(self) -> None:
+        assert parse_config_env("INFRAFOUNDRY_A= x \n") == {"INFRAFOUNDRY_A": " x "}
+
+    def test_only_newline_splits_lines(self) -> None:
+        text = "INFRAFOUNDRY_A=1\x0bINFRAFOUNDRY_B=2\x85\u2028x\rINFRAFOUNDRY_C=3\n"
+        assert parse_config_env(text) == {
+            "INFRAFOUNDRY_A": "1\x0bINFRAFOUNDRY_B=2\x85\u2028x\rINFRAFOUNDRY_C=3"
+        }
+
+    def test_empty_value_and_last_line_without_newline(self) -> None:
+        assert parse_config_env("INFRAFOUNDRY_A=\nINFRAFOUNDRY_B=2") == {
+            "INFRAFOUNDRY_A": "",
+            "INFRAFOUNDRY_B": "2",
+        }
+
+    def test_lone_quote_value_is_empty(self) -> None:
+        assert parse_config_env('INFRAFOUNDRY_A="\n') == {"INFRAFOUNDRY_A": ""}
+
     def test_split_on_first_equals(self) -> None:
         text = "INFRAFOUNDRY_STATE_CONNECTION=postgresql://u:p=q@db.example.com/s\n"
         assert parse_config_env(text) == {
@@ -52,6 +77,9 @@ class TestParseConfigEnv:
             "INFRAFOUNDRY_A": "1",
             "INFRAFOUNDRY_B": "2",
         }
+
+    def test_crlf_only_one_carriage_return_dropped(self) -> None:
+        assert parse_config_env("INFRAFOUNDRY_A=1\r\r\n") == {"INFRAFOUNDRY_A": "1\r"}
 
 
 @pytest.mark.unit
@@ -87,6 +115,12 @@ class TestLoadConfigEnv:
         result = load_config_env(tmp_path, env)
         assert env == {"INFRAFOUNDRY_LOG_LEVEL": "DEBUG", "OPNSENSE_VERIFY_SSL": "false"}
         assert sorted(result.applied) == ["INFRAFOUNDRY_LOG_LEVEL", "OPNSENSE_VERIFY_SSL"]
+
+    def test_crlf_file_applied_without_carriage_returns(self, tmp_path: Path) -> None:
+        (tmp_path / "infrafoundry.env").write_bytes(b"INFRAFOUNDRY_A=1\r\nINFRAFOUNDRY_B=2\r\n")
+        environ: dict[str, str] = {}
+        load_config_env(tmp_path, environ)
+        assert environ == {"INFRAFOUNDRY_A": "1", "INFRAFOUNDRY_B": "2"}
 
     def test_preset_key_wins(self, tmp_path: Path) -> None:
         (tmp_path / "infrafoundry.env").write_text("INFRAFOUNDRY_LOG_LEVEL=DEBUG\n")
