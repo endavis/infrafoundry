@@ -155,3 +155,57 @@ def test_provider_filter_is_passed_through(tmp_path: Path, patched: Any) -> None
     result = _invoke(_config(tmp_path), "--dry-run", "-P", "pve", "-P", "other")
     assert result.exit_code == 0, result.output
     assert providers.call_args.args == ("dev", ["pve", "other"])
+
+
+def _long_backup(tmp_path: Path) -> Path:
+    return tmp_path / ("nested-directory-name" * 3) / "terraform.tfstate.pre-migrate.backup"
+
+
+@pytest.mark.unit
+def test_backup_path_is_printed_outside_the_table_on_one_line(
+    tmp_path: Path, patched: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import importlib
+
+    from rich.console import Console as RichConsole
+
+    from infrafoundry.cli.utils import InfraFoundryConsole
+
+    backend_module = importlib.import_module("infrafoundry.cli.commands.state.backend")
+    monkeypatch.setattr(backend_module, "console", InfraFoundryConsole(RichConsole(width=80)))
+    backup = _long_backup(tmp_path)
+    assert len(str(backup)) > 80
+    done = ProviderMigration(
+        "pve", "migrated", resources=3, location="dev/terraform.tfstate", backup=backup
+    )
+    _, run, _ = patched
+    run.side_effect = [[_would()], [done]]
+    result = _invoke(_config(tmp_path), "--auto-approve")
+    assert result.exit_code == 0, result.output
+    table_lines = [ln for ln in result.output.splitlines() if ln.startswith(("│", "┃", "┏", "└"))]
+    assert not any("pre-migrate" in ln for ln in table_lines)
+    assert f"Backup for pve: {backup}" in result.output.splitlines()
+
+
+@pytest.mark.unit
+def test_one_backup_line_per_provider_with_a_backup(tmp_path: Path, patched: Any) -> None:
+    _, run, _ = patched
+    results = [
+        ProviderMigration("pve", "migrated", resources=1, backup=tmp_path / "a.backup"),
+        ProviderMigration("dns", "migrated", resources=1, backup=tmp_path / "b.backup"),
+        ProviderMigration("fw", "skipped", detail="no local state"),
+    ]
+    run.side_effect = [[_would()], results]
+    result = _invoke(_config(tmp_path), "--auto-approve")
+    assert result.exit_code == 0, result.output
+    assert result.output.count("Backup for ") == 2
+    assert "Backup for fw" not in result.output
+
+
+@pytest.mark.unit
+def test_no_backup_line_without_a_backup(tmp_path: Path, patched: Any) -> None:
+    _, run, _ = patched
+    run.return_value = [_would()]
+    result = _invoke(_config(tmp_path), "--dry-run")
+    assert result.exit_code == 0, result.output
+    assert "Backup for" not in result.output

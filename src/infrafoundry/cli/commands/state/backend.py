@@ -4,6 +4,7 @@ import sys
 
 import click
 from rich.console import Console as RichConsole
+from rich.markup import escape
 from rich.table import Table
 
 from infrafoundry.core.backend_migration import BackendMigrator, ProviderMigration
@@ -322,11 +323,17 @@ def _print_migration_table(env: str, results: list[ProviderMigration], *, dry_ru
     table.add_column("Status")
     table.add_column("Detail", overflow="fold")
     for r in results:
-        detail = r.detail
-        if r.backup is not None:
-            detail = f"backup: {r.backup}" + (f"; {detail}" if detail else "")
-        table.add_row(r.provider_id, str(r.resources), r.location or "-", r.status, detail)
+        table.add_row(r.provider_id, str(r.resources), r.location or "-", r.status, r.detail)
     console.print(table)
+    # Backup paths are long and must stay copyable, so they are printed outside the table,
+    # one unwrapped line each.
+    for r in results:
+        if r.backup is not None:
+            console.print(
+                f"Backup for {escape(r.provider_id)}: {escape(str(r.backup))}",
+                soft_wrap=True,
+                highlight=False,
+            )
 
 
 def register_commands(main_group: click.Group) -> None:
