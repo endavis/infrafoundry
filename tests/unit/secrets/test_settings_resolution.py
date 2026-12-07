@@ -622,3 +622,87 @@ class TestDuplicateHooks:
             provider.validate_references_in_context([], [], env, report)
         errors = [r for r in report.results if r.check_name == f"{base}_settings_secrets"]
         assert len(errors) == 1
+
+
+class TestEnvUriInSettings:
+    VALUE = "placeholder-ocid-value"
+
+    def test_resolves_variable_and_slash_key(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("OCI_USER_OCID", self.VALUE)
+        env = make_env(
+            {"oci": {"a": "secret://env/OCI_USER_OCID", "b": "secret://env/oci/user_ocid"}}
+        )
+        assert resolved_provider_settings(env, "oci") == {"a": self.VALUE, "b": self.VALUE}
+
+    def test_unset_variable_names_uri_and_variable(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        monkeypatch.delenv("PLACEHOLDER_UNSET", raising=False)
+        env = make_env({"oci": {"a": "secret://env/PLACEHOLDER_UNSET"}})
+        with pytest.raises(SecretResolutionError) as exc:
+            resolved_provider_settings(env, "oci")
+        assert "secret://env/PLACEHOLDER_UNSET" in str(exc.value)
+        assert "PLACEHOLDER_UNSET" in str(exc.value)
+
+    def test_value_never_in_logs_or_errors(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        monkeypatch.setenv("OCI_FINGERPRINT", self.VALUE)
+        with caplog.at_level(logging.DEBUG):
+            resolved_provider_settings(
+                make_env({"oci": {"a": "secret://env/OCI_FINGERPRINT"}}), "oci"
+            )
+            with pytest.raises(SecretResolutionError) as exc:
+                resolved_provider_settings(
+                    make_env(
+                        {"oci": {"a": "secret://env/OCI_FINGERPRINT", "b": "secret://env/NOPE_X"}}
+                    ),
+                    "oci",
+                )
+        assert self.VALUE not in caplog.text
+        assert self.VALUE not in str(exc.value)
+
+    def test_mixin_builds_tf_var(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("OCI_USER_OCID", self.VALUE)
+        env = make_env({"test": {"token": "secret://env/OCI_USER_OCID"}})
+        out = _Harness(env).build_terraform_env_vars("test", {"token": "t"})
+        assert out == {"TF_VAR_t": self.VALUE}
+
+    def test_resolved_env_or_report(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("OCI_USER_OCID", self.VALUE)
+        monkeypatch.delenv("PLACEHOLDER_UNSET", raising=False)
+        ok = resolved_env_or_report(
+            make_env({"oci": {"k": "secret://env/OCI_USER_OCID"}}), "oci", ValidationReport()
+        )
+        assert ok is not None
+        assert ok.provider_settings["oci"]["k"] == self.VALUE
+        report = ValidationReport()
+        bad = make_env({"oci": {"k": "secret://env/PLACEHOLDER_UNSET"}})
+        assert resolved_env_or_report(bad, "oci", report) is None
+        assert len(report.results) == 1
+        assert "secret://env/PLACEHOLDER_UNSET" in report.results[0].message
+        assert "PLACEHOLDER_UNSET" in report.results[0].message
+
+    def test_offline_problems(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("OCI_USER_OCID", self.VALUE)
+        monkeypatch.delenv("PLACEHOLDER_UNSET", raising=False)
+        ok = make_env({"oci": {"a": "secret://env/OCI_USER_OCID"}})
+        assert provider_settings_secret_problems(ok, "oci") == []
+        unset = make_env({"oci": {"a": "secret://env/PLACEHOLDER_UNSET"}})
+        problems = provider_settings_secret_problems(unset, "oci")
+        assert len(problems) == 1
+        assert "'PLACEHOLDER_UNSET' is not set" in problems[0]
+        assert provider_settings_secret_problems(unset, "oci", check_presence=False) == []
+        bad = make_env({"oci": {"a": "secret://env/x/"}})
+        assert "must name a variable" in provider_settings_secret_problems(bad, "oci")[0]
+
+    def test_report_helper_flags_unset(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("PLACEHOLDER_UNSET", raising=False)
+        env = make_env({"oci": {"a": "secret://env/PLACEHOLDER_UNSET"}})
+        report = ValidationReport()
+        report_settings_secret_problems(env, "oci", report)
+        assert report.has_errors()
+
+    def test_file_backend_still_rejected(self) -> None:
+        env = make_env({"oci": {"a": "secret://file/x"}})
+        assert provider_settings_secret_problems(env, "oci")

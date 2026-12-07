@@ -53,6 +53,8 @@ Provider settings resolve for every provider, wherever the provider reads them: 
 - The Terraform environment variable builder resolves only the settings keys it maps to a variable.
 - For a provider with instances (OPNsense `firewalls:`, Kubernetes `clusters:`), only the shared top-level keys and the checked instance's entry are resolved. A URI that cannot be resolved is reported once per instance, labelled with the instance name, and never fails a sibling instance.
 
+Provider settings also accept `secret://env/<VAR>`, which reads the controller's own environment. The name is uppercased and `/` becomes `_`, so `secret://env/oci/user_ocid` reads `OCI_USER_OCID`. A variable that is not set fails with the URI and the variable name, never a value; the offline checks report it the same way (skipped when presence is not checked). Only provider settings accept `env`; the bridges and config fields do not.
+
 ### Credential sources
 
 `client_id`, `client_secret` and `master_password` are `secret://` URIs. Only two backends are accepted, so a credential can never point back into the vault:
