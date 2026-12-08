@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796724645255,
+  "lastUpdate": 1796728910567,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -9808,6 +9808,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.0000069261836616555635",
             "extra": "mean: 78.308505833504 usec\nrounds: 13714"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8c77ffe5fe7dc97d13e7ee67d241bf68823381d7",
+          "message": "feat: read bitwarden ssh key items and accept a secret public key in the reverse-proxy blueprint (merges PR #1838, addresses #1837)\n\nThe Bitwarden backend resolves private_key, public_key and fingerprint\nfrom an SSH Key item's sshKey section; a same-named custom field on such\nan item is an error, and other items keep falling back to custom fields.\n\nA string in a Proxmox VM's cloud_init_extra that is wholly a secret://\nURI is bound through the terraform_secrets bridge: generated files hold\nonly a Terraform expression and the value is resolved at apply. The\nreverse-proxy automation_ssh_public_key can therefore be a secret://\nURI, such as an SSH Key item's public_key, alongside the private key.\n\nAddresses #1837\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T11:20:51Z",
+          "tree_id": "5ff58a5c2e2638d641cc40f544aec627f7337de6",
+          "url": "https://github.com/endavis/infrafoundry/commit/8c77ffe5fe7dc97d13e7ee67d241bf68823381d7"
+        },
+        "date": 1796728908915,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 39.31870281780253,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00455142903430656",
+            "extra": "mean: 25.43318899999989 msec\nrounds: 47"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6164.346397335242,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000011445946484117985",
+            "extra": "mean: 162.22320024589885 usec\nrounds: 6507"
           }
         ]
       }
