@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796762875554,
+  "lastUpdate": 1796765033888,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -10226,6 +10226,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000008233413358601887",
             "extra": "mean: 74.21722719608056 usec\nrounds: 14230"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f097308e9cedcbad4273ab2d406e28149eb5ed8f",
+          "message": "fix: refuse a host key that changes between two scans (merges PR #1858, addresses #1857)\n\nfix: record a host key only when two scans agree\n\nscan_public_key now scans twice, a few seconds apart, and returns the key only\nwhen both scans match. A device still booting (e.g. an OpenWrt device after a\nreset) can present a temporary host key; a differing pair now fails with a\nmessage to retry once the device has settled instead of recording it.\n\nAddresses #1857\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T21:23:07Z",
+          "tree_id": "a1ca1b90c23b88a6b3f799c7d6add88d344825f5",
+          "url": "https://github.com/endavis/infrafoundry/commit/f097308e9cedcbad4273ab2d406e28149eb5ed8f"
+        },
+        "date": 1796765032648,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 51.32661531115113,
+            "unit": "iter/sec",
+            "range": "stddev: 0.001069572960470515",
+            "extra": "mean: 19.483069240740324 msec\nrounds: 54"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 7885.211863213731,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000020725555873396943",
+            "extra": "mean: 126.81967426458415 usec\nrounds: 8906"
           }
         ]
       }
