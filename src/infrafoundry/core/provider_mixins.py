@@ -4,6 +4,7 @@ These mixins extract repeated patterns from provider implementations,
 reducing code duplication and standardizing provider behavior.
 """
 
+import copy
 import json
 import logging
 import re
@@ -1164,6 +1165,7 @@ class CloudInitMixin:
     - Loading cloud-init snippet YAML files from config directory
     - Variable substitution in snippets
     - Deep merging of multiple snippets
+    - An inline ``cloud_init_extra`` mapping, deep-merged after the snippets
 
     Expects from the mixed-in class:
     - ``config_dir``: Path to configuration directory
@@ -1192,26 +1194,31 @@ class CloudInitMixin:
 
         Reads the ``cloud_init_snippets`` list from *config*, loads each
         snippet YAML file, applies variable substitution from
-        ``cloud_init_vars``, and deep-merges all snippets together.
+        ``cloud_init_vars``, and deep-merges all snippets together. A non-empty
+        ``cloud_init_extra`` mapping (inline cloud-config, for example from a
+        blueprint) is deep-merged after the snippets, so its lists are
+        concatenated onto theirs. It needs no snippets and no variable
+        substitution.
 
         Args:
             config: Resource configuration dict containing optional
-                ``cloud_init_snippets`` and ``cloud_init_vars`` keys.
+                ``cloud_init_snippets``, ``cloud_init_vars`` and
+                ``cloud_init_extra`` keys.
 
         Returns:
-            Merged cloud-init dict, or None if no snippets were found or
-            the snippets key is absent/empty.
+            Merged cloud-init dict, or None if no snippets were found and no
+            extra is set.
 
         Raises:
             FileNotFoundError: If a snippet file is missing and
                 ``self.fail_on_missing_snippets`` is True.
         """
-        if "cloud_init_snippets" not in config:
-            return None
+        extra = config.get("cloud_init_extra")
+        merged_extra: dict[Any, Any] = copy.deepcopy(extra) if isinstance(extra, dict) else {}
 
         snippet_names = config.get("cloud_init_snippets", [])
-        if not snippet_names:
-            return None
+        if "cloud_init_snippets" not in config or not snippet_names:
+            return merged_extra or None
 
         cloud_init_vars = config.get("cloud_init_vars", {})
         merged_cloud_init: dict[Any, Any] = {}
@@ -1237,6 +1244,9 @@ class CloudInitMixin:
 
             if snippet_data:
                 CloudInitMixin._deep_merge(merged_cloud_init, snippet_data)
+
+        if merged_extra:
+            CloudInitMixin._deep_merge(merged_cloud_init, merged_extra)
 
         return merged_cloud_init if merged_cloud_init else None
 

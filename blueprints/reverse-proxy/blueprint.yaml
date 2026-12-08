@@ -80,6 +80,17 @@ inputs:
     default: ""
   - name: ssh_user
     default: ansible
+  - name: automation_ssh_key
+    description: >-
+      Empty: the apply script uses the operator's ssh agent. Otherwise a secret:// URI
+      (secret://env_secrets/... or secret://bitwarden/<item>/<field>) to an unencrypted
+      private key the script loads into a private ssh-agent; needs automation_ssh_public_key
+    default: ""
+  - name: automation_ssh_public_key
+    description: >-
+      Public half of automation_ssh_key, installed in the ssh user's authorized_keys by
+      cloud-init (and once by the script on an existing VM); needs automation_ssh_key
+    default: ""
 
   # Extra Proxmox tags appended to the blueprint's default tags
   - name: cloud_init_snippets_storage
@@ -111,6 +122,9 @@ events:
         RP_IP: "{{ ip_address }}"
         RP_JUMPHOST: "{{ jumphost }}"
         RP_SSH_USER: "{{ ssh_user }}"
+        # A secret:// URI, resolved by the handler into this process's environment only.
+        RP_AUTOMATION_KEY: "{{ automation_ssh_key }}"
+        RP_AUTOMATION_PUBLIC_KEY: "{{ automation_ssh_public_key }}"
         RP_KNOWN_HOSTS: "{{ ssh_known_hosts }}"
         RP_DOMAIN: "{{ dns_domain }}"
         RP_CERT_DIR: "{{ cert_dir }}"

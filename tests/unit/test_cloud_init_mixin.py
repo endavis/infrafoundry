@@ -204,3 +204,60 @@ class TestResolveSnippetPath:
         p = FakeCloudInitProvider(config_dir)
         path = p._resolve_snippet_path("base")
         assert path == config_dir / "files" / "cloud-init-snippets" / "base.yaml"
+
+
+_EXTRA: dict[str, Any] = {
+    "write_files": [{"path": "/home/ansible/.ssh/authorized_keys", "append": True}]
+}
+
+
+class TestCloudInitExtra:
+    """Tests for the inline ``cloud_init_extra`` mapping (#1833)."""
+
+    def test_extra_alone_is_returned(self, provider: FakeCloudInitProvider) -> None:
+        """An extra needs no snippets."""
+        result = provider._merge_cloud_init_snippets({"cloud_init_extra": _EXTRA})
+        assert result == _EXTRA
+
+    def test_extra_is_merged_after_the_snippets(
+        self, provider: FakeCloudInitProvider, snippet_dir: Path
+    ) -> None:
+        """Lists concatenate, with the snippet entries first."""
+        content = "write_files:\n  - path: /etc/a\n    content: x\npackages: [vim]\n"
+        _write_snippet(snippet_dir, "files", content)
+        config: dict[str, Any] = {
+            "cloud_init_snippets": ["files"],
+            "cloud_init_extra": _EXTRA,
+        }
+
+        result = provider._merge_cloud_init_snippets(config)
+
+        assert result is not None
+        assert [f["path"] for f in result["write_files"]] == [
+            "/etc/a",
+            "/home/ansible/.ssh/authorized_keys",
+        ]
+        assert result["packages"] == ["vim"]
+
+    def test_extra_does_not_mutate_the_config(self, provider: FakeCloudInitProvider) -> None:
+        """The merge works on a copy of the extra."""
+        config: dict[str, Any] = {
+            "cloud_init_snippets": [],
+            "cloud_init_extra": {"write_files": [{"path": "/a"}]},
+        }
+        before = {"write_files": [{"path": "/a"}]}
+
+        provider._merge_cloud_init_snippets(config)
+
+        assert config["cloud_init_extra"] == before
+
+    @pytest.mark.parametrize("extra", [None, {}, "text", []])
+    def test_absent_or_empty_extra_changes_nothing(
+        self, provider: FakeCloudInitProvider, snippet_dir: Path, extra: Any
+    ) -> None:
+        """No extra, or an empty or non-mapping one, leaves today's result."""
+        _write_snippet(snippet_dir, "pkgs", "packages: [vim]\n")
+        config: dict[str, Any] = {"cloud_init_snippets": ["pkgs"], "cloud_init_extra": extra}
+
+        assert provider._merge_cloud_init_snippets(config) == {"packages": ["vim"]}
+        assert provider._merge_cloud_init_snippets({"cloud_init_extra": extra}) is None

@@ -9,7 +9,7 @@ tags:
 
 # Bitwarden / Vaultwarden secret backend
 
-The `bitwarden` backend resolves `secret://bitwarden/<item>/<field>` from a Bitwarden or Vaultwarden vault, read-only. It works wherever `secret://env_secrets/...` works: provider settings, OPNsense component configs, collector devices, and the Terraform and Ansible secret bridges (see [below](#using-vault-values-in-terraform_secrets-and-host-tailscale-auth)). The design is recorded in [ADR-0034](../decisions/0034-a-bitwarden-secret-backend-resolves-through-the-bw-cli-with-private-per-run-cli-state.md).
+The `bitwarden` backend resolves `secret://bitwarden/<item>/<field>` from a Bitwarden or Vaultwarden vault, read-only. It works wherever `secret://env_secrets/...` works: provider settings, OPNsense component configs, collector devices, the `env:` block of script handlers (resolved when the handler runs), and the Terraform and Ansible secret bridges (see [below](#using-vault-values-in-terraform_secrets-and-host-tailscale-auth)). The design is recorded in [ADR-0034](../decisions/0034-a-bitwarden-secret-backend-resolves-through-the-bw-cli-with-private-per-run-cli-state.md).
 
 ## Prerequisites
 

@@ -117,6 +117,8 @@ class Orchestrator:
         self.state_manager = state_manager or StateManager()
         self.state_manager.initialize()  # Initialize database schema
         self.event_manager = event_manager or EventManager()
+        # Script handlers resolve secret:// values in their env block through this (#1833)
+        self.event_manager.env_config_loader = self.config_manager.load_environment
         self.policy_engine = PolicyEngine(policy_dir)
         self.notification_manager = NotificationManager(notifications_config)
 

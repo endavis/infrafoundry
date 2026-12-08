@@ -43,6 +43,17 @@ class TestOrchestratorInit:
         assert isinstance(orchestrator.notification_manager, NotificationManager)
         assert orchestrator.providers == {}
 
+    def test_event_manager_resolves_handler_env_through_the_config_manager(
+        self, tmp_path: Path
+    ) -> None:
+        """Handler env secret:// values load the environment via the config manager (#1833)."""
+        config_manager = Mock(spec=ConfigManager)
+        config_manager.base_dir = tmp_path
+
+        orchestrator = Orchestrator(config_manager=config_manager, output_dir=tmp_path / "out")
+
+        assert orchestrator.event_manager.env_config_loader == config_manager.load_environment
+
     def test_init_with_custom_output_dir(self, tmp_path: Path) -> None:
         """Test initialization with custom output directory."""
         config_manager = Mock(spec=ConfigManager)

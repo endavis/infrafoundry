@@ -70,7 +70,7 @@ The first verify fails because Caddy has no site configuration until the certifi
 
 ### SSH agent
 
-The proxy VM is reached through the host in the `jumphost` setting, using the SSH agent. When that key has a passphrase, load it into the agent (`ssh-add`) before every apply and before unattended `foundry certs renew` runs. Renewals fail when the agent holds no key.
+The proxy VM is reached through the host in the `jumphost` setting, using the SSH agent. When that key has a passphrase, load it into the agent (`ssh-add`) before every apply and before unattended `foundry certs renew` runs. Renewals fail when the agent holds no key. The apply script can use a dedicated automation key instead (see the [blueprint README](https://github.com/endavis/infrafoundry/blob/main/blueprints/reverse-proxy/README.md#automation-key)); renewals still use the agent.
 
 After that, every apply renders the Caddyfile again, validates it with `caddy validate`, and reloads Caddy only when it changed. A file that fails validation leaves the running configuration alone. Renewals (`foundry certs renew`) reload Caddy through the certificate's own `reload`, and need the jump-host key in the SSH agent (see above).
 

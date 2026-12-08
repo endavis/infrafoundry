@@ -242,6 +242,202 @@ class TestScriptHandlerEnvironment:
         assert "INFRAFOUNDRY_RUNNER" not in env
 
 
+_FAKE_SECRET = "dummy-secret-value-1833"
+
+
+def _env_loader(secrets: dict[str, Any] | None = None, **kwargs: Any) -> MagicMock:
+    """A loader returning an EnvironmentConfig with the given decrypted secrets."""
+    from infrafoundry.core.config.models import EnvironmentConfig
+
+    config = EnvironmentConfig(name="dev", secrets=secrets or {}, **kwargs)
+    return MagicMock(return_value=config)
+
+
+@pytest.mark.unit
+class TestScriptHandlerSecretUriEnv:
+    """secret:// values in a handler's env block resolve when it runs (#1833)."""
+
+    def _ctx(self, **kwargs: Any) -> EventContext:
+        return EventContext(event_type=EventType.AFTER_APPLY, environment="dev", **kwargs)
+
+    def _handler(
+        self, tmp_path: Path, env: dict[str, Any], loader: Any = None, **config: Any
+    ) -> ScriptHandler:
+        return ScriptHandler(
+            {"script": "run.sh", "env": env, **config},
+            config_base_dir=tmp_path,
+            env_config_loader=loader,
+        )
+
+    def test_env_secrets_uri_resolves(self, tmp_path: Path) -> None:
+        loader = _env_loader({"a": {"b": _FAKE_SECRET}})
+        handler = self._handler(tmp_path, {"K": "secret://env_secrets/a/b"}, loader)
+
+        env = handler._prepare_environment(self._ctx(), tmp_path)
+
+        assert env["K"] == _FAKE_SECRET
+        loader.assert_called_once_with("dev")
+
+    def test_other_values_stay_unchanged(self, tmp_path: Path) -> None:
+        loader = _env_loader({"a": {"b": _FAKE_SECRET}})
+        env_block = {
+            "PLAIN": "hello",
+            "PARTWAY": "x secret://env_secrets/a/b",
+            "URI": "secret://env_secrets/a/b",
+        }
+        handler = self._handler(tmp_path, env_block, loader)
+
+        env = handler._prepare_environment(self._ctx(), tmp_path)
+
+        assert env["PLAIN"] == "hello"
+        assert env["PARTWAY"] == "x secret://env_secrets/a/b"
+        assert env["URI"] == _FAKE_SECRET
+
+    def test_loader_not_called_without_a_uri(self, tmp_path: Path) -> None:
+        loader = _env_loader()
+        handler = self._handler(tmp_path, {"PLAIN": "hello"}, loader)
+
+        handler._prepare_environment(self._ctx(), tmp_path)
+
+        loader.assert_not_called()
+
+    def test_bitwarden_uri_resolves_and_closes_the_lookup(self, tmp_path: Path) -> None:
+        from infrafoundry.secrets import environment as env_mod
+
+        loader = _env_loader()
+        handler = self._handler(tmp_path, {"K": "secret://bitwarden/item/field"}, loader)
+        closed: list[bool] = []
+        real_close = env_mod.SecretRefLookup.close
+
+        def fake_lookup(self: Any, ref: str) -> str:
+            assert ref == "secret://bitwarden/item/field"
+            return _FAKE_SECRET
+
+        def fake_close(self: Any) -> None:
+            closed.append(True)
+            real_close(self)
+
+        with (
+            patch.object(env_mod.SecretRefLookup, "lookup", fake_lookup),
+            patch.object(env_mod.SecretRefLookup, "close", fake_close),
+        ):
+            env = handler._prepare_environment(self._ctx(), tmp_path)
+
+        assert env["K"] == _FAKE_SECRET
+        assert closed == [True]
+
+    @pytest.mark.parametrize(
+        ("uri", "loader_factory"),
+        [
+            ("secret://env_secrets/a/missing", lambda: _env_loader({"a": {"b": _FAKE_SECRET}})),
+            ("secret://env/HOME", lambda: _env_loader({"a": {"b": _FAKE_SECRET}})),
+            ("secret://bitwarden/item/field", lambda: _env_loader()),
+            ("secret://env_secrets/a/b", lambda: None),
+            ("secret://env_secrets/a/b", lambda: MagicMock(side_effect=RuntimeError(_FAKE_SECRET))),
+        ],
+        ids=["missing-path", "env-backend", "bitwarden-unconfigured", "no-loader", "loader-raises"],
+    )
+    @pytest.mark.parametrize("continue_on_error", [False, True])
+    def test_unresolvable_uri_fails_the_handler(
+        self,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        uri: str,
+        loader_factory: Any,
+        continue_on_error: bool,
+    ) -> None:
+        marker = tmp_path / "ran"
+        env_dir = tmp_path / "envs" / "dev"
+        env_dir.mkdir(parents=True)
+        script = env_dir / "run.sh"
+        script.write_text(f"#!/bin/bash\ntouch {marker}\n")
+        script.chmod(script.stat().st_mode | stat.S_IEXEC)
+        handler = self._handler(
+            tmp_path,
+            {"MY_KEY": uri},
+            loader_factory(),
+            continue_on_error=continue_on_error,
+        )
+
+        with caplog.at_level("DEBUG"):
+            result = handler.execute(self._ctx())
+
+        assert result.success is False
+        assert result.abort is (not continue_on_error)
+        assert result.reason is not None
+        assert "MY_KEY" in result.reason
+        assert uri in result.reason
+        assert _FAKE_SECRET not in result.reason
+        assert not marker.exists()
+        assert _FAKE_SECRET not in caplog.text
+
+    def test_resolved_value_reaches_the_script_not_the_package_vars(self, tmp_path: Path) -> None:
+        script_rel, out_file = _make_dump_env_script(tmp_path, "dump.sh")
+        handler = ScriptHandler(
+            {"script": str(script_rel), "env": {"MY_KEY": "secret://env_secrets/a/b"}},
+            config_base_dir=tmp_path,
+            env_config_loader=_env_loader({"a": {"b": _FAKE_SECRET}}),
+        )
+        context = self._ctx(package_variables={"automation_key": "secret://env_secrets/a/b"})
+
+        result = handler.execute(context)
+
+        assert result.success, result.reason
+        dumped = _parse_env_dump(out_file)
+        assert dumped["MY_KEY"] == _FAKE_SECRET
+        assert _FAKE_SECRET not in dumped["INFRAFOUNDRY_PACKAGE_VARS"]
+        assert dumped["INFRAFOUNDRY_VAR_automation_key"] == "secret://env_secrets/a/b"
+        assert _FAKE_SECRET not in result.stdout + result.stderr
+        assert _FAKE_SECRET not in repr(result)
+
+    def test_resolved_value_is_not_forwarded_to_the_jumphost(self, tmp_path: Path) -> None:
+        env_dir = tmp_path / "envs" / "dev"
+        env_dir.mkdir(parents=True)
+        script = env_dir / "run.sh"
+        script.write_text("#!/bin/bash\necho hi\n")
+        script.chmod(script.stat().st_mode | stat.S_IEXEC)
+        handler = self._handler(
+            tmp_path,
+            {"MY_KEY": "secret://env_secrets/a/b"},
+            _env_loader({"a": {"b": _FAKE_SECRET}}),
+        )
+        run_result = MagicMock(returncode=0, stdout="", stderr="")
+        with (
+            patch(
+                "infrafoundry.core.events.handlers.script.subprocess.run",
+                return_value=run_result,
+            ),
+            patch("infrafoundry.core.events.handlers.script.subprocess.Popen") as mock_popen,
+        ):
+            mock_popen.return_value = _make_fake_process(returncode=0)
+            result = handler.execute(self._ctx(package_variables={"jumphost": "ansible@jump"}))
+
+        assert result.success
+        cmd = mock_popen.call_args[0][0]
+        assert "MY_KEY" not in cmd[-1]
+        assert _FAKE_SECRET not in " ".join(str(c) for c in cmd)
+
+    def test_bus_passes_the_loader_to_script_handlers(self, tmp_path: Path) -> None:
+        loader = _env_loader()
+        bus = UnifiedEventBus(config_base_dir=tmp_path, env_config_loader=loader)
+
+        handler = bus._create_handler({"type": "script", "script": "x.sh"})
+
+        assert isinstance(handler, ScriptHandler)
+        assert handler.env_config_loader is loader
+
+    def test_bus_loader_can_be_set_after_construction(self, tmp_path: Path) -> None:
+        bus = UnifiedEventBus(config_base_dir=tmp_path)
+        assert bus.env_config_loader is None
+        loader = _env_loader()
+        bus.env_config_loader = loader
+
+        handler = bus._create_handler({"type": "script", "script": "x.sh"})
+
+        assert isinstance(handler, ScriptHandler)
+        assert handler.env_config_loader is loader
+
+
 def _make_dump_env_script(tmp_path: Path, name: str) -> tuple[Path, Path]:
     """Create an executable script that dumps its environment to a file.
 

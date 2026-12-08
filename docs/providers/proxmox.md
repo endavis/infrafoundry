@@ -230,6 +230,31 @@ Rules:
   nothing. Apply once with the template unchanged, then add `customize`: adding
   both in the same apply updates the template in place and keeps the stock image.
 
+### Cloud-init user-data
+
+A VM's user-data comes from the `cloud_init_snippets` listed on it (files under
+`envs/<env>/files/cloud-init-snippets/`, merged in order, with `cloud_init_vars` substituted).
+`cloud_init_extra` is an inline cloud-config mapping that is deep-merged after the snippets, with
+the same rules (mappings merge, lists are concatenated, scalars are overwritten). It needs no
+snippets, and blueprints use it to add what a snippet cannot know, for example a key:
+
+```yaml
+vms:
+  - name: proxy
+    cloud_init_snippets: [users/ansible]
+    cloud_init_extra:
+      write_files:
+        - path: /home/ansible/.ssh/authorized_keys
+          content: "ssh-ed25519 AAAA... automation\n"
+          append: true
+          defer: true
+          owner: ansible:ansible
+          permissions: "0600"
+```
+
+The merged result is escaped for Terraform like the snippets. The same key works on the AWS and
+OCI providers.
+
 ### Cloning a template in the same apply
 
 A `vm` whose `clone.vm_id` equals the `vmid` of a `template` in the same

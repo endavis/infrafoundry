@@ -7,7 +7,7 @@ import traceback
 from collections import defaultdict
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from rich.console import Console
 
@@ -18,6 +18,9 @@ from infrafoundry.core.events.handlers.python import PythonHandler
 from infrafoundry.core.events.handlers.script import ScriptHandler
 from infrafoundry.core.events.handlers.webhook import WebhookHandler
 from infrafoundry.core.events.types import ABORTABLE_EVENTS, EventType, HandlerType
+
+if TYPE_CHECKING:
+    from infrafoundry.core.config.models import EnvironmentConfig
 
 
 class EventAbortedError(Exception):
@@ -92,6 +95,7 @@ class UnifiedEventBus(BaseManager):
         config_base_dir: Path | None = None,
         secret_resolver: Callable[[str, str], str] | None = None,
         console: Console | None = None,
+        env_config_loader: Callable[[str], "EnvironmentConfig"] | None = None,
     ) -> None:
         """Initialize the event bus.
 
@@ -99,11 +103,14 @@ class UnifiedEventBus(BaseManager):
             config_base_dir: Base directory for config (for script handlers)
             secret_resolver: Function to resolve secrets (env_name, secret_path) -> value
             console: Rich console for user-facing output
+            env_config_loader: Loads an environment's config with decrypted secrets; script
+                handlers use it to resolve ``secret://`` values in their ``env`` block
         """
         super().__init__()
         self.config_base_dir = config_base_dir or Path.cwd()
         self.secret_resolver = secret_resolver
         self.console = console or Console()
+        self.env_config_loader = env_config_loader
 
         # Handlers by event type
         self._handlers: dict[EventType, list[BaseHandler]] = defaultdict(list)
@@ -159,6 +166,7 @@ class UnifiedEventBus(BaseManager):
                 config_base_dir=self.config_base_dir,
                 secret_resolver=self.secret_resolver,
                 console=self.console,
+                env_config_loader=self.env_config_loader,
             )
 
         elif handler_type == HandlerType.WEBHOOK.value:

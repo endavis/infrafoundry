@@ -368,3 +368,48 @@ class TestIpConfigRenderedOnce:
         content = self._render(provider, cloud_init_snippets=["users/admin"], ipconfig="ip=dhcp")
         assert content.count("ip_config {") == 1
         assert content.count('address = "dhcp"') == 1
+
+
+_EXTRA: dict[str, Any] = {
+    "write_files": [
+        {
+            "path": "/home/ansible/.ssh/authorized_keys",
+            "content": "ssh-ed25519 AAAAdummy auto\n",
+            "append": True,
+            "defer": True,
+            "permissions": "0600",
+        }
+    ]
+}
+
+
+class TestCloudInitExtra:
+    """``cloud_init_extra`` reaches the user-data with the snippets (#1833)."""
+
+    def test_extra_reaches_the_user_data(self, provider: ProxmoxProvider) -> None:
+        """An extra alone becomes the user-data."""
+        vm = _make_vm(cloud_init_extra=_EXTRA)
+        result = provider._process_cloud_init_snippets(vm)
+
+        assert "/home/ansible/.ssh/authorized_keys" in result.config["cloud_init_user_data"]
+        assert "append: true" in result.config["cloud_init_user_data"]
+
+    def test_extra_is_escaped_with_the_snippets(
+        self, provider: ProxmoxProvider, snippet_dir: Path
+    ) -> None:
+        """Terraform ``${`` is escaped in snippet and extra text alike."""
+        _write_snippet(snippet_dir, "a", "runcmd:\n  - echo ${HOME}\n")
+        extra = {"runcmd": ["echo ${USER}"]}
+        vm = _make_vm(cloud_init_snippets=["a"], cloud_init_extra=extra)
+
+        user_data = provider._process_cloud_init_snippets(vm).config["cloud_init_user_data"]
+
+        assert "echo $${HOME}" in user_data
+        assert "echo $${USER}" in user_data
+        assert "echo ${" not in user_data
+
+    def test_no_extra_means_no_user_data(self, provider: ProxmoxProvider) -> None:
+        """Without snippets or an extra nothing is rendered."""
+        result = provider._process_cloud_init_snippets(_make_vm())
+
+        assert "cloud_init_user_data" not in result.config

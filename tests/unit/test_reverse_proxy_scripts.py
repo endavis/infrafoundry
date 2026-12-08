@@ -5,8 +5,10 @@ from __future__ import annotations
 import base64
 import os
 import re
+import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -22,11 +24,40 @@ ROUTES = '[{"name": "nas", "backend": "https://192.0.2.20", "insecure": true}]'
 _SSH_STUB = """#!/bin/sh
 printf '%s\\n' "$*" >> "$RECORD/ssh_calls"
 case "$*" in
+*IdentityAgent*)
+    if [ -n "$FAKE_DENY_AUTOMATION" ] && [ ! -e "$RECORD/denied_once" ]; then
+        : > "$RECORD/denied_once"
+        echo "ansible@192.0.2.70: Permission denied (publickey)." >&2
+        exit 255
+    fi ;;
+esac
+case "$*" in
+*"grep -qxF"*) if [ -n "$FAKE_LEGACY_FAIL" ]; then echo "Permission denied" >&2; exit 255; fi ;;
+esac
+case "$*" in
 *mktemp*) cat > "$RECORD/staged"; echo /tmp/staged-hk; exit 0 ;;
 *"bash -c"*) cat > "$RECORD/payload"; exit "${FAKE_NODE_RC:-0}" ;;
 esac
 exit 0
 """
+
+# A private-agent stand-in: creates the socket path, records its pid and stays alive.
+_SSH_AGENT_STUB = """#!/bin/sh
+while [ $# -gt 0 ]; do
+    case "$1" in -a) sock="$2"; shift ;; esac
+    shift
+done
+: > "$sock"
+echo "$$" > "$RECORD/agent_pid"
+echo "$sock" > "$RECORD/agent_sock"
+exec /bin/sleep 300
+"""
+_SSH_ADD_STUB = """#!/bin/sh
+printf '%s\\n' "$*" > "$RECORD/ssh_add_args"
+cat > "$RECORD/added_key"
+exit "${FAKE_SSH_ADD_RC:-0}"
+"""
+_SLEEP_STUB = "#!/bin/sh\nexec /bin/sleep 0.02\n"
 
 
 def _stubs(directory: Path, tools: dict[str, str]) -> None:
@@ -42,7 +73,15 @@ def _run_config(
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     record = tmp_path / "record"
     record.mkdir()
-    _stubs(tmp_path / "bin", {"ssh": _SSH_STUB, "sleep": "#!/bin/sh\nexit 0\n"})
+    _stubs(
+        tmp_path / "bin",
+        {
+            "ssh": _SSH_STUB,
+            "ssh-agent": _SSH_AGENT_STUB,
+            "ssh-add": _SSH_ADD_STUB,
+            "sleep": _SLEEP_STUB,
+        },
+    )
     env = {
         "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
         "HOME": str(tmp_path),
@@ -453,3 +492,217 @@ def test_node_rejects_a_malformed_ca_payload(tmp_path: Path, cas: str) -> None:
 
     assert result.returncode == 1
     assert "malformed CA payload" in result.stderr
+
+
+# --- automation key (#1833) -----------------------------------------------------------
+
+# A made-up PEM-shaped string, not a real key. The header is assembled so the literal never
+# appears in the source (the pre-commit private-key detector matches it).
+_PEM_LABEL = "OPENSSH " + "PRIVATE KEY"
+_FAKE_KEY = (
+    f"-----BEGIN {_PEM_LABEL}-----\n"
+    "ZHVtbXlkdW1teWR1bW15ZHVtbXlkdW1teWR1bW15ZHVtbXk\n"
+    f"-----END {_PEM_LABEL}-----"
+)
+_KEY_BODY = "ZHVtbXlkdW1teWR1bW15ZHVtbXlkdW1teWR1bW15ZHVtbXk"
+_PUB = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGR1bW15ZHVtbXk auto@example.com"
+_JUMP = "ansible@jump.example.com"
+
+posix_only = pytest.mark.skipif(
+    sys.platform == "win32", reason="runs the POSIX shell scripts with ssh stubs"
+)
+
+
+def _auto(
+    tmp_path: Path, extra: dict[str, str] | None = None, public: bool = False
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    env = {"RP_AUTOMATION_KEY": _FAKE_KEY, **(extra or {})}
+    if public:
+        env["RP_AUTOMATION_PUBLIC_KEY"] = _PUB
+    return _run_config(tmp_path, env)
+
+
+def _assert_agent_gone(record: Path) -> None:
+    sock = Path((record / "agent_sock").read_text().strip())
+    assert not sock.exists()
+    assert not sock.parent.exists()
+    pid = int((record / "agent_pid").read_text().strip())
+    for _ in range(100):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.02)
+    pytest.fail("the private ssh-agent is still running")
+
+
+@posix_only
+def test_automation_with_jumphost_is_strict_pinned_and_stages_nothing(tmp_path: Path) -> None:
+    result, record = _auto(tmp_path, {"RP_JUMPHOST": _JUMP})
+
+    assert result.returncode == 0, result.stderr
+    assert "Auth: automation key" in result.stdout
+    calls = _calls(record)
+    assert calls
+    for call in calls:
+        assert "StrictHostKeyChecking=yes" in call
+        assert "GlobalKnownHostsFile=/dev/null" in call
+        assert "UserKnownHostsFile=" in call
+        assert "IdentityAgent=" in call
+        proxy = (
+            f"ProxyCommand=ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -W %h:%p {_JUMP}"
+        )
+        assert proxy in call
+    assert not any("mktemp" in c for c in calls)
+    assert not (record / "staged").exists()
+    assert (record / "payload").exists()
+
+
+@posix_only
+def test_automation_key_reaches_only_ssh_add_stdin(tmp_path: Path) -> None:
+    result, record = _auto(tmp_path, {"RP_JUMPHOST": _JUMP})
+
+    assert result.returncode == 0, result.stderr
+    assert (record / "added_key").read_text() == _FAKE_KEY + "\n"
+    assert "-t 3600" in (record / "ssh_add_args").read_text()
+    assert _KEY_BODY not in (record / "ssh_add_args").read_text()
+    assert _KEY_BODY not in "\n".join(_calls(record))
+    assert _KEY_BODY not in (record / "payload").read_text()
+    assert _KEY_BODY not in result.stdout + result.stderr
+    for path in tmp_path.rglob("*"):
+        if path.is_file() and path.name != "added_key":
+            assert _KEY_BODY not in path.read_text(errors="ignore"), path
+
+
+@posix_only
+def test_automation_key_is_not_inherited_by_children(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env_dump = '#!/bin/sh\nenv >> "$RECORD/ssh_env"\ncat >/dev/null\nexit 0\n'
+    monkeypatch.setattr(sys.modules[__name__], "_SSH_STUB", env_dump)
+    result, record = _auto(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    dumped = (record / "ssh_env").read_text()
+    assert "PATH=" in dumped
+    assert "RP_AUTOMATION_KEY" not in dumped
+    assert _KEY_BODY not in dumped
+
+
+@posix_only
+def test_automation_without_jumphost_has_no_proxy_command(tmp_path: Path) -> None:
+    result, record = _auto(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    calls = _calls(record)
+    assert calls
+    assert all("IdentityAgent=" in c for c in calls)
+    assert not any("ProxyCommand" in c for c in calls)
+
+
+@posix_only
+def test_automation_agent_and_directory_are_removed_after_success(tmp_path: Path) -> None:
+    result, record = _auto(tmp_path, {"RP_JUMPHOST": _JUMP})
+
+    assert result.returncode == 0, result.stderr
+    _assert_agent_gone(record)
+
+
+@posix_only
+def test_automation_cleanup_after_a_node_failure(tmp_path: Path) -> None:
+    result, record = _auto(tmp_path, {"FAKE_NODE_RC": "1"})
+
+    assert result.returncode != 0
+    _assert_agent_gone(record)
+
+
+@posix_only
+def test_automation_cleanup_when_ssh_add_fails(tmp_path: Path) -> None:
+    result, record = _auto(tmp_path, {"FAKE_SSH_ADD_RC": "1"})
+
+    assert result.returncode != 0
+    assert _calls(record) == []
+    assert "could not load" in result.stderr
+    assert _KEY_BODY not in result.stdout + result.stderr
+    _assert_agent_gone(record)
+
+
+@posix_only
+def test_self_install_runs_once_then_retries_with_the_key(tmp_path: Path) -> None:
+    result, record = _auto(tmp_path, {"FAKE_DENY_AUTOMATION": "1"}, public=True)
+
+    assert result.returncode == 0, result.stderr
+    calls = _calls(record)
+    legacy = [c for c in calls if "grep -qxF" in c]
+    assert len(legacy) == 1
+    assert _PUB in legacy[0]
+    assert "IdentityAgent" not in legacy[0]
+    assert "chmod 600" in legacy[0]
+    assert sum("IdentityAgent" in c for c in calls) >= 3  # refused, retried ready, then work
+    assert (record / "payload").exists()
+    assert _KEY_BODY not in "\n".join(calls)
+
+
+@posix_only
+def test_self_install_failure_names_both_paths(tmp_path: Path) -> None:
+    extra = {"FAKE_DENY_AUTOMATION": "1", "FAKE_LEGACY_FAIL": "1"}
+    result, record = _auto(tmp_path, extra, public=True)
+
+    assert result.returncode != 0
+    assert len([c for c in _calls(record) if "grep -qxF" in c]) == 1
+    assert "automation key is refused" in result.stderr
+    assert "ssh agent" in result.stderr
+    _assert_agent_gone(record)
+
+
+@posix_only
+def test_no_self_install_without_a_public_key(tmp_path: Path) -> None:
+    result, record = _auto(tmp_path, {"FAKE_DENY_AUTOMATION": "1"})
+
+    assert result.returncode == 0, result.stderr
+    assert not any("grep -qxF" in c for c in _calls(record))
+
+
+@posix_only
+@pytest.mark.parametrize(
+    ("override", "message"),
+    [
+        ({"RP_AUTOMATION_KEY": "secret://bitwarden/x/y"}, "unresolved"),
+        ({"RP_AUTOMATION_KEY": "not a key"}, "not a private key"),
+        ({"RP_AUTOMATION_PUBLIC_KEY": "ssh-ed25519 AAAA;id"}, "invalid RP_AUTOMATION_PUBLIC_KEY"),
+        ({"RP_AUTOMATION_PUBLIC_KEY": "ssh-ed25519 AAAA 'x"}, "invalid RP_AUTOMATION_PUBLIC_KEY"),
+    ],
+)
+def test_bad_automation_values_are_rejected_before_any_ssh(
+    tmp_path: Path, override: dict[str, str], message: str
+) -> None:
+    extra = {"RP_AUTOMATION_KEY": _FAKE_KEY, **override}
+    result, record = _run_config(tmp_path, extra)
+
+    assert result.returncode != 0
+    assert _calls(record) == []
+    assert not (record / "ssh_add_args").exists()
+    assert message in result.stderr
+    assert _KEY_BODY not in result.stdout + result.stderr
+
+
+@posix_only
+def test_agent_mode_prints_its_auth_and_starts_no_agent(tmp_path: Path) -> None:
+    result, record = _run_config(tmp_path, {})
+
+    assert result.returncode == 0, result.stderr
+    assert "Auth: ssh agent" in result.stdout
+    assert not (record / "agent_pid").exists()
+    assert not any("IdentityAgent" in c for c in _calls(record))
+
+
+@pytest.mark.skipif(shutil.which("shellcheck") is None, reason="shellcheck is not installed")
+@pytest.mark.parametrize("script", sorted(SCRIPTS.glob("*.sh")), ids=lambda p: p.name)
+def test_scripts_are_shellcheck_clean(script: Path) -> None:
+    result = subprocess.run(
+        ["shellcheck", "--severity=warning", str(script)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout
