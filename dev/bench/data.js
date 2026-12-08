@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796684127301,
+  "lastUpdate": 1796688046671,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -9656,6 +9656,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000005903081724247353",
             "extra": "mean: 72.69566196696188 usec\nrounds: 14469"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e4a9a3472a22b1567748b111dd9d6d43fd5e5559",
+          "message": "fix: skip the oci key passphrase variable when the passphrase resolves empty (merges PR #1829, addresses #1828)\n\nDecide whether to declare oci_private_key_password from the resolved\npass_phrase, through the same path that builds the TF_VAR env vars, so a\nsecret:// URI resolving to an empty string counts as unset instead of\ndeclaring a variable that never gets a value.\n\nAddresses #1828\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T23:59:59Z",
+          "tree_id": "ffb22a36bf990bdf655d55f80d75dd7f81718513",
+          "url": "https://github.com/endavis/infrafoundry/commit/e4a9a3472a22b1567748b111dd9d6d43fd5e5559"
+        },
+        "date": 1796688045675,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 65.54267210559607,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00011775556830558132",
+            "extra": "mean: 15.257235749999571 msec\nrounds: 68"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10324.247508895844,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00001248946163802747",
+            "extra": "mean: 96.85935940012618 usec\nrounds: 11202"
           }
         ]
       }
