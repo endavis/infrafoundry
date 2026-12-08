@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796738480387,
+  "lastUpdate": 1796742927249,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -10074,6 +10074,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00003009160712199624",
             "extra": "mean: 87.69495544521997 usec\nrounds: 13287"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fbd4ae7e6aff9d548b03d53a327f686c0082c9a0",
+          "message": "feat: fetch a k3s cluster's kubeconfig on a controller that does not have it (merges PR #1850, addresses #1848)\n\n* feat: fetch a k3s cluster's kubeconfig on a controller that does not have it\n\nAdd a k3s-kubeconfig-fetch before_plan and before_apply handler to both the\nproxmox and oci variants of the k3s-cluster blueprint. When the kubeconfig at\nthe configured path is missing (or kubeconfig_refresh is true), it reads the\nserver node's kubeconfig over the pinned SSH channel, through the jump host\nwhen one is set, rewrites the server address as the install step does and\ninstalls it atomically with mode 0600. An existing file is left alone.\n\nAddresses #1848\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\n* test: assert exact values in the kubeconfig fetch tests\n\nMatch the jump host as an ssh argument and the rewritten server as the parsed\nkubeconfig's URL instead of substring checks, which CodeQL flags as incomplete\nURL sanitization.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\n* test: check the jump host by position in the kubeconfig fetch test\n\nCodeQL still read a list membership check as URL substring sanitization.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T15:14:41Z",
+          "tree_id": "0edd78878586b57c76add92cb66585e08432e1be",
+          "url": "https://github.com/endavis/infrafoundry/commit/fbd4ae7e6aff9d548b03d53a327f686c0082c9a0"
+        },
+        "date": 1796742925738,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 45.217098821803326,
+            "unit": "iter/sec",
+            "range": "stddev: 0.002026882720582413",
+            "extra": "mean: 22.11552766666684 msec\nrounds: 48"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6291.610962019449,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00000979595434373867",
+            "extra": "mean: 158.9418045770308 usec\nrounds: 6642"
           }
         ]
       }
