@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796765525825,
+  "lastUpdate": 1796766839381,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -10302,6 +10302,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000011956567994339176",
             "extra": "mean: 97.56150868562807 usec\nrounds: 11168"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a8a8748a1035073c6d47ffc826aeb4ae15c14085",
+          "message": "fix: move only the package's own state addresses and refuse remote-backed state (merges PR #1861, addresses #1860)\n\nPackageMover matched state addresses with the generic `_<name>` suffix rule\nthat TerraformRunner no longer uses, so moving package `test` also took\n`ova_vm_fw_test`. It now uses TerraformRunner._has_template_prefix.\n\nIt also only looked at provider directories with a local terraform.tfstate.\nAfter `state backend migrate` that file is gone, so a remote-backed package\nmoved config-only and left its resources in the source env's state, where the\nnext apply would destroy them. Remote-backed directories are now scanned, and\nmove-package refuses when the package has addresses in remote state or a\nremote-backed directory is not initialised (#1860).\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T21:53:11Z",
+          "tree_id": "9e705ed3c052a72030e2dc92b672c54474c0bf14",
+          "url": "https://github.com/endavis/infrafoundry/commit/a8a8748a1035073c6d47ffc826aeb4ae15c14085"
+        },
+        "date": 1796766838574,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 94.72413130163947,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0017766307901424926",
+            "extra": "mean: 10.556971980197954 msec\nrounds: 101"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 13618.921928256776,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000013107527064627477",
+            "extra": "mean: 73.42725108991063 usec\nrounds: 14680"
           }
         ]
       }
