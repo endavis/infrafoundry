@@ -426,6 +426,40 @@ def test_verify_cluster_handler_uses_default_kubeconfig_path(tmp_path: Path) -> 
     assert env["KUBECONFIG"] == "~/.kube/example-k3s.yaml"
 
 
+def test_k3s_kubeconfig_fetch_handler_env_renders(tmp_path: Path) -> None:
+    """The fetch handler env carries the kubeconfig path and refresh flag on both events (#1848)."""
+    envs = tmp_path / "envs"
+    pkg = envs / "test" / "example-k3s"
+    pkg.mkdir(parents=True)
+    (pkg / "infrafoundry.yml").write_text(
+        textwrap.dedent(
+            """\
+            name: example-k3s
+            description: "k3s with a kubeconfig refresh"
+            blueprint: k3s-cluster
+            provider: oci
+            variables:
+              cluster_name: example-k3s
+              control_name: example-k3s-control
+              image: "ocid1.image.oc1.iad.tttttttt"
+              ssh_public_key: "ssh-rsa AAAA-ts"
+              tailnet: "example.ts.net"
+              ts_tags: ["tag:example"]
+              kubeconfig_refresh: true
+            """
+        )
+    )
+    loader = PackageLoader(envs, blueprint_resolver=BlueprintResolver(envs))
+    _resources, events, _variables = loader.load_package(pkg, provider="oci", env_name="test")
+
+    for event in ("before_plan", "before_apply"):
+        (handler,) = [h for h in events[event] if h["name"] == "k3s-kubeconfig-fetch"]
+        assert handler["env"]["K3S_KUBECONFIG"] == "~/.kube/example-k3s.yaml"
+        assert handler["env"]["K3S_KUBECONFIG_REFRESH"] == "true"
+        assert handler["env"]["K3S_CONTROL_NAME"] == "example-k3s-control"
+        assert handler["env"]["K3S_TAILNET"] == "example.ts.net"
+
+
 def test_verify_cluster_script_expands_leading_tilde(tmp_path: Path) -> None:
     """A leading ~ in KUBECONFIG is expanded to HOME before the file check."""
     home = tmp_path / "home"
