@@ -145,7 +145,7 @@ def test_pve_jumphost_stages_fetches_and_cleans_up(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr + result.stdout
     stage, fetch, cleanup = _calls(record)
     assert "mktemp" in stage
-    assert "jump.example.com" in fetch
+    assert "jump.example.com" in fetch.split()
     assert "UserKnownHostsFile=/tmp/staged-known-hosts" in fetch
     assert "rm -f '/tmp/staged-known-hosts'" in cleanup
     assert _mode(dest) == 0o600
@@ -335,7 +335,8 @@ def test_oci_refresh_replaces_the_file(tmp_path: Path) -> None:
 
     assert result.returncode == 0, result.stderr
     assert len(_calls(record)) == 1
-    assert "ctl.example.net:6443" in dest.read_text()
+    kubeconfig = yaml.safe_load(dest.read_text())
+    assert kubeconfig["clusters"][0]["cluster"]["server"] == "https://ctl.example.net:6443"
     assert _mode(dest) == 0o600
 
 
