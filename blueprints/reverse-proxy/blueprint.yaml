@@ -90,8 +90,8 @@ inputs:
     description: >-
       Public half of automation_ssh_key: the public key line, or a secret:// URI (for example
       secret://bitwarden/<item>/public_key of an SSH Key item). Installed in the ssh user's
-      authorized_keys by cloud-init, resolved at apply, and once by the script on an existing
-      VM; needs automation_ssh_key
+      authorized_keys by cloud-init and resolved at apply. On an existing Proxmox VM the added key
+      changes its user-data and replaces the VM (#1840); needs automation_ssh_key
     default: ""
 
   # Extra Proxmox tags appended to the blueprint's default tags
