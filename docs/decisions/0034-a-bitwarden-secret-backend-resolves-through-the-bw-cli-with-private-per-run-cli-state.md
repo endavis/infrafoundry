@@ -43,6 +43,9 @@ A read-only `bitwarden` backend resolves `secret://bitwarden/<item>/<field>` thr
 - Item lookups are cached per session, in memory only: found items and not-found answers are kept, `bw` failures and ambiguous names are not, and the cache is cleared with the session (#1606).
 
 - A script handler's `env:` block resolves whole-value `secret://` URIs when the handler runs, through `SecretRefLookup` with the bridge backends only (`env_secrets`, and `bitwarden` when configured; `env` stays closed). A failure names the key and URI, never a value; the value goes into the script's environment only (#1833). See [Lifecycle hooks](../configuration/lifecycle-hooks.md#secret-templating).
+- An SSH Key item's `sshKey` is read through the field names `private_key`, `public_key` and `fingerprint`. A custom field of the same name on an SSH Key item is an error, never a silent pick; on an item without `sshKey` these names fall back to custom fields (#1837).
+
+- A whole-value `secret://` URI in a Proxmox VM's `cloud_init_extra` is bound through the `terraform_secrets` bridge and resolved at apply, never at generation; generated files hold only a Terraform expression (#1837). See [Cloud-init user-data](../providers/proxmox.md#cloud-init-user-data).
 
 ## Related Issues
 - Issue #1520: add a bitwarden/vaultwarden secret:// backend
@@ -51,7 +54,9 @@ A read-only `bitwarden` backend resolves `secret://bitwarden/<item>/<field>` thr
 - Issue #1604: reuse one bw device identity across runs
 - Issue #1606: cache bitwarden item lookups
 - Issue #1833: resolve secret:// URIs in script handler env
+- Issue #1837: read bitwarden ssh key items and accept a secret public key in the reverse-proxy blueprint
 
 ## Related Documentation
 - [Bitwarden / Vaultwarden secret backend](../configuration/secrets-vaultwarden.md)
+- [Cloud-init user-data](../providers/proxmox.md#cloud-init-user-data)
 - [Secret backend design](../plugin_system/SECRET_BACKEND_DESIGN.md)

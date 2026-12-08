@@ -45,7 +45,7 @@ variables:
 | `cores`, `memory`, `disk_size` | `2`, `1024`, `32` | VM size; `cores` must be at least 2; `disk_size` must be at least the template's disk (Proxmox cannot shrink a disk) |
 | `bridge`, `vlan_tag`, `mac_address` | `vmbr0`, `10`, empty | Network |
 | `jumphost`, `ssh_user` | empty, `ansible` | SSH access |
-| `automation_ssh_key`, `automation_ssh_public_key` | empty | Optional dedicated key for the apply script, see [SSH access](#ssh-agent); the private key is a `secret://` URI, both are set together |
+| `automation_ssh_key`, `automation_ssh_public_key` | empty | Optional dedicated key for the apply script, see [SSH access](#ssh-agent); the private key is a `secret://` URI and the public key is a line or a `secret://` URI; both are set together |
 | `extra_tags`, `cloud_init_snippets_storage`, `balloon` | | Optional VM settings |
 
 ### Route schema
@@ -114,6 +114,11 @@ The apply script can use its own key instead, so an apply needs no human to unlo
 2. Store the private key in Bitwarden or `secrets.yaml` and set `automation_ssh_key` to its
    `secret://` URI (`secret://env_secrets/...` or `secret://bitwarden/<item>/<field>`). Set
    `automation_ssh_public_key` to the public key line.
+
+   Alternatively generate the key as an SSH Key item in Bitwarden or Vaultwarden and set
+   `automation_ssh_key: secret://bitwarden/<item>/private_key` and
+   `automation_ssh_public_key: secret://bitwarden/<item>/public_key`. The public key reaches
+   cloud-init at apply and the script at run time.
 3. Apply. A new VM gets the public key from cloud-init (appended to `authorized_keys` of
    `ssh_user`). A VM built before the key existed refuses it once; while your SSH agent is
    loaded, the script then installs the public key through the agent, one time, and retries.

@@ -413,3 +413,37 @@ class TestCloudInitExtra:
         result = provider._process_cloud_init_snippets(_make_vm())
 
         assert "cloud_init_user_data" not in result.config
+
+
+_SECRET_URI = "secret://bitwarden/Automation Key/public_key"
+_SECRET_VAR = "secret_bitwarden_automation_key_public_key"
+
+
+def _secret_extra(content: str = _SECRET_URI + "\n") -> dict[str, Any]:
+    return {"write_files": [{"path": "/home/ansible/.ssh/authorized_keys", "content": content}]}
+
+
+class TestCloudInitExtraSecretUri:
+    """A whole-value ``secret://`` URI in ``cloud_init_extra`` is bound at apply (#1837)."""
+
+    def test_user_data_holds_the_expression_and_secret_is_bound(
+        self, provider: ProxmoxProvider
+    ) -> None:
+        extra = _secret_extra()
+        extra["runcmd"] = ["echo ${HOME}"]
+        result = provider._process_cloud_init_snippets(_make_vm(cloud_init_extra=extra))
+
+        user_data = result.config["cloud_init_user_data"]
+        assert f'${{jsonencode(join("", [var.{_SECRET_VAR}, "\\n"]))}}' in user_data
+        assert "$${jsonencode" not in user_data
+        assert "echo $${HOME}" in user_data
+        assert "secret://" not in user_data
+        assert result.config["terraform_secrets"] == [_SECRET_URI]
+
+    def test_both_calls_give_the_same_result(self, provider: ProxmoxProvider) -> None:
+        vm = _make_vm(cloud_init_extra=_secret_extra())
+        first = provider._process_cloud_init_snippets(vm)
+        second = provider._process_cloud_init_snippets(first)
+        assert first.config["cloud_init_user_data"] == second.config["cloud_init_user_data"]
+        assert second.config["terraform_secrets"] == [_SECRET_URI]
+        assert vm.config["cloud_init_extra"] == _secret_extra()

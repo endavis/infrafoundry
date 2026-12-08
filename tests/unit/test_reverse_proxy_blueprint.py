@@ -283,6 +283,25 @@ def test_automation_key_adds_authorized_keys_write_file(tmp_path: Path) -> None:
     assert env["RP_AUTOMATION_PUBLIC_KEY"] == _PUBLIC_KEY
 
 
+def test_bitwarden_uris_pass_through_for_both_keys(tmp_path: Path) -> None:
+    private = "secret://bitwarden/Automation Key/private_key"
+    public = "secret://bitwarden/Automation Key/public_key"
+    extra = f"{_ROUTES}automation_ssh_key: '{private}'\nautomation_ssh_public_key: '{public}'\n"
+    resources, events, _variables = _load(tmp_path, extra)
+
+    (entry,) = _vm(resources).config["cloud_init_extra"]["write_files"]
+    assert entry["content"] == public + "\n"
+    env = events["after_apply"][0]["env"]
+    assert env["RP_AUTOMATION_KEY"] == private
+    assert env["RP_AUTOMATION_PUBLIC_KEY"] == public
+
+
+def test_uri_keys_still_must_be_set_together(tmp_path: Path) -> None:
+    uri = "secret://bitwarden/Automation Key/public_key"
+    with pytest.raises(InvalidConfigurationError, match="together"):
+        _load(tmp_path, f"{_ROUTES}automation_ssh_public_key: '{uri}'\n")
+
+
 def test_without_automation_key_nothing_new_is_rendered(tmp_path: Path) -> None:
     resources, events, _variables = _load(tmp_path, _ROUTES)
 

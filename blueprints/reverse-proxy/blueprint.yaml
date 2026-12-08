@@ -83,13 +83,15 @@ inputs:
   - name: automation_ssh_key
     description: >-
       Empty: the apply script uses the operator's ssh agent. Otherwise a secret:// URI
-      (secret://env_secrets/... or secret://bitwarden/<item>/<field>) to an unencrypted
+      (secret://env_secrets/... or secret://bitwarden/<item>/private_key of an SSH Key item) to an unencrypted
       private key the script loads into a private ssh-agent; needs automation_ssh_public_key
     default: ""
   - name: automation_ssh_public_key
     description: >-
-      Public half of automation_ssh_key, installed in the ssh user's authorized_keys by
-      cloud-init (and once by the script on an existing VM); needs automation_ssh_key
+      Public half of automation_ssh_key: the public key line, or a secret:// URI (for example
+      secret://bitwarden/<item>/public_key of an SSH Key item). Installed in the ssh user's
+      authorized_keys by cloud-init, resolved at apply, and once by the script on an existing
+      VM; needs automation_ssh_key
     default: ""
 
   # Extra Proxmox tags appended to the blueprint's default tags
