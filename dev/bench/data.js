@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796742927249,
+  "lastUpdate": 1796744634706,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -10112,6 +10112,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00000979595434373867",
             "extra": "mean: 158.9418045770308 usec\nrounds: 6642"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c90bd9305116bf82d1a63f02e5f614e9e0c8c7b5",
+          "message": "feat: record openwrt device ssh host keys in the config repo (merges PR #1851, addresses #1849)\n\nfoundry secrets host-keys now also scans each declared OpenWrt device and\nrecords its ed25519 host key in the environment secrets.yaml. When a key is\nrecorded, Ansible, the doctor probe, Tailscale, the firmware probe and the\ncertificate install verify the device strictly against it. Devices with no\nrecorded key keep using the controller's own known_hosts.\n\nAdds ADR-0050. Addresses #1849.\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T15:43:11Z",
+          "tree_id": "90a7adddc410d3aaed447ebfc89bda642daeb78d",
+          "url": "https://github.com/endavis/infrafoundry/commit/c90bd9305116bf82d1a63f02e5f614e9e0c8c7b5"
+        },
+        "date": 1796744633699,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 46.748840310771605,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00025614835958580947",
+            "extra": "mean: 21.390904958332957 msec\nrounds: 48"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6169.883766271577,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000026752624943158902",
+            "extra": "mean: 162.07760759880472 usec\nrounds: 6580"
           }
         ]
       }
