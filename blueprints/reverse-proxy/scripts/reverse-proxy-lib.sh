@@ -58,9 +58,16 @@ rp_host_key_error() {
     grep -Eq 'Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED|No ED25519 host key is known' "$1"
 }
 
-# True when the ssh error file FILE shows the VM refused the offered key.
+# True when the ssh error file FILE shows the VM is still booting: sshd accepts, but
+# pam_nologin refuses every unprivileged login until boot finishes. Not a refused key.
+rp_booting_error() {
+    grep -Eqi 'System is booting up|nologin|Unprivileged users are not permitted to log in yet' "$1"
+}
+
+# True when the ssh error file FILE shows the VM refused the offered key (a booting VM's
+# "Permission denied" is not a refusal).
 rp_auth_error() {
-    grep -q 'Permission denied' "$1"
+    ! rp_booting_error "$1" && grep -q 'Permission denied' "$1"
 }
 
 # Stage the pinned host keys on the jumphost, once, for the inner hop that runs there.
