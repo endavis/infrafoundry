@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796693693200,
+  "lastUpdate": 1796695353342,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -9732,6 +9732,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000006842800050894943",
             "extra": "mean: 103.21354556649642 usec\nrounds: 10556"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9f1615c2fb5d2900ea786ae76fb949b12165eed6",
+          "message": "fix: register the corosync runner under the key its dispatch hook uses (merges PR #1832, addresses #1830)\n\nProxmoxCorosyncRunner had no _tool_name, so the registry derived\n\"proxmoxcorosync\" from the class name and the orchestrator looked for\ngenerate_proxmoxcorosync; plan and apply skipped the runner. Set\n_tool_name to \"proxmox_corosync\", matching generate_proxmox_corosync,\nand test that the registry key and the provider hook agree.\n\nAddresses #1830\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T02:01:42Z",
+          "tree_id": "b15c1d286fb90bed9d480ee77d1b433ecdde45cc",
+          "url": "https://github.com/endavis/infrafoundry/commit/9f1615c2fb5d2900ea786ae76fb949b12165eed6"
+        },
+        "date": 1796695352509,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 40.65695513855943,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0005078013369774995",
+            "extra": "mean: 24.59603766666704 msec\nrounds: 42"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6004.809024634278,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000026562223595428672",
+            "extra": "mean: 166.53318963143957 usec\nrounds: 6539"
           }
         ]
       }
