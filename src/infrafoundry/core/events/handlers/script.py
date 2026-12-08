@@ -16,7 +16,7 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, override
 
@@ -27,11 +27,21 @@ from infrafoundry.core.events.context import EventContext, EventResult
 from infrafoundry.core.events.handlers.base import BaseHandler
 from infrafoundry.core.ssh_options import STRICT_HOST_KEY_ARGS, STRICT_HOST_KEY_OPTS, host_key_hint
 from infrafoundry.core.warnings import emit_warning
+from infrafoundry.secrets.resolver import is_secret_uri
 
 if TYPE_CHECKING:
     from rich.console import Console
 
+    from infrafoundry.core.config.models import EnvironmentConfig
+
 logger = logging.getLogger(__name__)
+
+
+class _EnvSecretError(Exception):
+    """A ``secret://`` value in a handler's ``env`` block did not resolve.
+
+    The message names the env key and the URI and never carries a secret value.
+    """
 
 
 # Scalar, path-free context variables copied from the local environment to the
@@ -254,6 +264,12 @@ class ScriptHandler(BaseHandler):
         timeout: 60
         env:
           SLACK_CHANNEL: "#infra"
+          DEPLOY_TOKEN: "secret://env_secrets/deploy/token"
+
+    An ``env`` value that is a whole ``secret://<backend>/<key>`` URI is resolved
+    when the handler runs (``env_secrets`` and, when the environment configures
+    it, ``bitwarden``; never ``env``). The value only ever goes into the
+    script's environment, and is never logged.
 
     Example with outputs (jumphost-executed blueprint writes a kubeconfig
     on the jumphost; framework scp's it back to the operator)::
@@ -274,6 +290,7 @@ class ScriptHandler(BaseHandler):
         config_base_dir: Path | None = None,
         secret_resolver: Any | None = None,
         console: Console | None = None,
+        env_config_loader: Callable[[str], EnvironmentConfig] | None = None,
     ) -> None:
         """Initialize script handler.
 
@@ -282,11 +299,14 @@ class ScriptHandler(BaseHandler):
             config_base_dir: Base directory for config (contains envs/)
             secret_resolver: Optional callable to resolve secrets
             console: Rich console for real-time output streaming
+            env_config_loader: Loads an environment's config with decrypted secrets, used to
+                resolve ``secret://`` values in the ``env`` block
         """
         super().__init__(config)
         self.config_base_dir = config_base_dir or Path.cwd()
         self.secret_resolver = secret_resolver
         self.console = console
+        self.env_config_loader = env_config_loader
 
     @override
     def validate_config(self) -> list[str]:
@@ -361,7 +381,15 @@ class ScriptHandler(BaseHandler):
             )
 
         # Prepare environment
-        env = self._prepare_environment(context, env_dir)
+        try:
+            env = self._prepare_environment(context, env_dir)
+        except _EnvSecretError as exc:
+            return EventResult(
+                success=False,
+                abort=not self.config.get("continue_on_error", False),
+                reason=f"Cannot resolve handler env: {exc}",
+                handler_name=self.name,
+            )
 
         # Inject blueprint-specific env vars
         if blueprint_dir_str:
@@ -1193,11 +1221,60 @@ class ScriptHandler(BaseHandler):
 
         # Add custom environment variables from config
         custom_env = self.config.get("env", {})
+        uri_values = self._resolve_secret_uris(custom_env, context.environment)
         for key, value in custom_env.items():
+            if key in uri_values:
+                env[key] = uri_values[key]
+                continue
             resolved_value = self._resolve_secrets(value, context.environment)
             env[key] = resolved_value
 
         return env
+
+    def _resolve_secret_uris(self, custom_env: Mapping[str, Any], env_name: str) -> dict[str, str]:
+        """Resolve the ``env`` values that are whole ``secret://`` URIs.
+
+        The resolved values are returned for the subprocess environment only; nothing here
+        logs them, and every error message names the key and URI, never a value.
+
+        Args:
+            custom_env: The handler's ``env`` block
+            env_name: Environment name for the config lookup
+
+        Returns:
+            Map of env key to resolved value, for the URI values only
+
+        Raises:
+            _EnvSecretError: If a URI cannot be resolved
+        """
+        uris = {k: v for k, v in custom_env.items() if isinstance(v, str) and is_secret_uri(v)}
+        if not uris:
+            return {}
+
+        from infrafoundry.secrets.environment import SecretRefLookup
+
+        first_key, first_uri = next(iter(uris.items()))
+        if self.env_config_loader is None:
+            raise _EnvSecretError(
+                f"env '{first_key}': '{first_uri}': "
+                "no environment loader to resolve secret:// values"
+            )
+        try:
+            env_config = self.env_config_loader(env_name)
+        except Exception as exc:
+            raise _EnvSecretError(
+                f"env '{first_key}': '{first_uri}': "
+                f"cannot load environment '{env_name}' ({type(exc).__name__})"
+            ) from None
+
+        resolved: dict[str, str] = {}
+        with SecretRefLookup(env_config) as lookup:
+            for key, uri in uris.items():
+                try:
+                    resolved[key] = lookup.lookup(uri)
+                except KeyError as exc:
+                    raise _EnvSecretError(f"env '{key}': '{uri}': {exc.args[0]}") from None
+        return resolved
 
     def _resolve_secrets(self, value: str, env_name: str) -> str:
         """Resolve {{ secrets.xxx }} templates in a value.

@@ -252,3 +252,62 @@ def test_changed_trusted_ca_changes_only_that_description(tmp_path: Path) -> Non
     assert before["proxy-a-nas"].config == after["proxy-a-nas"].config
     assert before["proxy-a-switch"].config != after["proxy-a-switch"].config
     assert "ca=c-ca.pem" in after["proxy-a-switch"].config["description"]
+
+
+# --- automation key (#1833) ---
+
+_ROUTES = "routes:\n  - {name: nas, backend: 'https://192.0.2.20'}\ndns_domain: example.com\n"
+_PUBLIC_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDummyDummyDummyDummyDummyDummyDummyDummy0 auto"
+_KEY_URI = "secret://env_secrets/reverse_proxy/automation_key"
+
+
+def _vm(resources: list[ResourceConfig]) -> ResourceConfig:
+    return next(r for r in resources if r.type == "vm")
+
+
+def test_automation_key_adds_authorized_keys_write_file(tmp_path: Path) -> None:
+    extra = (
+        f"{_ROUTES}automation_ssh_key: '{_KEY_URI}'\nautomation_ssh_public_key: '{_PUBLIC_KEY}'\n"
+    )
+    resources, events, _variables = _load(tmp_path, extra)
+
+    (entry,) = _vm(resources).config["cloud_init_extra"]["write_files"]
+    assert entry["path"] == "/home/ansible/.ssh/authorized_keys"
+    assert entry["content"] == _PUBLIC_KEY + "\n"
+    assert entry["append"] is True
+    assert entry["defer"] is True
+    assert entry["owner"] == "ansible:ansible"
+    assert entry["permissions"] == "0600"
+    env = events["after_apply"][0]["env"]
+    assert env["RP_AUTOMATION_KEY"] == _KEY_URI
+    assert env["RP_AUTOMATION_PUBLIC_KEY"] == _PUBLIC_KEY
+
+
+def test_without_automation_key_nothing_new_is_rendered(tmp_path: Path) -> None:
+    resources, events, _variables = _load(tmp_path, _ROUTES)
+
+    assert "cloud_init_extra" not in _vm(resources).config
+    env = events["after_apply"][0]["env"]
+    assert env["RP_AUTOMATION_KEY"] == ""
+    assert env["RP_AUTOMATION_PUBLIC_KEY"] == ""
+
+
+def test_automation_key_without_public_key_is_rejected(tmp_path: Path) -> None:
+    extra = f"{_ROUTES}automation_ssh_key: '{_KEY_URI}'\n"
+    with pytest.raises(InvalidConfigurationError, match="together"):
+        _load(tmp_path, extra)
+
+
+def test_public_key_without_automation_key_is_rejected(tmp_path: Path) -> None:
+    extra = f"{_ROUTES}automation_ssh_public_key: '{_PUBLIC_KEY}'\n"
+    with pytest.raises(InvalidConfigurationError, match="together"):
+        _load(tmp_path, extra)
+
+
+def test_automation_key_must_be_a_secret_uri(tmp_path: Path) -> None:
+    extra = (
+        f"{_ROUTES}automation_ssh_key: '-----BEGIN {'OPENSSH ' + 'PRIVATE KEY'}-----'\n"
+        f"automation_ssh_public_key: '{_PUBLIC_KEY}'\n"
+    )
+    with pytest.raises(InvalidConfigurationError, match="secret:// URI"):
+        _load(tmp_path, extra)

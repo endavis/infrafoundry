@@ -30,6 +30,10 @@ Device web UIs (a NAS, a switch) often serve self-signed certificates and sit on
 
 Tailnet split DNS is not managed here ([#1695](https://github.com/endavis/infrafoundry/issues/1695)).
 
+## Amendments
+
+- **Automation key (#1833), amending decision 5:** the apply script can use an optional dedicated key instead of the operator's agent. The handler resolves its `secret://` URI into the script's environment ([ADR-0034](0034-a-bitwarden-secret-backend-resolves-through-the-bw-cli-with-private-per-run-cli-state.md)); the script loads it over stdin into a private `ssh-agent` and drops it, so it never reaches disk, a log or an argument list. With this key the VM hop runs locally through an explicit `ProxyCommand` (the jump hop stays strict on the operator's own known_hosts and agent), the pinned file is checked locally, and nothing is staged on the jumphost. The public key is installed by cloud-init (`cloud_init_extra`) and, once, through the agent on a VM that predates it. The host-key pinning of [ADR-0032](0032-blueprint-vms-get-pre-generated-ssh-host-keys-that-scripts-pin.md) is unchanged. See the [blueprint README](https://github.com/endavis/infrafoundry/blob/main/blueprints/reverse-proxy/README.md#automation-key).
+
 ## Rationale
 
 - **Per-service Tailscale proxy nodes ([#1688](https://github.com/endavis/infrafoundry/issues/1688)):** rejected. One node per UI and tailnet-only reach.
@@ -42,4 +46,4 @@ Tailnet split DNS is not managed here ([#1695](https://github.com/endavis/infraf
 - Plan visibility is limited to the DNS descriptions; the Caddyfile itself is checked at apply time.
 - Caddy comes from the distribution package; the version depends on the template's release.
 
-Implemented by [#1689](https://github.com/endavis/infrafoundry/issues/1689), [#1698](https://github.com/endavis/infrafoundry/issues/1698). Operator documentation: [Reverse Proxy guide](../guides/reverse-proxy.md) and the [blueprint README](https://github.com/endavis/infrafoundry/blob/main/blueprints/reverse-proxy/README.md).
+Implemented by [#1689](https://github.com/endavis/infrafoundry/issues/1689), [#1698](https://github.com/endavis/infrafoundry/issues/1698), [#1833](https://github.com/endavis/infrafoundry/issues/1833). Operator documentation: [Reverse Proxy guide](../guides/reverse-proxy.md) and the [blueprint README](https://github.com/endavis/infrafoundry/blob/main/blueprints/reverse-proxy/README.md).

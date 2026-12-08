@@ -45,6 +45,7 @@ variables:
 | `cores`, `memory`, `disk_size` | `2`, `1024`, `32` | VM size; `cores` must be at least 2; `disk_size` must be at least the template's disk (Proxmox cannot shrink a disk) |
 | `bridge`, `vlan_tag`, `mac_address` | `vmbr0`, `10`, empty | Network |
 | `jumphost`, `ssh_user` | empty, `ansible` | SSH access |
+| `automation_ssh_key`, `automation_ssh_public_key` | empty | Optional dedicated key for the apply script, see [SSH access](#ssh-agent); the private key is a `secret://` URI, both are set together |
 | `extra_tags`, `cloud_init_snippets_storage`, `balloon` | | Optional VM settings |
 
 ### Route schema
@@ -101,9 +102,32 @@ behaviour and is left to a separate issue.
 
 ### SSH agent
 
-The proxy VM is reached through the host in the `jumphost` setting, using the SSH agent. When
-that key has a passphrase, load it into the agent (`ssh-add`) before every apply and before
-unattended `foundry certs renew` runs. Renewals fail when the agent holds no key.
+By default the proxy VM is reached through the host in the `jumphost` setting, using the SSH
+agent. When that key has a passphrase, load it into the agent (`ssh-add`) before every apply and
+before unattended `foundry certs renew` runs. Renewals fail when the agent holds no key.
+
+### Automation key
+
+The apply script can use its own key instead, so an apply needs no human to unlock the agent:
+
+1. Create an unencrypted key: `ssh-keygen -t ed25519 -N '' -f automation_key`.
+2. Store the private key in Bitwarden or `secrets.yaml` and set `automation_ssh_key` to its
+   `secret://` URI (`secret://env_secrets/...` or `secret://bitwarden/<item>/<field>`). Set
+   `automation_ssh_public_key` to the public key line.
+3. Apply. A new VM gets the public key from cloud-init (appended to `authorized_keys` of
+   `ssh_user`). A VM built before the key existed refuses it once; while your SSH agent is
+   loaded, the script then installs the public key through the agent, one time, and retries.
+
+How it works: the handler resolves the URI into the script's environment only. The script loads
+the key over stdin into a private `ssh-agent` (a socket in a temporary directory, killed and
+removed on exit), then drops it from its variables. The key is never written to disk, logged or
+passed on a command line, and never reaches the jumphost: with a `jumphost`, the VM hop runs
+from the controller through a `ProxyCommand` (strict host key checking on your own
+`known_hosts`), and the pinned VM host key is checked locally. Nothing is staged on the jumphost.
+
+Trade-off: whoever can run an apply on the controller can unlock this key without a human, so
+keep its VM account's rights minimal and the secret store restricted. `foundry certs renew`
+still uses your SSH agent, not this key.
 
 ## Caddy version
 

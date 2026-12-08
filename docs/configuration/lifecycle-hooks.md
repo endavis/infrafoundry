@@ -138,6 +138,22 @@ hooks:
 
 The secret path maps to `envs/{env}/secrets/{file}.yaml` and the specified key.
 
+An `env` value that is a whole `secret://` URI is resolved when the handler runs:
+
+```yaml
+env:
+  DEPLOY_TOKEN: "secret://env_secrets/deploy/token"
+  VAULT_PASSWORD: "secret://bitwarden/Deploy Account/password"
+```
+
+`env_secrets` (the environment's decrypted secrets) is always available, and `bitwarden` when
+the environment configures it. `secret://env/<VAR>` is not accepted here. A value that does not
+resolve fails the handler, naming the `env` key and the URI, never a value, and `continue_on_error`
+decides whether the run aborts. Resolved values go only into the script's environment; they are
+not logged and not copied into `INFRAFOUNDRY_PACKAGE_VARS`, and a script that runs on a jumphost
+does not receive the `env` block. The value is resolved at run time, so `bw` starts only when a
+`secret://bitwarden/...` value is used.
+
 ## Examples
 
 ### Tailscale Cleanup Before Destroy

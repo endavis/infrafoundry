@@ -42,12 +42,15 @@ A read-only `bitwarden` backend resolves `secret://bitwarden/<item>/<field>` thr
 
 - Item lookups are cached per session, in memory only: found items and not-found answers are kept, `bw` failures and ambiguous names are not, and the cache is cleared with the session (#1606).
 
+- A script handler's `env:` block resolves whole-value `secret://` URIs when the handler runs, through `SecretRefLookup` with the bridge backends only (`env_secrets`, and `bitwarden` when configured; `env` stays closed). A failure names the key and URI, never a value; the value goes into the script's environment only (#1833). See [Lifecycle hooks](../configuration/lifecycle-hooks.md#secret-templating).
+
 ## Related Issues
 - Issue #1520: add a bitwarden/vaultwarden secret:// backend
 - Issue #1590: pass the vaultwarden master password to bw by environment variable
 - Issue #1594: resolve secret:// URIs in every provider's settings
 - Issue #1604: reuse one bw device identity across runs
 - Issue #1606: cache bitwarden item lookups
+- Issue #1833: resolve secret:// URIs in script handler env
 
 ## Related Documentation
 - [Bitwarden / Vaultwarden secret backend](../configuration/secrets-vaultwarden.md)

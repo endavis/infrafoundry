@@ -1,6 +1,8 @@
 # Reverse proxy VM — shorthand vms: format (proxmox provider, vm type inferred).
 # Multi-instance safe: outer name is templated.
 {% set _ = (cores | int >= 2) | required('reverse-proxy: cores must be at least 2') %}
+{% set _ = ((automation_ssh_key | length > 0) == (automation_ssh_public_key | length > 0)) | required('reverse-proxy: set automation_ssh_key and automation_ssh_public_key together') %}
+{% set _ = (not automation_ssh_key or automation_ssh_key.startswith('secret://')) | required('reverse-proxy: automation_ssh_key must be a secret:// URI') %}
 vms:
   - name: "{{ vm_name }}"
     vmid: {{ vmid }}
@@ -32,6 +34,17 @@ vms:
       - system/hostname
     cloud_init_vars:
       HOSTNAME: "{{ vm_name }}"
+{% if automation_ssh_public_key %}
+    # The automation key's public half, appended after the snippets (first boot only).
+    cloud_init_extra:
+      write_files:
+        - path: "/home/{{ ssh_user }}/.ssh/authorized_keys"
+          content: {{ (automation_ssh_public_key ~ "\n") | tojson }}
+          append: true
+          defer: true
+          owner: "{{ ssh_user }}:{{ ssh_user }}"
+          permissions: '0600'
+{% endif %}
 {% if cloud_init_snippets_storage %}
     cloud_init_snippets_storage: "{{ cloud_init_snippets_storage }}"
 {% endif %}
