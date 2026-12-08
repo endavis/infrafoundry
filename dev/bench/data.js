@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796733132323,
+  "lastUpdate": 1796733773604,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -9922,6 +9922,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000014991088279248933",
             "extra": "mean: 96.78981741106406 usec\nrounds: 11441"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "66cfa97fee192cee105a1a8a2cce3ef6d5be2175",
+          "message": "fix: check what a host target serves so certs issue reinstalls a recreated vm (merges PR #1844, addresses #1841)\n\n* fix: check what a host target serves so certs issue reinstalls a recreated vm\n\nThe host provider did not implement ChecksServedCertificate, so certs issue\ntrusted the recorded install state and skipped a certificate as installed\nafter its target VM was recreated. Add serves_certificate to the host\nprovider: it fetches the served certificate (through the jump host when one\nis set) and compares its SHA-256. A mismatch makes issue and renew install\nthe stored certificate again without a new ACME order.\n\nAddresses #1841\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\n* fix: treat a refused verify port as not serving the certificate\n\nOn a recreated VM the service never started because its certificate files\nare missing, so nothing listens on the verify port and the probe raised and\nwas skipped. A refused connection (or, through a jump host, openssl finding\nno certificate) now counts as not served, so certs issue installs the stored\ncertificate. Timeouts and unreachable hosts stay unknown and are skipped.\n\nAddresses #1841\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T12:42:01Z",
+          "tree_id": "54bf8e5a82d0e597d726db81c0b1efa1d23ce4d6",
+          "url": "https://github.com/endavis/infrafoundry/commit/66cfa97fee192cee105a1a8a2cce3ef6d5be2175"
+        },
+        "date": 1796733772605,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 64.88666263841974,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00036138017589889876",
+            "extra": "mean: 15.411487651514605 msec\nrounds: 66"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10652.562473338428,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000007676199872305412",
+            "extra": "mean: 93.87412676553943 usec\nrounds: 11328"
           }
         ]
       }
