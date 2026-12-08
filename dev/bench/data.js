@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796732715172,
+  "lastUpdate": 1796733132323,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -9884,6 +9884,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000009256593172648233",
             "extra": "mean: 79.14518026967653 usec\nrounds: 13796"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1b2f00d7439a70d3527e018aef6eaac65b21a48e",
+          "message": "docs: state that adding the reverse-proxy automation key replaces an existing proxmox vm (merges PR #1843, addresses #1840)\n\nThe key reaches the vm through cloud_init_extra, which changes the rendered\nuser-data snippet that vms.tf.j2 references via user_data_file_id, so the plan\nshows the vm replaced. The README, guide, blueprint input description, vm.yaml\ncomment and ADR-0041 amendment claimed an in-place install. Warn about the\nreplacement, the downtime and the certificate reinstall.\n\nAddresses #1840\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T12:31:30Z",
+          "tree_id": "98536b5b9664151ea6f6925f3c53ce7229e14d8f",
+          "url": "https://github.com/endavis/infrafoundry/commit/1b2f00d7439a70d3527e018aef6eaac65b21a48e"
+        },
+        "date": 1796733131466,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 66.1978207610244,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0003305828084527182",
+            "extra": "mean: 15.106237463768213 msec\nrounds: 69"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10331.665321291224,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000014991088279248933",
+            "extra": "mean: 96.78981741106406 usec\nrounds: 11441"
           }
         ]
       }
