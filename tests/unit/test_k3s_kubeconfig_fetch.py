@@ -145,7 +145,8 @@ def test_pve_jumphost_stages_fetches_and_cleans_up(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr + result.stdout
     stage, fetch, cleanup = _calls(record)
     assert "mktemp" in stage
-    assert "jump.example.com" in fetch.split()
+    args = fetch.split()
+    assert args[args.index("ssh") - 1] == "jump.example.com"  # the hop runs the inner ssh
     assert "UserKnownHostsFile=/tmp/staged-known-hosts" in fetch
     assert "rm -f '/tmp/staged-known-hosts'" in cleanup
     assert _mode(dest) == 0o600
