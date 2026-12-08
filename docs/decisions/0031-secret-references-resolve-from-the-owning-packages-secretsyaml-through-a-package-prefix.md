@@ -34,10 +34,12 @@ Alternative rejected: falling back from the env file to the package file for unp
 ## Amendments
 
 - `secret://` URIs are checked before `package.` and are named `secret_<backend>_<slug>` (#1520, [ADR-0034](0034-a-bitwarden-secret-backend-resolves-through-the-bw-cli-with-private-per-run-cli-state.md)).
+- Package variables may themselves be whole `secret://` URIs, resolved at handler run time; templates render the URI unchanged (#1852).
 
 ## Related Issues
 - Issue #1565: resolve secret refs from the owning package's secrets.yaml
 - Issue #1567: show secret sources in `infra doctor`
+- Issue #1852: resolve secret:// URIs in package variables
 
 ## Related Documentation
 - [Infrastructure Packages: Per-Package Secrets](../configuration/infrastructure-packages.md#package-secret-references)

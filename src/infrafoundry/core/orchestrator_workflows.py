@@ -548,7 +548,35 @@ class ValidationOrchestrator:
                 )
                 reports[batch.name] = report
                 self._print_offline_findings(batch.name, report)
+        packages_report = self._validate_package_variable_secrets(env_config, batches)
+        if packages_report.results:
+            reports["packages"] = packages_report
+            self._print_offline_findings("packages", packages_report)
         return reports
+
+    def _validate_package_variable_secrets(
+        self, env_config: EnvironmentConfig, batches: list[ProviderResourceBatch]
+    ) -> ValidationReport:
+        """Check ``secret://`` package variables of the in-scope resources (#1852).
+
+        A crash becomes a warning, like a provider's offline validation.
+        """
+        from infrafoundry.core.validation_helpers import report_package_variable_secret_problems
+
+        report = ValidationReport()
+        resources = [r for b in batches for r in b.resources if r.package_variables]
+        if not resources:
+            return report
+        try:
+            report_package_variable_secret_problems(env_config, resources, report)
+        except Exception as exc:
+            report.add_check(
+                "packages_offline_validation",
+                False,
+                f"Offline validation of package variables crashed: {type(exc).__name__}: {exc}",
+                ValidationLevel.WARNING,
+            )
+        return report
 
     def _run_offline_validation(
         self,
