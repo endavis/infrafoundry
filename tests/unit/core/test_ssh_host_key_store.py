@@ -7,6 +7,7 @@ import stat
 import subprocess
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -28,6 +29,13 @@ SENTINEL_PRIVATE = (
     "SENTINEL-NOT-A-REAL-KEY\n"
     "-----END OPENSSH " + "PRIVATE KEY-----\n"
 )
+
+
+@pytest.fixture(autouse=True)
+def _no_scan_wait() -> Any:
+    """The settle wait between the two scans never sleeps in tests."""
+    with patch("infrafoundry.core.ssh_host_key_store.time.sleep"):
+        yield
 
 
 class FakeRun:
@@ -139,6 +147,27 @@ class TestScan:
         run.raises = FileNotFoundError(2, "No such file or directory")
         with pytest.raises(SecretError, match="could not run"):
             scan_public_key("192.0.2.10", None, run)
+
+
+class TestScanStable:
+    OTHER = "ssh-ed25519 " + "B" * 43
+
+    def test_agreeing_scans_wait_between_them(self) -> None:
+        run = FakeRun(stdout=f"192.0.2.10 {PUBLIC}\n")
+        waits: list[float] = []
+        key = scan_public_key("192.0.2.10", None, run, settle_seconds=3, sleep=waits.append)
+        assert key == PUBLIC
+        assert len(run.calls) == 2
+        assert waits == [3]
+
+    def test_differing_scans_are_refused(self) -> None:
+        outputs = iter([f"192.0.2.10 {PUBLIC}\n", f"192.0.2.10 {self.OTHER}\n"])
+
+        def run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+            return subprocess.CompletedProcess(argv, 0, next(outputs), "")
+
+        with pytest.raises(SecretError, match="still booting"):
+            scan_public_key("192.0.2.10", None, run, sleep=lambda _s: None)
 
 
 class TestFingerprint:

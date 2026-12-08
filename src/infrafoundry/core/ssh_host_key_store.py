@@ -14,6 +14,7 @@ import re
 import shlex
 import subprocess  # nosec B404  # runs ssh-keygen, ssh-keyscan, ssh and sops with list args
 import tempfile
+import time
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from enum import StrEnum
@@ -33,6 +34,7 @@ Run = Callable[..., "subprocess.CompletedProcess[Any]"]
 _TIMEOUT_SECONDS = 60
 _NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 _PUBLIC_KEY_RE = re.compile(r"^ssh-ed25519 [A-Za-z0-9+/]+={0,3}$")
+_SETTLE_SECONDS = 5.0
 _SCAN_OPTS = ["-T", "10", "-t", "ed25519"]
 _JUMP_OPTS = ["-o", "BatchMode=yes", *STRICT_HOST_KEY_ARGS, "-o", "ConnectTimeout=10"]
 
@@ -176,9 +178,19 @@ def generate_keypair(name: str, run: Run = subprocess.run) -> tuple[str, str]:
 
 
 def scan_public_key(
-    address: str, jumphost: str | None, run: Run = subprocess.run, *, port: int = 22
+    address: str,
+    jumphost: str | None,
+    run: Run = subprocess.run,
+    *,
+    port: int = 22,
+    settle_seconds: float = _SETTLE_SECONDS,
+    sleep: Callable[[float], None] | None = None,
 ) -> str:
-    """Fetch the ed25519 host key a VM presents now, with ``ssh-keyscan``.
+    """Fetch the ed25519 host key a VM presents, with ``ssh-keyscan``, scanning twice.
+
+    The scan runs twice, ``settle_seconds`` apart, and the key is returned only when both
+    agree. A device scanned while it is still booting (an OpenWrt device after a reset) can
+    present a temporary host key that differs from the one it settles on (#1857).
 
     Args:
         address: The VM's address.
@@ -186,13 +198,28 @@ def scan_public_key(
             jumphost is strict and uses the operator's ``known_hosts``.
         run: ``subprocess.run`` or a stand-in.
         port: The SSH port; ``-p`` is only passed when it is not 22.
+        settle_seconds: Wait between the two scans.
+        sleep: Wait function, injectable for tests.
 
     Returns:
         The public key line without the comment.
 
     Raises:
-        SecretError: If the scan fails or does not return exactly one valid key.
+        SecretError: If a scan fails, does not return exactly one valid key, or the two
+            scans return different keys.
     """
+    first = _scan_once(address, jumphost, run, port)
+    (sleep or time.sleep)(settle_seconds)
+    second = _scan_once(address, jumphost, run, port)
+    if first != second:
+        raise SecretError(
+            f"the host key of '{address}' changed between two scans {settle_seconds:g}s apart; "
+            "the device looks like it is still booting, run this again once it has settled"
+        )
+    return second
+
+
+def _scan_once(address: str, jumphost: str | None, run: Run, port: int) -> str:
     what = f"scanning the host key of '{address}'"
     scan_opts = [*_SCAN_OPTS, *(["-p", str(port)] if port != 22 else [])]
     if jumphost:
