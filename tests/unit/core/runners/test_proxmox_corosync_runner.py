@@ -149,3 +149,13 @@ def test_target_filter_excluding_corosync_is_a_no_op(tmp_path: Path) -> None:
         result = runner.plan(_provider(tmp_path), target_resources=["other"])
     assert not result["has_changes"]
     plan.assert_not_called()
+
+
+def test_registry_key_matches_the_provider_dispatch_hook(tmp_path: Path) -> None:
+    """The orchestrator calls ``generate_<registry key>``; the key must be ``proxmox_corosync``."""
+    from infrafoundry.core.runners.runner_registry import RunnerRegistry
+
+    registry = RunnerRegistry()
+    registry.register(ProxmoxCorosyncRunner)
+    assert registry.get("proxmox_corosync") is ProxmoxCorosyncRunner
+    assert callable(getattr(_provider(tmp_path), "generate_proxmox_corosync", None))

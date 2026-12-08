@@ -102,6 +102,10 @@ class _CorosyncProvider(Protocol):
 class ProxmoxCorosyncRunner(BaseRunner):
     """Plans and applies Proxmox corosync link additions."""
 
+    _tool_name = "proxmox_corosync"
+    """Registry key (the registry would otherwise derive ``proxmoxcorosync`` from the class name,
+    and the orchestrator would look for ``generate_proxmoxcorosync``)."""
+
     def __init__(self, console: Console | None = None) -> None:
         """Initialize the runner.
 
