@@ -630,7 +630,7 @@ foundry infra list --env dev --format json
 
 ### `infra move-package`
 
-Move a package from one environment to another. Relocates the config directory, copies Terraform state, removes moved resources from source state, and updates the InfraFoundry state database.
+Move a package from one environment to another. Relocates the config directory, copies Terraform state, removes moved resources from source state, and updates the InfraFoundry state database. Only local Terraform state is moved: a package whose resources are in a remote state backend is refused, so they are not left behind for the source environment to destroy.
 
 ```bash
 foundry infra move-package --env dev --package my-app --to-env staging

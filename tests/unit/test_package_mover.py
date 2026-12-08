@@ -128,6 +128,16 @@ class TestFindPackage:
             mover.find_package("missing-env", "pkg")
 
 
+def _make_remote(tf_dir: Path, initialised: bool) -> None:
+    """Turn a terraform dir into a remote-backed one (no local state)."""
+    tf_dir.mkdir(parents=True, exist_ok=True)
+    (tf_dir / "terraform.tfstate").unlink(missing_ok=True)
+    (tf_dir / "backend.tf").write_text('terraform {\n  backend "s3" {}\n}\n')
+    if initialised:
+        (tf_dir / ".terraform").mkdir(exist_ok=True)
+        (tf_dir / ".terraform" / "terraform.tfstate").write_text('{"backend": {"type": "s3"}}')
+
+
 class TestGetTerraformAddresses:
     """Tests for PackageMover.get_terraform_addresses."""
 
@@ -202,6 +212,82 @@ class TestGetTerraformAddresses:
 
         addresses = mover.get_terraform_addresses("prod", "proxmox", pkg)
         assert addresses == {}
+
+    def _setup(
+        self, config_dir: Path, generated_dir: Path, name: str, state: list[str], runner: MagicMock
+    ) -> tuple[Path, Path]:
+        pkg = _create_package(
+            config_dir / "envs", "prod", name, provider_subdir="proxmox", resources=["vm.yaml"]
+        )
+        _create_resource_file(pkg, "vm.yaml", [{"name": name}])
+        tf_dir = generated_dir / "prod" / "terraform" / "proxmox"
+        tf_dir.mkdir(parents=True)
+        (tf_dir / "terraform.tfstate").write_text("{}")
+        runner.state_list.return_value = state
+        return pkg, tf_dir
+
+    def test_suffix_of_other_resource_not_matched(
+        self,
+        mover: PackageMover,
+        config_dir: Path,
+        generated_dir: Path,
+        mock_terraform_runner: MagicMock,
+    ) -> None:
+        """A name that merely ends in _<resource> is not taken for the resource (#1860)."""
+        pkg, _ = self._setup(
+            config_dir,
+            generated_dir,
+            "test",
+            [
+                "proxmox_virtual_environment_vm.ova_vm_test",
+                "proxmox_virtual_environment_vm.ova_vm_fw_test",
+                "proxmox_virtual_environment_vm.test",
+            ],
+            mock_terraform_runner,
+        )
+        addresses = mover.get_terraform_addresses("prod", "proxmox", pkg)
+        assert addresses == {
+            "proxmox": [
+                "proxmox_virtual_environment_vm.ova_vm_test",
+                "proxmox_virtual_environment_vm.test",
+            ]
+        }
+
+    def test_unknown_prefix_not_matched(
+        self,
+        mover: PackageMover,
+        config_dir: Path,
+        generated_dir: Path,
+        mock_terraform_runner: MagicMock,
+    ) -> None:
+        """An unknown-prefix suffix does not match."""
+        pkg, _ = self._setup(
+            config_dir,
+            generated_dir,
+            "web-01",
+            ["proxmox_virtual_environment_vm.foo_web_01"],
+            mock_terraform_runner,
+        )
+        assert mover.get_terraform_addresses("prod", "proxmox", pkg) == {}
+
+    def test_initialised_remote_backed_dir_is_scanned(
+        self,
+        mover: PackageMover,
+        config_dir: Path,
+        generated_dir: Path,
+        mock_terraform_runner: MagicMock,
+    ) -> None:
+        """A directory with backend.tf and an initialised backend is scanned."""
+        pkg, tf_dir = self._setup(
+            config_dir,
+            generated_dir,
+            "web-01",
+            ["proxmox_virtual_environment_vm.web_01"],
+            mock_terraform_runner,
+        )
+        _make_remote(tf_dir, initialised=True)
+        addresses = mover.get_terraform_addresses("prod", "proxmox", pkg)
+        assert addresses == {"proxmox": ["proxmox_virtual_environment_vm.web_01"]}
 
 
 class TestExecute:
@@ -428,6 +514,69 @@ class TestExecute:
         assert result["state_addresses"] == {}
         assert result["state_rm_results"] == []
         assert (config_dir / "envs" / "staging" / "my-cluster" / "infrafoundry.yml").exists()
+
+    @pytest.mark.parametrize("dry_run", [False, True])
+    def test_remote_backed_with_matches_refused(
+        self,
+        mover: PackageMover,
+        config_dir: Path,
+        generated_dir: Path,
+        mock_terraform_runner: MagicMock,
+        dry_run: bool,
+    ) -> None:
+        """A remote-backed provider with matched addresses is refused before any change."""
+        pkg = _create_package(
+            config_dir / "envs", "prod", "web-01", provider_subdir="proxmox", resources=["vm.yaml"]
+        )
+        _create_resource_file(pkg, "vm.yaml", [{"name": "web-01"}])
+        (config_dir / "envs" / "staging").mkdir(parents=True)
+        _make_remote(generated_dir / "prod" / "terraform" / "proxmox", initialised=True)
+        mock_terraform_runner.state_list.return_value = ["proxmox_virtual_environment_vm.web_01"]
+
+        with pytest.raises(ConfigurationError, match="remote state"):
+            mover.execute("prod", "web-01", "staging", dry_run=dry_run)
+
+        assert pkg.exists()
+        assert not (config_dir / "envs" / "staging" / "web-01").exists()
+        mock_terraform_runner.state_rm.assert_not_called()
+
+    def test_uninitialised_remote_backed_refused(
+        self,
+        mover: PackageMover,
+        config_dir: Path,
+        generated_dir: Path,
+        mock_terraform_runner: MagicMock,
+    ) -> None:
+        """An uninitialised remote-backed directory is refused and not listed."""
+        _create_package(config_dir / "envs", "prod", "web-01", provider_subdir="proxmox")
+        (config_dir / "envs" / "staging").mkdir(parents=True)
+        _make_remote(generated_dir / "prod" / "terraform" / "proxmox", initialised=False)
+
+        with pytest.raises(ConfigurationError, match="not initialised"):
+            mover.execute("prod", "web-01", "staging")
+
+        mock_terraform_runner.state_list.assert_not_called()
+        assert not (config_dir / "envs" / "staging" / "web-01").exists()
+
+    def test_remote_backed_without_matches_is_config_only(
+        self,
+        mover: PackageMover,
+        config_dir: Path,
+        generated_dir: Path,
+        mock_terraform_runner: MagicMock,
+    ) -> None:
+        """An initialised remote-backed provider with no matches moves config only."""
+        _create_package(config_dir / "envs", "prod", "web-01", provider_subdir="proxmox")
+        (config_dir / "envs" / "staging").mkdir(parents=True)
+        _make_remote(generated_dir / "prod" / "terraform" / "proxmox", initialised=True)
+        mock_terraform_runner.state_list.return_value = ["proxmox_virtual_environment_vm.other"]
+
+        dry = mover.execute("prod", "web-01", "staging", dry_run=True)
+        assert not any("No source terraform state file found" in a for a in dry["actions"])
+
+        result = mover.execute("prod", "web-01", "staging")
+        assert result["state_addresses"] == {}
+        assert (config_dir / "envs" / "staging" / "web-01" / "infrafoundry.yml").exists()
 
     def test_state_db_update_called(
         self, mover: PackageMover, config_dir: Path, mock_terraform_runner: MagicMock

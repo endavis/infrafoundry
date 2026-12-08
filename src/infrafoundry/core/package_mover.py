@@ -164,7 +164,14 @@ class PackageMover:
             if not provider_dir.is_dir():
                 continue
             state_file = provider_dir / "terraform.tfstate"
-            if not state_file.exists():
+            remote_backed = (provider_dir / "backend.tf").exists()
+            if not state_file.exists() and not remote_backed:
+                continue
+            if (
+                not state_file.exists()
+                and TerraformRunner.recorded_backend_type(provider_dir) is None
+            ):
+                # Uninitialised remote backend: state_list could not read it. execute() refuses.
                 continue
 
             all_addresses = self._terraform_runner.state_list(provider_dir)
@@ -177,9 +184,9 @@ class PackageMover:
                 if len(parts) != 2:
                     continue
                 tf_name = parts[1]
-                # Match exact name or name as suffix (e.g., cloud_init_user_data_aiqum)
+                # Match the exact name or a known template prefix plus the name (#1856)
                 for expected in tf_names:
-                    if tf_name == expected or tf_name.endswith(f"_{expected}"):
+                    if TerraformRunner._has_template_prefix(tf_name, expected):
                         matched.append(address)
                         break
 
@@ -187,6 +194,61 @@ class PackageMover:
                 result[provider_dir.name] = matched
 
         return result
+
+    def _remote_backed_dirs(self, env_name: str) -> dict[str, Path]:
+        """Return the provider directories whose state lives in a remote backend.
+
+        A directory is remote-backed when it has a ``backend.tf`` and no local
+        ``terraform.tfstate``.
+
+        Args:
+            env_name: Environment name
+
+        Returns:
+            Dict mapping provider names to their terraform directories.
+        """
+        terraform_base = self.generated_dir / env_name / "terraform"
+        if not terraform_base.exists():
+            return {}
+        return {
+            d.name: d
+            for d in sorted(terraform_base.iterdir())
+            if d.is_dir() and (d / "backend.tf").exists() and not (d / "terraform.tfstate").exists()
+        }
+
+    def _refuse_remote_state(
+        self, env_name: str, addresses_by_provider: dict[str, list[str]]
+    ) -> None:
+        """Raise when the package's state lives in a remote backend.
+
+        move-package moves local terraform state only. Moving the config of a
+        package whose resources sit in remote state would leave them in the
+        source env's state, and its next apply would destroy them.
+
+        Args:
+            env_name: Source environment name
+            addresses_by_provider: Matched addresses per provider
+
+        Raises:
+            ConfigurationError: If a remote-backed provider has matched addresses,
+                or a remote-backed directory is not initialised so its state
+                cannot be read.
+        """
+        for prov, path in self._remote_backed_dirs(env_name).items():
+            if TerraformRunner.recorded_backend_type(path) is None:
+                raise ConfigurationError(
+                    f"Provider '{prov}' in environment '{env_name}' uses a remote state "
+                    f"backend that is not initialised ({path}), so its state cannot be "
+                    f"checked. Run terraform init for it first. move-package moves local "
+                    f"Terraform state only."
+                )
+            if addresses_by_provider.get(prov):
+                listed = ", ".join(addresses_by_provider[prov])
+                raise ConfigurationError(
+                    f"Package resources are in the remote state of provider '{prov}' in "
+                    f"environment '{env_name}': {listed}. move-package moves local "
+                    f"Terraform state only, so it cannot move them."
+                )
 
     def _get_rendered_resource_names(
         self, env_name: str, provider_name: str, package_path: Path
@@ -295,6 +357,7 @@ class PackageMover:
         # 5. Terraform state operations
         # Get addresses across ALL providers (handles cross-provider resources)
         addresses_by_provider = self.get_terraform_addresses(source_env, provider_name, source_path)
+        self._refuse_remote_state(source_env, addresses_by_provider)
         # Resolve the package's resource names now: the source dir is gone before the DB update
         # and the rollback needs the same names.
         resource_names = self._get_rendered_resource_names(source_env, provider_name, source_path)
@@ -342,8 +405,9 @@ class PackageMover:
                     actions.append(f"terraform state rm (source {prov}): {addr}")
         else:
             has_any_state = any(
-                (self.generated_dir / source_env / "terraform" / p / "terraform.tfstate").exists()
+                (self.generated_dir / source_env / "terraform" / p / name).exists()
                 for p in [provider_name]
+                for name in ("terraform.tfstate", "backend.tf")
             )
             if has_any_state:
                 actions.append("No matching terraform state addresses found for package resources")
