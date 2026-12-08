@@ -20,6 +20,14 @@ from typing import Any
 
 import pytest
 
+_PEM_LABEL = "OPENSSH " + "PRIVATE KEY"
+SSH_PRIVATE_KEY = (
+    f"-----BEGIN {_PEM_LABEL}-----\n"
+    "ZHVtbXlkdW1teWR1bW15ZHVtbXlkdW1teWR1bW15ZHVtbXk\n"
+    f"-----END {_PEM_LABEL}-----"
+)
+SSH_PUBLIC_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGR1bW15ZHVtbXk dummy"
+SSH_FINGERPRINT = "SHA256:dummy"
 FIXTURE_VALUE = "fixture-value-123"  # test fixture, not a real credential
 CLIENT_ID = "fixture-client-id"
 CLIENT_SECRET = "fixture-client-secret"  # test fixture, not a real credential
@@ -196,6 +204,39 @@ def _items() -> list[dict[str, Any]]:
             "organizationId": ORG_ID,
             "collectionIds": [COL_ID],
             "login": {"password": "slashed"},
+        },
+        {
+            "id": "88888888-8888-4888-8888-888888888888",
+            "name": "Automation Key",
+            "type": 5,
+            "organizationId": ORG_ID,
+            "collectionIds": [COL_ID],
+            "sshKey": {
+                "privateKey": SSH_PRIVATE_KEY,
+                "publicKey": SSH_PUBLIC_KEY,
+                "keyFingerprint": SSH_FINGERPRINT,
+            },
+        },
+        {
+            "id": "99999999-9999-4999-8999-999999999999",
+            "name": "Key Clash",
+            "type": 5,
+            "organizationId": ORG_ID,
+            "collectionIds": [COL_ID],
+            "sshKey": {
+                "privateKey": SSH_PRIVATE_KEY,
+                "publicKey": SSH_PUBLIC_KEY,
+                "keyFingerprint": SSH_FINGERPRINT,
+            },
+            "fields": [{"name": "public_key", "value": "custom-clash-value", "type": 0}],
+        },
+        {
+            "id": "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa",
+            "name": "Login With Pubkey",
+            "organizationId": ORG_ID,
+            "collectionIds": [COL_ID],
+            "login": {"username": "u", "password": "p"},
+            "fields": [{"name": "public_key", "value": "custom-pub-value", "type": 0}],
         },
     ]
 

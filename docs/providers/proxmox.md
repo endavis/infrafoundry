@@ -252,8 +252,14 @@ vms:
           permissions: "0600"
 ```
 
-The merged result is escaped for Terraform like the snippets. The same key works on the AWS and
-OCI providers.
+The merged result is escaped for Terraform like the snippets.
+
+A string value in `cloud_init_extra` that is wholly a `secret://` URI, optionally followed by a
+newline, is bound through the VM's `terraform_secrets` and resolved at apply, for example
+`content: "secret://bitwarden/<item>/public_key\n"`. The generated files hold only a Terraform
+expression. The resolved value lands in the user-data and in Terraform state, so use it for
+public material such as a public key. Only whole values match; a URI inside other text is left
+alone. On the AWS and OCI providers a URI stays literal, and a literal key works on all three.
 
 ### Cloning a template in the same apply
 

@@ -29,6 +29,9 @@ from tests.unit.secrets.bw_stub import (
     MASTER,
     ORG_ID,
     SERVER,
+    SSH_FINGERPRINT,
+    SSH_PRIVATE_KEY,
+    SSH_PUBLIC_KEY,
     StubBw,
     install_stub,
 )
@@ -163,6 +166,51 @@ def test_atexit_registered_once(stub: StubBw, monkeypatch: pytest.MonkeyPatch) -
 )
 def test_field_kinds(stub: StubBw, field: str, expected: str) -> None:
     assert make().get_secret(f"Router Admin/{field}") == expected
+
+
+@pytest.mark.parametrize(
+    ("field", "expected"),
+    [
+        ("private_key", SSH_PRIVATE_KEY),
+        ("public_key", SSH_PUBLIC_KEY),
+        ("fingerprint", SSH_FINGERPRINT),
+    ],
+)
+def test_ssh_key_fields(stub: StubBw, field: str, expected: str) -> None:
+    value = make().get_secret(f"Automation Key/{field}")
+    assert value == expected
+    assert not value.endswith("\n")
+
+
+def test_ssh_field_on_non_ssh_item_names_item_and_field(stub: StubBw) -> None:
+    with pytest.raises(SecretNotFoundError, match="Router Admin") as exc:
+        make().get_secret("Router Admin/private_key")
+    assert "private_key" in str(exc.value)
+    assert "not an SSH key item" in str(exc.value)
+
+
+def test_ssh_key_custom_field_clash_is_an_error(stub: StubBw) -> None:
+    with pytest.raises(SecretBackendError, match="Key Clash") as exc:
+        make().get_secret("Key Clash/public_key")
+    assert "public_key" in str(exc.value)
+    assert SSH_PUBLIC_KEY not in str(exc.value)
+    assert "custom-clash-value" not in str(exc.value)
+
+
+def test_ssh_name_falls_back_to_custom_field_on_login_item(stub: StubBw) -> None:
+    assert make().get_secret("Login With Pubkey/public_key") == "custom-pub-value"
+
+
+def test_ssh_fields_use_one_item_fetch_and_never_log_values(
+    stub: StubBw, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    backend = make()
+    for field in ("private_key", "public_key", "fingerprint"):
+        backend.get_secret(f"Automation Key/{field}")
+    assert sum(1 for c in stub.calls() if c["argv"][:2] == ["list", "items"]) == 1
+    assert SSH_PUBLIC_KEY not in caplog.text
+    assert "ZHVtbXlkdW1teWR1bW15" not in caplog.text
 
 
 def test_totp_uses_get_totp_by_id(stub: StubBw) -> None:

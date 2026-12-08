@@ -5,8 +5,8 @@
 # lets the node validate it and reload Caddy only when it changed. Runs on every apply, so a
 # route change reaches the VM. The handler gets no package variables; the blueprint passes
 # RP_VM_NAME, RP_IP, RP_JUMPHOST (empty = ssh directly), RP_SSH_USER, RP_KNOWN_HOSTS (the
-# pinned SSH host keys), RP_AUTOMATION_KEY and RP_AUTOMATION_PUBLIC_KEY (both optional, see
-# below), RP_DOMAIN, RP_CERT_DIR, RP_ROUTES and RP_ALLOWED (JSON) in env. The
+# pinned SSH host keys), RP_AUTOMATION_KEY and RP_AUTOMATION_PUBLIC_KEY (both optional and both
+# secret:// URIs the handler resolves, see below), RP_DOMAIN, RP_CERT_DIR, RP_ROUTES and RP_ALLOWED (JSON) in env. The
 # handler also gets INFRAFOUNDRY_PACKAGE_DIR, where the routes' trusted_ca files are read; they
 # travel to the node as RP_CAS (name:base64 pairs). The renderer writes them as files into a
 # private temp directory (--cas-dir) and this script builds RP_CAS from those files.
@@ -60,6 +60,9 @@ if [ -n "${RP_AUTOMATION_KEY}" ]; then
     fi
     [[ "${RP_AUTOMATION_KEY}" == *"-----BEGIN "*"PRIVATE KEY-----"* ]] \
         || fail "RP_AUTOMATION_KEY is not a private key (no PEM header)"
+fi
+if [[ "${RP_AUTOMATION_PUBLIC_KEY}" == secret://* ]]; then
+    fail "RP_AUTOMATION_PUBLIC_KEY is an unresolved secret:// URI; check the secret exists in the environment"
 fi
 if [ -n "${RP_AUTOMATION_PUBLIC_KEY}" ] \
     && ! [[ "${RP_AUTOMATION_PUBLIC_KEY}" =~ ^(ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa)\ [A-Za-z0-9+/]+={0,3}(\ [A-Za-z0-9._@-]+)?$ ]]; then

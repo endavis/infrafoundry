@@ -2,7 +2,11 @@
 
 Resolves ``secret://bitwarden/<item>/<field>`` read-only. ``<item>`` is an item ID (UUID) or an
 exact item name (it may itself contain ``/``); ``<field>`` is ``username``, ``password``,
-``notes``, ``uri``, ``totp`` or the name of a custom field. The split is on the last ``/``.
+``notes``, ``uri``, ``totp``, ``private_key``, ``public_key``, ``fingerprint`` or the name of a
+custom field. The split is on the last ``/``. The last three read an SSH Key item's ``sshKey``
+object (``privateKey``, ``publicKey``, ``keyFingerprint``). On an item without ``sshKey`` they
+fall back to a custom field of that name; on an SSH Key item a custom field of the same name is
+an error, never a silent pick.
 
 Design (ADR-0034):
 
@@ -44,6 +48,10 @@ Design (ADR-0034):
   ``BW_CLIENTID``/``BW_CLIENTSECRET``, ``unlock --passwordenv --raw``, ``sync``, the item JSON
   shape for logins and custom fields, ``list collections``, and exact-name filtering.
 
+* A live test with ``bw`` 2025.12.1 against Vaultwarden returned an SSH Key item as ``type: 5``
+  with an ``sshKey`` holding exactly ``privateKey``, ``publicKey`` and ``keyFingerprint``; the
+  private key had no trailing newline.
+
 Everything else relied on below is from bw documentation, unverified against an installed ``bw``
 (the live test confirms or corrects it): ``login --apikey`` reading ``BW_CLIENTID`` and
 ``BW_CLIENTSECRET``; ``unlock --raw`` printing only the session key; ``bw sync``, ``bw lock``,
@@ -82,6 +90,12 @@ _UUID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
 _BW_TIMEOUT_SECONDS = 120
+# Field names that read an SSH Key item's ``sshKey`` object, mapped to its keys.
+_SSH_KEY_FIELDS = {
+    "private_key": "privateKey",
+    "public_key": "publicKey",
+    "fingerprint": "keyFingerprint",
+}
 # An unlock can exit 0 with no session key (#1609). A ``bw sync`` while still locked, then one
 # more unlock, recovered it in a measured run, so an empty unlock is retried this many times.
 _UNLOCK_RETRIES = 2
@@ -688,6 +702,18 @@ class BitwardenSecretBackend:
         matches = [
             f for f in (item.get("fields") or []) if isinstance(f, dict) and f.get("name") == field
         ]
+        ssh = item.get("sshKey")
+        if field in _SSH_KEY_FIELDS and isinstance(ssh, dict):
+            if matches:
+                raise SecretBackendError(
+                    f"Bitwarden item '{name}' is an SSH key item and also has a custom field "
+                    f"named '{field}'"
+                )
+            return _as_str(ssh.get(_SSH_KEY_FIELDS[field]))
+        if not matches and field in _SSH_KEY_FIELDS:
+            raise SecretNotFoundError(
+                f"Bitwarden item '{name}' is not an SSH key item and has no field '{field}'"
+            )
         if not matches:
             raise SecretNotFoundError(f"Bitwarden item '{name}' has no field '{field}'")
         if len(matches) > 1:

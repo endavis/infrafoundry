@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -174,6 +175,72 @@ class TestRefusals:
         assert "SENTINEL" not in str(err.value)
 
 
+_EXTRA_URI = "secret://bitwarden/Router Admin/password"
+_EXTRA_VAR = "secret_bitwarden_router_admin_password"
+_ENV_URI = "secret://env_secrets/keys/pub"
+
+
+def _extra_vm(content: str) -> ResourceConfig:
+    extra = {"write_files": [{"path": "/home/ansible/.ssh/authorized_keys", "content": content}]}
+    return _vm(host_key=False, cloud_init_extra=extra)
+
+
+class TestExtraSecretUri:
+    """A ``secret://`` URI in ``cloud_init_extra`` is resolved at apply (#1837)."""
+
+    def test_generated_files_hold_only_the_expression(
+        self, provider: ProxmoxProvider, dirs: tuple[Path, Path]
+    ) -> None:
+        provider.generate_terraform([_extra_vm(_EXTRA_URI + "\n")])
+
+        vms = _tf(dirs[1])
+        assert f'${{jsonencode(join("", [var.{_EXTRA_VAR}, "\\n"]))}}' in vms
+        assert "secret://" not in vms
+        variables = _tf(dirs[1], "variables.tf")
+        block = variables[variables.index(f'variable "{_EXTRA_VAR}"') :].split("}")[0]
+        assert "sensitive" in block
+
+    def test_user_data_equals_the_literal_key_vm(
+        self, provider: ProxmoxProvider, dirs: tuple[Path, Path], tmp_path: Path
+    ) -> None:
+        import textwrap
+
+        import yaml
+
+        def body(out: Path) -> str:
+            text = _tf(out)
+            inner = text.split("<<-EOF\n", 1)[1].split("\n    EOF", 1)[0]
+            return textwrap.dedent(inner)
+
+        (tmp_path / "literal_out").mkdir()
+        literal = ProxmoxProvider(dirs[0], tmp_path / "literal_out")
+        literal.set_environment("test")
+        literal.generate_terraform([_extra_vm(PUBLIC + "\n")])
+        provider.generate_terraform([_extra_vm(_EXTRA_URI + "\n")])
+
+        expr = f'${{jsonencode(join("", [var.{_EXTRA_VAR}, "\\n"]))}}'
+        bound = body(dirs[1])
+        assert expr in bound
+        replaced = bound.replace(expr, json.dumps(PUBLIC + "\n")).replace("$${", "${")
+        got = yaml.safe_load(replaced)
+        want = yaml.safe_load(body(tmp_path / "literal_out").replace("$${", "${"))
+        assert got["write_files"] == want["write_files"]
+        assert got["write_files"][0]["content"] == PUBLIC + "\n"
+
+    def test_env_var_carries_the_resolved_value(
+        self, provider: ProxmoxProvider, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        provider.generate_terraform([_extra_vm(_ENV_URI)])
+        env = EnvironmentConfig(
+            name="test", provider_settings={}, secrets={"keys": {"pub": PUBLIC}}
+        )
+        monkeypatch.setattr(provider, "_load_environment_config", lambda: env)
+
+        result = provider.get_terraform_env_vars()
+
+        assert result["TF_VAR_secret_env_secrets_keys_pub"] == PUBLIC
+
+
 class TestValidateOffline:
     @staticmethod
     def _run(resources: list[ResourceConfig]) -> ValidationReport:
@@ -204,6 +271,23 @@ class TestValidateOffline:
         vm = _vm(entry=FULL)
         self._run([vm])
         assert "terraform_secrets" not in vm.config
+
+    def test_extra_secret_uri_is_checked_and_resource_unchanged(self) -> None:
+        vm = _extra_vm(_ENV_URI)
+        env_ok = EnvironmentConfig(
+            name="test", provider_settings={}, secrets={"keys": {"pub": PUBLIC}}
+        )
+        ok = ValidationReport()
+        ProxmoxValidator(env_ok, ok).validate_offline([vm])
+        assert not ok.has_errors()
+        assert self._run([vm]).has_errors()
+        assert "terraform_secrets" not in vm.config
+
+    def test_malformed_extra_uri_is_reported(self) -> None:
+        report = self._run([_extra_vm("secret://bitwarden")])
+        assert [r.check_name for r in report.results if not r.passed] == [
+            "proxmox_cloud_init_extra_vm-01"
+        ]
 
     def test_resources_without_the_field_are_ignored(self) -> None:
         assert not self._run([_vm(host_key=False)]).has_errors()

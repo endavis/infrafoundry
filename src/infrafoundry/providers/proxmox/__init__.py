@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, cast, override
 
 from infrafoundry.core.certs.install import CertificateTarget
 from infrafoundry.core.certs.ssh_installer import SshCertificateInstaller
+from infrafoundry.core.cloud_init_secrets import bind_extra_secret_uris, restore_secret_exprs
 from infrafoundry.core.config.models import EnvironmentConfig
 from infrafoundry.core.exceptions import SchemaValidationError
 from infrafoundry.core.provider import ProviderBase, ResourceConfig
@@ -560,7 +561,9 @@ class ProxmoxProvider(
           ``source_raw.data``.
         - Otherwise, any ``cloud_init_snippets`` are loaded, merged, and
           stored as ``cloud_init_user_data`` (YAML string with Terraform
-          ``${`` escaping) for the existing template path.
+          ``${`` escaping) for the existing template path. A ``cloud_init_extra``
+          string value that is wholly a ``secret://`` URI is bound through
+          ``terraform_secrets`` and emitted as a Terraform expression (#1837).
 
         Args:
             vm: VM resource config.
@@ -588,12 +591,18 @@ class ProxmoxProvider(
             vm_copy.config["tailscale_module_config"] = tailscale_module_config
             return vm_copy
 
-        merged = self._merge_cloud_init_snippets(vm_copy.config)
+        # Whole-value secret:// URIs in cloud_init_extra become Terraform variables resolved at
+        # apply (#1837). The extra stays untouched on the copy so a second call matches.
+        extra, secret_exprs = bind_extra_secret_uris(vm_copy)
+        merge_config = (
+            {**vm_copy.config, "cloud_init_extra": extra} if extra is not None else vm_copy.config
+        )
+        merged = self._merge_cloud_init_snippets(merge_config)
         _raise_host_key_problems(vm_copy, merged or None)
         yaml_str = yaml.dump(merged, default_flow_style=False, sort_keys=False) if merged else ""
         # Escape the user's snippets first; the host key fragment below holds a real
         # Terraform expression and must stay unescaped (#1581).
-        user_data = yaml_str.replace("${", "$${")
+        user_data = restore_secret_exprs(yaml_str.replace("${", "$${"), secret_exprs)
         host_key = apply_host_key(vm_copy)
         if host_key is not None:
             user_data += cloud_config_fragment(*host_key)

@@ -8,8 +8,9 @@ from typing import Any, cast
 
 import urllib3
 
+from infrafoundry.core.cloud_init_secrets import bind_extra_secret_uris
 from infrafoundry.core.config.models import EnvironmentConfig
-from infrafoundry.core.exceptions import APIError
+from infrafoundry.core.exceptions import APIError, SchemaValidationError
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.ssh_host_keys import HOST_KEY_FIELD, apply_host_key, host_key_problems
 from infrafoundry.core.tailscale import TailscaleSchemaError, process_tailscale_config
@@ -154,8 +155,23 @@ class ProxmoxValidator:
         # (on a copy) before the terraform_secrets check so it is resolved too.
         checked: list[ResourceConfig] = []
         for resource in resources:
+            has_extra = resource.type == "vm" and isinstance(
+                (resource.config or {}).get("cloud_init_extra"), dict
+            )
+            if has_extra:
+                # Bound secret:// URIs in cloud_init_extra (#1837), on a copy.
+                resource = copy.deepcopy(resource)
+                try:
+                    bind_extra_secret_uris(resource)
+                except SchemaValidationError as exc:
+                    self.report.add_check(
+                        check_name=f"proxmox_cloud_init_extra_{resource.name}",
+                        passed=False,
+                        message=str(exc),
+                        level=ValidationLevel.ERROR,
+                    )
             if resource.type == "vm" and (resource.config or {}).get(HOST_KEY_FIELD) is not None:
-                copied = copy.deepcopy(resource)
+                copied = resource if has_extra else copy.deepcopy(resource)
                 for problem in host_key_problems(copied, None):
                     self.report.add_check(
                         check_name=f"proxmox_ssh_host_key_{resource.name}",

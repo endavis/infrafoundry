@@ -668,6 +668,7 @@ def test_no_self_install_without_a_public_key(tmp_path: Path) -> None:
     ("override", "message"),
     [
         ({"RP_AUTOMATION_KEY": "secret://bitwarden/x/y"}, "unresolved"),
+        ({"RP_AUTOMATION_PUBLIC_KEY": "secret://bitwarden/x/public_key"}, "unresolved"),
         ({"RP_AUTOMATION_KEY": "not a key"}, "not a private key"),
         ({"RP_AUTOMATION_PUBLIC_KEY": "ssh-ed25519 AAAA;id"}, "invalid RP_AUTOMATION_PUBLIC_KEY"),
         ({"RP_AUTOMATION_PUBLIC_KEY": "ssh-ed25519 AAAA 'x"}, "invalid RP_AUTOMATION_PUBLIC_KEY"),

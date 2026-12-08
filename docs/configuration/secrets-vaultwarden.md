@@ -9,7 +9,7 @@ tags:
 
 # Bitwarden / Vaultwarden secret backend
 
-The `bitwarden` backend resolves `secret://bitwarden/<item>/<field>` from a Bitwarden or Vaultwarden vault, read-only. It works wherever `secret://env_secrets/...` works: provider settings, OPNsense component configs, collector devices, the `env:` block of script handlers (resolved when the handler runs), and the Terraform and Ansible secret bridges (see [below](#using-vault-values-in-terraform_secrets-and-host-tailscale-auth)). The design is recorded in [ADR-0034](../decisions/0034-a-bitwarden-secret-backend-resolves-through-the-bw-cli-with-private-per-run-cli-state.md).
+The `bitwarden` backend resolves `secret://bitwarden/<item>/<field>` from a Bitwarden or Vaultwarden vault, read-only. It works wherever `secret://env_secrets/...` works: provider settings, OPNsense component configs, collector devices, the `env:` block of script handlers (resolved when the handler runs), the Terraform and Ansible secret bridges, and whole-value URIs in a Proxmox VM's `cloud_init_extra` (see [below](#using-vault-values-in-terraform_secrets-and-host-tailscale-auth)). The design is recorded in [ADR-0034](../decisions/0034-a-bitwarden-secret-backend-resolves-through-the-bw-cli-with-private-per-run-cli-state.md).
 
 ## Prerequisites
 
@@ -78,9 +78,12 @@ The credentials are read only when the first `secret://bitwarden/...` value is r
 | `notes` | the notes |
 | `uri` | the first login URI |
 | `totp` | the current one-time code (`bw get totp`), not the seed |
+| `private_key` | an SSH Key item's private key (`sshKey.privateKey`), an OpenSSH PEM without a trailing newline |
+| `public_key` | an SSH Key item's public key line (`sshKey.publicKey`) |
+| `fingerprint` | an SSH Key item's fingerprint (`sshKey.keyFingerprint`) |
 | anything else | the custom field with that exact name |
 
-Built-in names win over a custom field of the same name. A missing field, a custom field name used twice and an empty value are all errors; none of them includes a value.
+The three SSH key names read the item's `sshKey`. On an SSH Key item a custom field with the same name is an error, never a silent pick. On any other item they fall back to a custom field of that name, and an item with neither is an error that names the item and the field. Built-in names win over a custom field of the same name. A missing field, a custom field name used twice and an empty value are all errors; none of them includes a value.
 
 ## How the session works
 
@@ -94,9 +97,11 @@ Built-in names win over a custom field of the same name. A missing field, a cust
 - **Server check.** `server` must be `https://`. After `bw config server`, the backend reads `bw status` and fails if the server did not take.
 
 !!! note "Verified against bw"
-    A live test with `bw` 2026.10.1 against a self-hosted Vaultwarden, scoped to one organization collection, resolved `username`, `password` and a custom field by exact item name, and reported a missing field and a missing item as errors. The `uri`, `notes` and `totp` fields and lookup by item ID follow the Bitwarden documentation and are covered by the unit tests only.
+    A live test with `bw` 2026.10.1 against a self-hosted Vaultwarden, scoped to one organization collection, resolved `username`, `password` and a custom field by exact item name, and reported a missing field and a missing item as errors. An SSH Key item came back from `bw` 2025.12.1 against Vaultwarden as `type: 5` with an `sshKey` holding exactly `privateKey`, `publicKey` and `keyFingerprint`. The `uri`, `notes` and `totp` fields and lookup by item ID follow the Bitwarden documentation and are covered by the unit tests only.
 
 ## Using vault values in `terraform_secrets` and host Tailscale auth
+
+A Proxmox VM's `cloud_init_extra` string value that is wholly a `secret://` URI (optionally followed by a newline) is bound through `terraform_secrets` and resolved at apply, so a public key can come from a vault. See [Proxmox cloud-init user-data](../providers/proxmox.md#cloud-init-user-data).
 
 `terraform_secrets` entries (including the Kubernetes `string_data_secrets`, `data_secrets` and `value_secret` fields), the host `tailscale.auth` refs and the destroy-time tailnet cleanup also accept `secret://<backend>/<key>`.
 
