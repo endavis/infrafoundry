@@ -171,9 +171,12 @@ def restore(
                 click.echo("Aborted; nothing was changed.")
                 return
             try:
-                restorer.restore(chosen)
+                outcome = restorer.restore(chosen)
             except RestoreError as exc:
                 raise _failure(exc) from exc
         finally:
             kube.close()
-    say(f"Restored snapshot {chosen.short_id}; {spec.workload_name} is running again.")
+    if outcome.replicas > 0:
+        say(f"Restored snapshot {chosen.short_id}; {spec.workload_name} is running again.")
+    else:
+        say(f"Restored snapshot {chosen.short_id}; {spec.workload_name} was left at 0 replicas.")

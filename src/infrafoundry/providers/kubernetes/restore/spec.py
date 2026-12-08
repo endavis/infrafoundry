@@ -79,6 +79,10 @@ class RestoreSpec:
         tags: Snapshot tag filter.
         job_timeout: Seconds the restore Job may run.
         wait_timeout: Seconds to wait for each cluster state change.
+        declared_replicas: Replicas the workload declares (default 1), or ``None`` when the
+            declaration is not an integer. A rerun after a failed restore scales back to it.
+        declared_suspend: ``suspend`` the backup CronJob declares (default ``False``), or
+            ``None`` when the declaration is not a boolean.
     """
 
     backup: str
@@ -95,6 +99,8 @@ class RestoreSpec:
     tags: tuple[str, ...] = ()
     job_timeout: int = DEFAULT_JOB_TIMEOUT
     wait_timeout: int = DEFAULT_WAIT_TIMEOUT
+    declared_replicas: int | None = None
+    declared_suspend: bool | None = None
 
 
 def _is_int(value: Any) -> bool:
@@ -201,6 +207,26 @@ def _workload_errors(
     return [f"{prefix}workload StatefulSet '{name}' is not declared in a manifests resource"]
 
 
+def _declared_replicas(kind: str, name: str, siblings: list[ResourceConfig]) -> int | None:
+    """Return the replicas the package declares for the workload (default 1)."""
+    raw: Any = 1
+    if kind == "Deployment":
+        for r in siblings:
+            if r.type == "deployments" and kubernetes_object_name(r) == name:
+                raw = r.config.get("replicas", 1)
+                break
+    else:
+        for r in siblings:
+            manifest = r.config.get("manifest")
+            if r.type != "manifests" or not isinstance(manifest, dict):
+                continue
+            meta = manifest.get("metadata") or {}
+            if manifest.get("kind") == "StatefulSet" and meta.get("name") == name:
+                raw = (manifest.get("spec") or {}).get("replicas", 1)
+                break
+    return raw if _is_int(raw) else None
+
+
 def _build(
     resource: ResourceConfig, resources: list[ResourceConfig]
 ) -> tuple[RestoreSpec | None, list[str]]:
@@ -287,6 +313,7 @@ def _build(
             errors.extend(_workload_errors(kind, wname, claim, namespace, siblings, prefix))
     if errors or chosen is None:
         return None, errors
+    suspend = resource.config.get("suspend", False)
     spec = RestoreSpec(
         backup=resource.name,
         namespace=namespace,
@@ -302,6 +329,8 @@ def _build(
         tags=tuple(tags),
         job_timeout=timeouts["job_timeout"],
         wait_timeout=timeouts["wait_timeout"],
+        declared_replicas=_declared_replicas(kind, wname, siblings),
+        declared_suspend=suspend if isinstance(suspend, bool) else None,
     )
     return spec, []
 

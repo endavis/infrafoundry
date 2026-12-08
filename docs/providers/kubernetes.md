@@ -337,7 +337,11 @@ replicas (or as it was) and the CronJob stays suspended, because starting an app
 on a half-restored volume is worse. The command exits non-zero and names the step, the
 state it left and the last 40 log lines of the failing Job. A failed restore Job is kept
 for inspection. A later `foundry infra apply` reverts replicas and `suspend` to the
-declared values.
+declared values. A rerun after such a failure finds the workload at 0 replicas with the
+CronJob suspended; it takes that for the state a failed restore leaves and scales back to the
+declared replicas and `suspend` (the Deployment's `replicas`, or the StatefulSet manifest's
+`spec.replicas`; 1 when unset) instead of the found ones. If the declared replicas are 0 the
+workload stays at 0 and the command says so.
 
 **Redeploy runbook.** To redeploy the workload on an existing cluster:
 
@@ -386,10 +390,8 @@ become the newest snapshot, and the restore takes the newest by default.
 5. **Restore straight away, with a snapshot id.**
    `foundry provider kubernetes restore --env lab --backup app-backup --snapshot <id> --yes`,
    with the id from step 1, before the first scheduled backup runs. Do not use `latest`.
-   If the restore fails and is rerun, the workload is left at 0 replicas
-   ([#1774](https://github.com/endavis/infrafoundry/issues/1774)); run
-   `foundry infra apply --env lab` afterwards to bring the replicas and the CronJob's
-   `suspend` back to the declared values.
+   If the restore fails and is rerun, the rerun scales the workload back to its declared
+   replicas and restores the CronJob's declared `suspend`.
 6. **Verify.** The application is healthy, a client can log in, the tailnet names are
    unchanged (no `-1` suffix) and `foundry infra plan --env lab` reports no changes.
 
