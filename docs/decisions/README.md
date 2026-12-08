@@ -186,3 +186,4 @@ The Issue contains the full discussion; the ADR summarizes the outcome.
 | [0047](0047-a-hosting-instance-lists-the-extra-tailnet-devices-removed-when-it-is-destroyed.md) | A hosting instance lists the extra tailnet devices removed when it is destroyed | Accepted |
 | [0048](0048-state-database-moves-between-backends-by-a-core-copy-command.md) | State database moves between backends by a Core copy command | Accepted |
 | [0049](0049-proxmox-corosync-links-are-managed-additively-by-a-direct-runner-that-edits-corosyncconf-over-ssh.md) | Proxmox corosync links are managed additively by a direct runner that edits corosync.conf over SSH | Accepted |
+| [0050](0050-openwrt-device-ssh-host-keys-are-recorded-in-the-config-repo-with-explicit-trust-on-first-use.md) | OpenWrt device SSH host keys are recorded in the config repo with explicit trust on first use | Accepted |

@@ -3,7 +3,9 @@
 import os
 import subprocess  # nosec B404  # runs age-keygen and sops with fixed argv
 import sys
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import click
 
@@ -12,6 +14,7 @@ from infrafoundry.core.exceptions import InfraFoundryError, SecretError
 from infrafoundry.core.jumphost_preflight import deployment_state
 from infrafoundry.core.orchestrator import Orchestrator
 from infrafoundry.core.provider import ResourceConfig
+from infrafoundry.core.provider_instances import declared_instances, instance_provider_id
 from infrafoundry.core.secrets import SecretManager
 from infrafoundry.core.secrets.age_key_manager import create_sops_config
 
@@ -373,7 +376,9 @@ def _host_key_candidates(
     multiple=True,
     help=(
         "Replace the recorded key of a VM that is not deployed; for a VM pinned while "
-        "deployed, run it after destroying the VM and before rebuilding it. Repeatable."
+        "deployed, run it after destroying the VM and before rebuilding it. For an OpenWrt "
+        "device, name the device: its key is scanned again and replaces the recorded one. "
+        "Repeatable."
     ),
 )
 @click.option("--dry-run", is_flag=True, help="Show what would be done without changing anything")
@@ -394,6 +399,11 @@ def secrets_host_keys(
     already deployed is pinned: the key it presents now is recorded and the VM is not
     changed. A VM with a recorded key is skipped. Only fingerprints are printed.
 
+    Also records the ed25519 host key of every OpenWrt device declared under
+    ``provider_settings.openwrt`` in the environment's ``secrets.yaml`` under
+    ``ssh_host_keys.openwrt.<device>``, trust on first use from this machine. A device with a
+    recorded key is skipped unless named in ``--regenerate``; ``--package`` skips devices.
+
     Run it once before the first apply, and once after upgrading a package that now sets
     ``ssh_host_key``.
 
@@ -405,25 +415,30 @@ def secrets_host_keys(
         # Show what would be done
         foundry secrets host-keys --env dev --dry-run
 
+        # Re-pin an OpenWrt device after a reset or reinstall
+        foundry secrets host-keys --env dev --regenerate office
+
         # After destroying a pinned VM, replace its key before the rebuild
         foundry secrets host-keys --env dev --regenerate aiqum-01
     """
     config_manager = orchestrator.config_manager
     all_resources = config_manager.get_all_resources_all_providers(env)
     candidates = _host_key_candidates(all_resources, packages)
-    unknown = sorted(set(regenerate) - {r.name for r in candidates})
+    devices = [] if packages else _openwrt_device_actions(config_manager, env, regenerate)
+    unknown = sorted(set(regenerate) - {r.name for r in candidates} - {d.name for d in devices})
     if unknown:
         raise click.ClickException(
-            f"--regenerate names no VM or instance that sets ssh_host_key: {', '.join(unknown)}"
+            "--regenerate names no VM or instance that sets ssh_host_key and no OpenWrt "
+            f"device: {', '.join(unknown)}"
         )
-    if not candidates:
+    if not candidates and not devices:
         console.info("No VM or instance sets ssh_host_key; nothing to do.")
         return
 
     plan = host_key_store.plan_actions(
         candidates, deployment_state(orchestrator.state_manager, env), regenerate
     )
-    failed = False
+    failed = _record_openwrt_keys(config_manager, env, devices, dry_run)
     for item in plan:
         resource = item.resource
         label = f"{resource.name} ({resource.package_path})"
@@ -449,6 +464,98 @@ def secrets_host_keys(
         console.print(f"{outcome}   {label}", markup=False)
     if failed:
         sys.exit(1)
+
+
+@dataclass(frozen=True)
+class _OpenWrtDevice:
+    """One declared OpenWrt device and what ``host-keys`` does for it."""
+
+    name: str
+    address: str
+    port: int
+    recorded: bool
+    forced: bool
+    problem: str = ""
+
+
+def _openwrt_device_actions(
+    config_manager: Any, env: str, regenerate: tuple[str, ...]
+) -> list[_OpenWrtDevice]:
+    """List the OpenWrt devices declared for ``env`` (#1849); empty without any."""
+    from infrafoundry.providers.openwrt.devices import devices_declared
+    from infrafoundry.providers.openwrt.host_keys import device_key_name
+    from infrafoundry.providers.openwrt.settings import (
+        PROVIDER_NAME,
+        load_settings,
+    )
+
+    env_config = config_manager.load_environment(env)
+    raw = env_config.provider_settings.get(PROVIDER_NAME) if env_config else None
+    if not raw or not isinstance(raw, dict):
+        return []
+    if devices_declared(raw):
+        ids = [
+            instance_provider_id(PROVIDER_NAME, name, env_config.provider_settings)
+            for name in declared_instances(PROVIDER_NAME, env_config.provider_settings)
+        ]
+    else:
+        ids = [PROVIDER_NAME]
+    found: list[_OpenWrtDevice] = []
+    for provider_id in ids:
+        name = device_key_name(raw, provider_id)
+        try:
+            settings = load_settings(config_manager.base_dir, env, provider_id)
+        except (InfraFoundryError, ValueError) as exc:
+            found.append(_OpenWrtDevice(name, "", 22, False, name in regenerate, str(exc)))
+            continue
+        found.append(
+            _OpenWrtDevice(
+                name,
+                settings.address,
+                settings.ssh_port,
+                settings.ssh_host_key is not None,
+                name in regenerate,
+            )
+        )
+    return found
+
+
+def _record_openwrt_keys(
+    config_manager: Any, env: str, devices: list[_OpenWrtDevice], dry_run: bool
+) -> bool:
+    """Pin each OpenWrt device's key into the env ``secrets.yaml``; return whether one failed."""
+    failed = False
+    path = config_manager.base_dir / env / "secrets.yaml"
+    for device in devices:
+        label = f"openwrt {device.name}"
+        if device.problem:
+            console.print(f"failed    {label}: {device.problem}", markup=False)
+            failed = True
+            continue
+        if device.recorded and not device.forced:
+            console.print(f"skipped   {label}: key already recorded", markup=False)
+            continue
+        if dry_run:
+            console.print(f"would pin   {label}", markup=False)
+            continue
+        try:
+            public = host_key_store.scan_public_key(device.address, None, port=device.port)
+            host_key_store.ensure_secrets_file(
+                path, config_manager.base_dir.parent, initial="ssh_host_keys: {}\n"
+            )
+            host_key_store.write_entry(
+                path,
+                device.name,
+                {"ed25519_public": public},
+                index=f'["ssh_host_keys"]["openwrt"]["{device.name}"]',
+            )
+            fingerprint = host_key_store.fingerprint(public)
+        except (SecretError, ValueError) as exc:
+            console.print(f"failed    {label}: {exc}", markup=False)
+            failed = True
+            continue
+        console.print(f"pinned    {label} {fingerprint}", markup=False)
+    return failed
 
 
 def _apply_host_key_action(item: host_key_store.PlannedAction, path: Path) -> str:

@@ -41,6 +41,7 @@ from infrafoundry.providers.openwrt.glinet.firmware import (
 )
 from infrafoundry.providers.openwrt.glinet.rpc import GlinetRpcClient
 from infrafoundry.providers.openwrt.glinet.settings import GlinetWebSettings, load_web_settings
+from infrafoundry.providers.openwrt.host_keys import pinned_failure_hint, pinned_known_hosts
 from infrafoundry.providers.openwrt.settings import load_settings
 from infrafoundry.providers.openwrt.validator import ssh_argv
 
@@ -66,16 +67,26 @@ def _ssh_host_key_probe(config_dir: Path, env: str, provider_id: str) -> Callabl
 
     def probe() -> None:
         settings = load_settings(config_dir, env, provider_id)
-        argv = ssh_argv(settings, SSH_PROBE_COMMAND, host_key_alias=settings.address, no_auth=True)
-        result = subprocess.run(  # list argv, no shell
-            argv, capture_output=True, text=True, check=False, timeout=60
-        )
+        with pinned_known_hosts(settings) as known_hosts:
+            argv = ssh_argv(
+                settings,
+                SSH_PROBE_COMMAND,
+                host_key_alias=settings.address,
+                no_auth=True,
+                known_hosts=known_hosts,
+            )
+            result = subprocess.run(  # list argv, no shell
+                argv, capture_output=True, text=True, check=False, timeout=60
+            )
         if result.returncode == 0:
             return
         stderr = result.stderr
         if any(marker in stderr for marker in _HOST_KEY_FAILURE_MARKERS):
-            hint = host_key_hint(stderr, settings.address) or (
-                f"The host key for {settings.address} did not match the pinned key."
+            hint = (
+                pinned_failure_hint(settings)
+                if settings.ssh_host_key
+                else host_key_hint(stderr, settings.address)
+                or f"The host key for {settings.address} did not match the pinned key."
             )
             raise FirmwareUpgradeError(
                 f"ssh exited {result.returncode}: host-key check failed: {hint}"

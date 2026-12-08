@@ -175,7 +175,9 @@ def generate_keypair(name: str, run: Run = subprocess.run) -> tuple[str, str]:
     return private, _public_key(public.strip())
 
 
-def scan_public_key(address: str, jumphost: str | None, run: Run = subprocess.run) -> str:
+def scan_public_key(
+    address: str, jumphost: str | None, run: Run = subprocess.run, *, port: int = 22
+) -> str:
     """Fetch the ed25519 host key a VM presents now, with ``ssh-keyscan``.
 
     Args:
@@ -183,6 +185,7 @@ def scan_public_key(address: str, jumphost: str | None, run: Run = subprocess.ru
         jumphost: SSH destination to scan from, or None to scan locally. The hop to the
             jumphost is strict and uses the operator's ``known_hosts``.
         run: ``subprocess.run`` or a stand-in.
+        port: The SSH port; ``-p`` is only passed when it is not 22.
 
     Returns:
         The public key line without the comment.
@@ -191,13 +194,14 @@ def scan_public_key(address: str, jumphost: str | None, run: Run = subprocess.ru
         SecretError: If the scan fails or does not return exactly one valid key.
     """
     what = f"scanning the host key of '{address}'"
+    scan_opts = [*_SCAN_OPTS, *(["-p", str(port)] if port != 22 else [])]
     if jumphost:
         if jumphost.startswith("-"):
             raise SecretError(f"invalid jumphost '{jumphost}'")
-        remote = " ".join(["ssh-keyscan", *_SCAN_OPTS, shlex.quote(address)])
+        remote = " ".join(["ssh-keyscan", *scan_opts, shlex.quote(address)])
         out = _run(run, ["ssh", *_JUMP_OPTS, jumphost, remote], what)
     else:
-        out = _run(run, ["ssh-keyscan", *_SCAN_OPTS, address], what)
+        out = _run(run, ["ssh-keyscan", *scan_opts, address], what)
     lines = [ln for ln in out.splitlines() if ln.strip() and not ln.startswith("#")]
     if len(lines) != 1:
         raise SecretError(f"{what} returned {len(lines)} ed25519 keys, expected exactly one")
@@ -266,7 +270,14 @@ def ensure_secrets_file(
     return True
 
 
-def write_entry(path: Path, name: str, entry: dict[str, str], run: Run = subprocess.run) -> None:
+def write_entry(
+    path: Path,
+    name: str,
+    entry: dict[str, str],
+    run: Run = subprocess.run,
+    *,
+    index: str | None = None,
+) -> None:
     """Write ``variables.ssh_host_keys.<name>`` into an encrypted ``secrets.yaml``.
 
     The value goes to ``sops set --value-stdin`` on stdin.
@@ -277,13 +288,17 @@ def write_entry(path: Path, name: str, entry: dict[str, str], run: Run = subproc
         entry: ``{"ed25519_public": ..., "ed25519_private": ...}``; the private key is
             omitted when pinning.
         run: ``subprocess.run`` or a stand-in.
+        index: A full ``sops set`` index to write under instead, for an environment-level
+            entry such as ``["ssh_host_keys"]["openwrt"]["<device>"]`` (#1849). The name is
+            still checked.
 
     Raises:
         SecretError: If the name is not a plain identifier or ``sops`` fails.
     """
     if not _NAME_RE.match(name):
         raise SecretError(f"resource name '{name}' cannot name a host key")
-    index = f'["variables"]["{HOST_KEYS_VARIABLE}"]["{name}"]'
+    if index is None:
+        index = f'["variables"]["{HOST_KEYS_VARIABLE}"]["{name}"]'
     _run(
         run,
         ["sops", "set", "--value-stdin", str(path), index],

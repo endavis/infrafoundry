@@ -31,7 +31,7 @@ For a read-only backup of a device InfraFoundry does not manage, see [Device con
 
 - `ansible-playbook` on the controller (the `ansible` dependency of InfraFoundry provides it).
 - The `community.openwrt` collection, version 1.11.0 or later. The provider declares it, so `foundry deps check --env <env>` reports it and `foundry deps sync --env <env>` installs it.
-- Key-based SSH to the device as a user that can run `uci` and `ubus` (normally `root`). Host-key checking is always on, even when `ANSIBLE_HOST_KEY_CHECKING=False` is set in the environment. Every connection checks the key under the settings `address` (ssh `HostKeyAlias`), whatever address it reaches the device at, so the reconnect after a management-address change is checked against the key you already trust. Add the key under the plain `address`, without a port, even when `ssh_port` is not 22; for example, `ssh -o HostKeyAlias=<address> -p <port> <user>@<address>` once. After you change `address` in the settings, add the key under the new address the same way.
+- Key-based SSH to the device as a user that can run `uci` and `ubus` (normally `root`). Host-key checking is always on, even when `ANSIBLE_HOST_KEY_CHECKING=False` is set in the environment. Every connection checks the key under the settings `address` (ssh `HostKeyAlias`), whatever address it reaches the device at, so the reconnect after a management-address change is checked against the key you already trust. Add the key under the plain `address`, without a port, even when `ssh_port` is not 22; for example, `ssh -o HostKeyAlias=<address> -p <port> <user>@<address>` once. After you change `address` in the settings, add the key under the new address the same way. Or record the key in the config repo once with `foundry secrets host-keys`, so every controller verifies the same key: see [SSH host keys](#ssh-host-keys).
 - No Python on the device. The collection's modules run in `ucode`, which `infra doctor` checks for at `/usr/bin/ucode`.
 - On the device, `ubus call uci apply` must accept `rollback` and `uci confirm` must exist. `infra doctor` checks both.
 - Both apply to every UCI type except `glinet.host_allowlist`, which uses the plain `uci` CLI. `infra doctor` checks them only when a declared resource needs them (it reports them as not needed for a device that declares only an allowlist) and, when an allowlist is declared, checks that `oui-httpd.main` exists.
@@ -57,6 +57,33 @@ provider_settings:
 `secret://env_secrets/...` references resolve from the environment's SOPS secrets. Over SSH the provider stores no password; the one exception is the web password of a [`glinet.firmware`](#glinet-firmware) resource. With a `secret_backends.bitwarden` block in `settings.yaml`, `secret://bitwarden/<item>/<field>` works wherever `secret://env_secrets/...` does ([Bitwarden / Vaultwarden secret backend](../configuration/secrets-vaultwarden.md)).
 
 To manage several devices from one environment, see [Several devices per environment](#several-devices-per-environment).
+
+## SSH host keys
+
+By default a device's host key is checked against the controller's own `known_hosts`, so each controller needs it recorded once by hand. To record it once for every controller, pin it in the config repo:
+
+```bash
+foundry secrets host-keys --env dev
+```
+
+The command scans the ed25519 key of every declared device from the controller, with `ssh-keyscan`, and writes it into the environment's SOPS file `envs/<env>/secrets.yaml`. This is trust on first use, so check the printed fingerprint against the device before you rely on it.
+
+```yaml
+ssh_host_keys:
+  openwrt:
+    office:   # the device name under devices:, or "openwrt" for a flat configuration
+      ed25519_public: "ssh-ed25519 AAAA..."
+```
+
+- A device with a recorded key is skipped. `--regenerate <device>` scans it again and replaces the key; use it after the device was reset or reinstalled.
+- `--dry-run` prints `would pin` and scans nothing. `--package` limits the run to packages and skips devices.
+- A device that cannot be reached prints `failed` and the command exits 1; the other devices are still recorded.
+- With a recorded key, every SSH connection to the device (the apply and plan runs, `infra doctor`, `glinet.tailscale`, the firmware upgrade's host-key check and the certificate install) uses `StrictHostKeyChecking=yes` against a pinned `known_hosts` file that holds only that key, with `HostKeyAlias` set to `address`. A different key is refused, and the error names the `ssh_host_keys.openwrt.<device>.ed25519_public` path and the `--regenerate` fix, never the key.
+- Without a recorded key nothing changes.
+- A `ProxyJump` in your ssh configuration is not supported for a pinned device: the key is checked for the device you connect to directly.
+- `infra doctor` reports `openwrt_host_key` when the recorded value is not an ed25519 public key.
+
+The decision is in [ADR-0050](../decisions/0050-openwrt-device-ssh-host-keys-are-recorded-in-the-config-repo-with-explicit-trust-on-first-use.md).
 
 ## Several devices per environment
 

@@ -79,11 +79,13 @@ from .glinet.tailscale import (
 )
 from .glinet.tailscale_release import default_release_source
 from .glinet.targets import device_provider_id, target_matches_device
+from .host_keys import known_hosts_line, pinned_options_string
 from .schema import SPECS, Desired, check_resources, desired_from_resources
 from .settings import PROVIDER_NAME, OpenWrtSettings, load_settings
 from .validator import COLLECTION, OpenWrtValidator
 
 INVENTORY_HOST = "openwrt"
+KNOWN_HOSTS_NAME = "known_hosts"
 ANSIBLE_CFG = (
     "[defaults]\n"
     "host_key_checking = True\n"
@@ -311,7 +313,8 @@ class OpenWrtProvider(
         spec = self._run_spec(mode, selected, index, add_only or bool(targets))
         self.ensure_directories()
         self._write_ansible_file("ansible.cfg", ANSIBLE_CFG)
-        self._write_ansible_file("inventory.yml", self._render_inventory(settings))
+        known_hosts = self._write_known_hosts(settings)
+        self._write_ansible_file("inventory.yml", self._render_inventory(settings, known_hosts))
         play = build_playbook(settings, spec.items)
         self._write_ansible_file(PLAYBOOK_NAME, dump_playbook(play))
         tags = sorted({d.name for d in spec.items}) if targets else []
@@ -623,19 +626,38 @@ class OpenWrtProvider(
             forgotten=forgotten,
         )
 
+    def _write_known_hosts(self, settings: OpenWrtSettings) -> Path | None:
+        """Write the pinned ``known_hosts`` next to the inventory, or remove a stale one.
+
+        Returns:
+            The file's absolute path, or None when no host key is recorded for the device.
+        """
+        path = Path(self.ansible_dir) / KNOWN_HOSTS_NAME
+        if not settings.ssh_host_key:
+            path.unlink(missing_ok=True)
+            return None
+        path.write_text(known_hosts_line(settings.address, settings.ssh_host_key) + "\n")
+        path.chmod(0o600)
+        return path.resolve()
+
     @staticmethod
-    def _render_inventory(settings: OpenWrtSettings) -> str:
+    def _render_inventory(settings: OpenWrtSettings, known_hosts: Path | None = None) -> str:
         """Render the inventory; it holds the address, port, user and key path only.
 
         Every connection checks the device's host key under the settings address
         (``HostKeyAlias``), so the reconnect after a management-address change is
-        checked against the same known key instead of failing on an unknown host.
+        checked against the same known key instead of failing on an unknown host. With a
+        recorded key the check is strict against the pinned ``known_hosts`` file alone.
         """
         entry: dict[str, Any] = {
             "ansible_host": settings.address,
             "ansible_port": settings.ssh_port,
             "ansible_user": settings.ssh_user,
-            "ansible_ssh_common_args": f"-o HostKeyAlias={settings.address}",
+            "ansible_ssh_common_args": (
+                pinned_options_string(known_hosts, settings.address)
+                if known_hosts is not None
+                else f"-o HostKeyAlias={settings.address}"
+            ),
         }
         if settings.ssh_private_key_file:
             entry["ansible_ssh_private_key_file"] = settings.ssh_private_key_file

@@ -89,6 +89,12 @@ class TestScan:
         argv, _ = run.calls[0]
         assert argv == ["ssh-keyscan", "-T", "10", "-t", "ed25519", "192.0.2.10"]
 
+    def test_port_is_passed_when_not_22(self) -> None:
+        run = FakeRun(stdout=self.LINE)
+        scan_public_key("192.0.2.10", None, run, port=2222)
+        argv, _ = run.calls[0]
+        assert argv == ["ssh-keyscan", "-T", "10", "-t", "ed25519", "-p", "2222", "192.0.2.10"]
+
     def test_via_jumphost_is_strict_and_quotes_the_address(self) -> None:
         run = FakeRun(stdout=self.LINE)
         assert scan_public_key("host name;id", "ansible@jump.example", run) == PUBLIC
@@ -180,6 +186,13 @@ class TestSopsFile:
         ]
         assert "SENTINEL" not in " ".join(argv)
         assert json.loads(kwargs["input"]) == entry
+
+    def test_write_entry_with_an_explicit_index(self, tmp_path: Path) -> None:
+        run = FakeRun()
+        index = '["ssh_host_keys"]["openwrt"]["office"]'
+        write_entry(tmp_path / "s.yaml", "office", {"ed25519_public": PUBLIC}, run, index=index)
+        argv, _ = run.calls[0]
+        assert argv[-1] == index
 
     @pytest.mark.parametrize("name", ['a"]["b', "a b", "", "a.b"])
     def test_write_entry_rejects_names_that_could_alter_the_path(
