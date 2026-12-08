@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796744634706,
+  "lastUpdate": 1796759762590,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -10150,6 +10150,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000026752624943158902",
             "extra": "mean: 162.07760759880472 usec\nrounds: 6580"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "dedb495ab2c10b1ef87ab5293b1fc45219ef5ab5",
+          "message": "feat: resolve secret:// uris in package variables (merges PR #1853, addresses #1852)\n\nA package variable whose whole value is a secret://<backend>/<key> URI, in\nsecrets.yaml or infrafoundry.yml, is resolved when a script handler runs,\nthrough the same resolver and backends as the other bridges. The value\nreaches INFRAFOUNDRY_VAR_*, INFRAFOUNDRY_PACKAGE_VARS and the jumphost stdin\nJSON. Packages without such variables never load the environment or start bw.\nResource templates keep rendering the URI, so no vault value is written to\ngenerated/ and existing VMs' user-data is unchanged. infra plan checks each\nURI offline and warns when one is embedded in a larger template string.\n\nThe #1834 test that pinned package variables as unresolved now expects the\nresolved value, as this feature intends.\n\nAddresses #1852\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T19:55:20Z",
+          "tree_id": "5b4a279c6fe49a3c9b8bb26d252158222e5d09a8",
+          "url": "https://github.com/endavis/infrafoundry/commit/dedb495ab2c10b1ef87ab5293b1fc45219ef5ab5"
+        },
+        "date": 1796759761508,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 89.84509539520371,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00013396197773711183",
+            "extra": "mean: 11.13026810869616 msec\nrounds: 92"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 13656.778587992514,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000008027752550523862",
+            "extra": "mean: 73.22371037626931 usec\nrounds: 14909"
           }
         ]
       }
