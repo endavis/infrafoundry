@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796695353342,
+  "lastUpdate": 1796724645255,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -9770,6 +9770,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000026562223595428672",
             "extra": "mean: 166.53318963143957 usec\nrounds: 6539"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c2227b3bf4776f1a81ce28a2b0f50938d3b18957",
+          "message": "feat: resolve secret uris in handler env and give the reverse-proxy handler its own ssh key (merges PR #1834, addresses #1833)\n\nScript handlers now resolve custom env values that are whole secret://\nURIs (env_secrets, bitwarden) when they run, through the environment's\nsecret lookup; an unresolvable URI fails the handler naming the URI,\nnever a value.\n\nThe reverse-proxy blueprint takes an optional automation key pair. The\nVM's cloud-init adds the public key (through a new generic\ncloud_init_extra VM setting), an existing VM gets it installed once\nthrough the operator's agent, and the after_apply handler loads the\nprivate key from stdin into a private short-lived ssh-agent and reaches\nthe VM through a ProxyCommand hop, so it no longer depends on the\njumphost user's agent and the key never lands on disk or the jumphost.\nWithout the inputs nothing changes.\n\nAddresses #1833\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T10:10:01Z",
+          "tree_id": "fc98967418b3aa874130ece073665b938e697f85",
+          "url": "https://github.com/endavis/infrafoundry/commit/c2227b3bf4776f1a81ce28a2b0f50938d3b18957"
+        },
+        "date": 1796724644333,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 90.76082808371966,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00030198053915116634",
+            "extra": "mean: 11.017969107527087 msec\nrounds: 93"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12770.004859065435,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000069261836616555635",
+            "extra": "mean: 78.308505833504 usec\nrounds: 13714"
           }
         ]
       }
