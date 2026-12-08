@@ -185,3 +185,4 @@ The Issue contains the full discussion; the ADR summarizes the outcome.
 | [0046](0046-transient-provider-instances-are-skipped-when-a-tcp-probe-finds-them-unreachable.md) | Transient provider instances are skipped when a TCP probe finds them unreachable | Accepted |
 | [0047](0047-a-hosting-instance-lists-the-extra-tailnet-devices-removed-when-it-is-destroyed.md) | A hosting instance lists the extra tailnet devices removed when it is destroyed | Accepted |
 | [0048](0048-state-database-moves-between-backends-by-a-core-copy-command.md) | State database moves between backends by a Core copy command | Accepted |
+| [0049](0049-proxmox-corosync-links-are-managed-additively-by-a-direct-runner-that-edits-corosyncconf-over-ssh.md) | Proxmox corosync links are managed additively by a direct runner that edits corosync.conf over SSH | Accepted |

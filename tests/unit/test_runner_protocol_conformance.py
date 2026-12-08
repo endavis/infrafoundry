@@ -34,6 +34,7 @@ from infrafoundry.core.runners.ontap_rest_runner import OntapRestRunner
 from infrafoundry.core.runners.opentofu_runner import OpenTofuRunner
 from infrafoundry.core.runners.openwrt_ansible_runner import OpenWrtAnsibleRunner
 from infrafoundry.core.runners.opnsense_direct_runner import OPNsenseDirectRunner
+from infrafoundry.core.runners.proxmox_corosync_runner import ProxmoxCorosyncRunner
 from infrafoundry.core.runners.pulumi_runner import PulumiRunner
 from infrafoundry.core.runners.pyinfra_runner import PyInfraRunner
 from infrafoundry.core.runners.qnap_rest_runner import QnapRestRunner
@@ -52,6 +53,7 @@ PlanCapable = (
     | QnapRestRunner
     | OntapRestRunner
     | AiqumRestRunner
+    | ProxmoxCorosyncRunner
 )
 DestroyCapable = (
     TerraformRunner
@@ -63,6 +65,7 @@ DestroyCapable = (
     | QnapRestRunner
     | OntapRestRunner
     | AiqumRestRunner
+    | ProxmoxCorosyncRunner
 )
 
 
@@ -98,7 +101,8 @@ def _as_drift_detectable(
     | OpenWrtAnsibleRunner
     | QnapRestRunner
     | OntapRestRunner
-    | AiqumRestRunner,
+    | AiqumRestRunner
+    | ProxmoxCorosyncRunner,
 ) -> DriftDetectable:
     """Return the runner typed as ``DriftDetectable``; mypy rejects this if one drifts."""
     return runner
@@ -117,6 +121,7 @@ ALL_RUNNERS = [
     QnapRestRunner,
     OntapRestRunner,
     AiqumRestRunner,
+    ProxmoxCorosyncRunner,
 ]
 DESTROY_RUNNERS = [
     TerraformRunner,
@@ -128,6 +133,7 @@ DESTROY_RUNNERS = [
     QnapRestRunner,
     OntapRestRunner,
     AiqumRestRunner,
+    ProxmoxCorosyncRunner,
 ]
 
 
@@ -247,3 +253,9 @@ def test_pulumi_plan_failure_carries_stderr_as_error(tmp_path: Path) -> None:
     assert result["success"] is False
     assert result["exit_code"] == 1
     assert result["error"] == "stack not found"
+
+
+def test_proxmox_corosync_runner_is_drift_detectable_and_not_managed_set() -> None:
+    runner = ProxmoxCorosyncRunner()
+    assert isinstance(_as_drift_detectable(runner), DriftDetectable)
+    assert not isinstance(runner, DispatchesManagedSet)

@@ -3,6 +3,9 @@
 from infrafoundry.providers.proxmox.validators.container_config_validator import (
     ContainerConfigValidator,
 )
+from infrafoundry.providers.proxmox.validators.corosync_config_validator import (
+    CorosyncConfigValidator,
+)
 from infrafoundry.providers.proxmox.validators.network_validator import NetworkValidator
 from infrafoundry.providers.proxmox.validators.node_validator import NodeValidator
 from infrafoundry.providers.proxmox.validators.sdn_config_validator import SDNConfigValidator
@@ -19,6 +22,7 @@ from infrafoundry.providers.proxmox.validators.vmid_validator import VMIDValidat
 
 __all__ = [
     "ContainerConfigValidator",
+    "CorosyncConfigValidator",
     "NetworkValidator",
     "NodeValidator",
     "SDNConfigValidator",

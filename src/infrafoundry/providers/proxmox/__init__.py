@@ -2,6 +2,7 @@
 
 import copy
 import ipaddress
+import logging
 import os
 import shlex
 from pathlib import Path, PurePosixPath
@@ -31,6 +32,7 @@ from infrafoundry.core.validation_helpers import resolved_env_or_report
 from .validator import ProxmoxValidator
 from .validators import (
     ContainerConfigValidator,
+    CorosyncConfigValidator,
     SDNConfigValidator,
     StorageConfigValidator,
     TemplateConfigValidator,
@@ -43,6 +45,11 @@ if TYPE_CHECKING:
     from infrafoundry.providers.plugin_type import ProviderMetadata
 
     from .api_client import ProxmoxClient
+    from .corosync.manager import CorosyncApplyResult, CorosyncManager
+    from .corosync.plan import CorosyncPlan
+    from .corosync.spec import CorosyncSpec
+
+logger = logging.getLogger(__name__)
 
 
 def _customized_image_filename(filename: str) -> str:
@@ -364,6 +371,7 @@ class ProxmoxProvider(
             templates=resources_by_type.get("template", []),
             sdn_zones=resources_by_type.get("sdn_zone", []),
             sdn_vnets=resources_by_type.get("sdn_vnet", []),
+            corosync=resources_by_type.get("corosync", []),
         )
         run_validators(
             (
@@ -372,6 +380,7 @@ class ProxmoxProvider(
                 ContainerConfigValidator(report),
                 TemplateConfigValidator(report),
                 SDNConfigValidator(report),
+                CorosyncConfigValidator(report),
             ),
             context,
         )
@@ -840,6 +849,7 @@ class ProxmoxProvider(
             "trigger",
             "sdn_zone",
             "sdn_vnet",
+            "corosync",
         ]
 
     @override
@@ -907,6 +917,111 @@ class ProxmoxProvider(
         settings = resolve_secret_settings(env_config, settings) or {}
         return ProxmoxClient.from_provider_settings(cast(ProxmoxProviderSettings, settings))
 
+    def generate_proxmox_corosync(self, resources: list[ResourceConfig]) -> None:
+        """Dispatch hook for ``ProxmoxCorosyncRunner``; the runner works from the API and SSH."""
+
+    @staticmethod
+    def _corosync_spec(
+        resources: list[ResourceConfig], target_resources: list[str] | None
+    ) -> "CorosyncSpec | None":
+        """Return the spec of the one corosync resource in scope, or None."""
+        from .corosync.spec import spec_from_resource
+
+        for resource in resources:
+            if resource.type != "corosync":
+                continue
+            if target_resources and resource.name not in target_resources:
+                continue
+            return spec_from_resource(resource)
+        return None
+
+    def _corosync_manager(self) -> "CorosyncManager":
+        """Build the corosync manager from the environment's API and SSH settings.
+
+        Raises:
+            RuntimeError: If the environment config or the API credentials are missing.
+        """
+        from .corosync.manager import CorosyncManager
+        from .corosync.ssh import NodeSsh
+
+        env_config = self._load_environment_config()
+        client = self._api_client()
+        if env_config is None or client is None:
+            raise RuntimeError(
+                "no Proxmox API credentials in the environment config; cannot manage corosync links"
+            )
+        ssh = env_config.get_ssh_config("proxmox")
+        key = ssh.key_path if ssh and ssh.key_path else None
+        return CorosyncManager(
+            client,
+            NodeSsh(
+                user=(ssh.user if ssh and ssh.user else os.getenv("USER", "root")),
+                key_file=os.path.expanduser(key) if key else None,
+                port=ssh.port if ssh else 22,
+            ),
+        )
+
+    def corosync_plan(
+        self,
+        env_name: str,
+        resources: list[ResourceConfig],
+        *,
+        target_resources: list[str] | None = None,
+    ) -> "CorosyncPlan":
+        """Plan the corosync link additions; called by ``ProxmoxCorosyncRunner``.
+
+        Args:
+            env_name: Environment name.
+            resources: This provider's resources.
+            target_resources: Restrict to these resource names.
+        """
+        from .corosync.plan import CorosyncPlan
+
+        spec = self._corosync_spec(resources, target_resources)
+        if spec is None:
+            return CorosyncPlan()
+        logger.debug("corosync plan for %s in %s", spec.name, env_name)
+        return self._corosync_manager().plan(spec)
+
+    def corosync_apply(
+        self,
+        env_name: str,
+        resources: list[ResourceConfig],
+        *,
+        target_resources: list[str] | None = None,
+    ) -> "CorosyncApplyResult":
+        """Apply the corosync link additions; called by ``ProxmoxCorosyncRunner``.
+
+        Args:
+            env_name: Environment name.
+            resources: This provider's resources.
+            target_resources: Restrict to these resource names.
+        """
+        from .corosync.manager import CorosyncApplyResult
+
+        spec = self._corosync_spec(resources, target_resources)
+        if spec is None:
+            return CorosyncApplyResult()
+        logger.debug("corosync apply for %s in %s", spec.name, env_name)
+        return self._corosync_manager().apply(spec)
+
+    def corosync_destroy(
+        self,
+        env_name: str,
+        resources: list[ResourceConfig],
+        *,
+        target_resources: list[str] | None = None,
+    ) -> "CorosyncApplyResult":
+        """Do nothing: corosync links are never removed by destroy."""
+        from .corosync.manager import CorosyncApplyResult
+
+        result = CorosyncApplyResult()
+        if self._corosync_spec(resources, target_resources) is not None:
+            message = "corosync links are never removed by destroy"
+            logger.info("%s (%s)", message, env_name)
+            result.warnings.append(message)
+        return result
+
     @override
     def get_dependencies(self) -> dict[str, list[str]]:
         """Get resource dependencies."""
@@ -919,6 +1034,7 @@ class ProxmoxProvider(
             "trigger": [],
             "sdn_zone": [],
             "sdn_vnet": ["sdn_zone"],
+            "corosync": [],
         }
 
 
@@ -960,6 +1076,14 @@ def register() -> "ProviderMetadata":
         version="0.1.0",
         description="Proxmox Virtual Environment provider",
         provider_class=ProxmoxProvider,
-        resource_types=["vm", "container", "template", "network", "storage", "trigger"],
+        resource_types=[
+            "vm",
+            "container",
+            "template",
+            "network",
+            "storage",
+            "trigger",
+            "corosync",
+        ],
         cli_registration=register_cli,
     )

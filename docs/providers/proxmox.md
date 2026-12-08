@@ -25,6 +25,7 @@ the `bpg/proxmox` Terraform provider.
 | `trigger` | Lightweight `terraform_data` marker for script-only packages |
 | `sdn_zone` | Cluster-wide SDN zone (VXLAN) |
 | `sdn_vnet` | SDN vnet in a zone; VMs and containers attach to it as a bridge |
+| `corosync` | Redundant corosync links of the cluster; added over SSH, never removed |
 
 ## Prerequisites
 
@@ -438,6 +439,56 @@ A VM or container attaches by using the vnet as its bridge
 - **Empty packages.** `-p <package>` is an error when the package declares no resources
   (for plan, apply, destroy and doctor). An empty selection would otherwise mean "no
   filter" and act on the whole environment.
+
+### Corosync links
+
+A `corosync` resource gives the cluster redundant corosync links: a second network the nodes
+fall back to when the first fails. The Proxmox API cannot add links, so a direct runner
+(`proxmox_corosync`) edits `/etc/pve/corosync.conf` on one node over SSH, following Proxmox's
+"Adding Redundant Links" procedure. Terraform is not involved: the resource emits no `.tf`.
+The file is `envs/<env>/proxmox/corosync.yaml`, and an environment has at most one.
+
+```yaml
+corosync:
+  - name: cluster
+    edit_node: pve1            # optional; default is the first node below
+    links:
+      - { link: 0 }
+      - { link: 1, knet_link_priority: 10 }
+    nodes:
+      pve1: { ring0_addr: 192.0.2.11, ring1_addr: 198.51.100.11 }
+      pve2: { ring0_addr: 192.0.2.12, ring1_addr: 198.51.100.12, ssh_host: 192.0.2.12 }
+      pve3: { ring0_addr: 192.0.2.13, ring1_addr: 198.51.100.13 }
+```
+
+- **Additive only.** Links and node addresses are added, never removed or re-addressed. The
+  config is the full truth for links: a live link the config omits, a different address or
+  `knet_link_priority` on an existing link, and a node that is in the cluster but not the
+  config (or the other way round) are all refused. Node join and leave are out of scope.
+  Addresses that are hostnames are compared as written in the file.
+- **Offline checks.** On generate, link numbers must be 0 to 7 without duplicates, every node
+  needs a `ringN_addr` for every declared link and none for an undeclared one, addresses are
+  IP literals or hostnames and unique per link, and `edit_node` must be a declared node.
+- **Plan.** `infra plan` reads the cluster through the API and prints
+  `add link 1: pve1=198.51.100.11, ...`. It refuses when the cluster is not quorate or a new
+  address is not on one of the node's interfaces. A refusal fails the plan.
+- **Apply.** It plans again, then reads `corosync.conf` on `edit_node`, adds the interface
+  blocks and `ringN_addr` lines, raises `totem.config_version` by one and checks the new text.
+  One remote script then verifies the file's sha256 is unchanged (otherwise it stops with
+  "changed concurrently"), copies it to `/etc/pve/corosync.conf.infrafoundry-bak`, and swaps
+  the new file in. A plan with no changes makes no SSH call and does not bump the version.
+- **Verification.** For up to 120 seconds the run polls until the cluster is quorate, the API
+  shows every new address, and `corosync-cfgtool -s` on every node reports every declared link
+  as `connected` or `localhost` for every peer. On a timeout the run fails and names the
+  backup file. It does not roll back or restart corosync; check `pvecm status` and
+  `corosync-cfgtool -s` first.
+- **SSH.** The user, key and port come from the environment's `ssh` settings for `proxmox`,
+  the user defaulting to `$USER`. A user other than `root` needs passwordless `sudo`. Each node's
+  host key must be in your `known_hosts` ([ADR-0033](../decisions/0033-package-ssh-connections-check-host-keys-against-the-operators-known-hosts.md)).
+  The target is the node name, or `ssh_host` when set.
+- **Destroy.** `infra destroy` prints that corosync links are never removed and changes nothing.
+
+See [ADR-0049](../decisions/0049-proxmox-corosync-links-are-managed-additively-by-a-direct-runner-that-edits-corosyncconf-over-ssh.md) for the decision.
 
 ## Provider CLI
 
