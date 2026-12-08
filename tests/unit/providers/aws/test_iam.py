@@ -62,6 +62,32 @@ class TestValidator:
         failed = _failed(_report(iam_user(), iam_policy(name)))
         assert f"aws_iam_policy_{name}_name" in failed
 
+    def test_description_comma_rejected(self) -> None:
+        report = _report(iam_user(description="Read-only access, for backups"))
+        failed = _failed(report)
+        assert "aws_iam_user_svc-backup_description_chars" in failed
+        msg = " ".join(r.message for r in report.results if not r.passed)
+        assert "svc-backup" in msg
+        assert "letters, numbers, spaces" in msg
+
+    @pytest.mark.parametrize(
+        "description", ["Backup user: state/bucket_1 = a+b-c@x.y", "Café 数据"]
+    )
+    def test_description_plain_accepted(self, description: str) -> None:
+        assert not _failed(_report(iam_user(description=description)))
+
+    def test_tag_key_and_value_chars(self) -> None:
+        failed = _failed(_report(iam_user(tags={"bad,key": "ok", "good": "bad;value"})))
+        assert "aws_iam_user_svc-backup_tag_bad,key_key_chars" in failed
+        assert "aws_iam_user_svc-backup_tag_good_value_chars" in failed
+
+    def test_tag_lengths(self) -> None:
+        assert not _failed(_report(iam_user(tags={"k" * 128: "v" * 256})))
+        failed = _failed(_report(iam_user(description="d" * 257, tags={"k" * 129: "v" * 257})))
+        assert "aws_iam_user_svc-backup_description_length" in failed
+        assert f"aws_iam_user_svc-backup_tag_{'k' * 129}_key_length" in failed
+        assert f"aws_iam_user_svc-backup_tag_{'k' * 129}_value_length" in failed
+
     def test_description_and_tags(self) -> None:
         failed = _failed(_report(iam_user(description=3, tags={"a": 1})))
         assert {"aws_iam_user_svc-backup_description", "aws_iam_user_svc-backup_tags"} <= failed

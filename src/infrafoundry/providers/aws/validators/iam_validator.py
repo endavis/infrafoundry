@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any, override
 
 from infrafoundry.core.protocols import SpecializedValidator
@@ -17,6 +18,17 @@ USER_NAME_MAX = 64
 POLICY_NAME_MAX = 128
 STATEMENT_KEYS = frozenset({"sid", "effect", "actions", "resources"})
 EFFECTS = ("Allow", "Deny")
+TAG_KEY_MAX = 128
+TAG_VALUE_MAX = 256
+TAG_EXTRA_CHARS = frozenset("_.:/=+-@")
+TAG_ALLOWED = "letters, numbers, spaces and _ . : / = + - @"
+
+
+def _tag_text_ok(text: str) -> bool:
+    """Return True if every character is one IAM tags accept (L*, Z*, N* or _.:/=+-@)."""
+    return all(
+        ch in TAG_EXTRA_CHARS or unicodedata.category(ch)[0] in ("L", "Z", "N") for ch in text
+    )
 
 
 def _string_list(value: Any) -> bool:
@@ -72,6 +84,8 @@ class IamValidator(SpecializedValidator[AWSConfigContext]):
             fail(
                 self.report, f"{prefix}_description", f"iam_user '{name}': description must be text"
             )
+        elif isinstance(description, str):
+            self._check_tag_text(name, f"{prefix}_description", "description", description, "value")
         tags = config.get("tags")
         if tags is not None and (
             not isinstance(tags, dict)
@@ -81,6 +95,32 @@ class IamValidator(SpecializedValidator[AWSConfigContext]):
                 self.report,
                 f"{prefix}_tags",
                 f"iam_user '{name}': tags must be a mapping of text to text",
+            )
+        elif isinstance(tags, dict):
+            for key, value in tags.items():
+                self._check_tag_text(
+                    name, f"{prefix}_tag_{key}_key", f"tag key {key!r}", key, "key"
+                )
+                self._check_tag_text(
+                    name, f"{prefix}_tag_{key}_value", f"tag {key!r} value", value, "value"
+                )
+
+    def _check_tag_text(self, name: str, check: str, label: str, text: str, kind: str) -> None:
+        """Check one IAM tag key or value against IAM's characters and length."""
+        limit = TAG_KEY_MAX if kind == "key" else TAG_VALUE_MAX
+        if not _tag_text_ok(text):
+            fail(
+                self.report,
+                f"{check}_chars",
+                f"iam_user '{name}': {label} has characters IAM tags refuse; "
+                f"allowed: {TAG_ALLOWED}",
+            )
+        if len(text) > limit:
+            fail(
+                self.report,
+                f"{check}_length",
+                f"iam_user '{name}': {label} is {len(text)} characters; "
+                f"IAM tag {kind}s allow at most {limit}",
             )
 
     def _check_user_ref(self, rtype: str, name: str, config: dict[str, Any], users: Any) -> None:

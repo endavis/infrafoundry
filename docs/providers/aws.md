@@ -256,8 +256,8 @@ All three render into `iam.tf`. `iam_policy` and `iam_access_key` depend on the 
 | Field | Required | Description |
 |-------|----------|-------------|
 | `name` | Yes | The user name. Up to 64 characters matching `^[A-Za-z][A-Za-z0-9_-]*$` |
-| `description` | No | Rendered as the `Description` tag; `aws_iam_user` has no description argument |
-| `tags` | No | Extra tags, a mapping of text to text |
+| `description` | No | Rendered as the `Description` tag; `aws_iam_user` has no description argument. IAM tag values accept only letters, numbers, spaces and `_ . : / = + - @` (so no commas or semicolons) and at most 256 characters; validation rejects anything else before Terraform runs |
+| `tags` | No | Extra tags, a mapping of text to text. Keys (at most 128 characters) and values (at most 256) accept only the same characters as `description` |
 
 `iam_policy` (an inline policy, `aws_iam_user_policy`, on one user):
 
