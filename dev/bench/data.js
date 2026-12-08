@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796737361948,
+  "lastUpdate": 1796737688823,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -9998,6 +9998,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000012157737650447019",
             "extra": "mean: 104.26515625298494 usec\nrounds: 10515"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d7d78c3007e4205e17020348776429de1113dc12",
+          "message": "fix: resolve {{ secrets.xxx }} in handler env through the environment loader (merges PR #1846, addresses #1835)\n\nA script handler's env values using {{ secrets.<path> }} were only resolved when a\nsecret_resolver was set, which no production bus ever has, so scripts received the\nliteral template. Resolve them against the environment's secrets through the bus's\nenv_config_loader. A path that cannot be resolved now fails the handler naming the\nenv key and path, never a value, instead of silently giving an empty string.\n\nAddresses #1835\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T13:47:17Z",
+          "tree_id": "62da15c304684852b5046390d6244898802d15ae",
+          "url": "https://github.com/endavis/infrafoundry/commit/d7d78c3007e4205e17020348776429de1113dc12"
+        },
+        "date": 1796737687811,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 46.19680358425951,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00035853593128619876",
+            "extra": "mean: 21.64651929166646 msec\nrounds: 48"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 5959.267668763227,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000021683205360563087",
+            "extra": "mean: 167.8058539376765 usec\nrounds: 6552"
           }
         ]
       }
