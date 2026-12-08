@@ -34,8 +34,10 @@ Trusting whatever answers lets a host on the path read credentials and receive c
 ## Related Issues
 - Issue #1588: check ssh host keys for package connections to jumphosts, ESXi and Proxmox hosts
 - Issue #1581: pin pre-generated ssh host keys for VMs built by blueprints (ADR-0032)
+- Issue #1849: record openwrt device ssh host keys in the config repo, an explicit trust-on-first-use exception (ADR-0050)
 
 ## Related Documentation
 - [SSH Host Key Checking](../guides/ssh-host-key-checking.md)
 - [Validation and Pre-Flight Checks: Jumphost Preflight](../usage/validation.md#jumphost-preflight)
 - [ADR-0032: Blueprint VMs get pre-generated SSH host keys that scripts pin](0032-blueprint-vms-get-pre-generated-ssh-host-keys-that-scripts-pin.md)
+- [ADR-0050: OpenWrt device SSH host keys are recorded in the config repo with explicit trust on first use](0050-openwrt-device-ssh-host-keys-are-recorded-in-the-config-repo-with-explicit-trust-on-first-use.md)

@@ -18,6 +18,15 @@ from .devices import device_settings, validate_devices_settings
 from .glinet.firmware import FIRMWARE_TYPE, check_firmware_resources
 from .glinet.settings import web_settings_problems
 from .glinet.tailscale import TAILSCALE_TYPE, check_tailscale_resources
+from .host_keys import (
+    device_key_name,
+    is_host_key_failure,
+    pinned_failure_hint,
+    pinned_known_hosts,
+    pinned_ssh_options,
+    recorded_host_key,
+    secrets_path,
+)
 from .schema import SPECS, check_resources, needs_generic_uci
 from .settings import (
     PROVIDER_NAME,
@@ -56,6 +65,7 @@ def ssh_argv(
     host_key_alias: str | None = None,
     *,
     no_auth: bool = False,
+    known_hosts: Path | None = None,
 ) -> list[str]:
     """Build the ssh command for one fixed remote command.
 
@@ -68,9 +78,14 @@ def ssh_argv(
             firmware upgrade's post-reboot probe uses the settings address).
         no_auth: Switch authentication off (``PreferredAuthentications=none``) and pass no
             identity file, so the connection verifies the host key and nothing else.
+        known_hosts: A pinned ``known_hosts`` file holding the device's recorded key. The
+            connection then checks strictly against it alone, under the settings address.
+            Without it the argv is unchanged.
     """
     argv = ["ssh", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={settings.connect_timeout}"]
-    if host_key_alias:
+    if known_hosts is not None:
+        argv += pinned_ssh_options(known_hosts, settings.address)
+    elif host_key_alias:
         argv += ["-o", "StrictHostKeyChecking=yes", "-o", f"HostKeyAlias={host_key_alias}"]
     if no_auth:
         argv += ["-o", "PreferredAuthentications=none"]
@@ -135,6 +150,8 @@ class OpenWrtValidator:
                 message=finding.message,
                 level=finding.level,
             )
+        if settings is not None:
+            self._check_host_key()
         self._check_firmware(resources)
         for finding in check_tailscale_resources(resources):
             self.report.add_check(
@@ -142,6 +159,20 @@ class OpenWrtValidator:
                 passed=False,
                 message=finding.message,
                 level=finding.level,
+            )
+
+    def _check_host_key(self) -> None:
+        """Report a malformed recorded host key; note a valid one."""
+        raw = self.env_config.provider_settings.get(PROVIDER_NAME) or {}
+        name = device_key_name(raw if isinstance(raw, dict) else None, self.provider_name)
+        try:
+            key = recorded_host_key(self.env_config.secrets, name)
+        except ValueError as exc:
+            self.report.add_check("openwrt_host_key", False, str(exc))
+            return
+        if key is not None:
+            self.report.add_check(
+                "openwrt_host_key", True, f"host key pinned from {secrets_path(name)}"
             )
 
     def _check_firmware(self, resources: list[ResourceConfig]) -> None:
@@ -224,16 +255,16 @@ class OpenWrtValidator:
             self.report.add_check("openwrt_connectivity", False, str(exc))
             return
         try:
-            result = self._run(ssh_argv(settings, PROBE_COMMAND))
+            with pinned_known_hosts(settings) as known_hosts:
+                result = self._run(ssh_argv(settings, PROBE_COMMAND, known_hosts=known_hosts))
         except (OSError, subprocess.SubprocessError) as exc:
             self.report.add_check("openwrt_connectivity", False, f"ssh probe failed: {exc}")
             return
         if result.returncode != 0:
-            self.report.add_check(
-                "openwrt_connectivity",
-                False,
-                f"ssh probe exited {result.returncode}: {result.stderr.strip()[:200]}",
-            )
+            message = f"ssh probe exited {result.returncode}: {result.stderr.strip()[:200]}"
+            if settings.ssh_host_key and is_host_key_failure(result.stderr):
+                message += f". {pinned_failure_hint(settings)}"
+            self.report.add_check("openwrt_connectivity", False, message)
             return
         self.report.add_check("openwrt_connectivity", True, "device reachable over ssh")
         listing = result.stdout

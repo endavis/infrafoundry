@@ -198,6 +198,16 @@ The `k3s-cluster` blueprint writes the cluster's kubeconfig on the controller th
 
 See the [k3s-cluster blueprint README](https://github.com/endavis/infrafoundry/blob/main/blueprints/k3s-cluster/README.md).
 
+## OpenWrt Device Host Keys
+
+The `openwrt` provider checks each router's SSH host key strictly, and a new controller has none of them in its `known_hosts`, so `infra plan` fails with `Host key verification failed.`. Record the keys once from a controller that reaches the devices, and every controller with the config repo uses them:
+
+```bash
+foundry secrets host-keys --env dev
+```
+
+The keys are stored in `envs/<env>/secrets.yaml`, so the additional controller needs the age key like for any other secret. See [OpenWrt Provider: SSH host keys](../providers/openwrt.md#ssh-host-keys).
+
 ## Related Documentation
 
 - [State Management](../architecture/state-management.md)

@@ -8,7 +8,7 @@ controller already uses; the provider stores no password.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +20,7 @@ from infrafoundry.providers.openwrt.devices import (
     devices_declared,
     validate_devices_settings,
 )
+from infrafoundry.providers.openwrt.host_keys import device_key_name, recorded_host_key
 from infrafoundry.secrets.environment import resolved_provider_settings
 
 PROVIDER_NAME = "openwrt"
@@ -47,6 +48,10 @@ class OpenWrtSettings:
     ssh_private_key_file: str | None = None
     rollback_timeout: int = DEFAULT_ROLLBACK_TIMEOUT
     connect_timeout: int = DEFAULT_CONNECT_TIMEOUT
+    ssh_host_key: str | None = None
+    """The recorded ed25519 host key (``ssh-ed25519 AAAA...``); None keeps the controller's own."""
+    host_key_name: str | None = None
+    """The name the host key is recorded under, for messages."""
 
     @property
     def reconnect_timeout(self) -> int:
@@ -142,4 +147,10 @@ def load_settings(
         raise OpenWrtSettingsError(
             f"openwrt device '{device}' is not declared under provider_settings.openwrt.devices"
         )
-    return settings_from_mapping(merged, device_where(raw, provider_name))
+    settings = settings_from_mapping(merged, device_where(raw, provider_name))
+    name = device_key_name(raw, provider_name)
+    try:
+        key = recorded_host_key(env_config.secrets, name)
+    except ValueError as exc:
+        raise OpenWrtSettingsError(str(exc)) from None
+    return replace(settings, ssh_host_key=key, host_key_name=name)

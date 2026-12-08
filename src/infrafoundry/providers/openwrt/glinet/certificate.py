@@ -41,6 +41,7 @@ from infrafoundry.providers.openwrt.glinet.targets import (
     device_provider_id,
     target_matches_device,
 )
+from infrafoundry.providers.openwrt.host_keys import known_hosts_line
 from infrafoundry.providers.openwrt.settings import OpenWrtSettings
 
 logger = logging.getLogger(__name__)
@@ -186,6 +187,12 @@ class GlinetCertificateInstaller:
                 port=settings.ssh_port,
                 user=settings.ssh_user,
                 key_file=settings.ssh_private_key_file,
+                known_hosts=(
+                    (known_hosts_line(settings.address, settings.ssh_host_key),)
+                    if settings.ssh_host_key
+                    else ()
+                ),
+                host_key_alias=settings.address if settings.ssh_host_key else None,
             ),
         )
         self._ssh.run_script(ssh_target, _backup_script(), "backing up the current certificate")

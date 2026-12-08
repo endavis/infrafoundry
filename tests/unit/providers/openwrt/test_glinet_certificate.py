@@ -155,6 +155,32 @@ def test_the_core_install_gets_the_fixed_parameters() -> None:
     assert (endpoint.address, endpoint.port, endpoint.user) == ("192.0.2.2", 22, "root")
 
 
+def test_a_recorded_host_key_pins_the_ssh_endpoint() -> None:
+    key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleSentinelPublicKey0"
+    rig = Rig()
+    installer = GlinetCertificateInstaller(
+        OpenWrtSettings(address="192.0.2.2", ssh_host_key=key),
+        443,
+        ssh=rig.ssh,  # type: ignore[arg-type]
+        verify=rig.verify,
+        validates=rig.validates,
+        client_factory=rig.client,
+    )
+    installer.install(target(), CERT, CHAIN, KEY)
+    endpoint = rig.ssh.installs[0][0].endpoint
+    assert endpoint is not None
+    assert endpoint.known_hosts == (f"192.0.2.2 {key}",)
+    assert endpoint.host_key_alias == "192.0.2.2"
+
+
+def test_no_recorded_host_key_leaves_the_endpoint_unpinned() -> None:
+    rig = Rig()
+    run(rig)
+    endpoint = rig.ssh.installs[0][0].endpoint
+    assert endpoint is not None
+    assert endpoint.known_hosts == () and endpoint.host_key_alias is None
+
+
 def test_the_backup_script_refuses_other_firmware_and_copies_both_files() -> None:
     rig = Rig()
     run(rig)

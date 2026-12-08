@@ -30,6 +30,7 @@ Package SSH connections to long-lived hosts check the host key against your own 
 | `infra doctor` jumphost preflight, SSH from the jumphost to a deployed VM | The keys the package pins in `ssh_known_hosts` |
 | `foundry certs` install to a VM or instance: the jump hop | Your `known_hosts` |
 | `foundry certs` install to a VM or instance: the VM itself | The keys the package pins |
+| OpenWrt devices (apply and plan runs, `infra doctor`, `glinet.tailscale`, firmware and certificate checks) | The key recorded by `foundry secrets host-keys`, else your `known_hosts` |
 
 The preflight skips a deployed VM that has no pinned key and prints a `foundry secrets host-keys --env <env>` hint. See [Blueprint VM host keys](../decisions/0032-blueprint-vms-get-pre-generated-ssh-host-keys-that-scripts-pin.md).
 
@@ -52,6 +53,10 @@ Pick one way and check the fingerprint against one you trust (the host's console
     ```
 
 Use the same name or address the package uses, such as `192.0.2.10` for an ESXi host or Proxmox node.
+
+## OpenWrt Devices
+
+`foundry secrets host-keys --env <env>` also records the host key of every declared OpenWrt device in `envs/<env>/secrets.yaml`, scanning it from this machine (trust on first use, an explicit exception, [ADR-0050](../decisions/0050-openwrt-device-ssh-host-keys-are-recorded-in-the-config-repo-with-explicit-trust-on-first-use.md)). With a recorded key every connection uses it as a pinned `known_hosts`, so all controllers verify the same key; without one the device is checked against your `known_hosts` as before. After a device is reset or reinstalled, re-pin it with `--regenerate <device>`. See [OpenWrt Provider: SSH host keys](../providers/openwrt.md#ssh-host-keys).
 
 ## A Changed Key
 

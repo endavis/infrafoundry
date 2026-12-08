@@ -1045,6 +1045,13 @@ instance that sets `ssh_host_key`, it writes `variables.ssh_host_keys.<name>` in
 - a VM with a recorded key is skipped, and a VM that is being created, deleted or in error is
   refused.
 
+It also records the ed25519 host key of every OpenWrt device declared under
+`provider_settings.openwrt` in the environment's `secrets.yaml`, under
+`ssh_host_keys.openwrt.<device>` (`openwrt` for a flat configuration), scanned from this machine
+(trust on first use). A recorded device is skipped unless named in `--regenerate`, `--dry-run`
+prints `would pin`, `--package` skips devices, and an unreachable device prints `failed` and exits
+non-zero (see [OpenWrt: SSH host keys](../providers/openwrt.md#ssh-host-keys)).
+
 It prints one line per VM with a fingerprint, never a key, and exits non-zero on a refusal or
 error. A VM pinned while deployed records only its public key, so before rebuilding it,
 destroy it, run `--regenerate <vm>`, then apply; `infra plan` and `infra apply` stop before
@@ -1057,9 +1064,10 @@ foundry secrets host-keys --env dev --dry-run
 foundry secrets host-keys --env dev --package proxmox/aiqum
 foundry secrets host-keys --env dev --package oci/k3s-cluster
 foundry secrets host-keys --env dev --regenerate aiqum-01
+foundry secrets host-keys --env dev --regenerate office   # re-pin an OpenWrt device
 ```
 
-**Options:** `-e/--env TEXT` (required), `--package TEXT` (repeatable; package path or name), `--regenerate TEXT` (repeatable; replaces the key of a VM that is not deployed; for a VM pinned while deployed, run it after the destroy and before the rebuild), `--dry-run`
+**Options:** `-e/--env TEXT` (required), `--package TEXT` (repeatable; package path or name), `--regenerate TEXT` (repeatable; replaces the key of a VM that is not deployed; for a VM pinned while deployed, run it after the destroy and before the rebuild; for an OpenWrt device, scans and replaces its key), `--dry-run`
 
 ---
 

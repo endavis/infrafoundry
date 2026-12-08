@@ -35,6 +35,11 @@ from infrafoundry.providers.openwrt.glinet.tailscale_release import (
     ReleaseAsset,
     TailscaleReleaseError,
 )
+from infrafoundry.providers.openwrt.host_keys import (
+    is_host_key_failure,
+    pinned_failure_hint,
+    pinned_known_hosts,
+)
 from infrafoundry.providers.openwrt.schema import SchemaFinding
 from infrafoundry.providers.openwrt.settings import OpenWrtSettings
 
@@ -128,20 +133,21 @@ class SubprocessSsh:
         """
         from infrafoundry.providers.openwrt.validator import ssh_argv  # avoids an import cycle
 
-        argv = ssh_argv(self._settings, command, self._settings.address)
+        settings = self._settings
         try:
-            done = subprocess.run(  # list argv, no shell (B603 is skipped project-wide)
-                argv, input=stdin or b"", capture_output=True, check=False, timeout=timeout
-            )
+            with pinned_known_hosts(settings) as known_hosts:
+                argv = ssh_argv(settings, command, settings.address, known_hosts=known_hosts)
+                done = subprocess.run(  # list argv, no shell (B603 is skipped project-wide)
+                    argv, input=stdin or b"", capture_output=True, check=False, timeout=timeout
+                )
         except FileNotFoundError:
             raise TailscaleError("the ssh program was not found on this host") from None
         except (subprocess.TimeoutExpired, OSError):
             return SshOutput(255, "", "ssh did not complete")
-        return SshOutput(
-            done.returncode,
-            done.stdout.decode("utf-8", errors="replace"),
-            done.stderr.decode("utf-8", errors="replace"),
-        )
+        stderr = done.stderr.decode("utf-8", errors="replace")
+        if settings.ssh_host_key and is_host_key_failure(stderr):
+            stderr = f"{stderr.rstrip()}\n{pinned_failure_hint(settings)}"
+        return SshOutput(done.returncode, done.stdout.decode("utf-8", errors="replace"), stderr)
 
 
 class ReleaseLookup(Protocol):

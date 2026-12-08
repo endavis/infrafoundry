@@ -362,3 +362,123 @@ def test_host_keys_limits_to_a_package(cli_runner: CliRunner, tmp_path: Path) ->
     assert result.exit_code == 0
     assert "nothing to do" in result.output
     mocks["write"].assert_not_called()
+
+
+# --- secrets host-keys, OpenWrt devices (#1849) ---
+
+
+def _openwrt_orchestrator(
+    tmp_path: Path, devices: dict[str, Any] | None = None, secrets: dict[str, Any] | None = None
+) -> Mock:
+    from infrafoundry.core.config.models import EnvironmentConfig
+
+    orchestrator = _hk_orchestrator(tmp_path, [], deployed=set())
+    settings: dict[str, Any] = (
+        {"primary": "office", "devices": devices}
+        if devices is not None
+        else {"address": "192.0.2.2"}
+    )
+    orchestrator.config_manager.load_environment.return_value = EnvironmentConfig(
+        name="dev", provider_settings={"openwrt": settings}, secrets=secrets
+    )
+    return orchestrator
+
+
+def _invoke_openwrt(cli_runner: CliRunner, orchestrator: Mock, *args: str) -> tuple[Any, Any]:
+    """Run host-keys with ``load_settings`` reading the orchestrator's environment."""
+    with patch("infrafoundry.providers.openwrt.settings.ConfigManager") as manager:
+        manager.return_value.load_environment.return_value = (
+            orchestrator.config_manager.load_environment.return_value
+        )
+        return _invoke_host_keys(cli_runner, orchestrator, *args)
+
+
+def test_host_keys_pins_a_flat_openwrt_device(cli_runner: CliRunner, tmp_path: Path) -> None:
+    result, mocks = _invoke_openwrt(cli_runner, _openwrt_orchestrator(tmp_path))
+
+    assert result.exit_code == 0
+    assert "pinned    openwrt openwrt SHA256:abc" in result.output
+    mocks["scan"].assert_called_once_with("192.0.2.2", None, port=22)
+    args, kwargs = mocks["write"].call_args
+    assert args[1] == "openwrt" and args[2] == {"ed25519_public": _HK_PUBLIC}
+    assert kwargs["index"] == '["ssh_host_keys"]["openwrt"]["openwrt"]'
+    assert _HK_PUBLIC not in result.output
+
+
+def test_host_keys_pins_each_device_and_skips_recorded(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    devices = {"office": {"address": "192.0.2.2"}, "travel": {"address": "198.51.100.2"}}
+    secrets = {"ssh_host_keys": {"openwrt": {"office": {"ed25519_public": _HK_PUBLIC}}}}
+    result, mocks = _invoke_openwrt(cli_runner, _openwrt_orchestrator(tmp_path, devices, secrets))
+
+    assert result.exit_code == 0
+    assert "skipped   openwrt office" in result.output
+    assert "pinned    openwrt travel" in result.output
+    mocks["scan"].assert_called_once_with("198.51.100.2", None, port=22)
+
+
+def test_host_keys_regenerate_repins_a_recorded_device(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    devices = {"office": {"address": "192.0.2.2"}}
+    secrets = {"ssh_host_keys": {"openwrt": {"office": {"ed25519_public": _HK_PUBLIC}}}}
+    result, mocks = _invoke_openwrt(
+        cli_runner,
+        _openwrt_orchestrator(tmp_path, devices, secrets),
+        "--regenerate",
+        "office",
+    )
+
+    assert result.exit_code == 0
+    assert "pinned    openwrt office" in result.output
+    mocks["write"].assert_called_once()
+
+
+def test_host_keys_package_filter_skips_devices(cli_runner: CliRunner, tmp_path: Path) -> None:
+    result, mocks = _invoke_openwrt(
+        cli_runner, _openwrt_orchestrator(tmp_path), "--package", "other"
+    )
+
+    assert "openwrt" not in result.output.replace("No VM or instance", "")
+    mocks["scan"].assert_not_called()
+
+
+def test_host_keys_dry_run_does_not_scan_devices(cli_runner: CliRunner, tmp_path: Path) -> None:
+    result, mocks = _invoke_openwrt(cli_runner, _openwrt_orchestrator(tmp_path), "--dry-run")
+
+    assert result.exit_code == 0 and "would pin" in result.output
+    mocks["scan"].assert_not_called()
+    mocks["write"].assert_not_called()
+
+
+def test_host_keys_unreachable_device_fails_with_exit_1(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    from infrafoundry.core.exceptions import SecretError
+
+    orchestrator = _openwrt_orchestrator(tmp_path)
+    with (
+        patch("infrafoundry.cli.main._get_orchestrator", return_value=orchestrator),
+        patch("infrafoundry.cli.main._load_env_credentials"),
+        patch(f"{_STORE}.scan_public_key", side_effect=SecretError("scan timed out")),
+        patch(f"{_STORE}.ensure_secrets_file"),
+        patch(f"{_STORE}.write_entry") as write,
+        patch("infrafoundry.providers.openwrt.settings.ConfigManager") as manager,
+    ):
+        manager.return_value.load_environment.return_value = (
+            orchestrator.config_manager.load_environment.return_value
+        )
+        result = cli_runner.invoke(main, ["secrets", "host-keys", "--env", "dev"])
+
+    assert result.exit_code == 1
+    assert "failed    openwrt openwrt: scan timed out" in result.output
+    write.assert_not_called()
+
+
+def test_host_keys_without_openwrt_is_unchanged(cli_runner: CliRunner, tmp_path: Path) -> None:
+    orchestrator = _hk_orchestrator(tmp_path, [], deployed=set())
+    result, mocks = _invoke_host_keys(cli_runner, orchestrator)
+
+    assert "nothing to do" in result.output
+    mocks["scan"].assert_not_called()
