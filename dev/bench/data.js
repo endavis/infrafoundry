@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796728910567,
+  "lastUpdate": 1796732715172,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -9846,6 +9846,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000011445946484117985",
             "extra": "mean: 162.22320024589885 usec\nrounds: 6507"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "bbf38a077c408b58ada2aa955b925758e80edef5",
+          "message": "fix: wait through the boot-time pam_nologin refusal in the reverse-proxy hook (merges PR #1842, addresses #1839)\n\nThe readiness loop read the \"System is booting up\" login rejection as a\nrefused automation key, ran the one-shot key install, failed, and needed a\nsecond apply. rp_auth_error now ignores that message so the loop keeps waiting.\n\nAddresses #1839\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T12:24:22Z",
+          "tree_id": "eb173da252ccdf0690e53d4f9ebfc7350f8df135",
+          "url": "https://github.com/endavis/infrafoundry/commit/bbf38a077c408b58ada2aa955b925758e80edef5"
+        },
+        "date": 1796732714169,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 80.77548248089347,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0005999510814330568",
+            "extra": "mean: 12.379994142858123 msec\nrounds: 84"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12635.008178547761,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000009256593172648233",
+            "extra": "mean: 79.14518026967653 usec\nrounds: 13796"
           }
         ]
       }
