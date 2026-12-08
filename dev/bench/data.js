@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796765033888,
+  "lastUpdate": 1796765525825,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -10264,6 +10264,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000020725555873396943",
             "extra": "mean: 126.81967426458415 usec\nrounds: 8906"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "df92c97374c4f9af417089f9dfbec0eac39606d2",
+          "message": "fix: match terraform names to resources by known template prefixes only (merges PR #1859, addresses #1856)\n\nfix: match terraform names only by known template prefixes\n\nThe runner tied a terraform resource to an InfraFoundry resource when\nits name equalled the resource name or ended with \"_<name>\". A scoped\nrun of \"test\" therefore also selected \"fw-test\". Only the template\nprefixes the providers use (ova_vm_, ova_vm_spec_, ova_vm_onboot_,\novf_, template_, template_build_, template_customize_, cloud_image_,\ncloud_init_user_data_) now count, in both _name_matches_tf_name and\n_resolve_resource_name.\n\ntest_no_false_suffix_match now expects [] as its docstring says.\n\nAddresses #1856\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T21:31:19Z",
+          "tree_id": "99facab3561c222046c0f695a917f4b48d888800",
+          "url": "https://github.com/endavis/infrafoundry/commit/df92c97374c4f9af417089f9dfbec0eac39606d2"
+        },
+        "date": 1796765524097,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 65.24292782013659,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0008423707754981471",
+            "extra": "mean: 15.327331764705994 msec\nrounds: 68"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10249.943994022218,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000011956567994339176",
+            "extra": "mean: 97.56150868562807 usec\nrounds: 11168"
           }
         ]
       }
