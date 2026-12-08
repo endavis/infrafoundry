@@ -20,6 +20,7 @@ from infrafoundry.core.events.handlers.script import (
     JUMPHOST_FORWARDED_ENV,
     ScriptHandler,
     _build_remote_bash,
+    _EnvSecretError,
     _terminate_process_group,
 )
 
@@ -2502,3 +2503,165 @@ class TestScriptJumphostRemoteKill:
             handler.execute(context)
         fake.kill.assert_called_once()
         assert calls == ["kill", "cleanup"]
+
+
+@pytest.mark.unit
+class TestScriptHandlerSecretTemplateEnv:
+    """{{ secrets.<path> }} values in a handler's env block resolve from the env secrets (#1835)."""
+
+    def _ctx(self) -> EventContext:
+        return EventContext(event_type=EventType.AFTER_APPLY, environment="dev")
+
+    def _handler(
+        self, tmp_path: Path, env: dict[str, Any], loader: Any = None, **config: Any
+    ) -> ScriptHandler:
+        return ScriptHandler(
+            {"script": "run.sh", "env": env, **config},
+            config_base_dir=tmp_path,
+            env_config_loader=loader,
+        )
+
+    def test_template_resolves_from_env_secrets(self, tmp_path: Path) -> None:
+        loader = _env_loader({"some": {"path": _FAKE_SECRET}})
+        handler = self._handler(tmp_path, {"TOKEN": "{{ secrets.some.path }}"}, loader)
+
+        env = handler._prepare_environment(self._ctx(), tmp_path)
+
+        assert env["TOKEN"] == _FAKE_SECRET
+        loader.assert_called_once_with("dev")
+
+    def test_mixed_literal_and_template_values(self, tmp_path: Path) -> None:
+        loader = _env_loader({"a": {"b": _FAKE_SECRET}, "c": "other-dummy"})
+        env_block = {
+            "PLAIN": "hello",
+            "EMBEDDED": "Bearer {{ secrets.a.b }} on {{secrets.c}}",
+            "URI": "secret://env_secrets/a/b",
+            "OTHER": "{{ cluster_name }}",
+        }
+        handler = self._handler(tmp_path, env_block, loader)
+
+        env = handler._prepare_environment(self._ctx(), tmp_path)
+
+        assert env["PLAIN"] == "hello"
+        assert env["EMBEDDED"] == f"Bearer {_FAKE_SECRET} on other-dummy"
+        assert env["URI"] == _FAKE_SECRET
+        assert env["OTHER"] == "{{ cluster_name }}"
+
+    def test_loader_not_called_without_a_template(self, tmp_path: Path) -> None:
+        loader = _env_loader()
+        handler = self._handler(tmp_path, {"PLAIN": "hello {{ x }}"}, loader)
+
+        handler._prepare_environment(self._ctx(), tmp_path)
+
+        loader.assert_not_called()
+
+    def test_supplied_secret_resolver_still_wins(self, tmp_path: Path) -> None:
+        loader = _env_loader({"a": {"b": "from-loader"}})
+        handler = ScriptHandler(
+            {"script": "run.sh", "env": {"K": "{{ secrets.a.b }}"}},
+            config_base_dir=tmp_path,
+            secret_resolver=lambda env_name, path: f"resolved-{env_name}-{path}",
+            env_config_loader=loader,
+        )
+
+        env = handler._prepare_environment(self._ctx(), tmp_path)
+
+        assert env["K"] == "resolved-dev-a.b"
+        loader.assert_not_called()
+
+    def test_failing_secret_resolver_raises_without_the_detail(self, tmp_path: Path) -> None:
+        def boom(env_name: str, path: str) -> str:
+            raise RuntimeError(_FAKE_SECRET)
+
+        handler = ScriptHandler(
+            {"script": "run.sh", "env": {"K": "{{ secrets.a.b }}"}},
+            config_base_dir=tmp_path,
+            secret_resolver=boom,
+        )
+
+        with pytest.raises(_EnvSecretError) as excinfo:
+            handler._prepare_environment(self._ctx(), tmp_path)
+
+        assert "a.b" in str(excinfo.value)
+        assert _FAKE_SECRET not in str(excinfo.value)
+
+    @pytest.mark.parametrize(
+        "loader_factory",
+        [
+            lambda: _env_loader({"a": {"b": _FAKE_SECRET}}),
+            lambda: _env_loader({"a": {"b": _FAKE_SECRET}, "x": {}}),
+            lambda: None,
+            lambda: MagicMock(side_effect=RuntimeError(_FAKE_SECRET)),
+        ],
+        ids=["missing-path", "partial-path", "no-loader", "loader-raises"],
+    )
+    @pytest.mark.parametrize("continue_on_error", [False, True])
+    def test_unresolvable_template_fails_the_handler(
+        self,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        loader_factory: Any,
+        continue_on_error: bool,
+    ) -> None:
+        marker = tmp_path / "ran"
+        env_dir = tmp_path / "envs" / "dev"
+        env_dir.mkdir(parents=True)
+        script = env_dir / "run.sh"
+        script.write_text(f"#!/bin/bash\ntouch {marker}\n")
+        script.chmod(script.stat().st_mode | stat.S_IEXEC)
+        handler = self._handler(
+            tmp_path,
+            {"MY_KEY": "{{ secrets.x.missing }}"},
+            loader_factory(),
+            continue_on_error=continue_on_error,
+        )
+
+        with caplog.at_level("DEBUG"):
+            result = handler.execute(self._ctx())
+
+        assert result.success is False
+        assert result.abort is (not continue_on_error)
+        assert result.reason is not None
+        assert "MY_KEY" in result.reason
+        assert "x.missing" in result.reason or "{{ secrets" in result.reason
+        assert _FAKE_SECRET not in result.reason
+        assert not marker.exists()
+        assert _FAKE_SECRET not in caplog.text
+
+    def test_missing_path_error_names_the_path(self, tmp_path: Path) -> None:
+        handler = self._handler(
+            tmp_path,
+            {"MY_KEY": "{{ secrets.x.missing }}"},
+            _env_loader({"a": {"b": _FAKE_SECRET}}),
+        )
+
+        with pytest.raises(_EnvSecretError) as excinfo:
+            handler._prepare_environment(self._ctx(), tmp_path)
+
+        assert "MY_KEY" in str(excinfo.value)
+        assert "x.missing" in str(excinfo.value)
+        assert _FAKE_SECRET not in str(excinfo.value)
+
+    def test_bus_built_handler_resolves_without_a_hand_supplied_resolver(
+        self, tmp_path: Path
+    ) -> None:
+        """The production wiring (a bus with only env_config_loader) resolves the template."""
+        script_rel, out_file = _make_dump_env_script(tmp_path, "dump.sh")
+        bus = UnifiedEventBus(
+            config_base_dir=tmp_path,
+            env_config_loader=_env_loader({"some": {"path": _FAKE_SECRET}}),
+        )
+        handler = bus._create_handler(
+            {
+                "type": "script",
+                "script": str(script_rel),
+                "env": {"TOKEN": "{{ secrets.some.path }}"},
+            }
+        )
+        assert isinstance(handler, ScriptHandler)
+        assert handler.secret_resolver is None
+
+        result = handler.execute(self._ctx())
+
+        assert result.success, result.reason
+        assert _parse_env_dump(out_file)["TOKEN"] == _FAKE_SECRET

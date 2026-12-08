@@ -136,9 +136,15 @@ hooks:
         WEBHOOK: "{{ secrets.slack.webhook_url }}"
 ```
 
-The secret path maps to `envs/{env}/secrets/{file}.yaml` and the specified key.
+The path after `secrets.` is a dotted path into the environment's decrypted `secrets.yaml`
+(`notifications.api_key` is the `api_key` key under `notifications`). A template may sit inside a
+longer value (`"Bearer {{ secrets.api.token }}"`). A path that is not present, or an environment
+that cannot be loaded, fails the handler with an error naming the `env` key and the path, never a
+value; `continue_on_error` decides whether the run aborts. The script never receives the literal
+template text or an empty string in its place.
 
-An `env` value that is a whole `secret://` URI is resolved when the handler runs:
+`secret://` is an alternative for a whole value (`secret://env_secrets/<path>` reads the same
+secrets with `/` in place of `.`). An `env` value that is a whole `secret://` URI is resolved when the handler runs:
 
 ```yaml
 env:

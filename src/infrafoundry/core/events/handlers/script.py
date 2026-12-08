@@ -1222,12 +1222,15 @@ class ScriptHandler(BaseHandler):
         # Add custom environment variables from config
         custom_env = self.config.get("env", {})
         uri_values = self._resolve_secret_uris(custom_env, context.environment)
+        template_values = self._resolve_secret_templates(custom_env, context.environment)
         for key, value in custom_env.items():
             if key in uri_values:
                 env[key] = uri_values[key]
                 continue
-            resolved_value = self._resolve_secrets(value, context.environment)
-            env[key] = resolved_value
+            if key in template_values:
+                env[key] = template_values[key]
+                continue
+            env[key] = self._resolve_secrets(value, context.environment)
 
         return env
 
@@ -1276,8 +1279,75 @@ class ScriptHandler(BaseHandler):
                     raise _EnvSecretError(f"env '{key}': '{uri}': {exc.args[0]}") from None
         return resolved
 
+    def _resolve_secret_templates(
+        self, custom_env: Mapping[str, Any], env_name: str
+    ) -> dict[str, str]:
+        """Resolve ``{{ secrets.<path> }}`` templates against the environment's secrets.
+
+        Used when no ``secret_resolver`` is set (the production case). ``<path>`` is a dotted
+        path into the environment's decrypted ``secrets.yaml``. Every error names the env key
+        and the template, never a value.
+
+        Args:
+            custom_env: The handler's ``env`` block
+            env_name: Environment name for the config lookup
+
+        Returns:
+            Map of env key to resolved value, for the templated values only
+
+        Raises:
+            _EnvSecretError: If the environment cannot be loaded or a path is missing
+        """
+        if self.secret_resolver is not None:
+            return {}
+        templated = {
+            k: v
+            for k, v in custom_env.items()
+            if isinstance(v, str) and not is_secret_uri(v) and self.SECRET_PATTERN.search(v)
+        }
+        if not templated:
+            return {}
+
+        from infrafoundry.secrets.environment import SecretRefLookup
+
+        first_key, first_value = next(iter(templated.items()))
+        first_ref = self.SECRET_PATTERN.search(first_value)
+        first_label = first_ref.group(0) if first_ref else "{{ secrets... }}"
+        if self.env_config_loader is None:
+            raise _EnvSecretError(
+                f"env '{first_key}': '{first_label}': "
+                "no environment loader to resolve secrets templates"
+            )
+        try:
+            env_config = self.env_config_loader(env_name)
+        except Exception as exc:
+            raise _EnvSecretError(
+                f"env '{first_key}': '{first_label}': "
+                f"cannot load environment '{env_name}' ({type(exc).__name__})"
+            ) from None
+
+        resolved: dict[str, str] = {}
+        with SecretRefLookup(env_config) as lookup:
+            for key, value in templated.items():
+
+                def replace(match: re.Match[str], key: str = key) -> str:
+                    path = match.group(1)
+                    try:
+                        return lookup.lookup(path)
+                    except KeyError:
+                        raise _EnvSecretError(
+                            f"env '{key}': '{match.group(0)}': secret path '{path}' is not "
+                            f"present in env '{env_name}' secrets"
+                        ) from None
+
+                resolved[key] = self.SECRET_PATTERN.sub(replace, value)
+        return resolved
+
     def _resolve_secrets(self, value: str, env_name: str) -> str:
-        """Resolve {{ secrets.xxx }} templates in a value.
+        """Resolve {{ secrets.xxx }} templates through a supplied ``secret_resolver``.
+
+        Without a ``secret_resolver`` the value is returned unchanged; templates are then
+        resolved by :meth:`_resolve_secret_templates` before this runs.
 
         Args:
             value: String that may contain secret templates
@@ -1285,17 +1355,21 @@ class ScriptHandler(BaseHandler):
 
         Returns:
             Value with secrets resolved
+
+        Raises:
+            _EnvSecretError: If the resolver fails for a path
         """
-        if "{{" not in value or self.secret_resolver is None:
+        resolver = self.secret_resolver
+        if "{{" not in value or resolver is None:
             return value
 
         def replace_secret(match: re.Match[str]) -> str:
             secret_path = match.group(1)
-            if self.secret_resolver is None:
-                return ""
             try:
-                return str(self.secret_resolver(env_name, secret_path))
+                return str(resolver(env_name, secret_path))
             except Exception:
-                return ""
+                raise _EnvSecretError(
+                    f"'{match.group(0)}': cannot resolve secret path '{secret_path}'"
+                ) from None
 
         return self.SECRET_PATTERN.sub(replace_secret, value)
