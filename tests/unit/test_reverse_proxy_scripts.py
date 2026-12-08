@@ -29,6 +29,12 @@ case "$*" in
         : > "$RECORD/denied_once"
         echo "ansible@192.0.2.70: Permission denied (publickey)." >&2
         exit 255
+    fi
+    if [ -n "$FAKE_BOOTING" ] && [ ! -e "$RECORD/booting_once" ]; then
+        : > "$RECORD/booting_once"
+        echo "System is booting up. Unprivileged users are not permitted to log in yet." >&2
+        echo "ansible@192.0.2.70: Permission denied (publickey)." >&2
+        exit 255
     fi ;;
 esac
 case "$*" in
@@ -641,6 +647,17 @@ def test_self_install_runs_once_then_retries_with_the_key(tmp_path: Path) -> Non
     assert sum("IdentityAgent" in c for c in calls) >= 3  # refused, retried ready, then work
     assert (record / "payload").exists()
     assert _KEY_BODY not in "\n".join(calls)
+
+
+@posix_only
+def test_booting_vm_is_waited_on_not_given_the_key_install(tmp_path: Path) -> None:
+    result, record = _auto(tmp_path, {"FAKE_BOOTING": "1"}, public=True)
+
+    assert result.returncode == 0, result.stderr
+    assert "Waiting for SSH" in result.stdout
+    assert "automation key is refused" not in result.stdout
+    assert not any("grep -qxF" in c for c in _calls(record))
+    assert (record / "payload").exists()
 
 
 @posix_only
