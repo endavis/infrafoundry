@@ -369,6 +369,14 @@ def test_fetch_through_the_jumphost_fails_on_exit_or_empty_output() -> None:
         fetch_served_der_via_jumphost("j", "192.0.2.1", 443, "a", FakeRun(stdout=""))
 
 
+def test_fetch_through_the_jumphost_tells_no_certificate_from_an_ssh_failure() -> None:
+    with pytest.raises(ConnectionRefusedError):
+        fetch_served_der_via_jumphost("j", "192.0.2.1", 443, "a", FakeRun(returncode=1))
+    with pytest.raises(OSError) as info:
+        fetch_served_der_via_jumphost("j", "192.0.2.1", 443, "a", FakeRun(returncode=255))
+    assert not isinstance(info.value, ConnectionRefusedError)
+
+
 def test_verify_uses_the_jump_fetch_only_with_a_jumphost() -> None:
     der = b"served"
     sha = der_sha256(der)

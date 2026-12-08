@@ -543,6 +543,10 @@ def _pinned_endpoint(resource: ResourceConfig) -> TargetEndpoint:
     )
 
 
+_NO_CERTIFICATE_EXIT = 1
+"""Exit status of ``openssl x509`` when ``s_client`` piped it nothing (ssh passes it through)."""
+
+
 def fetch_served_der_via_jumphost(
     jumphost: str,
     address: str,
@@ -555,7 +559,9 @@ def fetch_served_der_via_jumphost(
     Needs ``openssl`` on the jump host.
 
     Raises:
-        OSError: If ssh or openssl fails, or no certificate comes back.
+        ConnectionRefusedError: If nothing presented a certificate (``openssl`` exit 1: the
+            port is closed or does not speak TLS). An ``OSError`` subclass.
+        OSError: If ssh fails, or openssl fails some other way.
     """
     host = f"[{address}]" if ":" in address else address
     remote = (
@@ -570,6 +576,8 @@ def fetch_served_der_via_jumphost(
         timeout=30,
         check=False,
     )
+    if result.returncode == _NO_CERTIFICATE_EXIT:
+        raise ConnectionRefusedError("the endpoint presented no certificate")
     if result.returncode != 0:
         raise OSError(f"fetching through the jump host failed (exit {result.returncode})")
     match = re.search(

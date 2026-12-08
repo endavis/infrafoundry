@@ -17,7 +17,14 @@ from typing import Any, override
 
 import yaml
 
-from infrafoundry.core.certs.install import CertificateTarget
+from infrafoundry.core.certs.install import (
+    CertificateTarget,
+    Fetch,
+    JumpFetch,
+    fetch_served_der,
+    fetch_served_der_via_jumphost,
+)
+from infrafoundry.core.certs.keys import der_sha256
 from infrafoundry.core.certs.ssh_installer import SshCertificateInstaller
 from infrafoundry.core.config.models import EnvironmentConfig
 from infrafoundry.core.exceptions import OutputReferenceError, SchemaValidationError
@@ -75,6 +82,8 @@ class HostProvider(
         super().__init__("host", config_dir, output_dir)
         self._last_hosts: list[ResourceConfig] = []
         self._certificate_installer = SshCertificateInstaller()
+        self._fetch: Fetch = fetch_served_der
+        self._jump_fetch: JumpFetch = fetch_served_der_via_jumphost
         self._setup_template_environment()
 
     @override
@@ -353,6 +362,39 @@ class HostProvider(
                 files are restored). The message holds no key material.
         """
         self._certificate_installer.install(target, cert_pem, chain_pem, key_pem)
+
+    def serves_certificate(self, target: CertificateTarget, expected_sha256: str) -> bool:
+        """Return whether the host serves the certificate with this SHA-256 (#1841).
+
+        Reads only: one TLS handshake, through the jump host when the target has one.
+        A target with no verify endpoint has nothing to probe and counts as serving it.
+        A refused connection counts as not serving it: on a recreated VM the service never
+        started because its certificate files are missing, so a reinstall is what starts it.
+        A timeout or unreachable host stays unknown and raises.
+
+        Args:
+            target: The resolved install target, with the host's SSH endpoint.
+            expected_sha256: SHA-256 of the installed leaf certificate's DER.
+
+        Raises:
+            OSError: If the host cannot be reached (``ssl.SSLError`` is a subclass).
+        """
+        if target.endpoint is None or target.verify_port is None or not target.verify_server_name:
+            return True
+        endpoint = target.endpoint
+        try:
+            if endpoint.jumphost:
+                der = self._jump_fetch(
+                    endpoint.jumphost,
+                    endpoint.address,
+                    target.verify_port,
+                    target.verify_server_name,
+                )
+            else:
+                der = self._fetch(endpoint.address, target.verify_port, target.verify_server_name)
+        except ConnectionRefusedError:
+            return False
+        return der_sha256(der) == expected_sha256
 
     def resolve_tailscale_auth(self, ref: str) -> str:
         """Return the secret a ``tailscale:`` auth reference points at.
