@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from infrafoundry.core.exceptions import InfraFoundryError
@@ -22,6 +23,19 @@ from .spec import RestoreError, RestoreSpec
 
 LOG_TAIL_LINES = 40
 POLL_SECONDS = 5.0
+
+
+@dataclass(frozen=True)
+class RestoreOutcome:
+    """What a restore put back.
+
+    Attributes:
+        replicas: Replicas the workload was scaled back to.
+        suspend: ``suspend`` the backup CronJob was set back to.
+    """
+
+    replicas: int
+    suspend: bool
 
 
 def _tail(text: str) -> str:
@@ -113,11 +127,17 @@ class ResticRestorer:
         with contextlib.suppress(InfraFoundryError):
             self._kube.delete_job(self._spec.namespace, name)
 
-    def restore(self, snapshot: Snapshot) -> None:
+    def restore(self, snapshot: Snapshot) -> RestoreOutcome:
         """Restore a snapshot into the claim.
+
+        A workload found at 0 replicas with its backup CronJob suspended is what a failed
+        restore leaves; then the declared replicas and ``suspend`` are restored instead.
 
         Args:
             snapshot: The snapshot to restore.
+
+        Returns:
+            The replicas and ``suspend`` the cluster was put back to.
 
         Raises:
             RestoreError: At the failing step; ``state`` says what the cluster was left in.
@@ -127,6 +147,7 @@ class ResticRestorer:
         kube = self._kube
         original_suspend = False
         original_replicas = 1
+        found_suspend = False
         state = "nothing was changed"
 
         def step(name: str, line: str, action: Callable[[], None]) -> None:
@@ -142,24 +163,41 @@ class ResticRestorer:
                 raise
 
         def check_idle() -> None:
-            nonlocal original_suspend
+            nonlocal found_suspend
             cronjob = kube.get_cronjob(ns, spec.backup)
             if (cronjob.get("status") or {}).get("active"):
                 raise RestoreError("check-backup-idle", f"backup {spec.backup} is running now")
-            original_suspend = bool((cronjob.get("spec") or {}).get("suspend", False))
+            found_suspend = bool((cronjob.get("spec") or {}).get("suspend", False))
 
         def read_workload() -> None:
             nonlocal original_replicas
             workload = kube.get_workload(spec.workload_kind, ns, spec.workload_name)
             original_replicas = int((workload.get("spec") or {}).get("replicas", 1))
 
+        def use_declared() -> None:
+            nonlocal original_replicas, original_suspend
+            original_suspend = found_suspend
+            declared = spec.declared_replicas
+            if not (original_replicas == 0 and found_suspend and declared and declared > 0):
+                return
+            original_replicas = declared
+            if spec.declared_suspend is not None:
+                original_suspend = spec.declared_suspend
+            self._say(
+                f"found {spec.workload_name} at 0 replicas with CronJob {spec.backup} "
+                "suspended, as a failed restore leaves them; using the declared values "
+                f"(replicas={original_replicas}, suspend={str(original_suspend).lower()})"
+            )
+
         step("check-backup-idle", f"checking that backup {spec.backup} is idle ...", check_idle)
         step(
             "read-workload", f"reading {spec.workload_kind} {spec.workload_name} ...", read_workload
         )
+        found_replicas = original_replicas
+        use_declared()
         state = (
             f"nothing was changed: {spec.workload_kind} {spec.workload_name} runs "
-            f"{original_replicas} replica(s)"
+            f"{found_replicas} replica(s)"
         )
         restored = (
             f"{spec.workload_kind} {spec.workload_name} is at 0 replicas "
@@ -235,3 +273,4 @@ class ResticRestorer:
             f"setting CronJob {spec.backup} suspend={str(original_suspend).lower()} ...",
             lambda: kube.suspend_cronjob(ns, spec.backup, original_suspend),
         )
+        return RestoreOutcome(original_replicas, original_suspend)
