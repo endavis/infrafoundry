@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796759762590,
+  "lastUpdate": 1796762875554,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -10188,6 +10188,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000008027752550523862",
             "extra": "mean: 73.22371037626931 usec\nrounds: 14909"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1b0e76e4f03123c9d51990c24f8d863089202249",
+          "message": "feat: add an onboot input to the opnsense-vm, routeros-chr, openwrt-vm and ontap-cluster blueprints (merges PR #1855, addresses #1854)\n\nEach blueprint gets an onboot input (default false) rendered on every VM it\ncreates, both nodes for ontap-cluster.\n\nThese VMs render through ova_vms.tf.j2, where onboot was a replace trigger, so\nturning it on rebuilt the VM. The VM now ignores its own trigger map and is\nreplaced through a new ova_vm_spec_<name> resource holding every trigger but\nonboot; a new ova_vm_onboot_<name> resource applies onboot with qm set. A new\nProviderBase.get_helper_terraform_name_prefixes hook keeps both helpers out of\nprimary outcomes, lifecycle handlers and package create events.\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T20:47:15Z",
+          "tree_id": "684bfaa0bb360bbf823741f51d1e0c6deb75b6e5",
+          "url": "https://github.com/endavis/infrafoundry/commit/1b0e76e4f03123c9d51990c24f8d863089202249"
+        },
+        "date": 1796762874270,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 90.55239071830886,
+            "unit": "iter/sec",
+            "range": "stddev: 0.001384872458981656",
+            "extra": "mean: 11.043330740000101 msec\nrounds: 100"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 13473.960666275207,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000008233413358601887",
+            "extra": "mean: 74.21722719608056 usec\nrounds: 14230"
           }
         ]
       }
