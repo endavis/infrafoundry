@@ -661,7 +661,7 @@ class TestResolveTargets:
         tf_file = tmp_path / "main.tf"
         tf_file.write_text('resource "esxi_guest" "bigontap_node_01" {\n}\n')
         targets = runner._resolve_terraform_targets(tmp_path, ["node-01"])
-        assert targets == ["esxi_guest.bigontap_node_01"]
+        assert targets == []
 
     def test_multiple_resources_matched(self, runner: TerraformRunner, tmp_path: Path) -> None:
         """Multiple resources can match from different files."""

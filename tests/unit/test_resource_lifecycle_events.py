@@ -871,3 +871,32 @@ class TestHelperNamesResolveToTheVm:
         targets = TerraformRunner()._resolve_terraform_targets(tmp_path, ["fw-test"])
 
         assert sorted(targets) == sorted(f"terraform_data.ova_vm_{n}" for n in names)
+
+
+class TestSuffixDoesNotClaimOtherResources:
+    """A name that merely ends like another resource's is not that resource (#1856)."""
+
+    def test_targets_for_test_exclude_fw_test(self, tmp_path: Path) -> None:
+        (tmp_path / "ova_vms.tf").write_text(
+            'resource "terraform_data" "ova_vm_test" {\n}\n'
+            'resource "terraform_data" "ova_vm_fw_test" {\n}\n'
+        )
+
+        targets = TerraformRunner()._resolve_terraform_targets(tmp_path, ["test"])
+
+        assert targets == ["terraform_data.ova_vm_test"]
+
+    def test_resolve_resource_name_does_not_cross_resources(self) -> None:
+        assert (
+            TerraformRunner._resolve_resource_name("ova_vm_fw_test", {"test"}) == "ova-vm-fw-test"
+        )
+        assert TerraformRunner._resolve_resource_name("ova_vm_test", {"test"}) == "test"
+
+    def test_verify_destroyed_ignores_other_resource(self) -> None:
+        assert not TerraformRunner._name_matches_tf_name("test", "ova_vm_fw_test")
+
+    def test_every_template_prefix_still_matches(self) -> None:
+        from infrafoundry.core.runners.terraform_runner import _TEMPLATE_NAME_PREFIXES
+
+        for prefix in _TEMPLATE_NAME_PREFIXES:
+            assert TerraformRunner._name_matches_tf_name("fw-test", f"{prefix}fw_test")
