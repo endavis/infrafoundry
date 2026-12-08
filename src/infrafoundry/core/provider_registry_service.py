@@ -17,6 +17,7 @@ from infrafoundry.core.runners import (
     OpenTofuRunner,
     OpenWrtAnsibleRunner,
     OPNsenseDirectRunner,
+    ProxmoxCorosyncRunner,
     PulumiRunner,
     PyInfraRunner,
     QnapRestRunner,
@@ -79,6 +80,7 @@ class ProviderRegistryService:
         self.runner_registry.register(OntapRestRunner)
         self.runner_registry.register(AiqumRestRunner)
         self.runner_registry.register(OpenWrtAnsibleRunner)
+        self.runner_registry.register(ProxmoxCorosyncRunner)
         self.runner_registry.register(TerraformRunner)
         self.runner_registry.register(OpenTofuRunner)
         self.runner_registry.register(AnsibleRunner)

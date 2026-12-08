@@ -9,6 +9,7 @@ from infrafoundry.core.runners.ontap_rest_runner import OntapRestRunner
 from infrafoundry.core.runners.opentofu_runner import OpenTofuRunner
 from infrafoundry.core.runners.openwrt_ansible_runner import OpenWrtAnsibleRunner
 from infrafoundry.core.runners.opnsense_direct_runner import OPNsenseDirectRunner
+from infrafoundry.core.runners.proxmox_corosync_runner import ProxmoxCorosyncRunner
 from infrafoundry.core.runners.pulumi_runner import PulumiRunner
 from infrafoundry.core.runners.pyinfra_runner import PyInfraRunner
 from infrafoundry.core.runners.qnap_rest_runner import QnapRestRunner
@@ -31,6 +32,7 @@ __all__ = [
     "OntapRestRunner",
     "OpenTofuRunner",
     "OpenWrtAnsibleRunner",
+    "ProxmoxCorosyncRunner",
     "PulumiRunner",
     "PyInfraRunner",
     "QnapRestRunner",
