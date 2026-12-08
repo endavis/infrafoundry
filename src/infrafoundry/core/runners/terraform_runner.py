@@ -47,6 +47,21 @@ _PLANNED_DELETE_RE = re.compile(
     r"(?:is tainted, so must be replaced|must be replaced|will be replaced|will be destroyed)\b",
     re.MULTILINE,
 )
+# Prefixes the provider templates put before a resource's terraform name (``ova_vm_<name>``,
+# ``ova_vm_spec_<name>``, ...). Only these tie a terraform name to an InfraFoundry resource;
+# any other trailing match would claim a different resource ending in the same words (#1856).
+_TEMPLATE_NAME_PREFIXES = (
+    "ova_vm_spec_",
+    "ova_vm_onboot_",
+    "ova_vm_",
+    "ovf_",
+    "template_customize_",
+    "template_build_",
+    "template_",
+    "cloud_image_",
+    "cloud_init_user_data_",
+)
+
 _SDN_OBJECT_TYPE = re.compile(r"^proxmox_sdn_(zone|vnet)")
 _SDN_APPLY_ADDRESS = "proxmox_sdn_applier.apply"
 _SDN_APPLIER_ADDRESSES = (_SDN_APPLY_ADDRESS, "proxmox_sdn_applier.finalize")
@@ -859,7 +874,7 @@ class TerraformRunner(BaseRunner):
 
         Uses three strategies in order:
         1. Exact match against known resource names
-        2. Suffix match for prefixed names (e.g. ``ova_vm_ontapcl_01`` → ``ontapcl-01``)
+        2. Known-template-prefix match (e.g. ``ova_vm_ontapcl_01`` → ``ontapcl-01``)
         3. Fallback: full name conversion (underscores to dashes)
 
         Args:
@@ -873,11 +888,10 @@ class TerraformRunner(BaseRunner):
         if tf_name in known_tf_names:
             return tf_name.replace("_", "-")
 
-        # 2. Suffix match (handles prefixed names like ova_vm_ontapcl_01)
-        if known_tf_names:
-            for known in known_tf_names:
-                if tf_name.endswith(f"_{known}"):
-                    return known.replace("_", "-")
+        # 2. Template-prefix match (handles prefixed names like ova_vm_ontapcl_01)
+        for known in known_tf_names:
+            if TerraformRunner._has_template_prefix(tf_name, known):
+                return known.replace("_", "-")
 
         # 3. Fallback: full name conversion
         return tf_name.replace("_", "-")
@@ -886,8 +900,8 @@ class TerraformRunner(BaseRunner):
     def _name_matches_tf_name(infra_name: str, tf_name: str) -> bool:
         """Return True if *tf_name* corresponds to InfraFoundry *infra_name*.
 
-        Matches either the exact dash-to-underscore conversion or a
-        suffix match for templated/prefixed terraform names
+        Matches either the exact dash-to-underscore conversion or a known
+        template prefix followed by it, for templated/prefixed terraform names
         (e.g. ``ovf_ontap_node_01`` corresponds to ``ontap-node-01``).
 
         Args:
@@ -898,7 +912,25 @@ class TerraformRunner(BaseRunner):
             True if ``tf_name`` represents ``infra_name``.
         """
         target = infra_name.replace("-", "_")
-        return tf_name == target or tf_name.endswith(f"_{target}")
+        return TerraformRunner._has_template_prefix(tf_name, target)
+
+    @staticmethod
+    def _has_template_prefix(tf_name: str, target: str) -> bool:
+        """Return True if *tf_name* is *target* or a known template prefix plus *target*.
+
+        Only the prefixes in ``_TEMPLATE_NAME_PREFIXES`` count, so ``ova_vm_fw_test`` is
+        not taken for the resource ``test`` just because it ends in ``_test`` (#1856).
+
+        Args:
+            tf_name: Terraform resource name as it appears in state/.tf.
+            target: InfraFoundry resource name in terraform form (underscores).
+
+        Returns:
+            True if ``tf_name`` is ``target`` or ``<known prefix><target>``.
+        """
+        return tf_name == target or any(
+            tf_name == f"{prefix}{target}" for prefix in _TEMPLATE_NAME_PREFIXES
+        )
 
     @staticmethod
     def _declared_addresses(tf_dir: Path) -> list[str]:
