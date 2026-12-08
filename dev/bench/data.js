@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796733773604,
+  "lastUpdate": 1796737361948,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -9960,6 +9960,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000007676199872305412",
             "extra": "mean: 93.87412676553943 usec\nrounds: 11328"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5e11221a019320e605d548b111137a86f9ef4f59",
+          "message": "fix: validate aws iam tag values before apply (merges PR #1845, addresses #1821)\n\nIamValidator now checks an iam_user description (rendered as the\nDescription tag) and every tag key and value against IAM's allowed\ncharacters and length limits (keys 128, values 256), so a bad value\nfails at validation instead of at terraform apply.\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T13:41:58Z",
+          "tree_id": "8820b357b42f591c7dc8319caa8a392ae6a94ea3",
+          "url": "https://github.com/endavis/infrafoundry/commit/5e11221a019320e605d548b111137a86f9ef4f59"
+        },
+        "date": 1796737361039,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 60.04926844775663,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0013023462269047446",
+            "extra": "mean: 16.652992215384078 msec\nrounds: 65"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 9590.931773733104,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000012157737650447019",
+            "extra": "mean: 104.26515625298494 usec\nrounds: 10515"
           }
         ]
       }
