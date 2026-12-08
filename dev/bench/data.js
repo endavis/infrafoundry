@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796737688823,
+  "lastUpdate": 1796738480387,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -10036,6 +10036,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000021683205360563087",
             "extra": "mean: 167.8058539376765 usec\nrounds: 6552"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ebd3ab22cd5d8eb58e4a1e1d9a48e986d36bcfcf",
+          "message": "fix: use declared replicas when a restore reruns after a failed one (merges PR #1847, addresses #1774)\n\nA failed restore leaves the workload at 0 replicas and the backup CronJob\nsuspended. A rerun took that stopped state as the original and put it back,\nso the workload stayed down while the command reported it running.\n\nThe restore spec now carries the declared replicas and suspend. When a rerun\nfinds 0 replicas with the CronJob suspended, it scales back to the declared\nvalues and says so. The final message reports \"running again\" only when the\nworkload was scaled to more than 0 replicas.\n\nAddresses #1774\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T14:00:31Z",
+          "tree_id": "52cd892179fcceeb7615d29ab6c22073fee167d1",
+          "url": "https://github.com/endavis/infrafoundry/commit/ebd3ab22cd5d8eb58e4a1e1d9a48e986d36bcfcf"
+        },
+        "date": 1796738479255,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 89.09235325793236,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00033791871391738526",
+            "extra": "mean: 11.224307849461422 msec\nrounds: 93"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 11403.164468504297,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00003009160712199624",
+            "extra": "mean: 87.69495544521997 usec\nrounds: 13287"
           }
         ]
       }
