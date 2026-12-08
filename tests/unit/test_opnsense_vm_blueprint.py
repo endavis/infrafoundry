@@ -294,6 +294,20 @@ def test_disk_size_input_reaches_the_vm(tmp_path: Path) -> None:
     assert resources[0].config["disk_size"] == 16
 
 
+def test_onboot_input_reaches_the_vm(tmp_path: Path) -> None:
+    package = tmp_path / "dev" / "proxmox" / "fw-test"
+    package.mkdir(parents=True)
+    source = (PACKAGE_DIR / "infrafoundry.yml").read_text()
+    (package / "infrafoundry.yml").write_text(source.rstrip("\n") + "\n  onboot: true\n")
+    resolver = BlueprintResolver(EXAMPLE_ENVS)
+    loader = PackageLoader(EXAMPLE_ENVS, blueprint_resolver=resolver)
+
+    resources, _events, variables = loader.load_package(package, provider="proxmox", env_name="dev")
+
+    assert variables["onboot"] is True
+    assert resources[0].config["onboot"] is True
+
+
 def test_expect_script_has_no_grow_step_by_default() -> None:
     script = _expect_script()
 

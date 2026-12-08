@@ -11,7 +11,7 @@ vms:
     disk_storage: {{ disk_storage }}
     serial: true
     boot_order: [ide0]
-    onboot: false
+    onboot: {{ onboot }}
     tags: {{ base_tags + extra_tags }}
     network:
       - bridge: {{ cluster_bridge or bridge }}
@@ -46,7 +46,7 @@ vms:
     disk_storage: {{ disk_storage }}
     serial: true
     boot_order: [ide0]
-    onboot: false
+    onboot: {{ onboot }}
     tags: {{ base_tags + extra_tags }}
     network:
       - bridge: {{ cluster_bridge or bridge }}

@@ -1,24 +1,6 @@
-{% for vm in ova_vms %}
-{% set vm_tf_name = vm.config.name | replace('-', '_') %}
-{% set ssh_target = vm.config.target_node %}
-{% set image_source = vm.config.disk_image_source | default('') %}
-{% if image_source %}
-{#- Where the raw image ends up on the PVE host: a URL is downloaded into the
-    cache directory, and a .bz2, .gz or .zip is decompressed there (#1094, #1485, #1493). -#}
-{% set image_cache = vm.config.disk_image_cache_dir | default('/var/lib/vz/template/cache/infrafoundry') %}
-{% set image_name = image_source.split('/') | last %}
-{% set image_local = image_source if image_source.startswith('/') else image_cache ~ '/' ~ image_name %}
-{% set image_ext = '.gz' if image_name.endswith('.gz') else ('.bz2' if image_name.endswith('.bz2') else ('.zip' if image_name.endswith('.zip') else '')) %}
-{% set image_raw = (image_cache ~ '/' ~ image_name[:-(image_ext | length)]) if image_ext else image_local %}
-# Disk image VM: {{ vm.config.name }}
-{% else %}
-# OVA VM: {{ vm.config.name }}
-{% endif %}
-resource "terraform_data" "ova_vm_{{ vm_tf_name }}" {
-{% if vm.name in (sdn_dependents | default([])) %}
-  depends_on = [proxmox_sdn_applier.apply]
-{% endif %}
-  triggers_replace = {
+{#- The replace triggers of a VM, rendered once for the VM and its spec resource so
+    they cannot drift. The spec resource leaves out onboot, which updates in place (#1854). -#}
+{% macro vm_triggers(vm, image_source, ssh_target, include_onboot) %}
     vmid         = "{{ vm.config.vmid }}"
 {% if image_source %}
     disk_image_source = "{{ image_source }}"
@@ -41,8 +23,40 @@ resource "terraform_data" "ova_vm_{{ vm_tf_name }}" {
     network      = "{{ vm.config.network | default([]) | tojson | replace('"', '\\"') }}"
     serial       = "{{ vm.config.serial | default(false) | string | lower }}"
     boot_order   = "{{ vm.config.boot_order | default([]) | tojson | replace('"', '\\"') }}"
+{% if include_onboot %}
     onboot       = "{{ vm.config.onboot | default(false) | string | lower }}"
+{% endif %}
     tags         = "{{ vm.config.tags | default([]) | tojson | replace('"', '\\"') }}"
+{% endmacro %}
+
+{% for vm in ova_vms %}
+{% set vm_tf_name = vm.config.name | replace('-', '_') %}
+{% set ssh_target = vm.config.target_node %}
+{% set image_source = vm.config.disk_image_source | default('') %}
+{% if image_source %}
+{#- Where the raw image ends up on the PVE host: a URL is downloaded into the
+    cache directory, and a .bz2, .gz or .zip is decompressed there (#1094, #1485, #1493). -#}
+{% set image_cache = vm.config.disk_image_cache_dir | default('/var/lib/vz/template/cache/infrafoundry') %}
+{% set image_name = image_source.split('/') | last %}
+{% set image_local = image_source if image_source.startswith('/') else image_cache ~ '/' ~ image_name %}
+{% set image_ext = '.gz' if image_name.endswith('.gz') else ('.bz2' if image_name.endswith('.bz2') else ('.zip' if image_name.endswith('.zip') else '')) %}
+{% set image_raw = (image_cache ~ '/' ~ image_name[:-(image_ext | length)]) if image_ext else image_local %}
+# Disk image VM: {{ vm.config.name }}
+{% else %}
+# OVA VM: {{ vm.config.name }}
+{% endif %}
+resource "terraform_data" "ova_vm_{{ vm_tf_name }}" {
+{% if vm.name in (sdn_dependents | default([])) %}
+  depends_on = [proxmox_sdn_applier.apply]
+{% endif %}
+  triggers_replace = {
+{{ vm_triggers(vm, image_source, ssh_target, true) }}
+  }
+  # onboot is applied in place by ova_vm_onboot_{{ vm_tf_name }}; every other trigger lives in
+  # ova_vm_spec_{{ vm_tf_name }}, which replaces this VM when it changes.
+  lifecycle {
+    ignore_changes       = [triggers_replace]
+    replace_triggered_by = [terraform_data.ova_vm_spec_{{ vm_tf_name }}]
   }
 
 {% if image_source %}
@@ -195,6 +209,36 @@ resource "terraform_data" "ova_vm_{{ vm_tf_name }}" {
       ${self.triggers_replace.ssh_cmd} ${self.triggers_replace.ssh_user}@${self.triggers_replace.ssh_target} \
         "qm stop ${self.triggers_replace.vmid} 2>/dev/null; \
          qm destroy ${self.triggers_replace.vmid} --purge"
+    EOT
+  }
+}
+
+# Replace triggers of {{ vm.config.name }} other than onboot: a change here rebuilds the VM,
+# an onboot change does not (#1854).
+resource "terraform_data" "ova_vm_spec_{{ vm_tf_name }}" {
+{% if vm.name in (sdn_dependents | default([])) %}
+  depends_on = [proxmox_sdn_applier.apply]
+{% endif %}
+  triggers_replace = {
+{{ vm_triggers(vm, image_source, ssh_target, false) }}
+  }
+}
+
+# Phase 5: apply onboot in place. Runs once per VM on upgrade and after every rebuild;
+# the Phase 4 --onboot 1 stays so neither is removed.
+resource "terraform_data" "ova_vm_onboot_{{ vm_tf_name }}" {
+  depends_on = [terraform_data.ova_vm_{{ vm_tf_name }}]
+  triggers_replace = {
+    vmid   = "{{ vm.config.vmid }}"
+    onboot = "{{ vm.config.onboot | default(false) | string | lower }}"
+  }
+  lifecycle {
+    replace_triggered_by = [terraform_data.ova_vm_{{ vm_tf_name }}]
+  }
+  provisioner "local-exec" {
+    command = <<-EOT
+      ${local.ssh_cmd} ${var.proxmox_ssh_user}@{{ ssh_target }} \
+        "qm set ${self.triggers_replace.vmid} --onboot {{ 1 if vm.config.onboot | default(false) else 0 }}"
     EOT
   }
 }

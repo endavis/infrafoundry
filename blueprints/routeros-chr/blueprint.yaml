@@ -83,6 +83,10 @@ inputs:
   # Extra Proxmox tags appended to base_tags
   - name: extra_tags
     default: []
+  - name: onboot
+    description: "Start the VM automatically when the host boots; changing it updates the VM in place"
+    type: boolean
+    default: false
 
 resources:
   - vm.yaml

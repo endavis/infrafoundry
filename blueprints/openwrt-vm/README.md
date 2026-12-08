@@ -125,7 +125,7 @@ keep the vendor default address and its DHCP server. Everything else has a
 default: `image_source` (OpenWrt 25.12.6 `.img.gz`), `image_sha256`, `memory`
 256, `cores` 1, `mgmt_bridge` `vmbr0`, `mgmt_vlan` 0, `mgmt_netmask`
 `255.255.255.0`, `mgmt_gateway` and `mgmt_dns` empty, `lan_dhcp` false,
-`wan_bridge` `vmbr1`, `boot_timeout` 300.
+`wan_bridge` `vmbr1`, `boot_timeout` 300, `onboot` false (changing it updates the VM in place).
 
 ## Live verification
 

@@ -255,6 +255,18 @@ class ProviderBase(ABC):
         """
         pass
 
+    def get_helper_terraform_name_prefixes(self) -> tuple[str, ...]:
+        """Name prefixes of terraform resources that help a primary resource.
+
+        A resource whose terraform name starts with one of these prefixes maps to
+        the same InfraFoundry resource as the primary one, but is a helper: its
+        outcomes never count as the resource being created, updated or deleted.
+
+        Returns:
+            Prefixes of terraform resource names, with underscores. Empty by default.
+        """
+        return ()
+
     def validate_connectivity(
         self, env_config: EnvironmentConfig, report: ValidationReport
     ) -> None:

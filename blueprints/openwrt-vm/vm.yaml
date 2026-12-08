@@ -25,7 +25,7 @@ vms:
       address: "{{ mgmt_ip }}"
       format: dropbear
     boot_order: [ide0]
-    onboot: false
+    onboot: {{ onboot }}
     tags:
 # {% for tag in base_tags + extra_tags %}
       - "{{ tag }}"

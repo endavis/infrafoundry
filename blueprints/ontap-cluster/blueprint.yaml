@@ -247,6 +247,10 @@ inputs:
   - name: aiqum_address
     description: "Removed: set provider_settings.aiqum and aiqum_register instead; any value fails the render"
     default: ""
+  - name: onboot
+    description: "Start the VM automatically when the host boots; changing it updates the VM in place"
+    type: boolean
+    default: false
 
 resources:
   - vm.yaml
