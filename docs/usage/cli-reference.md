@@ -1050,7 +1050,9 @@ It also records the ed25519 host key of every OpenWrt device declared under
 `ssh_host_keys.openwrt.<device>` (`openwrt` for a flat configuration), scanned from this machine
 (trust on first use). A recorded device is skipped unless named in `--regenerate`, `--dry-run`
 prints `would pin`, `--package` skips devices, and an unreachable device prints `failed` and exits
-non-zero (see [OpenWrt: SSH host keys](../providers/openwrt.md#ssh-host-keys)).
+non-zero (see [OpenWrt: SSH host keys](../providers/openwrt.md#ssh-host-keys)). Every scan runs
+twice, a few seconds apart, and the key is recorded only when both agree; a device that is still
+booting can present a temporary key, so a differing pair fails and is retried later.
 
 It prints one line per VM with a fingerprint, never a key, and exits non-zero on a refusal or
 error. A VM pinned while deployed records only its public key, so before rebuilding it,
