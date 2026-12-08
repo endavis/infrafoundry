@@ -13,6 +13,10 @@ inputs:
   - name: k3s_server_args
     description: 'Extra k3s server install flags, e.g. "--disable traefik"'
     default: ""
+  - name: kubeconfig_refresh
+    description: "Re-fetch the kubeconfig from the server node on the next plan or apply, replacing the local file (false = fetch only when it is missing)"
+    type: boolean
+    default: false
 
 providers:
   # =====================================================================
@@ -99,6 +103,38 @@ providers:
           outputs:
             - source: "{{ kubeconfig_dir }}/{{ cluster_name }}.yaml"
               dest: "{{ kubeconfig_dir }}/{{ cluster_name }}.yaml"
+      before_plan:
+        # Workflow handlers get no package variables, so the values travel in env.
+        # apply emits only before_apply, never before_plan, so both are declared.
+        - type: script
+          name: k3s-kubeconfig-fetch
+          script: scripts/proxmox/k3s-kubeconfig-fetch.sh
+          description: "Fetch the cluster kubeconfig from the server node when this controller has none (or kubeconfig_refresh is true)"
+          timeout: 120
+          continue_on_error: true
+          env:
+            K3S_SERVER_NAME: "{{ server_name }}"
+            K3S_SERVER_IP: "{{ server_ip }}"
+            K3S_JUMPHOST: "{{ jumphost }}"
+            K3S_KNOWN_HOSTS: "{{ ssh_known_hosts }}"
+            K3S_KUBECONFIG: "{{ kubeconfig_dir }}/{{ cluster_name }}.yaml"
+            K3S_KUBECONFIG_REFRESH: "{{ kubeconfig_refresh | string | lower }}"
+      before_apply:
+        # Workflow handlers get no package variables, so the values travel in env.
+        # apply emits only before_apply, never before_plan, so both are declared.
+        - type: script
+          name: k3s-kubeconfig-fetch
+          script: scripts/proxmox/k3s-kubeconfig-fetch.sh
+          description: "Fetch the cluster kubeconfig from the server node when this controller has none (or kubeconfig_refresh is true)"
+          timeout: 120
+          continue_on_error: true
+          env:
+            K3S_SERVER_NAME: "{{ server_name }}"
+            K3S_SERVER_IP: "{{ server_ip }}"
+            K3S_JUMPHOST: "{{ jumphost }}"
+            K3S_KNOWN_HOSTS: "{{ ssh_known_hosts }}"
+            K3S_KUBECONFIG: "{{ kubeconfig_dir }}/{{ cluster_name }}.yaml"
+            K3S_KUBECONFIG_REFRESH: "{{ kubeconfig_refresh | string | lower }}"
       after_apply:
         # Workflow handlers get no package variables, so the values travel in env.
         - type: script
@@ -225,6 +261,37 @@ providers:
           outputs:
             - source: "{{ kubeconfig_local_path }}"
               dest: "{{ kubeconfig_local_path }}"
+
+      before_plan:
+        # Workflow handlers get no package variables, so the values travel in env.
+        # apply emits only before_apply, never before_plan, so both are declared.
+        - type: script
+          name: k3s-kubeconfig-fetch
+          script: scripts/oci/k3s-kubeconfig-fetch.sh
+          description: "Fetch the cluster kubeconfig from the server node when this controller has none (or kubeconfig_refresh is true)"
+          timeout: 120
+          continue_on_error: true
+          env:
+            K3S_CONTROL_NAME: "{{ control_name }}"
+            K3S_TAILNET: "{{ tailnet }}"
+            K3S_KNOWN_HOSTS: "{{ ssh_known_hosts }}"
+            K3S_KUBECONFIG: "{{ kubeconfig_local_path }}"
+            K3S_KUBECONFIG_REFRESH: "{{ kubeconfig_refresh | string | lower }}"
+      before_apply:
+        # Workflow handlers get no package variables, so the values travel in env.
+        # apply emits only before_apply, never before_plan, so both are declared.
+        - type: script
+          name: k3s-kubeconfig-fetch
+          script: scripts/oci/k3s-kubeconfig-fetch.sh
+          description: "Fetch the cluster kubeconfig from the server node when this controller has none (or kubeconfig_refresh is true)"
+          timeout: 120
+          continue_on_error: true
+          env:
+            K3S_CONTROL_NAME: "{{ control_name }}"
+            K3S_TAILNET: "{{ tailnet }}"
+            K3S_KNOWN_HOSTS: "{{ ssh_known_hosts }}"
+            K3S_KUBECONFIG: "{{ kubeconfig_local_path }}"
+            K3S_KUBECONFIG_REFRESH: "{{ kubeconfig_refresh | string | lower }}"
 
       after_apply:
         # Workflow handlers get no package variables, so the values travel in env.

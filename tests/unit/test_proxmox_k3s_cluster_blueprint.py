@@ -556,6 +556,21 @@ def test_k3s_kubeconfig_mode_handler_env_renders_for_the_example(loader: Package
     }
 
 
+def test_k3s_kubeconfig_fetch_handler_env_renders_for_the_example(loader: PackageLoader) -> None:
+    """The fetch handler env renders on both events with the kubeconfig path (#1848)."""
+    _resources, events, variables = loader.load_package(
+        PACKAGE_DIR, provider="proxmox", env_name="dev"
+    )
+    env = create_jinja2_env(undefined=jinja2.StrictUndefined)
+
+    for event in ("before_plan", "before_apply"):
+        (handler,) = [h for h in events[event] if h["name"] == "k3s-kubeconfig-fetch"]
+        rendered = {k: env.from_string(v).render(**variables) for k, v in handler["env"].items()}
+        assert rendered["K3S_SERVER_IP"] == "192.0.2.80"
+        assert rendered["K3S_KUBECONFIG"] == "~/.kube/k3s-dev.yaml"
+        assert rendered["K3S_KUBECONFIG_REFRESH"] == "false"
+
+
 def test_proxmox_k3s_cluster_vms_carry_their_addresses_for_ip_tags(
     loader: PackageLoader,
 ) -> None:

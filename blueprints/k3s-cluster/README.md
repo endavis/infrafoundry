@@ -216,6 +216,25 @@ variables:
 
 See [Removing devices the instance hosts](../../docs/providers/tailscale.md#removing-devices-the-instance-hosts).
 
+### Kubeconfig on another controller
+
+The install step writes the cluster's kubeconfig on the controller that ran it. A second
+controller, or a rebuilt one, has none, so the kubernetes provider falls back to `localhost`
+and fails with `dial tcp 127.0.0.1:80: connect: connection refused`. A `k3s-kubeconfig-fetch`
+handler on `before_plan` and `before_apply` (apply emits only `before_apply`) closes the gap:
+when the file at the kubeconfig path (`kubeconfig_dir/<cluster_name>.yaml` on Proxmox,
+`kubeconfig_local_path` on OCI) is missing, it reads the node's `k3s.yaml` from the
+server node over the pinned SSH channel (through the jumphost on Proxmox, directly over the
+tailnet on OCI), points the server address at the node and installs it with mode 0600. A file
+that is already present is left alone and no SSH call is made.
+
+Set `kubeconfig_refresh: true` to replace an existing file on the next plan or apply, for
+example after the cluster was rebuilt. Limits: `-P kubernetes`, `-p <kubernetes package>` and
+`-r` skip the k3s package's handlers, so run one plan that includes the k3s package first;
+before the cluster exists the handler fails without stopping the run; on plan the stderr
+message is the only report (the warnings file is set during apply). See
+[Kubeconfig for a k3s Cluster on Another Controller](../../docs/guides/multiple-controllers.md#kubeconfig-for-a-k3s-cluster-on-another-controller).
+
 ## Directory Layout
 
 ```
@@ -240,16 +259,19 @@ k3s-cluster/
       instance.yaml        # OCI compute instance template
       network.yaml         # OCI VCN + subnet template
   scripts/
+    k3s-kubeconfig-lib.sh  # shared by the two fetch handlers, sourced
     proxmox/
       k3s-post-terraform.sh
       k3s-kubeconfig-mode.sh  # after_apply: owner-only node kubeconfig
       k3s-kubeconfig-mode-node.sh  # piped to the server node as root
+      k3s-kubeconfig-fetch.sh  # before_plan/before_apply: fetch a missing kubeconfig
       k3s-lib.sh           # shared ssh helpers, sourced
     oci/
       k3s-post-terraform.sh
       k3s-bootstrap.sh     # after_apply: create the ansible login user
       k3s-kubeconfig-mode.sh  # after_apply: owner-only node kubeconfig
       k3s-dns.sh           # after_apply: cluster DNS only
+      k3s-kubeconfig-fetch.sh  # before_plan/before_apply: fetch a missing kubeconfig
       k3s-lib.sh           # shared helpers, sourced
       verify-cluster.sh
 ```
@@ -266,5 +288,5 @@ The OCI variant takes an optional `compartment` input (a compartment resource na
 OCID; default empty). When set, the VCN, subnets and instances use it; when empty they use
 `compartment_ocid` from the provider settings.
 
-Shared defaults (`cluster_name`, `k3s_version`, `k3s_server_args`) are at the
+Shared defaults (`cluster_name`, `k3s_version`, `k3s_server_args`, `kubeconfig_refresh`) are at the
 top level and apply to both providers.

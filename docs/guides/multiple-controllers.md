@@ -186,6 +186,18 @@ The state database on PostgreSQL is backed up with the server's own tools, not `
 pg_dump -h db.example.com -U infrafoundry infrafoundry > infrafoundry-state-$(date +%Y%m%d).sql
 ```
 
+## Kubeconfig for a k3s Cluster on Another Controller
+
+The `k3s-cluster` blueprint writes the cluster's kubeconfig on the controller that installed k3s. On another controller the file is missing, and the kubernetes provider falls back to `localhost`. A handler on `before_plan` and `before_apply` fetches it:
+
+- **When it runs.** Only when the file at the kubeconfig path is missing, or `kubeconfig_refresh: true` is set. A present file is left alone and no SSH call is made.
+- **How.** It reads the `k3s.yaml` kubeconfig from the server node over the pinned SSH channel (through the jump host on Proxmox, directly over the tailnet on OCI), points the server address at the node and installs the file with mode 0600.
+- **Replace a stale copy.** Set `kubeconfig_refresh: true` in the package variables for one plan or apply, then set it back.
+- **Prerequisites.** The controller needs the pinned host keys (`foundry secrets host-keys --env <env>`) and SSH access to the node as the `ansible` user.
+- **Limits.** Scoped runs (`-P kubernetes`, `-p <kubernetes package>`, `-r`) skip the k3s package's handlers, so run one plan that includes the k3s package first. Before the cluster exists the fetch fails without stopping the run. On plan, the error on stderr is the only report.
+
+See the [k3s-cluster blueprint README](https://github.com/endavis/infrafoundry/blob/main/blueprints/k3s-cluster/README.md).
+
 ## Related Documentation
 
 - [State Management](../architecture/state-management.md)
@@ -200,3 +212,4 @@ pg_dump -h db.example.com -U infrafoundry infrafoundry > infrafoundry-state-$(da
 - **Symptom:** `StatePasswordSecretError` ("could not be decrypted"). **Fix:** the controller has no usable age key. Run `foundry config doctor` to see the key and its source, and copy the key to the config repo's `secrets/age.key`.
 - **Symptom:** `state copy-db` refuses to run. **Fix:** a deployment lock is held in the source database. Check with `foundry infra unlock --list`.
 - **Symptom:** an apply fails with a lock held by another host. **Fix:** another controller is applying. Wait, or pass `--lock-timeout`. Force-release only once the holder is gone.
+- **Symptom:** a kubernetes plan fails with `dial tcp 127.0.0.1:80: connect: connection refused` on a controller that did not install the k3s cluster. **Fix:** the kubeconfig is missing there. Run a plan that includes the k3s package so the `k3s-kubeconfig-fetch` handler runs, or set `kubeconfig_refresh: true`; see [Kubeconfig for a k3s Cluster on Another Controller](#kubeconfig-for-a-k3s-cluster-on-another-controller).
