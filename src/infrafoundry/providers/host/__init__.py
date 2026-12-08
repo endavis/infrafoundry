@@ -368,6 +368,9 @@ class HostProvider(
 
         Reads only: one TLS handshake, through the jump host when the target has one.
         A target with no verify endpoint has nothing to probe and counts as serving it.
+        A refused connection counts as not serving it: on a recreated VM the service never
+        started because its certificate files are missing, so a reinstall is what starts it.
+        A timeout or unreachable host stays unknown and raises.
 
         Args:
             target: The resolved install target, with the host's SSH endpoint.
@@ -379,12 +382,18 @@ class HostProvider(
         if target.endpoint is None or target.verify_port is None or not target.verify_server_name:
             return True
         endpoint = target.endpoint
-        if endpoint.jumphost:
-            der = self._jump_fetch(
-                endpoint.jumphost, endpoint.address, target.verify_port, target.verify_server_name
-            )
-        else:
-            der = self._fetch(endpoint.address, target.verify_port, target.verify_server_name)
+        try:
+            if endpoint.jumphost:
+                der = self._jump_fetch(
+                    endpoint.jumphost,
+                    endpoint.address,
+                    target.verify_port,
+                    target.verify_server_name,
+                )
+            else:
+                der = self._fetch(endpoint.address, target.verify_port, target.verify_server_name)
+        except ConnectionRefusedError:
+            return False
         return der_sha256(der) == expected_sha256
 
     def resolve_tailscale_auth(self, ref: str) -> str:

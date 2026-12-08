@@ -102,9 +102,20 @@ def test_a_jumphost_target_fetches_through_the_jump_host(provider: HostProvider)
     assert seen == [("jump.example.com", "192.0.2.10", 443, "proxy.example.com")]
 
 
+def test_a_refused_connection_means_not_served(provider: HostProvider) -> None:
+    def refused(*_: object) -> bytes:
+        raise ConnectionRefusedError("refused")
+
+    provider._fetch = refused
+    provider._jump_fetch = refused
+    assert provider.serves_certificate(served_target(), "x") is False
+    target = served_target(jumphost="jump.example.com")
+    assert provider.serves_certificate(target, "x") is False
+
+
 def test_an_unreachable_host_raises_os_error(provider: HostProvider) -> None:
     def down(*_: object) -> bytes:
-        raise ConnectionRefusedError("down")
+        raise TimeoutError("down")
 
     provider._fetch = down
     with pytest.raises(OSError):
