@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import fcntl
 import json
 import logging
@@ -269,7 +270,10 @@ class ScriptHandler(BaseHandler):
     An ``env`` value that is a whole ``secret://<backend>/<key>`` URI is resolved
     when the handler runs (``env_secrets`` and, when the environment configures
     it, ``bitwarden``; never ``env``). The value only ever goes into the
-    script's environment, and is never logged.
+    script's environment, and is never logged. Package variables that are whole
+    URIs are resolved the same way, so ``INFRAFOUNDRY_VAR_<key>``,
+    ``INFRAFOUNDRY_PACKAGE_VARS`` and the jumphost stdin JSON carry the resolved
+    value; embedded or nested URIs are passed through unchanged.
 
     Example with outputs (jumphost-executed blueprint writes a kubeconfig
     on the jumphost; framework scp's it back to the operator)::
@@ -379,6 +383,21 @@ class ScriptHandler(BaseHandler):
                 reason=f"Script not executable: {script_path}",
                 handler_name=self.name,
             )
+
+        # Resolve whole-URI package variables (lazy: no loader call without any)
+        try:
+            resolved_vars = self._resolve_package_variable_uris(
+                context.package_variables, context.environment
+            )
+        except _EnvSecretError as exc:
+            return EventResult(
+                success=False,
+                abort=not self.config.get("continue_on_error", False),
+                reason=f"Cannot resolve package variable: {exc}",
+                handler_name=self.name,
+            )
+        if resolved_vars is not context.package_variables:
+            context = dataclasses.replace(context, package_variables=resolved_vars)
 
         # Prepare environment
         try:
@@ -1251,6 +1270,49 @@ class ScriptHandler(BaseHandler):
             _EnvSecretError: If a URI cannot be resolved
         """
         uris = {k: v for k, v in custom_env.items() if isinstance(v, str) and is_secret_uri(v)}
+        return self._lookup_secret_uris(uris, env_name, "env")
+
+    def _resolve_package_variable_uris(
+        self, variables: dict[str, Any], env_name: str
+    ) -> dict[str, Any]:
+        """Resolve the package variables that are whole ``secret://`` URIs.
+
+        Only top-level string values that are wholly a URI are resolved; embedded URIs and
+        URIs nested in lists or dicts are left alone. Nothing here logs a resolved value.
+
+        Args:
+            variables: The package variables of the event context
+            env_name: Environment name for the config lookup
+
+        Returns:
+            The same mapping object when it holds no URI values, else a copy with the URI
+            values replaced by their resolved values
+
+        Raises:
+            _EnvSecretError: If a URI cannot be resolved
+        """
+        uris = {k: v for k, v in variables.items() if isinstance(v, str) and is_secret_uri(v)}
+        if not uris:
+            return variables
+        resolved = self._lookup_secret_uris(uris, env_name, "package variable")
+        return {**variables, **resolved}
+
+    def _lookup_secret_uris(
+        self, uris: Mapping[str, str], env_name: str, label: str
+    ) -> dict[str, str]:
+        """Look up whole ``secret://`` URIs through the environment's secret backends.
+
+        Args:
+            uris: Map of name to URI
+            env_name: Environment name for the config lookup
+            label: Prefix naming what the key is in errors (``env`` or ``package variable``)
+
+        Returns:
+            Map of name to resolved value
+
+        Raises:
+            _EnvSecretError: If a URI cannot be resolved; the message never has a value
+        """
         if not uris:
             return {}
 
@@ -1259,14 +1321,14 @@ class ScriptHandler(BaseHandler):
         first_key, first_uri = next(iter(uris.items()))
         if self.env_config_loader is None:
             raise _EnvSecretError(
-                f"env '{first_key}': '{first_uri}': "
+                f"{label} '{first_key}': '{first_uri}': "
                 "no environment loader to resolve secret:// values"
             )
         try:
             env_config = self.env_config_loader(env_name)
         except Exception as exc:
             raise _EnvSecretError(
-                f"env '{first_key}': '{first_uri}': "
+                f"{label} '{first_key}': '{first_uri}': "
                 f"cannot load environment '{env_name}' ({type(exc).__name__})"
             ) from None
 
@@ -1276,7 +1338,7 @@ class ScriptHandler(BaseHandler):
                 try:
                     resolved[key] = lookup.lookup(uri)
                 except KeyError as exc:
-                    raise _EnvSecretError(f"env '{key}': '{uri}': {exc.args[0]}") from None
+                    raise _EnvSecretError(f"{label} '{key}': '{uri}': {exc.args[0]}") from None
         return resolved
 
     def _resolve_secret_templates(

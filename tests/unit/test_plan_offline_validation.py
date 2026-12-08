@@ -514,3 +514,45 @@ def test_rebuild_check_ignores_vm_outside_resource_filter() -> None:
     h.plan(resource_filter=["other"])
 
     h.state.get_resources.assert_not_called()
+
+
+def _pkg_res(name: str, variables: dict[str, Any]) -> ResourceConfig:
+    return ResourceConfig(
+        name=name,
+        provider="proxmox",
+        type="vm",
+        config={},
+        package_name="pkg",
+        package_variables=variables,
+    )
+
+
+def test_bad_package_variable_uri_fails_plan_offline() -> None:
+    h = _Harness(
+        {"proxmox": _offline_provider(None)},
+        {"proxmox": [_pkg_res("vm1", {"pw": "secret://env_secrets/db/missing"})]},
+    )
+
+    with pytest.raises(ConfigValidationError):
+        h.plan()
+
+    assert "secret://env_secrets/db/missing" in h.text
+
+
+def test_no_packages_report_without_uri_variables() -> None:
+    h = _Harness(
+        {"proxmox": _offline_provider(None)},
+        {"proxmox": [_pkg_res("vm1", {"pw": "plain"})]},
+    )
+    validation = ValidationOrchestrator(
+        config_manager=MagicMock(),
+        console=h.console,
+        get_providers=lambda: h.providers,
+        load_resources=MagicMock(),
+        iter_provider_batches=MagicMock(),
+    )
+    batches = [ProviderResourceBatch("proxmox", h.resources["proxmox"], 1)]
+
+    reports = validation.validate_offline(EnvironmentConfig(name="dev"), batches, h.resources)
+
+    assert "packages" not in reports

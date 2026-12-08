@@ -372,7 +372,7 @@ class TestScriptHandlerSecretUriEnv:
         assert not marker.exists()
         assert _FAKE_SECRET not in caplog.text
 
-    def test_resolved_value_reaches_the_script_not_the_package_vars(self, tmp_path: Path) -> None:
+    def test_resolved_value_reaches_the_script_and_the_package_vars(self, tmp_path: Path) -> None:
         script_rel, out_file = _make_dump_env_script(tmp_path, "dump.sh")
         handler = ScriptHandler(
             {"script": str(script_rel), "env": {"MY_KEY": "secret://env_secrets/a/b"}},
@@ -386,8 +386,9 @@ class TestScriptHandlerSecretUriEnv:
         assert result.success, result.reason
         dumped = _parse_env_dump(out_file)
         assert dumped["MY_KEY"] == _FAKE_SECRET
-        assert _FAKE_SECRET not in dumped["INFRAFOUNDRY_PACKAGE_VARS"]
-        assert dumped["INFRAFOUNDRY_VAR_automation_key"] == "secret://env_secrets/a/b"
+        # whole-URI package variables resolve too (#1852)
+        assert dumped["INFRAFOUNDRY_VAR_automation_key"] == _FAKE_SECRET
+        assert json.loads(dumped["INFRAFOUNDRY_PACKAGE_VARS"]) == {"automation_key": _FAKE_SECRET}
         assert _FAKE_SECRET not in result.stdout + result.stderr
         assert _FAKE_SECRET not in repr(result)
 
@@ -2665,3 +2666,166 @@ class TestScriptHandlerSecretTemplateEnv:
 
         assert result.success, result.reason
         assert _parse_env_dump(out_file)["TOKEN"] == _FAKE_SECRET
+
+
+@pytest.mark.unit
+class TestScriptHandlerPackageVariableSecretUris:
+    """Whole-URI package variables resolve when a script handler runs (#1852)."""
+
+    _URI = "secret://env_secrets/a/b"
+
+    def _handler(self, tmp_path: Path, loader: Any = None, **config: Any) -> ScriptHandler:
+        env_dir = tmp_path / "envs" / "dev"
+        env_dir.mkdir(parents=True, exist_ok=True)
+        script = env_dir / "run.sh"
+        script.write_text("#!/bin/bash\necho hi\n")
+        script.chmod(script.stat().st_mode | stat.S_IEXEC)
+        return ScriptHandler(
+            {"script": "run.sh", **config}, config_base_dir=tmp_path, env_config_loader=loader
+        )
+
+    def _ctx(self, variables: dict[str, Any]) -> EventContext:
+        return EventContext(
+            event_type=EventType.AFTER_APPLY, environment="dev", package_variables=variables
+        )
+
+    def _run_local(self, handler: ScriptHandler, ctx: EventContext) -> tuple[EventResult, Any]:
+        with patch("infrafoundry.core.events.handlers.script.subprocess.Popen") as mock_popen:
+            mock_popen.return_value = _make_fake_process(returncode=0)
+            result = handler.execute(ctx)
+        return result, mock_popen
+
+    def test_local_run_gets_resolved_value(self, tmp_path: Path) -> None:
+        handler = self._handler(tmp_path, _env_loader({"a": {"b": _FAKE_SECRET}}))
+        variables = {"admin_password": self._URI, "plain": "x"}
+
+        result, popen = self._run_local(handler, self._ctx(variables))
+
+        assert result.success
+        env = popen.call_args.kwargs["env"]
+        assert env["INFRAFOUNDRY_VAR_admin_password"] == _FAKE_SECRET
+        assert env["INFRAFOUNDRY_VAR_plain"] == "x"
+        packed = json.loads(env["INFRAFOUNDRY_PACKAGE_VARS"])
+        assert packed == {"admin_password": _FAKE_SECRET, "plain": "x"}
+
+    def test_original_context_not_mutated(self, tmp_path: Path) -> None:
+        handler = self._handler(tmp_path, _env_loader({"a": {"b": _FAKE_SECRET}}))
+        ctx = self._ctx({"pw": self._URI})
+
+        self._run_local(handler, ctx)
+
+        assert ctx.package_variables == {"pw": self._URI}
+
+    def test_bitwarden_uri_resolves(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        from infrafoundry.core.config.models import (
+            BitwardenBackendConfig,
+            SecretBackendsConfig,
+        )
+        from infrafoundry.secrets.backends.bitwarden import close_bitwarden_sessions
+        from tests.unit.secrets.bw_stub import FIXTURE_VALUE, SERVER, install_stub
+
+        close_bitwarden_sessions()
+        install_stub(tmp_path, monkeypatch)
+        loader = _env_loader(
+            secret_backends=SecretBackendsConfig(bitwarden=BitwardenBackendConfig(server=SERVER))
+        )
+        handler = self._handler(tmp_path, loader)
+        try:
+            # Popen is patched module-wide in _run_local, which would break the bw stub
+            resolved = handler._resolve_package_variable_uris(
+                {"pw": "secret://bitwarden/Router Admin/password"}, "dev"
+            )
+        finally:
+            close_bitwarden_sessions()
+
+        assert resolved == {"pw": FIXTURE_VALUE}
+
+    def test_jumphost_stdin_carries_resolved_value(self, tmp_path: Path) -> None:
+        handler = self._handler(tmp_path, _env_loader({"a": {"b": _FAKE_SECRET}}))
+        fake_proc = _make_fake_process(returncode=0)
+        run_result = MagicMock(returncode=0, stdout="", stderr="")
+        with (
+            patch(
+                "infrafoundry.core.events.handlers.script.subprocess.run",
+                return_value=run_result,
+            ),
+            patch(
+                "infrafoundry.core.events.handlers.script.subprocess.Popen",
+                return_value=fake_proc,
+            ),
+        ):
+            result = handler.execute(self._ctx({"jumphost": "ansible@jump", "pw": self._URI}))
+
+        assert result.success
+        written = fake_proc.stdin.write.call_args[0][0]
+        assert json.loads(written)["pw"] == _FAKE_SECRET
+        assert self._URI not in written
+
+    def test_embedded_and_nested_uris_pass_through(self, tmp_path: Path) -> None:
+        loader = _env_loader({"a": {"b": _FAKE_SECRET}})
+        handler = self._handler(tmp_path, loader)
+        variables = {
+            "embedded": f"prefix {self._URI}",
+            "listed": [self._URI],
+            "nested": {"k": self._URI},
+        }
+
+        result, popen = self._run_local(handler, self._ctx(variables))
+
+        assert result.success
+        packed = json.loads(popen.call_args.kwargs["env"]["INFRAFOUNDRY_PACKAGE_VARS"])
+        assert packed == variables
+        loader.assert_not_called()
+
+    def test_no_uri_variables_never_touch_the_loader(self, tmp_path: Path) -> None:
+        loader = _env_loader()
+        handler = self._handler(tmp_path, loader)
+        variables = {"plain": "x"}
+
+        assert handler._resolve_package_variable_uris(variables, "dev") is variables
+        result, _ = self._run_local(handler, self._ctx(variables))
+
+        assert result.success
+        loader.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("uri", "loader_factory"),
+        [
+            ("secret://env_secrets/a/missing", lambda: _env_loader({"a": {"b": _FAKE_SECRET}})),
+            ("secret://env/HOME", lambda: _env_loader({"a": {"b": _FAKE_SECRET}})),
+            ("secret://bitwarden/item/field", lambda: _env_loader()),
+            ("secret://env_secrets/a/b", lambda: None),
+        ],
+        ids=["missing-path", "env-backend", "bitwarden-unconfigured", "no-loader"],
+    )
+    @pytest.mark.parametrize("continue_on_error", [False, True])
+    def test_unresolvable_uri_fails_the_handler(
+        self,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        uri: str,
+        loader_factory: Any,
+        continue_on_error: bool,
+    ) -> None:
+        handler = self._handler(tmp_path, loader_factory(), continue_on_error=continue_on_error)
+
+        with caplog.at_level("DEBUG"):
+            result, popen = self._run_local(handler, self._ctx({"admin_pw": uri}))
+
+        assert not result.success
+        assert result.abort is (not continue_on_error)
+        assert result.reason is not None
+        assert "admin_pw" in result.reason
+        assert uri in result.reason
+        assert _FAKE_SECRET not in result.reason
+        assert _FAKE_SECRET not in caplog.text
+        popen.assert_not_called()
+
+    def test_value_never_logged(self, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+        handler = self._handler(tmp_path, _env_loader({"a": {"b": _FAKE_SECRET}}))
+
+        with caplog.at_level("DEBUG"):
+            result, _ = self._run_local(handler, self._ctx({"pw": self._URI}))
+
+        assert result.success
+        assert _FAKE_SECRET not in caplog.text

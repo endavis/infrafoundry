@@ -254,6 +254,7 @@ variables:
 - If a key exists in both `infrafoundry.yml` and `secrets.yaml`, the secret value wins
 - Templates can reference secret variables the same way as regular variables
 - If `secrets.yaml` is absent, the package loads normally with no changes
+- A variable may be a whole `secret://<backend>/<key>` URI; script handlers receive it resolved. See [Package variables](secrets-vaultwarden.md#package-variables)
 
 ### Example
 

@@ -46,6 +46,7 @@ A read-only `bitwarden` backend resolves `secret://bitwarden/<item>/<field>` thr
 - An SSH Key item's `sshKey` is read through the field names `private_key`, `public_key` and `fingerprint`. A custom field of the same name on an SSH Key item is an error, never a silent pick; on an item without `sshKey` these names fall back to custom fields (#1837).
 
 - A whole-value `secret://` URI in a Proxmox VM's `cloud_init_extra` is bound through the `terraform_secrets` bridge and resolved at apply, never at generation; generated files hold only a Terraform expression (#1837). See [Cloud-init user-data](../providers/proxmox.md#cloud-init-user-data).
+- Package variables are a lazy resolution point: a whole-URI variable resolves when a script handler runs, while resource templates render the URI unchanged, so `generated/` holds no vault value and loading stays vault-free (#1852).
 
 ## Related Issues
 - Issue #1520: add a bitwarden/vaultwarden secret:// backend
@@ -55,8 +56,10 @@ A read-only `bitwarden` backend resolves `secret://bitwarden/<item>/<field>` thr
 - Issue #1606: cache bitwarden item lookups
 - Issue #1833: resolve secret:// URIs in script handler env
 - Issue #1837: read bitwarden ssh key items and accept a secret public key in the reverse-proxy blueprint
+- Issue #1852: resolve secret:// URIs in package variables
 
 ## Related Documentation
 - [Bitwarden / Vaultwarden secret backend](../configuration/secrets-vaultwarden.md)
+- [Package variables](../configuration/secrets-vaultwarden.md#package-variables)
 - [Cloud-init user-data](../providers/proxmox.md#cloud-init-user-data)
 - [Secret backend design](../plugin_system/SECRET_BACKEND_DESIGN.md)
