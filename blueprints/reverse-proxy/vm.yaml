@@ -35,8 +35,9 @@ vms:
     cloud_init_vars:
       HOSTNAME: "{{ vm_name }}"
 {% if automation_ssh_public_key %}
-    # The automation key's public half, appended after the snippets (first boot only). It may be
-    # a secret:// URI; the Proxmox provider binds it at apply (#1837).
+    # The automation key's public half, appended after the snippets (first boot only; adding it
+    # to an existing Proxmox VM changes the user-data and replaces the VM, #1840). It may be a
+    # secret:// URI; the Proxmox provider binds it at apply (#1837).
     cloud_init_extra:
       write_files:
         - path: "/home/{{ ssh_user }}/.ssh/authorized_keys"

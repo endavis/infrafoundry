@@ -120,8 +120,19 @@ The apply script can use its own key instead, so an apply needs no human to unlo
    `automation_ssh_public_key: secret://bitwarden/<item>/public_key`. The public key reaches
    cloud-init at apply and the script at run time.
 3. Apply. A new VM gets the public key from cloud-init (appended to `authorized_keys` of
-   `ssh_user`). A VM built before the key existed refuses it once; while your SSH agent is
-   loaded, the script then installs the public key through the agent, one time, and retries.
+   `ssh_user`). For a VM built before the key existed, read the warning below first.
+
+!!! warning "Adding the key to an existing Proxmox VM replaces it"
+    Setting `automation_ssh_public_key` adds `cloud_init_extra` to the VM, which changes its
+    rendered user-data snippet. The Proxmox VM references that snippet, so `foundry infra plan`
+    shows the VM being replaced (destroyed and recreated), not updated in place (#1840). Check
+    the plan before you apply and expect downtime: the proxy is down until the apply script runs
+    again on the new VM. Then run `foundry certs status --env <env>` and
+    `foundry certs issue --env <env>` to reinstall any certificate that is not installed.
+
+    The script's one-time fallback, installing the public key through your loaded SSH agent when
+    the VM refuses the key, only helps when the VM is not replaced, for example a VM that keeps
+    its disk. Do not rely on it to avoid the replacement.
 
 How it works: the handler resolves the URI into the script's environment only. The script loads
 the key over stdin into a private `ssh-agent` (a socket in a temporary directory, killed and
