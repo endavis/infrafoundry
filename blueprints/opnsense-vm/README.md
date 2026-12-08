@@ -145,6 +145,7 @@ which stops and purges the VM. The cached image stays on the Proxmox host.
 | `boot_timeout` | `600` | Seconds to wait for the first login prompt, and for the API afterwards |
 | `base_tags` | `[opnsense, fw-test]` | Base Proxmox tags; changing it on an existing VM changes its tags and replaces the VM |
 | `extra_tags` | `[]` | Extra Proxmox tags, appended to `base_tags` |
+| `onboot` | `false` | Start the VM when the Proxmox host boots; changing it updates the VM in place |
 
 ## Prerequisites
 

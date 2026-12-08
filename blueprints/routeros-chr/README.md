@@ -85,7 +85,7 @@ See `blueprint.yaml`. Required: `vm_name`, `vmid`, `target_node`, `pve_host`.
 Everything else has a default: `image_source` (CHR 7.25.1 `.img.zip`),
 `image_sha256`, `memory` 512, `cores` 1, `mgmt_bridge` `vmbr0`, `mgmt_vlan` 0,
 `mgmt_ip` empty, `mgmt_prefix` 24, `mgmt_gateway` empty, `mgmt_dns` empty (needs `mgmt_ip`), `trunk_bridge`
-`vmbr1`, `trunk_nics` 2, `https_bootstrap` false, `boot_timeout` 300.
+`vmbr1`, `trunk_nics` 2, `https_bootstrap` false, `boot_timeout` 300, `onboot` false (changing it updates the VM in place).
 
 `https_bootstrap: true` also probes `https://<mgmt_ip>/rest/system/resource`
 (with `curl -k`, no credentials) after the HTTP probe. The certificate is

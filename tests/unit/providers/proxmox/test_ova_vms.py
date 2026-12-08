@@ -776,15 +776,12 @@ def _make_sized_image_vm(**config_overrides: Any) -> ResourceConfig:
 class TestDiskImageSize:
     """``disk_size`` resizes the imported disk at apply time (#1329)."""
 
-    # sha256 of the render without disk_size, measured before the template change.
-    NO_DISK_SIZE_DIGEST = "c5825c741c4896e64e2c72730620f1a59f461011d95a759e671771107b3d3947"
+    # The whole-file digest was dropped in #1854: the onboot template change rewrites every
+    # render. The substring checks state what #1329 protects: no disk_size, no resize.
 
     def test_render_without_disk_size_is_unchanged(self, provider: ProxmoxProvider) -> None:
-        import hashlib
-
         content = _render_ova_vms(provider, [_make_sized_image_vm(), _make_ova_vm()])
 
-        assert hashlib.sha256(content.encode()).hexdigest() == self.NO_DISK_SIZE_DIGEST
         assert "qm resize" not in content
         assert "disk_size" not in content
 
@@ -815,3 +812,87 @@ class TestDiskImageSize:
         content = _render_ova_vms(provider, [_make_ova_vm(disk_size=16)])
 
         assert "qm resize" not in content
+
+
+def _resource_block(content: str, address_name: str) -> str:
+    """Return the text of one ``terraform_data`` resource, up to the next resource."""
+    start = content.index(f'resource "terraform_data" "{address_name}"')
+    nxt = content.find('\nresource "', start + 1)
+    return content[start:] if nxt == -1 else content[start:nxt]
+
+
+def _trigger_lines(block: str) -> list[str]:
+    """Return the lines of the first ``triggers_replace`` map in *block*."""
+    start = block.index("triggers_replace")
+    return block[start : block.index("\n  }", start)].splitlines()[1:]
+
+
+class TestOVAOnbootInPlace:
+    """``onboot`` updates in place while every other trigger still rebuilds (#1854)."""
+
+    @pytest.mark.parametrize("make_vm", [_make_ova_vm, _make_image_vm])
+    def test_spec_triggers_are_the_vm_triggers_without_onboot(
+        self, provider: ProxmoxProvider, make_vm: Any
+    ) -> None:
+        content = _render_ova_vms(provider, [make_vm("fw-test", onboot=True)])
+        vm_lines = _trigger_lines(_resource_block(content, "ova_vm_fw_test"))
+        spec_lines = _trigger_lines(_resource_block(content, "ova_vm_spec_fw_test"))
+
+        assert any("onboot" in line for line in vm_lines)
+        assert spec_lines == [line for line in vm_lines if "onboot" not in line]
+
+    @pytest.mark.parametrize("make_vm", [_make_ova_vm, _make_image_vm])
+    def test_vm_ignores_its_triggers_and_follows_the_spec(
+        self, provider: ProxmoxProvider, make_vm: Any
+    ) -> None:
+        content = _render_ova_vms(provider, [make_vm("fw-test")])
+        block = _resource_block(content, "ova_vm_fw_test")
+
+        assert "ignore_changes       = [triggers_replace]" in block
+        assert "replace_triggered_by = [terraform_data.ova_vm_spec_fw_test]" in block
+        assert content.index('"ova_vm_fw_test"') < content.index('"ova_vm_spec_fw_test"')
+
+    def test_spec_has_no_provisioners(self, provider: ProxmoxProvider) -> None:
+        content = _render_ova_vms(provider, [_make_ova_vm("fw-test")])
+
+        assert "provisioner" not in _resource_block(content, "ova_vm_spec_fw_test")
+
+    @pytest.mark.parametrize(
+        ("onboot", "flag"), [(True, "1"), (False, "0"), (None, "0")], ids=["true", "false", "unset"]
+    )
+    @pytest.mark.parametrize("make_vm", [_make_ova_vm, _make_image_vm])
+    def test_onboot_resource_runs_qm_set(
+        self, provider: ProxmoxProvider, make_vm: Any, onboot: bool | None, flag: str
+    ) -> None:
+        overrides = {} if onboot is None else {"onboot": onboot}
+        content = _render_ova_vms(provider, [make_vm("fw-test", vmid=900, **overrides)])
+        block = _resource_block(content, "ova_vm_onboot_fw_test")
+
+        assert "depends_on = [terraform_data.ova_vm_fw_test]" in block
+        assert "replace_triggered_by = [terraform_data.ova_vm_fw_test]" in block
+        assert f"qm set ${{self.triggers_replace.vmid}} --onboot {flag}" in block
+        assert 'vmid   = "900"' in block
+        assert "when    = destroy" not in block
+
+    def test_two_vms_get_their_own_helpers(self, provider: ProxmoxProvider) -> None:
+        content = _render_ova_vms(provider, [_make_ova_vm("fw-test"), _make_image_vm("chr-test")])
+
+        for prefix in ("ova_vm_", "ova_vm_spec_", "ova_vm_onboot_"):
+            for name in ("fw_test", "chr_test"):
+                assert content.count(f'resource "terraform_data" "{prefix}{name}"') == 1
+
+    def test_sdn_dependency_is_kept_on_the_vm_and_its_spec(self, provider: ProxmoxProvider) -> None:
+        vm = provider._normalize_vm_config(_make_ova_vm("fw-test"))
+        content = provider.render_template(
+            "proxmox/ova_vms.tf.j2", {"ova_vms": [vm], "sdn_dependents": ["fw-test"]}
+        )
+
+        for name in ("ova_vm_fw_test", "ova_vm_spec_fw_test"):
+            assert "depends_on = [proxmox_sdn_applier.apply]" in _resource_block(content, name)
+
+    def test_template_without_sdn_dependents_has_no_sdn_dependency(
+        self, provider: ProxmoxProvider
+    ) -> None:
+        content = _render_ova_vms(provider, [_make_ova_vm("fw-test")])
+
+        assert "proxmox_sdn_applier" not in content

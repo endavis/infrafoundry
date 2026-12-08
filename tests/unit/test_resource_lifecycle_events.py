@@ -713,3 +713,161 @@ class TestAggregateEventDeduplication:
         # "my-vm" should appear only once despite two outcomes
         assert all_created == ["my-vm", "other-vm"]
         assert len(all_created) == 2
+
+
+# --- Helper resources of a VM (#1854) ---
+
+
+def _vm_with_events(name: str = "fw-test") -> ResourceConfig:
+    return ResourceConfig(
+        name=name,
+        type="vm",
+        provider="proxmox",
+        config={"name": name},
+        events={
+            "on_create": [{"type": "script", "script": "setup.sh"}],
+            "on_destroy": [{"type": "script", "script": "teardown.sh"}],
+        },
+    )
+
+
+def _outcomes(action: str, *names: str, vm: str = "fw-test") -> list[ResourceOutcome]:
+    return [
+        ResourceOutcome(address=f"terraform_data.{n}", action=action, resource_name=vm)
+        for n in names
+    ]
+
+
+class TestHelperOutcomes:
+    """Helper terraform resources of a VM never count as the VM itself (#1854)."""
+
+    def _provider(self) -> Any:
+        from infrafoundry.providers.proxmox import ProxmoxProvider
+
+        return ProxmoxProvider(Path("."), Path("."))
+
+    def _executor(self) -> Any:
+        from infrafoundry.core.deployment_executor import DeploymentExecutor
+
+        return DeploymentExecutor(
+            runner_registry=MagicMock(),
+            state_manager=MagicMock(),
+            event_manager=MagicMock(),
+            providers={},
+        )
+
+    def test_default_provider_has_no_helper_prefixes(self) -> None:
+        from infrafoundry.providers.host import HostProvider
+
+        provider = HostProvider(config_dir=Path("."), output_dir=Path("."))
+
+        assert provider.get_helper_terraform_name_prefixes() == ()
+
+    def test_proxmox_names_its_two_helpers(self) -> None:
+        assert self._provider().get_helper_terraform_name_prefixes() == (
+            "ova_vm_spec_",
+            "ova_vm_onboot_",
+        )
+
+    def test_onboot_only_replacement_is_no_planned_delete(self) -> None:
+        from infrafoundry.core.orchestrator_workflows import PlanOrchestrator
+
+        results: dict[str, Any] = {}
+        raw = [o.to_dict() for o in _outcomes("delete", "ova_vm_onboot_fw_test")]
+
+        PlanOrchestrator._collect_planned_deletes(
+            self._provider(), [_vm_with_events()], {"planned_deletes": raw}, results
+        )
+
+        assert "planned_deletes" not in results
+
+    def test_rebuild_reports_the_vm_once(self) -> None:
+        from infrafoundry.core.deployment_executor import primary_outcomes
+
+        outcomes = _outcomes(
+            "delete", "ova_vm_fw_test", "ova_vm_spec_fw_test", "ova_vm_onboot_fw_test"
+        )
+
+        primary = primary_outcomes(self._provider(), [_vm_with_events()], outcomes, "delete")
+
+        assert [o.address for o in primary] == ["terraform_data.ova_vm_fw_test"]
+
+    def test_indexed_helper_address_is_still_a_helper(self) -> None:
+        from infrafoundry.core.deployment_executor import primary_outcomes
+
+        outcomes = _outcomes("create", "ova_vm_onboot_fw_test[0]")
+
+        assert primary_outcomes(self._provider(), [_vm_with_events()], outcomes) == []
+
+    def test_default_provider_filters_nothing(self) -> None:
+        from infrafoundry.core.deployment_executor import primary_outcomes
+        from infrafoundry.providers.host import HostProvider
+
+        provider = HostProvider(config_dir=Path("."), output_dir=Path("."))
+        resource = ResourceConfig(name="vps-01", type="host", provider="host", config={})
+        outcomes = [ResourceOutcome(address="host.vps-01", action="create", resource_name="vps-01")]
+
+        assert primary_outcomes(provider, [resource], outcomes) == outcomes
+
+    def test_helper_create_fires_no_on_create(self) -> None:
+        executor = self._executor()
+        outcomes = _outcomes("create", "ova_vm_spec_fw_test", "ova_vm_onboot_fw_test")
+
+        executor._fire_resource_lifecycle_events(
+            "prod", "proxmox", self._provider(), [_vm_with_events()], outcomes, None
+        )
+
+        executor.event_manager.emit_event.assert_not_called()
+
+    def test_vm_and_helpers_deleted_fire_on_destroy_once(self) -> None:
+        executor = self._executor()
+        outcomes = _outcomes(
+            "delete", "ova_vm_fw_test", "ova_vm_spec_fw_test", "ova_vm_onboot_fw_test"
+        )
+
+        executor._fire_resource_lifecycle_events(
+            "prod", "proxmox", self._provider(), [_vm_with_events()], outcomes, None
+        )
+
+        assert executor.event_manager.emit_event.call_count == 1
+
+    def test_helper_create_adds_nothing_to_the_aggregate_created_set(self) -> None:
+        executor = self._executor()
+        executor.providers = {"proxmox": self._provider()}
+        executor._pending_on_create = MagicMock(return_value=[])
+        results = {
+            "proxmox": {
+                "terraform": {
+                    "resource_outcomes": [
+                        o.to_dict()
+                        for o in _outcomes("create", "ova_vm_spec_fw_test", "ova_vm_onboot_fw_test")
+                    ]
+                }
+            }
+        }
+
+        executor._emit_aggregate_created(
+            "prod", 1, results, {"proxmox": [_vm_with_events()]}, None, None
+        )
+
+        executor.event_manager.emit_event.assert_not_called()
+
+
+class TestHelperNamesResolveToTheVm:
+    """The suffix matcher maps both helper names to the VM (#1854)."""
+
+    def test_resolve_resource_name_maps_both_helpers(self) -> None:
+        known = {"fw_test"}
+
+        for tf_name in ("ova_vm_spec_fw_test", "ova_vm_onboot_fw_test"):
+            assert TerraformRunner._resolve_resource_name(tf_name, known) == "fw-test"
+
+    def test_targets_for_a_vm_include_its_helpers(self, tmp_path: Path) -> None:
+        names = ("fw_test", "spec_fw_test", "onboot_fw_test")
+        (tmp_path / "ova_vms.tf").write_text(
+            "".join(f'resource "terraform_data" "ova_vm_{n}" {{\n}}\n' for n in names)
+        )
+
+        targets = TerraformRunner()._resolve_terraform_targets(tmp_path, ["fw-test"])
+
+        assert sorted(targets) == sorted(f"terraform_data.ova_vm_{n}" for n in names)

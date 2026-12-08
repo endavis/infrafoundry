@@ -89,6 +89,12 @@ def test_vm_imports_the_gz_with_a_lan_and_a_wan_nic(loaded: Any) -> None:
     ]
 
 
+def test_onboot_input_reaches_the_vm(tmp_path: Path) -> None:
+    [vm] = _package_with(tmp_path, "  onboot: true\n")
+
+    assert vm.config["onboot"] is True
+
+
 def test_empty_wan_bridge_gives_a_single_nic(tmp_path: Path) -> None:
     [vm] = _package_with(tmp_path, '  wan_bridge: ""\n')
 

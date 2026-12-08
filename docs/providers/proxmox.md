@@ -120,6 +120,22 @@ The `target_node` host key must be in your `~/.ssh/known_hosts`; the ssh calls c
 
 The two are mutually exclusive.
 
+`onboot` is applied with `qm set <vmid> --onboot 1|0` over SSH and updates the VM
+in place; every other setting in the VM's trigger map still rebuilds it. Three
+`terraform_data` resources carry this for each such VM (`<name>` is the VM name with
+dashes as underscores):
+
+- `ova_vm_<name>` is the VM. It ignores changes to its own triggers and is replaced
+  only when `ova_vm_spec_<name>` is.
+- `ova_vm_spec_<name>` holds every replace trigger except `onboot`. It has no
+  provisioners.
+- `ova_vm_onboot_<name>` runs the `qm set`. It runs again after a rebuild; the
+  `--onboot 1` in the boot-order step also stays, and is harmless.
+
+The first apply after upgrading adds the two helper resources per existing VM and
+replaces none. Its `qm set` needs SSH to the node, and it sets the flag to the
+configured value, so an `onboot` flag set by hand outside the config is reset.
+
 ```yaml
 vms:
   - name: fw-test

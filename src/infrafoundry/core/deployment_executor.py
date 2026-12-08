@@ -19,6 +19,7 @@ from infrafoundry.core.provider import ProviderBase, ResourceConfig, group_by_pa
 from infrafoundry.core.runner_results import raise_on_runner_failure
 from infrafoundry.core.runners import RunnerRegistry
 from infrafoundry.core.runners.base_runner import BaseRunner
+from infrafoundry.core.runners.terraform_runner import TerraformRunner
 from infrafoundry.core.state import ResourceState, StateManager
 from infrafoundry.core.state.pending_on_create import PendingKind, PendingOnCreate
 from infrafoundry.core.types import ResourceEventData, ResourceOutcome, RunnerEventData
@@ -36,6 +37,52 @@ def default_max_workers() -> int:
         Number of workers to use when none is configured explicitly.
     """
     return os.cpu_count() or 4
+
+
+def is_helper_outcome(provider: ProviderBase, outcome: ResourceOutcome) -> bool:
+    """Return True when *outcome* is of a helper terraform resource (#1854).
+
+    A helper's terraform name starts with one of the provider's helper prefixes
+    (``ova_vm_onboot_<vm>`` helps ``ova_vm_<vm>`` but is not the VM).
+
+    Args:
+        provider: Provider whose helper name prefixes decide.
+        outcome: Terraform outcome to classify.
+
+    Returns:
+        True for an outcome of a helper resource.
+    """
+    # _name_for_address strips the index and swaps underscores for dashes.
+    name = TerraformRunner._name_for_address(outcome.address, {})
+    return any(
+        name.startswith(prefix.replace("_", "-"))
+        for prefix in provider.get_helper_terraform_name_prefixes()
+    )
+
+
+def is_primary_outcome(
+    provider: ProviderBase, resource_type: str, outcome: ResourceOutcome
+) -> bool:
+    """Return True when *outcome* is of the primary terraform resource of a resource.
+
+    The terraform type must map to *resource_type* and the outcome must not be a
+    helper's (see :func:`is_helper_outcome`).
+
+    Args:
+        provider: Provider whose terraform type mapping and helper prefixes decide.
+        resource_type: InfraFoundry type of the configured resource.
+        outcome: Terraform outcome to classify.
+
+    Returns:
+        True for an outcome of the primary terraform resource.
+    """
+    tf_type = outcome.address.split(".")[0] if "." in outcome.address else ""
+    mapped = {
+        infra_type
+        for infra_type, tf_types in provider.get_terraform_resource_types().items()
+        if tf_type in tf_types
+    }
+    return resource_type in mapped and not is_helper_outcome(provider, outcome)
 
 
 def primary_outcomes(
@@ -58,10 +105,6 @@ def primary_outcomes(
     Returns:
         The primary outcomes, in order.
     """
-    tf_to_infra: dict[str, set[str]] = {}
-    for infra_type, tf_types in provider.get_terraform_resource_types().items():
-        for tf_type in tf_types:
-            tf_to_infra.setdefault(tf_type, set()).add(infra_type)
     type_by_name = {r.name: r.type for r in resources}
     primary: list[ResourceOutcome] = []
     for outcome in outcomes:
@@ -70,8 +113,7 @@ def primary_outcomes(
         resource_type = type_by_name.get(outcome.resource_name)
         if resource_type is None:
             continue
-        tf_type = outcome.address.split(".")[0] if "." in outcome.address else ""
-        if resource_type in tf_to_infra.get(tf_type, set()):
+        if is_primary_outcome(provider, resource_type, outcome):
             primary.append(outcome)
     return primary
 
@@ -296,20 +338,31 @@ class DeploymentExecutor:
         # all required resources exist across all providers.
         seen_created: set[str] = set()
         all_created: list[str] = []
-        for result in results.values():
-            if isinstance(result, dict):
-                for tool_result in result.values():
-                    if isinstance(tool_result, dict):
-                        for outcome in tool_result.get("resource_outcomes", []):
-                            name = (
-                                outcome.get("resource_name", "")
-                                if isinstance(outcome, dict)
-                                else ""
-                            )
-                            action = outcome.get("action", "") if isinstance(outcome, dict) else ""
-                            if action == "create" and name and name not in seen_created:
-                                seen_created.add(name)
-                                all_created.append(name)
+        for result_provider, result in results.items():
+            if not isinstance(result, dict):
+                continue
+            result_provider_obj = self.providers.get(result_provider)
+            for tool_result in result.values():
+                if not isinstance(tool_result, dict):
+                    continue
+                for outcome in tool_result.get("resource_outcomes", []):
+                    if not isinstance(outcome, dict) or outcome.get("action", "") != "create":
+                        continue
+                    name = outcome.get("resource_name", "")
+                    if not name or name in seen_created:
+                        continue
+                    # A helper's create is not the resource being created (#1854).
+                    if result_provider_obj is not None and is_helper_outcome(
+                        result_provider_obj,
+                        ResourceOutcome(
+                            address=outcome.get("address", ""),
+                            action="create",
+                            resource_name=name,
+                        ),
+                    ):
+                        continue
+                    seen_created.add(name)
+                    all_created.append(name)
         # Package-level on_create obligations left by a failed earlier apply, plus this
         # run's own (recorded before the runner outcome was checked, #1524).
         by_provider_name = {(pn, r.name): r for pn, rs in resources_by_provider.items() for r in rs}
@@ -1080,13 +1133,6 @@ class DeploymentExecutor:
             "delete": "on_destroy",
         }
 
-        # Build reverse map: terraform_type -> set of InfraFoundry types
-        tf_type_map = provider.get_terraform_resource_types()
-        tf_to_infra: dict[str, set[str]] = {}
-        for infra_type, tf_types in tf_type_map.items():
-            for tf_type in tf_types:
-                tf_to_infra.setdefault(tf_type, set()).add(infra_type)
-
         # Build resource lookup by name
         resource_by_name: dict[str, ResourceConfig] = {r.name: r for r in resources}
 
@@ -1099,12 +1145,9 @@ class DeploymentExecutor:
             if not resource or not resource.events:
                 continue
 
-            # Extract terraform resource type from address (part before the dot)
-            tf_type = outcome.address.split(".")[0] if "." in outcome.address else ""
-
-            # Only fire if the terraform type maps to this resource's InfraFoundry type
-            allowed_infra_types = tf_to_infra.get(tf_type, set())
-            if resource.type not in allowed_infra_types:
+            # Only fire for the primary terraform resource of this resource: its type
+            # maps to the InfraFoundry type and it is not a helper (#1854).
+            if not is_primary_outcome(provider, resource.type, outcome):
                 continue
 
             handlers = resource.events.get(event_key, [])

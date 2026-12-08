@@ -862,6 +862,11 @@ class ProxmoxProvider(
         ]
 
     @override
+    @override
+    def get_helper_terraform_name_prefixes(self) -> tuple[str, ...]:
+        """Name prefixes of the helper resources of an OVA or disk-image VM (#1854)."""
+        return ("ova_vm_spec_", "ova_vm_onboot_")
+
     def get_terraform_resource_types(self) -> dict[str, list[str]]:
         """Map InfraFoundry resource types to terraform resource types."""
         return {

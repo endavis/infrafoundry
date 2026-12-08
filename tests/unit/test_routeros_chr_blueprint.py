@@ -88,6 +88,12 @@ def test_trunk_nics_input_sets_the_nic_count(tmp_path: Path) -> None:
     assert len(vm.config["network"]) == 4
 
 
+def test_onboot_input_reaches_the_vm(tmp_path: Path) -> None:
+    [vm] = _package_with(tmp_path, "  onboot: true\n")
+
+    assert vm.config["onboot"] is True
+
+
 def test_mgmt_vlan_tags_only_the_first_nic(tmp_path: Path) -> None:
     [vm] = _package_with(tmp_path, "  mgmt_vlan: 20\n")
 
