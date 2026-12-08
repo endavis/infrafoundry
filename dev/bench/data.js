@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796688046671,
+  "lastUpdate": 1796693693200,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -9694,6 +9694,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00001248946163802747",
             "extra": "mean: 96.85935940012618 usec\nrounds: 11202"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2c95cee9d1cd58e9eed9cac7515f2ad14e4e7334",
+          "message": "feat: manage proxmox corosync links declaratively (merges PR #1831, addresses #1830)\n\nAdd a corosync resource type to the Proxmox provider and a\nProxmoxCorosyncRunner that plans it through the API and applies it by\nediting /etc/pve/corosync.conf on one node over SSH, following the\ndocumented procedure for adding redundant links.\n\nThe change is additive only: it adds links and per-node link addresses\nand refuses to remove a link, re-address an existing one, or change the\nnode set. It refuses when the cluster is not quorate, checks the file is\nunchanged since it was read, keeps a backup, and verifies quorum and\nevery node's link status afterwards. Destroy never removes links.\n\nThe runner is a no-op for a proxmox provider with no corosync resource\nin scope, so existing proxmox environments behave as before.\n\nAddresses #1830\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T01:34:06Z",
+          "tree_id": "d9a99b1838a83f6e0dcc2bc7a086470272164173",
+          "url": "https://github.com/endavis/infrafoundry/commit/2c95cee9d1cd58e9eed9cac7515f2ad14e4e7334"
+        },
+        "date": 1796693692302,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 61.491242751016486,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00023922961958400412",
+            "extra": "mean: 16.262478285714423 msec\nrounds: 63"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 9688.650792019731,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000006842800050894943",
+            "extra": "mean: 103.21354556649642 usec\nrounds: 10556"
           }
         ]
       }
