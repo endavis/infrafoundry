@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796766839381,
+  "lastUpdate": 1796812169710,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -10340,6 +10340,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000013107527064627477",
             "extra": "mean: 73.42725108991063 usec\nrounds: 14680"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5b373555932bfdf2bafe68b084d43b4fa027e857",
+          "message": "feat: resolve secret uris in webhook handler url and headers (merges PR #1863, addresses #1836)\n\n* feat: resolve secret uris in webhook handler url and headers\n\nA webhook handler's url and header values that are whole secret://\nURIs are now resolved when the handler runs, through the same\nenvironment secret lookup the script handler's env block uses. The\nlookup moves to a shared module. An unresolvable URI fails the handler\nnaming the field and URI, never a value, and no request is sent. A url\nthat came from a secret is redacted to scheme and host in error reasons.\n\nAddresses #1836\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\n* test: assert the redacted webhook error reason exactly (#1836)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T10:28:43Z",
+          "tree_id": "9430eddf433c81f07035893438431a5cf842d7c7",
+          "url": "https://github.com/endavis/infrafoundry/commit/5b373555932bfdf2bafe68b084d43b4fa027e857"
+        },
+        "date": 1796812168378,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 63.125860003651475,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0003318764892420937",
+            "extra": "mean: 15.841368338461539 msec\nrounds: 65"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10327.844639538744,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000015129317384071624",
+            "extra": "mean: 96.82562382586937 usec\nrounds: 11072"
           }
         ]
       }
