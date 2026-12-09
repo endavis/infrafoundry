@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796815169393,
+  "lastUpdate": 1796822792116,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -10416,6 +10416,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000004771495303857754",
             "extra": "mean: 78.57616658063297 usec\nrounds: 13561"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e041a889a3033e92c765e5440e97ecbf60e1c8fe",
+          "message": "fix: warn when a provider's derived remote state would be left behind (merges PR #1866, addresses #1865)\n\nfix: warn when a provider's derived remote state would be left behind (#1865)\n\nWhen an environment's backend peer set shrinks to one provider, or\nbare_key_provider newly pins a provider, that provider resolves back to the\nbare configured location while its recorded state sits at its derived one.\nOnly the bare-to-derived direction was warned, so the next plan silently ran\nagainst an empty or different state.\n\nleft_behind_warning now covers both directions. The derived-to-bare warning\nnames both locations and gives the exact {provider} placeholder that keeps the\nderived location, or `terraform init -migrate-state`. assign_backend_peers\nreturns every peer's location so the orchestrator can check each one. ADR-0025\nand the state-management docs describe the reverse warning and why a sticky\nlocation was rejected.\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T13:25:34Z",
+          "tree_id": "a8605a89d43557af3a1c91d7a3f5cb8f72c61a13",
+          "url": "https://github.com/endavis/infrafoundry/commit/e041a889a3033e92c765e5440e97ecbf60e1c8fe"
+        },
+        "date": 1796822791001,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 93.06257366921305,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0007678796969829774",
+            "extra": "mean: 10.74545824999916 msec\nrounds: 100"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12379.532404988811,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000010732656980270912",
+            "extra": "mean: 80.77849528444315 usec\nrounds: 14208"
           }
         ]
       }
