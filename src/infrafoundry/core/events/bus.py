@@ -170,7 +170,7 @@ class UnifiedEventBus(BaseManager):
             )
 
         elif handler_type == HandlerType.WEBHOOK.value:
-            return WebhookHandler(config)
+            return WebhookHandler(config, env_config_loader=self.env_config_loader)
 
         else:
             raise ValueError(f"Unknown handler type: {handler_type}")

@@ -1,13 +1,22 @@
 """Webhook handler for events."""
 
+from __future__ import annotations
+
 import json
 import time
-from typing import Any, override
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any, override
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from infrafoundry.core.events.context import EventContext, EventResult
 from infrafoundry.core.events.handlers.base import BaseHandler
+from infrafoundry.core.events.handlers.secret_uris import SecretUriError, lookup_secret_uris
+from infrafoundry.secrets.resolver import is_secret_uri
+
+if TYPE_CHECKING:
+    from infrafoundry.core.config.models import EnvironmentConfig
 
 
 class WebhookHandler(BaseHandler):
@@ -32,15 +41,28 @@ class WebhookHandler(BaseHandler):
         headers:
           Authorization: "Bearer ${SLACK_TOKEN}"
         timeout: 10
+
+    The ``url`` and each ``headers`` value may be a whole ``secret://<backend>/<key>`` URI.
+    It is resolved when the handler runs. An unresolvable URI fails the handler with a
+    reason naming the field and the URI (never a value) and no request is sent; with
+    ``continue_on_error`` unset the failure also aborts the workflow. A resolved URL is
+    shown redacted (scheme and host only) in any message.
     """
 
-    def __init__(self, config: dict[str, Any]) -> None:
+    def __init__(
+        self,
+        config: dict[str, Any],
+        env_config_loader: Callable[[str], EnvironmentConfig] | None = None,
+    ) -> None:
         """Initialize webhook handler.
 
         Args:
             config: Handler configuration
+            env_config_loader: Loads an environment's config with decrypted secrets, used to
+                resolve ``secret://`` values in ``url`` and ``headers``
         """
         super().__init__(config)
+        self.env_config_loader = env_config_loader
 
     @override
     def validate_config(self) -> list[str]:
@@ -51,7 +73,11 @@ class WebhookHandler(BaseHandler):
             errors.append("Webhook handler requires 'url' field")
 
         url = self.config.get("url", "")
-        if url and not (url.startswith("http://") or url.startswith("https://")):
+        if (
+            url
+            and not is_secret_uri(url)
+            and not (url.startswith("http://") or url.startswith("https://"))
+        ):
             errors.append("Webhook URL must start with http:// or https://")
 
         timeout = self.config.get("timeout", 30)
@@ -73,6 +99,16 @@ class WebhookHandler(BaseHandler):
         url = self.config["url"]
         timeout = self.config.get("timeout", 30)
         headers = self.config.get("headers", {})
+        url_is_secret = isinstance(url, str) and is_secret_uri(url)
+        try:
+            url, headers = self._resolve_secret_uris(url, headers, context.environment)
+        except SecretUriError as exc:
+            return EventResult(
+                success=False,
+                abort=not self.config.get("continue_on_error", False),
+                reason=f"Cannot resolve webhook secret: {exc}",
+                handler_name=self.name,
+            )
         include_context = self.config.get("include_context", True)
 
         # Build payload
@@ -133,12 +169,40 @@ class WebhookHandler(BaseHandler):
 
         except Exception as e:
             duration = time.monotonic() - start_time
+            detail = f"{type(e).__name__} for {_redact_url(url)}" if url_is_secret else str(e)
             return EventResult(
                 success=False,
-                reason=f"Webhook error: {e}",
+                reason=f"Webhook error: {detail}",
                 duration_seconds=duration,
                 handler_name=self.name,
             )
+
+    def _resolve_secret_uris(
+        self, url: str, headers: dict[str, Any], env_name: str
+    ) -> tuple[str, dict[str, Any]]:
+        """Resolve the ``url`` and ``headers`` values that are whole ``secret://`` URIs.
+
+        Args:
+            url: Configured URL
+            headers: Configured headers
+            env_name: Environment name for the config lookup
+
+        Returns:
+            The URL and headers with the URI values replaced; other values unchanged
+
+        Raises:
+            SecretUriError: If a URI cannot be resolved
+        """
+        header_uris = {k: v for k, v in headers.items() if isinstance(v, str) and is_secret_uri(v)}
+        url_uris = {"url": url} if isinstance(url, str) and is_secret_uri(url) else {}
+        if url_uris:
+            url = lookup_secret_uris(self.env_config_loader, url_uris, env_name, "webhook")["url"]
+        if header_uris:
+            resolved = lookup_secret_uris(
+                self.env_config_loader, header_uris, env_name, "webhook header"
+            )
+            headers = {**headers, **resolved}
+        return url, headers
 
     def _build_payload(
         self,
@@ -172,3 +236,13 @@ class WebhookHandler(BaseHandler):
                 payload["deployment_id"] = context.deployment_id
 
         return payload
+
+
+def _redact_url(url: str) -> str:
+    """Reduce a URL to scheme and host, dropping path, query, userinfo and port."""
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+    except ValueError:
+        return "<redacted url>"
+    return f"{parts.scheme}://{host}" if parts.scheme and host else "<redacted url>"
