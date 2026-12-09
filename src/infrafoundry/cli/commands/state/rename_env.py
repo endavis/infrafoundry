@@ -62,9 +62,9 @@ def rename_env(
 ) -> None:
     """Rename an environment in the state database (and its generated directory).
 
-    Renames resources, deployments, locks and the environment recorded in rollback
-    snapshots. The audit trail is kept under the old name. On SQLite a backup is taken
-    first. Rename the config repo directory first.
+    Renames resources, deployments, locks, health check results and the environment
+    recorded in rollback snapshots. The audit trail is kept under the old name. On
+    SQLite a backup is taken first. Rename the config repo directory first.
     """
     state_manager = orchestrator.state_manager
 

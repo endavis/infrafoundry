@@ -55,7 +55,7 @@ The engine never acquires or releases a deployment lock; its only write is one b
 
 ## Storage
 
-Results are appended to the `health_check_results` table (run id, environment, check, provider, resource, status, expected, message, time). `status` is a plain string, so a new status needs no schema change. The table is created by the normal state initialization on SQLite and PostgreSQL, and `state copy-db` copies it. Messages are scrubbed before they are stored or printed: URL credentials are removed, the values of secret-looking environment variables are masked, and a message is capped at 500 characters.
+Results are appended to the `health_check_results` table (run id, environment, check, provider, resource, status, expected, message, time). `status` is a plain string, so a new status needs no schema change. The table is created by the normal state initialization on SQLite and PostgreSQL, and `state copy-db` copies it. `state prune` deletes an environment's rows and `state rename-env` moves them to the new name. Messages are scrubbed before they are stored or printed: URL credentials are removed, the values of secret-looking environment variables are masked, and a message is capped at 500 characters.
 
 ## JSON shape
 

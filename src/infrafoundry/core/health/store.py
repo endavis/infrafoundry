@@ -1,6 +1,7 @@
 """Storage for health check results (#1755).
 
-Results are appended to ``health_check_results``; nothing is updated or deleted.
+Results are appended to ``health_check_results``; only ``state prune`` deletes them
+and ``state rename-env`` rewrites their ``environment`` (#1874).
 """
 
 from __future__ import annotations

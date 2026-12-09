@@ -18,6 +18,7 @@ from infrafoundry.core.state.models import (
     DeploymentEvent,
     DeploymentLock,
     DeploymentStatus,
+    HealthCheckResult,
     Resource,
     ResourceDependency,
     ResourceState,
@@ -29,6 +30,7 @@ TABLES = {
     "resources": Resource,
     "deployment_locks": DeploymentLock,
     "deployments": Deployment,
+    "health_check_results": HealthCheckResult,
 }
 
 
@@ -100,6 +102,7 @@ def test_prunes_only_target_environment(manager: StateManager) -> None:
         "resources": 3,
         "deployment_locks": 1,
         "deployments": 1,
+        "health_check_results": 0,
     }
     assert manager.list_environments() == ["keep"]
     assert _counts(manager) == {
@@ -108,6 +111,7 @@ def test_prunes_only_target_environment(manager: StateManager) -> None:
         "resources": 2,
         "deployment_locks": 1,
         "deployments": 1,
+        "health_check_results": 0,
     }
 
 
@@ -248,7 +252,12 @@ def test_prune_providers_dry_run_deletes_nothing(manager: StateManager) -> None:
 
     result = manager.prune_providers("dev", ["fw"], dry_run=True)
 
-    assert result == {"resource_dependencies": 1, "deployment_events": 1, "resources": 1}
+    assert result == {
+        "resource_dependencies": 1,
+        "deployment_events": 1,
+        "resources": 1,
+        "health_check_results": 0,
+    }
     assert _counts(manager) == before
 
 
@@ -257,7 +266,12 @@ def test_prune_providers_deletes_only_that_provider(manager: StateManager) -> No
 
     result = manager.prune_providers("dev", ["fw"])
 
-    assert result == {"resource_dependencies": 1, "deployment_events": 1, "resources": 1}
+    assert result == {
+        "resource_dependencies": 1,
+        "deployment_events": 1,
+        "resources": 1,
+        "health_check_results": 0,
+    }
     assert _provider_names(manager, "dev") == ["dhcp", "dns"]
     counts = _counts(manager)
     assert counts["resource_dependencies"] == 1
@@ -325,3 +339,110 @@ def test_list_provider_resources(manager: StateManager) -> None:
     rows = manager.list_provider_resources("dev", ["fw", "opnsense@fw-b"])
 
     assert rows == [("fw", "vm", "fw-vm"), ("opnsense@fw-b", "vm", "opnsense@fw-b-vm")]
+
+
+# --- health check results (#1874) ---------------------------------------------------------
+
+
+def _seed_health(mgr: StateManager, env: str, providers: list[str]) -> None:
+    """One health row per provider in ``env``."""
+    with mgr.SessionLocal() as s:
+        for provider in providers:
+            s.add(
+                HealthCheckResult(
+                    run_id="r1",
+                    environment=env,
+                    check_name="connectivity",
+                    provider=provider,
+                    resource=None,
+                    status="ok",
+                    expected=False,
+                    message="",
+                )
+            )
+        s.commit()
+
+
+def _health_providers(mgr: StateManager, env: str) -> list[str]:
+    with mgr.SessionLocal() as s:
+        return sorted(
+            s.execute(
+                select(HealthCheckResult.provider).where(HealthCheckResult.environment == env)
+            ).scalars()
+        )
+
+
+def test_prune_environment_deletes_only_its_health_rows(manager: StateManager) -> None:
+    _seed(manager, "stale")
+    _seed_health(manager, "stale", ["fw", "dns", "*"])
+    _seed_health(manager, "keep", ["fw"])
+
+    result = manager.prune_environment("stale")
+
+    assert result["health_check_results"] == 3
+    assert _health_providers(manager, "stale") == []
+    assert _health_providers(manager, "keep") == ["fw"]
+
+
+def test_prune_environment_dry_run_counts_health_rows(manager: StateManager) -> None:
+    _seed_health(manager, "stale", ["fw", "dns"])
+
+    result = manager.prune_environment("stale", dry_run=True)
+
+    assert result["health_check_results"] == 2
+    assert _health_providers(manager, "stale") == ["dns", "fw"]
+
+
+def test_prune_environment_with_only_health_rows(manager: StateManager) -> None:
+    _seed_health(manager, "stale", ["fw"])
+
+    result = manager.prune_environment("stale")
+
+    assert result["health_check_results"] == 1
+    assert _health_providers(manager, "stale") == []
+
+
+def test_prune_providers_deletes_only_their_health_rows(manager: StateManager) -> None:
+    _seed_providers(manager, "dev", ["fw", "dns"])
+    _seed_health(manager, "dev", ["fw", "dns", "*"])
+    _seed_health(manager, "prod", ["fw"])
+
+    result = manager.prune_providers("dev", ["fw"])
+
+    assert result["health_check_results"] == 1
+    assert _health_providers(manager, "dev") == ["*", "dns"]
+    assert _health_providers(manager, "prod") == ["fw"]
+
+
+def test_prune_providers_health_dry_run_deletes_nothing(manager: StateManager) -> None:
+    _seed_health(manager, "dev", ["fw", "dns"])
+
+    result = manager.prune_providers("dev", ["fw"], dry_run=True)
+
+    assert result["health_check_results"] == 1
+    assert _health_providers(manager, "dev") == ["dns", "fw"]
+
+
+def test_prune_providers_health_instance_match_is_exact(manager: StateManager) -> None:
+    _seed_health(manager, "dev", ["opnsense", "opnsense@fw-b"])
+
+    manager.prune_providers("dev", ["opnsense@fw-b"])
+    assert _health_providers(manager, "dev") == ["opnsense"]
+
+    _seed_health(manager, "other", ["opnsense", "opnsense@fw-b"])
+    manager.prune_providers("other", ["opnsense"])
+    assert _health_providers(manager, "other") == ["opnsense@fw-b"]
+
+
+def test_prune_keeps_audit_entries_with_health_rows(manager: StateManager) -> None:
+    from infrafoundry.core.audit import AuditLogger
+    from infrafoundry.core.audit.models import AuditStatus
+    from infrafoundry.core.events.types import EventType
+
+    _seed_health(manager, "stale", ["fw"])
+    logger = AuditLogger(session_factory=manager.SessionLocal)
+    logger.log(EventType.AFTER_APPLY, "apply_completed", AuditStatus.SUCCESS, environment="stale")
+
+    manager.prune_environment("stale")
+
+    assert len(logger.query(env="stale")) == 1

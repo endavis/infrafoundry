@@ -18,6 +18,7 @@ from infrafoundry.core.state.models import (
     DeploymentEvent,
     DeploymentLock,
     DeploymentStatus,
+    HealthCheckResult,
     Resource,
     ResourceDependency,
     ResourceState,
@@ -97,7 +98,13 @@ def test_renames_only_target_environment(manager: StateManager) -> None:
 
     result = manager.rename_environment("old", "new")
 
-    assert result == {"resources": 3, "deployments": 1, "deployment_locks": 1, "rollback_data": 1}
+    assert result == {
+        "resources": 3,
+        "deployments": 1,
+        "deployment_locks": 1,
+        "rollback_data": 1,
+        "health_check_results": 0,
+    }
     assert manager.list_environments() == ["keep", "new"]
     assert manager.count_environment_rows("old") == dict.fromkeys(result, 0)
     assert manager.count_environment_rows("keep")["resources"] == 2
@@ -178,3 +185,74 @@ def test_refusals_change_nothing(manager: StateManager) -> None:
         manager.rename_environment("old", "taken")
 
     assert _snapshot(manager) == before
+
+
+# --- health check results (#1874) ---------------------------------------------------------
+
+
+def _seed_health(mgr: StateManager, env: str, count: int = 2) -> None:
+    with mgr.SessionLocal() as s:
+        for i in range(count):
+            s.add(
+                HealthCheckResult(
+                    run_id=f"r{i}",
+                    environment=env,
+                    check_name="connectivity",
+                    provider="fw",
+                    resource=None,
+                    status="ok",
+                    expected=False,
+                    message="",
+                )
+            )
+        s.commit()
+
+
+def _health_runs(mgr: StateManager, env: str) -> list[str]:
+    from infrafoundry.core.health.store import HealthStore
+
+    return sorted(r.run_id for r in HealthStore(mgr.SessionLocal).history(env))
+
+
+def test_rename_moves_health_rows(manager: StateManager) -> None:
+    _seed(manager, "old")
+    _seed_health(manager, "old", 2)
+    _seed_health(manager, "keep", 1)
+
+    result = manager.rename_environment("old", "new")
+
+    assert result["health_check_results"] == 2
+    assert _health_runs(manager, "new") == ["r0", "r1"]
+    assert _health_runs(manager, "old") == []
+    assert _health_runs(manager, "keep") == ["r0"]
+
+
+def test_rename_dry_run_counts_health_rows(manager: StateManager) -> None:
+    _seed(manager, "old")
+    _seed_health(manager, "old", 2)
+
+    result = manager.rename_environment("old", "new", dry_run=True)
+
+    assert result["health_check_results"] == 2
+    assert _health_runs(manager, "old") == ["r0", "r1"]
+    assert _health_runs(manager, "new") == []
+
+
+def test_rename_environment_with_only_health_rows(manager: StateManager) -> None:
+    _seed_health(manager, "old", 1)
+
+    result = manager.rename_environment("old", "new")
+
+    assert result["health_check_results"] == 1
+    assert _health_runs(manager, "new") == ["r0"]
+
+
+def test_rename_refused_when_new_name_has_health_rows(manager: StateManager) -> None:
+    _seed(manager, "old")
+    _seed_health(manager, "taken", 1)
+
+    with pytest.raises(StateError, match="already has state rows"):
+        manager.rename_environment("old", "taken")
+
+    assert _health_runs(manager, "taken") == ["r0"]
+    assert manager.count_environment_rows("old")["resources"] == 2

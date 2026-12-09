@@ -12,6 +12,7 @@ from infrafoundry.core.state.models import (
     Deployment,
     DeploymentEvent,
     DeploymentLock,
+    HealthCheckResult,
     Resource,
     ResourceDependency,
 )
@@ -23,6 +24,7 @@ PRUNE_TABLES: tuple[str, ...] = (
     "resources",
     "deployment_locks",
     "deployments",
+    "health_check_results",
 )
 
 
@@ -80,6 +82,12 @@ def _count_rows(session: Session, environment: str) -> dict[str, int]:
             .select_from(Deployment)
             .where(Deployment.environment == environment),
         ),
+        "health_check_results": _count(
+            session,
+            select(func.count())
+            .select_from(HealthCheckResult)
+            .where(HealthCheckResult.environment == environment),
+        ),
     }
 
 
@@ -110,7 +118,8 @@ def prune_environment(
     """Delete (or count, when ``dry_run``) every state row of ``environment``.
 
     Deletes in foreign-key-safe order inside one transaction, committing once and
-    rolling back on any error. ``audit_entries`` is never touched.
+    rolling back on any error. This includes the environment's health check results,
+    engine crash rows (``provider="*"``) included. ``audit_entries`` is never touched.
 
     Args:
         session_factory: Session factory bound to the state database.
@@ -153,6 +162,9 @@ def prune_environment(
                 )
             )
             session.execute(delete(Deployment).where(Deployment.environment == environment))
+            session.execute(
+                delete(HealthCheckResult).where(HealthCheckResult.environment == environment)
+            )
             session.commit()
         except Exception:
             session.rollback()
@@ -161,7 +173,12 @@ def prune_environment(
 
 
 # Tables touched by a provider prune, in the foreign-key-safe order they are deleted.
-PROVIDER_PRUNE_TABLES: tuple[str, ...] = ("resource_dependencies", "deployment_events", "resources")
+PROVIDER_PRUNE_TABLES: tuple[str, ...] = (
+    "resource_dependencies",
+    "deployment_events",
+    "resources",
+    "health_check_results",
+)
 
 
 def _provider_resource_ids(environment: str, providers: Sequence[str]) -> object:
@@ -224,9 +241,10 @@ def prune_providers(
     """Delete (or count, when ``dry_run``) the rows of ``providers`` in one environment.
 
     Removes the providers' resources, the dependencies touching them and the
-    deployment events stamped with them, in one transaction. Deployments, locks,
-    other providers' rows and other environments are never touched, nor is
-    ``audit_entries``.
+    deployment events stamped with them and their health check results, in one
+    transaction. Engine crash rows (``provider="*"``) match no provider id and stay.
+    Deployments, locks, other providers' rows and other environments are never
+    touched, nor is ``audit_entries``.
 
     Args:
         session_factory: Session factory bound to the state database.
@@ -258,6 +276,15 @@ def prune_providers(
                     Resource.provider.in_(list(providers)),
                 ),
             ),
+            "health_check_results": _count(
+                session,
+                select(func.count())
+                .select_from(HealthCheckResult)
+                .where(
+                    HealthCheckResult.environment == environment,
+                    HealthCheckResult.provider.in_(list(providers)),
+                ),
+            ),
         }
         if dry_run or not any(counts.values()):
             return counts
@@ -273,6 +300,12 @@ def prune_providers(
                 delete(Resource).where(
                     Resource.environment == environment,
                     Resource.provider.in_(list(providers)),
+                )
+            )
+            session.execute(
+                delete(HealthCheckResult).where(
+                    HealthCheckResult.environment == environment,
+                    HealthCheckResult.provider.in_(list(providers)),
                 )
             )
             session.commit()

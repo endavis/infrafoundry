@@ -9,11 +9,12 @@ from unittest.mock import patch
 
 import pytest
 from click.testing import CliRunner
+from sqlalchemy import select
 
 from infrafoundry.cli.main import main
 from infrafoundry.core.audit import AuditLogger
 from infrafoundry.core.state import StateManager
-from infrafoundry.core.state.models import DeploymentStatus, ResourceState
+from infrafoundry.core.state.models import DeploymentStatus, HealthCheckResult, ResourceState
 
 _SQLITE_PATH = "infrafoundry.cli.commands.state.rename_env.sqlite_db_path"
 
@@ -51,6 +52,33 @@ def _seed(mgr: StateManager, env: str) -> None:
     dep_id = mgr.create_deployment(env, "apply")
     mgr.update_deployment_status(dep_id, DeploymentStatus.COMPLETED)
     mgr.track_resource(dep_id, env, "p", "vm", f"{env}-vm", ResourceState.ACTIVE)
+
+
+def _seed_health(mgr: StateManager, env: str, providers: list[str]) -> None:
+    with mgr.SessionLocal() as s:
+        for provider in providers:
+            s.add(
+                HealthCheckResult(
+                    run_id="r1",
+                    environment=env,
+                    check_name="connectivity",
+                    provider=provider,
+                    resource=None,
+                    status="ok",
+                    expected=False,
+                    message="",
+                )
+            )
+        s.commit()
+
+
+def _health_providers(mgr: StateManager, env: str) -> list[str]:
+    with mgr.SessionLocal() as s:
+        return sorted(
+            s.execute(
+                select(HealthCheckResult.provider).where(HealthCheckResult.environment == env)
+            ).scalars()
+        )
 
 
 def _run(config_dir: Path, *args: str, input: str | None = None):  # type: ignore[no-untyped-def]
@@ -325,3 +353,19 @@ def test_relative_output_dir_is_resolved_against_the_current_directory(
 
     assert result.exit_code == 0, result.output
     assert (tmp_path / "rel" / "new" / "main.tf").exists()
+
+
+def test_rename_moves_health_rows_and_audits_count(
+    manager: StateManager, config_dir: Path, backup_dir: Path, generated: Path
+) -> None:
+    _seed(manager, "old")
+    _seed_health(manager, "old", ["fw", "dns"])
+
+    result = _run(config_dir, "--yes", "--backup-dir", str(backup_dir))
+
+    assert result.exit_code == 0, result.output
+    assert _health_providers(manager, "new") == ["dns", "fw"]
+    assert _health_providers(manager, "old") == []
+    entry = _audit(manager).query(action="state_env_renamed")[0]
+    assert entry.changes_summary is not None
+    assert entry.changes_summary["health_check_results"] == 2

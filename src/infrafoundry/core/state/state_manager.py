@@ -257,7 +257,8 @@ class StateManager(BaseManager):
         """Delete the rows of some providers in one environment, in one transaction.
 
         Removes their resources, the dependencies touching them and the deployment
-        events stamped with them. Everything else, including the audit trail, stays.
+        events stamped with them, plus their health check results. Everything else,
+        including the audit trail, stays.
 
         Args:
             environment: Environment name
