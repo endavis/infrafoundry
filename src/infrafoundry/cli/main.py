@@ -430,6 +430,7 @@ from infrafoundry.cli.commands.completion import completion
 from infrafoundry.cli.commands.config import config
 from infrafoundry.cli.commands.deps import deps
 from infrafoundry.cli.commands.doctor import doctor
+from infrafoundry.cli.commands.health import health
 from infrafoundry.cli.commands.infra import infra
 from infrafoundry.cli.commands.policy import policy
 from infrafoundry.cli.commands.provider import provider
@@ -446,6 +447,7 @@ foundry.add_command(policy)
 foundry.add_command(provider)
 foundry.add_command(deps)
 foundry.add_command(certs)
+foundry.add_command(health)
 
 # Alias for backwards compatibility during development
 main = foundry

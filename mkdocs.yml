@@ -115,6 +115,7 @@ nav:
   - Usage:
     - CLI Reference: usage/cli-reference.md
     - Validation: usage/validation.md
+    - Health Checks: usage/health-checks.md
     - Error Reference: reference/errors.md
 
   - Configuration:
@@ -200,6 +201,7 @@ nav:
     - ADR-0049 Proxmox corosync links are managed additively by a direct runner that edits corosync.conf over SSH: decisions/0049-proxmox-corosync-links-are-managed-additively-by-a-direct-runner-that-edits-corosyncconf-over-ssh.md
     - ADR-0050 OpenWrt device SSH host keys are recorded in the config repo with explicit trust on first use: decisions/0050-openwrt-device-ssh-host-keys-are-recorded-in-the-config-repo-with-explicit-trust-on-first-use.md
     - "ADR-0051 Generated secrets are stored in a secret backend, one vault item per entry, selected per environment": decisions/0051-generated-secrets-are-stored-in-a-secret-backend-one-vault-item-per-entry-selected-per-environment.md
+    - ADR-0052 Health checks are read-only checks recorded in a state table: decisions/0052-health-checks-are-read-only-checks-recorded-in-a-state-table.md
     - ADR-9001 uv: decisions/9001-use-uv-for-package-management.md
     - ADR-9002 doit: decisions/9002-use-doit-for-task-automation.md
     - ADR-9003 ruff: decisions/9003-use-ruff-for-linting-and-formatting.md

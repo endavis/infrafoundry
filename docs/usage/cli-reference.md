@@ -26,6 +26,7 @@ InfraFoundry commands are organized into six domain groups plus two top-level ut
 | **State** | `foundry state` | State database management: init, backup, resources, backend migration, audit trail |
 | **Secrets** | `foundry secrets` | SOPS/age secret lifecycle: init, encrypt, decrypt, rotate |
 | **Policy** | `foundry policy` | Policy listing and enforcement |
+| **Health** | `foundry health` | Read-only health checks: run them and show the recorded results |
 | **Dependencies** | `foundry deps` | Blueprint requirements: check and install the Python packages and Ansible collections blueprints (and providers, for collections) declare |
 
 **The three-tier doctor pattern** illustrates the hierarchy:
@@ -108,6 +109,8 @@ InfraFoundry commands are organized into six domain groups plus two top-level ut
 | List policies | `foundry policy list` |
 | Check blueprint requirements | `foundry deps check --env <env>` |
 | Install blueprint requirements | `foundry deps sync --env <env>` |
+| Run read-only health checks | `foundry health check --env <env>` |
+| Show the recorded health results | `foundry health status --env <env>` |
 | Install shell completion | `foundry completion bash` |
 
 ## Common Workflows
@@ -1126,6 +1129,34 @@ foundry policy list --env prod
 
 ---
 
+## Health Group (`foundry health`)
+
+Read-only checks that record whether each provider instance is reachable and accepts its
+credentials. Nothing is changed on any device. See [Health Checks](health-checks.md) for the
+statuses, transient devices, locking and the JSON shape.
+
+### `health check`
+
+```bash
+foundry health check --env prod
+foundry health check --env prod --checks connectivity --json
+```
+
+**Options:** `-e/--env TEXT` (required), `--checks TEXT` (comma-separated, default all),
+`--json`. Exits 1 when a check fails, 2 for an unknown check name.
+
+### `health status`
+
+```bash
+foundry health status --env prod
+foundry health status --env prod --history 20 --json
+```
+
+**Options:** `-e/--env TEXT` (required), `--json`, `--history INTEGER` (at least 1). Reads the
+state database only.
+
+---
+
 ## Deps Group (`foundry deps`)
 
 Blueprints declare the Python packages and Ansible collections they need in a `requirements:`
@@ -1249,6 +1280,9 @@ foundry
 +-- deps
     +-- check -e <env> [-p package | -P provider]
     +-- sync -e <env> [-p package | -P provider] [--dry-run]
++-- health
+    +-- check -e <env> [--checks names] [--json]
+    +-- status -e <env> [--history N] [--json]
 ```
 
 ## Related Documentation

@@ -215,6 +215,10 @@ Key commands (`foundry` via `uv run foundry ...`):
 - `deps check --env <name>` – check the Python packages and Ansible collections blueprints in scope require
 - `deps sync --env <name> [--dry-run]` – install the unmet ones
 
+**Health group (`health`):**
+- `health check --env <name> [--checks <names>] [--json]` – run read-only health checks (connectivity) and record the results; exits 1 on a failure
+- `health status --env <name> [--history N] [--json]` – show the latest recorded health results
+
 **Provider group (`provider`):**
 - `provider proxmox export --env <name> --output <dir>` – export Proxmox config to InfraFoundry YAML
 - `provider proxmox dump --env <name> --output <file>` – dump raw Proxmox API state as a JSON snapshot
