@@ -207,3 +207,37 @@ class DeploymentLock(Base):
         Integer, ForeignKey("deployments.id"), nullable=True
     )
     extra_data: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+
+
+class HealthCheckResult(Base):
+    """One recorded outcome of a health check against one target (#1755).
+
+    ``status`` is a plain string, not a database enum, so a new status never needs a schema
+    change. ``expected`` marks an outcome that is not a failure, such as a transient device
+    that is offline. Rows are only ever appended.
+    """
+
+    __tablename__ = "health_check_results"
+    __table_args__ = (
+        Index(
+            "ix_health_results_target_time",
+            "environment",
+            "check_name",
+            "provider",
+            "resource",
+            "checked_at",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    environment: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    check_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    provider: Mapped[str] = mapped_column(String(200), nullable=False)
+    resource: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    expected: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    checked_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=lambda: datetime.now(UTC)
+    )

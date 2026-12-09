@@ -186,6 +186,10 @@ export INFRAFOUNDRY_STATE_PASSWORD_SECRET=secrets/state.yaml#postgres.app_passwo
 
 Plans written before #1417 left `PLANNED` rows over deployed resources, so `infra deployed` showed them as `planned`. `foundry state reconcile --env prod` appends a fresh `ACTIVE` row for each such resource under one `reconcile` deployment, in one transaction (`StateManager.reconcile_planned`, [ADR-0007](../decisions/0007-repository-pattern-for-state.md)). It appends rather than deletes, keeping the `resources` table append-only ([ADR-0018](../decisions/0018-opnsense-direct-api-deletes-are-limited-to-the-managed-set.md)), and records a `state_reconciled` audit entry. See the [CLI reference](../usage/cli-reference.md#state-reconcile) for the selection rule and options.
 
+### Health Check Results
+
+`foundry health check` appends its results to the `health_check_results` table: run id, environment, check, provider, resource, status, an `expected` flag, a scrubbed message and the check time. The table is append-only and is created, with its index, by `StateManager.initialize()` on an existing SQLite or PostgreSQL database, so no migration tool is involved. `status` is a plain string rather than a database enum, so a new status never changes the schema. `state prune` and `state rename-env` do not yet touch it. See [Health Checks](../usage/health-checks.md) and [ADR-0052](../decisions/0052-health-checks-are-read-only-checks-recorded-in-a-state-table.md).
+
 ## Backend Configuration
 
 InfraFoundry supports multiple Terraform backend types for state storage and locking. Configure backends per-environment in `settings.yaml` to enable team collaboration and state locking.

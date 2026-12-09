@@ -164,6 +164,7 @@ class ConnectivityValidator:
             passed=False,
             message=f"{self.provider_name.title()} API credentials invalid (401 Unauthorized)",
             level=ValidationLevel.ERROR,
+            details={"health_status": "auth_failed"},
         )
 
     def _add_forbidden_error(self) -> None:
@@ -173,6 +174,7 @@ class ConnectivityValidator:
             passed=False,
             message=f"{self.provider_name.title()} API access forbidden (403 Forbidden)",
             level=ValidationLevel.ERROR,
+            details={"health_status": "auth_failed"},
         )
 
     def _add_http_error(self, status_code: int, url: str) -> None:
@@ -192,7 +194,7 @@ class ConnectivityValidator:
             passed=False,
             message=f"Connection timeout after {timeout}s",
             level=ValidationLevel.ERROR,
-            details={"url": url, "timeout": timeout},
+            details={"url": url, "timeout": timeout, "health_status": "offline"},
         )
 
     def _add_connection_error(self, url: str, error: Exception) -> None:
@@ -202,7 +204,7 @@ class ConnectivityValidator:
             passed=False,
             message=f"Connection failed: {error}",
             level=ValidationLevel.ERROR,
-            details={"url": url},
+            details={"url": url, "health_status": "offline"},
         )
 
     def _add_unexpected_error(self, url: str, error: Exception) -> None:

@@ -27,6 +27,7 @@ from infrafoundry.core.drift_detector import DriftDetector
 from infrafoundry.core.events import Event, EventManager, EventType
 from infrafoundry.core.exceptions import ProviderFilterError, ResourceFilterError
 from infrafoundry.core.execution_planner import ExecutionPlanner
+from infrafoundry.core.health.types import HealthContext
 from infrafoundry.core.hooks import HookManager
 from infrafoundry.core.notifications import NotificationManager
 from infrafoundry.core.orchestrator_workflows import (
@@ -648,6 +649,27 @@ class Orchestrator:
         return self.validation_orchestrator.validate(
             env_name, resource_filter, verbose, provider_filter=provider_filter
         )
+
+    def health_context(self, env_name: str) -> HealthContext:
+        """Return what the health checks work on: the environment's providers and resources.
+
+        Args:
+            env_name: Environment name.
+
+        Returns:
+            A context mapping each provider id that has resources to
+            ``(provider, resources)``, with the environment set on the provider.
+        """
+        env_config = self.config_manager.load_environment(env_name)
+        _, resources_by_provider = self._load_resources(env_name)
+        providers: dict[str, tuple[ProviderBase, list[ResourceConfig]]] = {}
+        for pid, resources in resources_by_provider.items():
+            provider = self.providers.get(pid)
+            if provider is None:
+                continue
+            provider.set_environment(env_name)
+            providers[pid] = (provider, resources)
+        return HealthContext(env_name=env_name, env_config=env_config, providers=providers)
 
     def backend_providers(
         self, env_name: str, provider_filter: list[str] | None = None

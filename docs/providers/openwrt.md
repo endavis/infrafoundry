@@ -149,7 +149,7 @@ Before any work on a transient device, `infra plan`, `infra apply`, `infra drift
 - `--strict` on those four commands fails the run when a transient device is unreachable instead of skipping it.
 - A dry run does not probe. A device without `transient: true` is never probed, so an unreachable one fails the run as before.
 
-The decision is in [ADR-0046](../decisions/0046-transient-provider-instances-are-skipped-when-a-tcp-probe-finds-them-unreachable.md).
+`foundry health check` reports an unreachable transient device as `offline` with the outcome marked expected, so it does not fail the run; see [Health Checks](../usage/health-checks.md#transient-devices). The decision is in [ADR-0046](../decisions/0046-transient-provider-instances-are-skipped-when-a-tcp-probe-finds-them-unreachable.md).
 
 The decision is in [ADR-0035](../decisions/0035-openwrt-devices-are-provider-instances-several-per-environment.md), which builds on [ADR-0024](../decisions/0024-opnsense-firewalls-are-provider-instances-several-per-environment.md).
 
