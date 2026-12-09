@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796844353530,
+  "lastUpdate": 1796854286769,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -10606,6 +10606,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000013192260315097752",
             "extra": "mean: 97.89132677132147 usec\nrounds: 11277"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ad4a9de656b1d0feefed320cad22e32f042cc4bf",
+          "message": "feat: include health check results in state prune and rename-env (merges PR #1875, addresses #1874)\n\nstate prune --env deletes and counts the environment's\nhealth_check_results rows, engine crash rows included; state prune\n--provider deletes the rows whose provider matches a given id exactly,\nthe same rule as for resources. state rename-env rewrites environment\non the health rows, and health rows under the new name now count as\nstate rows for its existing refusal. The audit trail is still kept.\n\nExisting tests that assert the exact table counts gain the new table's\nexpected count of 0.\n\nAddresses #1874\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T22:10:39Z",
+          "tree_id": "f0248c494be80188a18bef7220a76a8609378aae",
+          "url": "https://github.com/endavis/infrafoundry/commit/ad4a9de656b1d0feefed320cad22e32f042cc4bf"
+        },
+        "date": 1796854286066,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 66.46966519573628,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0002516890479596009",
+            "extra": "mean: 15.04445670149314 msec\nrounds: 67"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10476.432238978221,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000007393335974867939",
+            "extra": "mean: 95.4523426667561 usec\nrounds: 11107"
           }
         ]
       }
