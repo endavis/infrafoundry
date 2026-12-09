@@ -1,8 +1,9 @@
 """Configuration models for InfraFoundry."""
 
 import os
+import re
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -142,6 +143,28 @@ class SecretBackendsConfig(BaseModel):
     bitwarden: BitwardenBackendConfig | None = None
 
 
+_ITEM_PREFIX_RE = re.compile(r"^[A-Za-z0-9_./-]*$")
+
+
+class SecretStoreConfig(BaseModel):
+    """The ``secret_store:`` section of ``settings.yaml``.
+
+    Selects where the secrets InfraFoundry generates (certificates, ACME account keys) are kept.
+    ``sops`` (the default) writes them to the owning package's ``secrets.yaml``; ``bitwarden``
+    writes one vault item per entry, named ``<item_prefix><env>/...``.
+    """
+
+    backend: Literal["sops", "bitwarden"] = "sops"
+    item_prefix: str = "infrafoundry/"
+
+    @field_validator("item_prefix")
+    @classmethod
+    def _valid_prefix(cls, value: str) -> str:
+        if not _ITEM_PREFIX_RE.match(value):
+            raise ValueError("item_prefix may only contain letters, digits, '_', '.', '/' and '-'")
+        return value
+
+
 class NotificationChannelConfig(BaseModel):
     """Configuration for a single notification channel."""
 
@@ -192,6 +215,8 @@ class EnvironmentConfig(BaseModel):
     collectors: CollectorsConfig | None = None
     # Extra ``secret://`` backends (e.g. ``bitwarden``) for this environment
     secret_backends: SecretBackendsConfig | None = None
+    # Where generated secrets (certificates, ACME account keys) are stored (#1867)
+    secret_store: SecretStoreConfig | None = None
     # Decrypted secrets for this environment.
     #
     # NOTE: This field is NOT loaded from settings.yaml. It is populated by
@@ -203,6 +228,22 @@ class EnvironmentConfig(BaseModel):
     # resolve resource-level ``terraform_secrets:`` references against it to
     # build ``TF_VAR_*`` environment variables.
     secrets: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def _secret_store_needs_backend(self) -> "EnvironmentConfig":
+        store = self.secret_store
+        if store is None or store.backend != "bitwarden":
+            return self
+        backends = self.secret_backends
+        bitwarden = backends.bitwarden if backends is not None else None
+        if bitwarden is None:
+            raise ValueError("secret_store.backend 'bitwarden' requires secret_backends.bitwarden")
+        if bitwarden.organization and not bitwarden.collection:
+            raise ValueError(
+                "secret_store.backend 'bitwarden' with a secret_backends.bitwarden.organization "
+                "also requires a collection"
+            )
+        return self
 
     def get_ssh_config(self, provider_name: str) -> SSHConfig | None:
         """Get SSH config for a specific provider.

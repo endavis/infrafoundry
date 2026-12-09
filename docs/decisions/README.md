@@ -187,3 +187,4 @@ The Issue contains the full discussion; the ADR summarizes the outcome.
 | [0048](0048-state-database-moves-between-backends-by-a-core-copy-command.md) | State database moves between backends by a Core copy command | Accepted |
 | [0049](0049-proxmox-corosync-links-are-managed-additively-by-a-direct-runner-that-edits-corosyncconf-over-ssh.md) | Proxmox corosync links are managed additively by a direct runner that edits corosync.conf over SSH | Accepted |
 | [0050](0050-openwrt-device-ssh-host-keys-are-recorded-in-the-config-repo-with-explicit-trust-on-first-use.md) | OpenWrt device SSH host keys are recorded in the config repo with explicit trust on first use | Accepted |
+| [0051](0051-generated-secrets-are-stored-in-a-secret-backend-one-vault-item-per-entry-selected-per-environment.md) | Generated secrets are stored in a secret backend, one vault item per entry, selected per environment | Accepted |

@@ -127,12 +127,42 @@ A package variable (in `infrafoundry.yml` or the package's `secrets.yaml`) that 
 - Plan-time validation stays offline: it checks the URI shape, the configured backend and `env_secrets` presence, and never contacts the vault.
 - Variables the framework reads itself (`jumphost`, `ssh_public_key`, certificate install settings) are not resolved.
 
+## Storing generated secrets
+
+InfraFoundry generates some secrets itself: the certificates and ACME account keys of `foundry certs` (see [ACME provider](../providers/acme.md#where-things-are-stored)). By default they go to SOPS files in the config repo. With `secret_store` set, an environment keeps them in the vault instead:
+
+```yaml
+# envs/prod/settings.yaml
+secret_store:
+  backend: bitwarden        # sops (default) or bitwarden
+  item_prefix: infrafoundry/  # default; letters, digits, _ . / -
+secret_backends:
+  bitwarden:
+    server: https://vault.example.com
+    organization: Example Org
+    collection: Automation   # required when organization is set: an API-key user needs a collection to create organization items
+```
+
+`backend: bitwarden` requires the `secret_backends.bitwarden` block.
+
+- **Items:** one secure note per entry, `<item_prefix><env>/acme-certificate/<name>` (for example `infrafoundry/prod/acme-certificate/proxy`) and `<item_prefix><env>/acme-account/<directory>`. The entry is stored as custom fields: `key_pem` is hidden, `names` and `installed_names` are JSON lists, the rest is text. Each field is also addressable as `secret://bitwarden/infrafoundry/prod/acme-certificate/proxy/sha256`.
+- **Writes:** values reach `bw` only on stdin (`bw encode`, then `bw create item` or `bw edit item`), never on a command line, in a log or in an error. After each write the item is read back and compared field by field; a difference fails the certificate before it is installed, naming the fields only.
+- **Reads:** at load, the environment's entries are read with one `bw list items --search` call and overlaid onto each certificate's stored entry. The vault entry wins and the SOPS entry is the fallback, so switching the setting reissues nothing. A vault failure stops the command with an error rather than treating the certificate as never issued. An environment with no certificate resource never contacts the vault.
+- **Nothing to commit:** `foundry certs issue` and `renew` report that the entry is in the vault instead of asking you to commit the config repo.
+
+### Moving existing entries
+
+1. Set `secret_store` as above. Existing SOPS entries keep working through the fallback, and each moves to the vault the next time it is issued or renewed.
+2. To move them now, run `foundry certs issue --env <env> --force <names>` (mind the ACME duplicate-certificate limit), then remove the old entries from the SOPS files with `sops unset`.
+
+A `secrets migrate` command for this is tracked separately.
+
 ## Security notes
 
 - The master password is needed to decrypt the vault. Keep it in a masked CI variable or in SOPS, never in `settings.yaml`.
 - Exceptions and logs carry at most the `bw` subcommand, the item or field reference and a reason. `bw` stderr is discarded, because a failed request makes it print a stack trace.
 - Resolved values reach providers in memory. For Terraform they travel as `TF_VAR_*` and are never written to generated `.tf` files; a value still lands in the Terraform state, as with any secret.
-- The backend is read-only. It never creates or edits items.
+- `secret://bitwarden/...` resolution is read-only. The only writes are the generated-secret store below, which creates and edits items under its own prefix and nowhere else.
 
 ## Migrating from `VaultwardenProvider`
 

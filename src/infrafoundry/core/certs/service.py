@@ -1,6 +1,7 @@
 """``CertificateService``: status and issue for the ``certificate`` resources of one environment.
 
-Per certificate the order is: issue, write the encrypted entry, install, verify, write
+Per certificate the order is: issue, write the entry to the generated-secret store (an
+encrypted ``secrets.yaml`` or a secret backend), install, verify, write
 ``installed_sha256``, record the state row. A certificate that is stored but not installed
 (``installed_sha256`` differs from ``sha256``) gets an install-only retry. One failure never
 stops the run: it is reported and the next certificate is processed.
@@ -36,12 +37,11 @@ from infrafoundry.core.certs.schema import parse_spec
 from infrafoundry.core.certs.store import SecretsWriter
 from infrafoundry.core.events.types import EventType
 from infrafoundry.core.exceptions import InfraFoundryError
+from infrafoundry.core.generated_secrets import GeneratedSecretStore, SopsGeneratedStore
 from infrafoundry.core.protocols import ChecksServedCertificate, InstallsCertificate
 from infrafoundry.core.provider import ResourceConfig
 
 logger = logging.getLogger(__name__)
-
-SECRETS_FILENAME = "secrets.yaml"
 
 Action = Literal["issued", "installed", "skipped", "failed"]
 StateRecorder = Callable[[ResourceConfig, dict[str, Any]], None]
@@ -101,6 +101,7 @@ class CertificateService:
         envs_dir: Path,
         writer: SecretsWriter,
         providers: Mapping[str, Any],
+        store: GeneratedSecretStore | None = None,
         default_renew_days: int = DEFAULT_RENEW_BEFORE_DAYS,
         verify: Verifier | None = None,
         record_state: StateRecorder | None = None,
@@ -112,7 +113,9 @@ class CertificateService:
         Args:
             env: Environment name.
             envs_dir: The config repo's ``envs`` directory.
-            writer: Writes encrypted ``secrets.yaml`` entries.
+            writer: Writes encrypted ``secrets.yaml`` entries (used by the default store).
+            store: Where certificates and the ACME account are written; the SOPS store built
+                from ``writer`` by default.
             providers: Provider objects by name; those with ``install_certificate`` are
                 install targets.
             default_renew_days: Renewal window when a certificate does not set its own.
@@ -125,6 +128,7 @@ class CertificateService:
         self._env = env
         self._envs_dir = envs_dir
         self._writer = writer
+        self._store: GeneratedSecretStore = store or SopsGeneratedStore(env, envs_dir, writer)
         self._providers = providers
         self._default_renew = default_renew_days
         self._verify: Verifier = verify or (lambda target, sha: verify_served(target, sha))
@@ -364,22 +368,11 @@ class CertificateService:
     ) -> AccountRecord:
         record = issuer.ensure_account(account)
         if record != account:
-            path = self._envs_dir / self._env / SECRETS_FILENAME
-            self._writer.ensure_file(path, self._envs_dir.parent, "acme: {}\n")
-            self._writer.write_value(
-                path,
-                ("acme", "accounts", directory_id),
-                {"key_pem": record.key_pem, "uri": record.uri},
-            )
+            self._store.write_account(record, directory_id)
         return record
 
-    def _secrets_path(self, resource: ResourceConfig) -> Path:
-        return self._envs_dir / self._env / str(resource.package_path) / SECRETS_FILENAME
-
     def _write_entry(self, resource: ResourceConfig, entry: dict[str, Any]) -> None:
-        path = self._secrets_path(resource)
-        self._writer.ensure_file(path, self._envs_dir.parent, "variables: {}\n")
-        self._writer.write_value(path, ("variables", CERTS_VARIABLE, resource.name), entry)
+        self._store.write_certificate(resource, entry)
 
     def _process(
         self,

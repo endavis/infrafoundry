@@ -10,7 +10,7 @@ import click
 from infrafoundry.cli.decorators import with_orchestrator
 from infrafoundry.core.certs.models import CertificateError
 from infrafoundry.core.certs.service import certificate_resources
-from infrafoundry.core.exceptions import LockAcquisitionError
+from infrafoundry.core.exceptions import LockAcquisitionError, SecretError
 
 from . import _common
 
@@ -49,7 +49,7 @@ def issue(
     Without NAMES every declared certificate is checked. Each one is processed in turn
     and a failure does not stop the others. Exit codes: 0 ok, 1 a certificate failed,
     2 usage error, 75 the environment lock is held. The certificate store is a SOPS file in
-    the config repo: commit it afterwards.
+    the config repo (commit it afterwards) or, with ``secret_store`` set, a secret backend.
     """
     deps = _common.DEPS
     resources = orchestrator.config_manager.get_all_resources_all_providers(env)
@@ -58,9 +58,13 @@ def issue(
         return
     env_config = _common.load_environment(orchestrator, env)
     settings = _common.load_settings(env_config)
-    account = _common.stored_account(env_config, settings)
+    store = _common.build_store(orchestrator, env, env_config, deps)
+    try:
+        account = _common.stored_account(env_config, settings, store)
+    except SecretError as exc:
+        raise click.UsageError(str(exc)) from None
     service = _common.build_service(
-        orchestrator, env, deps, settings.renew_before_days, record=True
+        orchestrator, env, deps, settings.renew_before_days, record=True, store=store
     )
     issuer = _common.build_issuer(settings, deps)
     try:
@@ -90,6 +94,6 @@ def issue(
         failed = failed or outcome.action == "failed"
         click.echo(f"{outcome.action:<10} {outcome.name}: {outcome.message}")
     if any(o.action in ("issued", "installed") for o in outcomes):
-        click.echo("Commit the config repo: the encrypted certificate store changed.")
+        click.echo(store.changed_message)
     if failed:
         sys.exit(EXIT_FAILED)

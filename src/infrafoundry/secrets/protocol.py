@@ -103,7 +103,9 @@ class SecretBackend(Protocol):
         """Store a secret value (optional).
 
         Not all backends support writing secrets. Read-only backends
-        should raise NotImplementedError.
+        should raise NotImplementedError. A backend that can be written
+        through (see the generated-secret store) sets a class attribute
+        ``supports_write = True``; its absence means False.
 
         Args:
             key: Secret key/path

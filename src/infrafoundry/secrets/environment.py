@@ -78,12 +78,27 @@ def build_secret_resolver(
         resolver.configure_backend("env", {})
     env_secrets = env_config.secrets if env_config.secrets is not None else {}
     resolver.configure_backend("env_secrets", {"secrets": env_secrets})
-    backends = env_config.secret_backends
-    if backends is not None and backends.bitwarden is not None:
-        config: dict[str, Any] = backends.bitwarden.model_dump()
-        config["env_secrets"] = env_secrets
-        resolver.configure_backend("bitwarden", config)
+    bitwarden = bitwarden_backend_config(env_config)
+    if bitwarden is not None:
+        resolver.configure_backend("bitwarden", bitwarden)
     return resolver
+
+
+def bitwarden_backend_config(env_config: EnvironmentConfig) -> dict[str, Any] | None:
+    """Return the config dict for the environment's bitwarden backend, or ``None``.
+
+    Args:
+        env_config: The environment, with its decrypted ``secrets`` populated.
+
+    Returns:
+        The ``secret_backends.bitwarden`` settings plus ``env_secrets`` for the credential URIs.
+    """
+    backends = env_config.secret_backends
+    if backends is None or backends.bitwarden is None:
+        return None
+    config: dict[str, Any] = backends.bitwarden.model_dump()
+    config["env_secrets"] = env_config.secrets if env_config.secrets is not None else {}
+    return config
 
 
 def _contains_secret_uri(value: Any) -> bool:

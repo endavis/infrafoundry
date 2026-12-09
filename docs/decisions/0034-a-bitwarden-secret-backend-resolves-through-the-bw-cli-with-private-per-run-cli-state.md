@@ -48,6 +48,8 @@ A read-only `bitwarden` backend resolves `secret://bitwarden/<item>/<field>` thr
 - A whole-value `secret://` URI in a Proxmox VM's `cloud_init_extra` is bound through the `terraform_secrets` bridge and resolved at apply, never at generation; generated files hold only a Terraform expression (#1837). See [Cloud-init user-data](../providers/proxmox.md#cloud-init-user-data).
 - Package variables are a lazy resolution point: a whole-URI variable resolves when a script handler runs, while resource templates render the URI unchanged, so `generated/` holds no vault value and loading stays vault-free (#1852).
 
+- The backend can also write: `write_item`, `read_items` and `set_secret` back the generated-secret store (`secret_store`). `secret://` resolution stays read-only; values reach `bw` only on stdin (#1867, ADR-0051).
+
 ## Related Issues
 - Issue #1520: add a bitwarden/vaultwarden secret:// backend
 - Issue #1590: pass the vaultwarden master password to bw by environment variable
@@ -57,9 +59,11 @@ A read-only `bitwarden` backend resolves `secret://bitwarden/<item>/<field>` thr
 - Issue #1833: resolve secret:// URIs in script handler env
 - Issue #1837: read bitwarden ssh key items and accept a secret public key in the reverse-proxy blueprint
 - Issue #1852: resolve secret:// URIs in package variables
+- Issue #1867: store generated certificates and acme account keys in a secret backend
 
 ## Related Documentation
 - [Bitwarden / Vaultwarden secret backend](../configuration/secrets-vaultwarden.md)
 - [Package variables](../configuration/secrets-vaultwarden.md#package-variables)
 - [Cloud-init user-data](../providers/proxmox.md#cloud-init-user-data)
+- [ADR-0051: Generated secrets are stored in a secret backend](0051-generated-secrets-are-stored-in-a-secret-backend-one-vault-item-per-entry-selected-per-environment.md)
 - [Secret backend design](../plugin_system/SECRET_BACKEND_DESIGN.md)

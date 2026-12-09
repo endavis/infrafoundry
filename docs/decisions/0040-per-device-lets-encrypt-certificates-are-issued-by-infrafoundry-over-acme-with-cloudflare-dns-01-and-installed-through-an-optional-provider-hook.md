@@ -54,6 +54,10 @@ InfraFoundry already stores per-package secrets in SOPS files ([ADR-0032](0032-b
 - **Issuing during `apply`:** rejected. A plan that contacts a CA and rewrites the config repo is not a plan.
 - **Core logic in the provider package:** rejected. The issuer, store and installer serve every provider that opts into the hook.
 
+## Amendments
+
+- With `secret_store: bitwarden` the certificate entries and ACME account keys are vault items instead of `secrets.yaml` entries; readers see them through an overlay at load, with the SOPS entry as the fallback (#1867, ADR-0051).
+
 ## Related Issues
 
 - [#1689](https://github.com/endavis/infrafoundry/issues/1689) reverse-proxy blueprint to serve device web uis under the user's domain, the first Proxmox VM install target
@@ -65,10 +69,12 @@ InfraFoundry already stores per-package secrets in SOPS files ([ADR-0032](0032-b
 - [#1687](https://github.com/endavis/infrafoundry/issues/1687) install let's encrypt certificates on gl.inet routers
 - [#1729](https://github.com/endavis/infrafoundry/issues/1729) install let's encrypt certificates on openmediavault
 - [#1727](https://github.com/endavis/infrafoundry/issues/1727) keep host-name tls validation while a renewed certificate awaits install
+- [#1867](https://github.com/endavis/infrafoundry/issues/1867) store generated certificates and acme account keys in a secret backend
 
 ## Related Documentation
 
 - [ACME provider](../providers/acme.md)
+- [ADR-0051: Generated secrets are stored in a secret backend](0051-generated-secrets-are-stored-in-a-secret-backend-one-vault-item-per-entry-selected-per-environment.md)
 - [Host provider](../providers/host.md)
 - [MikroTik provider](../providers/mikrotik.md#install-target-for-certificates)
 - [ONTAP provider](../providers/ontap.md#install-target-for-certificates)
