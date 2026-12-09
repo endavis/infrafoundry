@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796828042794,
+  "lastUpdate": 1796829600178,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -10530,6 +10530,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000004555190883252611",
             "extra": "mean: 88.66333872291649 usec\nrounds: 12122"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1aa5c5feeee58752c38fca0489ac7d0d8ca8c545",
+          "message": "feat: add secrets migrate to move generated secrets from sops to the secret backend (merges PR #1872, addresses #1869)\n\nfoundry secrets migrate --env <env> [--dry-run] moves the ACME\ncertificates, ACME accounts, VM host keys and OpenWrt device keys still\nin SOPS into the configured secret_store. Each entry is written with the\nwriters' item layout and field encoding, read back and compared, and\nonly then removed with sops unset (atomic, via a temp copy). Nothing is\nreissued.\n\nA failed write, read-back or unset leaves the SOPS entry and is\nreported. An existing equal vault item only removes the SOPS entry; a\ndifferent one is reported as a conflict and left alone. Names found in\nmore than one package are refused, since vault items are per\nenvironment. --dry-run reads only. The command refuses when secret_store\nis unset or sops, and prints no secret values.\n\nAddresses #1869\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T15:19:01Z",
+          "tree_id": "8ec484e1285885e80d5279f8bef0241d70047f2e",
+          "url": "https://github.com/endavis/infrafoundry/commit/1aa5c5feeee58752c38fca0489ac7d0d8ca8c545"
+        },
+        "date": 1796829598903,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 84.84155026010673,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00008010102157462449",
+            "extra": "mean: 11.786677599999125 msec\nrounds: 85"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12916.98487228939,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000007642518493459541",
+            "extra": "mean: 77.41744763867338 usec\nrounds: 14018"
           }
         ]
       }
