@@ -149,7 +149,8 @@ _ITEM_PREFIX_RE = re.compile(r"^[A-Za-z0-9_./-]*$")
 class SecretStoreConfig(BaseModel):
     """The ``secret_store:`` section of ``settings.yaml``.
 
-    Selects where the secrets InfraFoundry generates (certificates, ACME account keys) are kept.
+    Selects where the secrets InfraFoundry generates (certificates, ACME account keys, SSH host
+    keys) are kept.
     ``sops`` (the default) writes them to the owning package's ``secrets.yaml``; ``bitwarden``
     writes one vault item per entry, named ``<item_prefix><env>/...``.
     """

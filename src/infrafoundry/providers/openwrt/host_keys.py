@@ -1,7 +1,8 @@
 """Pinned SSH host keys for OpenWrt devices (#1849, ADR-0033, ADR-0035).
 
 ``foundry secrets host-keys`` records the ed25519 host key of every declared OpenWrt device
-in the environment's SOPS ``secrets.yaml``:
+in the environment's SOPS ``secrets.yaml`` (or, with ``secret_store: bitwarden``, in one vault
+item per device, ``<prefix><env>/ssh-host-key/openwrt/<device>``, #1868):
 
 .. code-block:: yaml
 
@@ -14,6 +15,7 @@ The key name is the device name under ``provider_settings.openwrt.devices``, or 
 a flat configuration. With a recorded key every SSH connection to the device checks the key
 strictly against a pinned ``known_hosts`` file instead of the controller's own, so every
 controller holding the config repo verifies the same key. Without one nothing changes.
+:func:`stored_host_key` reads the key from either place, the vault first.
 
 This module must not import :mod:`infrafoundry.providers.openwrt.settings`, which imports it.
 Messages name the secrets path, never the key.
@@ -32,6 +34,7 @@ from typing import TYPE_CHECKING, Any
 from infrafoundry.providers.openwrt.devices import device_label
 
 if TYPE_CHECKING:
+    from infrafoundry.core.config.models import EnvironmentConfig
     from infrafoundry.providers.openwrt.settings import OpenWrtSettings
 
 HOST_KEYS_SECTION = "ssh_host_keys"
@@ -90,6 +93,22 @@ def recorded_host_key(secrets: Mapping[str, Any] | None, name: str) -> str | Non
     if not isinstance(value, str) or not _PUBLIC_KEY_RE.match(value.strip()):
         raise ValueError(f"{secrets_path(name)} is not an ssh-ed25519 public key")
     return value.strip()
+
+
+def stored_host_key(env_config: EnvironmentConfig, env_name: str, name: str) -> str | None:
+    """Return the host key recorded for a device in the vault or the SOPS secrets (#1868).
+
+    The vault wins; SOPS is the fallback. ``env_config`` is not changed.
+
+    Raises:
+        SecretError: If the vault cannot be read. The message carries no value.
+        ValueError: As :func:`recorded_host_key`.
+    """
+    from infrafoundry.core.generated_secrets import apply_device_host_key_store
+
+    scoped = env_config.model_copy()
+    apply_device_host_key_store(scoped, env_name)
+    return recorded_host_key(scoped.secrets, name)
 
 
 def known_hosts_line(address: str, key: str) -> str:

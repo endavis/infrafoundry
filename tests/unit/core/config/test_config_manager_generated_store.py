@@ -10,10 +10,12 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+import yaml
 
 from infrafoundry.core.config.config_manager import ConfigManager
 from infrafoundry.core.exceptions import SecretError
 from infrafoundry.core.generated_secrets import entry_to_fields
+from infrafoundry.core.secrets.provider import SecretProvider
 from infrafoundry.secrets.backends.bitwarden import close_bitwarden_sessions
 from tests.unit.core.certs.fakes import certificate_resource, host_resource
 from tests.unit.secrets.bw_stub import SERVER, StubBw, install_stub
@@ -127,3 +129,91 @@ def test_a_backend_failure_fails_closed(
     monkeypatch.setenv("STUB_BW_FAIL", "list")
     with loaded(), pytest.raises(SecretError, match="bw list failed"):
         manager(tmp_path, BW_SETTINGS).get_all_resources_all_providers("prod")
+
+
+# --- SSH host keys (#1868) ---
+
+HK_PUBLIC = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExampleExampleEx"
+HK_SOPS_PUBLIC = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISopsSopsSopsSopsSopsSopsSopsSopsSop"
+HK_PRIVATE = "-----BEGIN OPENSSH " + "PRIVATE KEY-----\nHOSTKEY-SENTINEL-9f3a\n"
+
+
+class PlainSecrets(SecretProvider):
+    """Reads ``secrets.yaml`` as plain YAML, so no ``sops`` binary is needed."""
+
+    def load_secret(self, location: str | Path) -> dict[str, Any]:
+        data = yaml.safe_load(Path(location).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+
+    def save_secret(self, location: str | Path, data: dict[str, Any]) -> None:
+        raise NotImplementedError
+
+
+def host_key_manager(
+    tmp_path: Path, settings: str, with_ssh_host_key: bool = True
+) -> ConfigManager:
+    env_dir = tmp_path / "envs" / "prod"
+    package = env_dir / "proxmox" / "app"
+    package.mkdir(parents=True)
+    (env_dir / "settings.yaml").write_text(settings)
+    (package / "infrafoundry.yml").write_text(yaml.dump({"name": "app", "resources": ["vm.yaml"]}))
+    block = "    ssh_host_key:\n      address: 192.0.2.10\n" if with_ssh_host_key else ""
+    (package / "vm.yaml").write_text(f"vm:\n  - name: vm-01\n{block}")
+    secrets = {
+        "variables": {"ssh_host_keys": {"vm-01": {"ed25519_public": HK_SOPS_PUBLIC}}},
+    }
+    (package / "secrets.yaml").write_text(yaml.dump(secrets))
+    return ConfigManager(tmp_path / "envs", secret_provider=PlainSecrets())
+
+
+def host_key_item(stub: StubBw, name: str, entry: dict[str, Any]) -> None:
+    vault_item(stub, name, entry)
+
+
+def test_the_vault_host_key_reaches_package_secrets_and_known_hosts(
+    tmp_path: Path, stub: StubBw
+) -> None:
+    host_key_item(
+        stub,
+        "if/prod/ssh-host-key/vm-01",
+        {"ed25519_private": HK_PRIVATE, "ed25519_public": HK_PUBLIC},
+    )
+    manager_ = host_key_manager(tmp_path, BW_SETTINGS)
+
+    resources = manager_.get_all_resources("prod", "proxmox")
+
+    vm = next(r for r in resources if r.name == "vm-01")
+    entry = (vm.package_secrets or {})["ssh_host_keys"]["vm-01"]
+    assert entry["ed25519_public"] == HK_PUBLIC
+    assert entry["ed25519_private"] == HK_PRIVATE
+    _res, _events, variables = manager_.provider_centric._package_loader.load_package(
+        tmp_path / "envs" / "prod" / "proxmox" / "app", "proxmox", "prod"
+    )
+    assert variables["ssh_known_hosts"] == f"vm-01,192.0.2.10 {HK_PUBLIC}"
+
+
+def test_the_sops_host_key_is_the_fallback(tmp_path: Path, stub: StubBw) -> None:
+    resources = host_key_manager(tmp_path, BW_SETTINGS).get_all_resources("prod", "proxmox")
+
+    vm = next(r for r in resources if r.name == "vm-01")
+    assert (vm.package_secrets or {})["ssh_host_keys"]["vm-01"]["ed25519_public"] == HK_SOPS_PUBLIC
+
+
+def test_no_bw_call_without_ssh_host_key_resources_or_setting(tmp_path: Path, stub: StubBw) -> None:
+    host_key_manager(tmp_path, BW_SETTINGS, with_ssh_host_key=False).get_all_resources(
+        "prod", "proxmox"
+    )
+    assert stub.calls() == []
+
+
+def test_no_bw_call_for_host_keys_without_the_setting(tmp_path: Path, stub: StubBw) -> None:
+    host_key_manager(tmp_path, "name: prod\n").get_all_resources("prod", "proxmox")
+    assert stub.calls() == []
+
+
+def test_a_backend_failure_while_loading_host_keys_fails_closed(
+    tmp_path: Path, stub: StubBw, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("STUB_BW_FAIL", "list")
+    with pytest.raises(SecretError, match="bw list failed"):
+        host_key_manager(tmp_path, BW_SETTINGS).get_all_resources("prod", "proxmox")

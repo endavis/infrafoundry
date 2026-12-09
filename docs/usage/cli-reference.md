@@ -1046,7 +1046,10 @@ foundry secrets rotate --env dev --generate-new-key --dry-run
 Record the SSH host keys that blueprint scripts pin for the VMs and OCI instances they build
 (see [SSH Host Keys](../configuration/infrastructure-packages.md#ssh-host-keys)). For each VM or
 instance that sets `ssh_host_key`, it writes `variables.ssh_host_keys.<name>` into the package's SOPS
-`secrets.yaml`:
+`secrets.yaml`, or, with `secret_store: bitwarden`, into the vault item
+`<item_prefix><env>/ssh-host-key/<name>` (see
+[Storing generated secrets](../configuration/secrets-vaultwarden.md#storing-generated-secrets)).
+With a vault store two packages that declare the same resource name are refused:
 
 - a VM that is not deployed gets a generated key pair, which cloud-init installs at first boot;
 - a deployed VM is pinned: the key it presents now is recorded (scanned from the package's
@@ -1057,7 +1060,8 @@ instance that sets `ssh_host_key`, it writes `variables.ssh_host_keys.<name>` in
 
 It also records the ed25519 host key of every OpenWrt device declared under
 `provider_settings.openwrt` in the environment's `secrets.yaml`, under
-`ssh_host_keys.openwrt.<device>` (`openwrt` for a flat configuration), scanned from this machine
+`ssh_host_keys.openwrt.<device>` (`openwrt` for a flat configuration; with a vault store, the item
+`<item_prefix><env>/ssh-host-key/openwrt/<device>`), scanned from this machine
 (trust on first use). A recorded device is skipped unless named in `--regenerate`, `--dry-run`
 prints `would pin`, `--package` skips devices, and an unreachable device prints `failed` and exits
 non-zero (see [OpenWrt: SSH host keys](../providers/openwrt.md#ssh-host-keys)). Every scan runs

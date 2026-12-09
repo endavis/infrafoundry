@@ -56,7 +56,7 @@ Use the same name or address the package uses, such as `192.0.2.10` for an ESXi 
 
 ## OpenWrt Devices
 
-`foundry secrets host-keys --env <env>` also records the host key of every declared OpenWrt device in `envs/<env>/secrets.yaml`, scanning it from this machine (trust on first use, an explicit exception, [ADR-0050](../decisions/0050-openwrt-device-ssh-host-keys-are-recorded-in-the-config-repo-with-explicit-trust-on-first-use.md)). With a recorded key every connection uses it as a pinned `known_hosts`, so all controllers verify the same key; without one the device is checked against your `known_hosts` as before. After a device is reset or reinstalled, re-pin it with `--regenerate <device>`. See [OpenWrt Provider: SSH host keys](../providers/openwrt.md#ssh-host-keys).
+`foundry secrets host-keys --env <env>` also records the host key of every declared OpenWrt device in `envs/<env>/secrets.yaml`, scanning it from this machine (trust on first use, an explicit exception, [ADR-0050](../decisions/0050-openwrt-device-ssh-host-keys-are-recorded-in-the-config-repo-with-explicit-trust-on-first-use.md)). With a recorded key every connection uses it as a pinned `known_hosts`, so all controllers verify the same key; without one the device is checked against your `known_hosts` as before. With `secret_store: bitwarden` in `settings.yaml`, VM and device keys go to vault items instead of the SOPS files ([Storing generated secrets](../configuration/secrets-vaultwarden.md#storing-generated-secrets)); the vault is read first and SOPS is the fallback. After a device is reset or reinstalled, re-pin it with `--regenerate <device>`. See [OpenWrt Provider: SSH host keys](../providers/openwrt.md#ssh-host-keys).
 
 ## A Changed Key
 

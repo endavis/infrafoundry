@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from infrafoundry.core.config.models import EnvironmentConfig
-from infrafoundry.core.exceptions import InfraFoundryError
+from infrafoundry.core.exceptions import InfraFoundryError, SecretError
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.requirements.checker import check_collection, installed_collections
 from infrafoundry.core.requirements.models import CollectionRequirement
@@ -24,8 +24,8 @@ from .host_keys import (
     pinned_failure_hint,
     pinned_known_hosts,
     pinned_ssh_options,
-    recorded_host_key,
     secrets_path,
+    stored_host_key,
 )
 from .schema import SPECS, check_resources, needs_generic_uci
 from .settings import (
@@ -109,6 +109,7 @@ class OpenWrtValidator:
         which: Which | None = None,
         collections_lookup: CollectionsLookup = installed_collections,
         provider_name: str = PROVIDER_NAME,
+        env_name: str | None = None,
     ) -> None:
         """Initialize the validator.
 
@@ -120,8 +121,11 @@ class OpenWrtValidator:
             which: Locates ``ansible-playbook``; replaced in tests.
             collections_lookup: Returns installed Ansible collections; replaced in tests.
             provider_name: ``openwrt`` or ``openwrt@<device>``: the device this validates.
+            env_name: Environment name, to find the host key in a secret backend (#1868);
+                the environment config's own name by default.
         """
         self.provider_name = provider_name
+        self.env_name = env_name or env_config.name
         self.env_config = env_config
         self.report = report
         self.config_dir = config_dir
@@ -166,8 +170,8 @@ class OpenWrtValidator:
         raw = self.env_config.provider_settings.get(PROVIDER_NAME) or {}
         name = device_key_name(raw if isinstance(raw, dict) else None, self.provider_name)
         try:
-            key = recorded_host_key(self.env_config.secrets, name)
-        except ValueError as exc:
+            key = stored_host_key(self.env_config, self.env_name, name)
+        except (ValueError, SecretError) as exc:
             self.report.add_check("openwrt_host_key", False, str(exc))
             return
         if key is not None:

@@ -1,5 +1,9 @@
 """Generate, pin and store SSH host keys in a package's SOPS ``secrets.yaml`` (#1581).
 
+These are the SOPS-side primitives. ``SopsGeneratedStore`` in ``core/generated_secrets.py``
+calls them, and its backend counterpart stores the same entries as vault items when
+``secret_store`` selects a secret backend (#1868).
+
 The subprocess side of ``foundry secrets host-keys``. Every function that runs a program
 takes an injected ``run`` (``subprocess.run`` or a stand-in), as
 ``core/known_hosts.py::forget_on_jumphost`` does. Keys are handed to ``sops`` on stdin, so

@@ -482,3 +482,152 @@ def test_host_keys_without_openwrt_is_unchanged(cli_runner: CliRunner, tmp_path:
 
     assert "nothing to do" in result.output
     mocks["scan"].assert_not_called()
+
+
+# --- secrets host-keys with a secret_store backend (#1868) ---
+
+_BACKEND = "infrafoundry.core.generated_secrets.default_backend_factory"
+
+
+def _bw_env_config(secrets: dict[str, Any] | None = None, settings: Any = None) -> Any:
+    from infrafoundry.core.config.models import (
+        BitwardenBackendConfig,
+        EnvironmentConfig,
+        SecretBackendsConfig,
+        SecretStoreConfig,
+    )
+
+    return EnvironmentConfig(
+        name="dev",
+        secret_store=SecretStoreConfig(backend="bitwarden", item_prefix="if/"),
+        secret_backends=SecretBackendsConfig(
+            bitwarden=BitwardenBackendConfig(server="https://vault.example.com")
+        ),
+        provider_settings=settings or {},
+        secrets=secrets,
+    )
+
+
+def _invoke_vault(
+    cli_runner: CliRunner, orchestrator: Mock, backend: Any, *args: str
+) -> tuple[Any, dict[str, Mock]]:
+    """Run host-keys against a fake vault; ``load_settings`` reads the orchestrator's env."""
+    with (
+        patch(_BACKEND, return_value=backend),
+        patch("infrafoundry.providers.openwrt.settings.ConfigManager") as manager,
+    ):
+        manager.return_value.load_environment.return_value = (
+            orchestrator.config_manager.load_environment.return_value
+        )
+        return _invoke_host_keys(cli_runner, orchestrator, *args)
+
+
+def test_host_keys_generate_into_the_vault_with_no_sops_call(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    from tests.unit.core.certs.fakes import FakeBackend
+
+    backend = FakeBackend()
+    orchestrator = _hk_orchestrator(tmp_path, [_hk_vm("vm-01", {})], deployed=set())
+    orchestrator.config_manager.load_environment.return_value = _bw_env_config()
+
+    result, mocks = _invoke_vault(cli_runner, orchestrator, backend)
+
+    assert result.exit_code == 0, result.output
+    assert "generated SHA256:abc" in result.output
+    assert "SENTINEL" not in result.output
+    name, fields, hidden, _notes = backend.writes[0]
+    assert name == "if/dev/ssh-host-key/vm-01"
+    assert fields == {"ed25519_private": _HK_PRIVATE, "ed25519_public": _HK_PUBLIC}
+    assert hidden == ("ed25519_private",)
+    mocks["write"].assert_not_called()
+    mocks["ensure"].assert_not_called()
+
+
+def test_host_keys_pin_an_openwrt_device_into_the_vault(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    from tests.unit.core.certs.fakes import FakeBackend
+
+    backend = FakeBackend()
+    orchestrator = _hk_orchestrator(tmp_path, [], deployed=set())
+    orchestrator.config_manager.load_environment.return_value = _bw_env_config(
+        settings={"openwrt": {"primary": "office", "devices": {"office": {"address": "192.0.2.2"}}}}
+    )
+
+    result, mocks = _invoke_vault(cli_runner, orchestrator, backend)
+
+    assert result.exit_code == 0, result.output
+    assert "pinned    openwrt office SHA256:abc" in result.output
+    assert backend.writes[0][0] == "if/dev/ssh-host-key/openwrt/office"
+    assert backend.writes[0][1] == {"ed25519_public": _HK_PUBLIC}
+    mocks["write"].assert_not_called()
+    assert _HK_PUBLIC not in result.output
+
+
+def test_host_keys_skip_a_device_whose_key_is_in_the_vault(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    from tests.unit.core.certs.fakes import FakeBackend
+
+    backend = FakeBackend()
+    backend.items["if/dev/ssh-host-key/openwrt/office"] = {"ed25519_public": _HK_PUBLIC}
+    orchestrator = _hk_orchestrator(tmp_path, [], deployed=set())
+    orchestrator.config_manager.load_environment.return_value = _bw_env_config(
+        settings={"openwrt": {"primary": "office", "devices": {"office": {"address": "192.0.2.2"}}}}
+    )
+
+    result, mocks = _invoke_vault(cli_runner, orchestrator, backend)
+
+    assert result.exit_code == 0, result.output
+    assert "skipped   openwrt office: key already recorded" in result.output
+    mocks["scan"].assert_not_called()
+    assert backend.writes == []
+
+
+def test_host_keys_vault_write_failure_prints_failed_without_the_key(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    from tests.unit.core.certs.fakes import FakeBackend
+
+    backend = FakeBackend()
+    backend.error = RuntimeError("bw create item failed (exit 1)")
+    orchestrator = _hk_orchestrator(tmp_path, [_hk_vm("vm-01", {})], deployed=set())
+    orchestrator.config_manager.load_environment.return_value = _bw_env_config()
+
+    result, _mocks = _invoke_vault(cli_runner, orchestrator, backend)
+
+    assert result.exit_code == 1
+    assert "failed    vm-01 (proxmox/demo)" in result.output
+    assert "SENTINEL" not in result.output
+
+
+def test_host_keys_refuse_names_shared_by_two_packages_with_a_vault(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    from tests.unit.core.certs.fakes import FakeBackend
+
+    backend = FakeBackend()
+    other = _hk_vm("vm-01", {})
+    other.package_path = "proxmox/other"
+    orchestrator = _hk_orchestrator(tmp_path, [_hk_vm("vm-01", {}), other], deployed=set())
+    orchestrator.config_manager.load_environment.return_value = _bw_env_config()
+
+    result, _mocks = _invoke_vault(cli_runner, orchestrator, backend)
+
+    assert result.exit_code == 1
+    assert result.output.count("refused   vm-01") == 2
+    assert backend.writes == []
+
+
+def test_host_keys_same_names_in_two_packages_are_fine_with_sops(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    other = _hk_vm("vm-01", {})
+    other.package_path = "proxmox/other"
+    orchestrator = _hk_orchestrator(tmp_path, [_hk_vm("vm-01", {}), other], deployed=set())
+
+    result, mocks = _invoke_host_keys(cli_runner, orchestrator)
+
+    assert result.exit_code == 0, result.output
+    assert mocks["write"].call_count == 2

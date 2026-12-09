@@ -10,7 +10,13 @@ from typing import Any
 import click
 
 from infrafoundry.core import ssh_host_key_store as host_key_store
+from infrafoundry.core.certs.store import SecretsWriter
 from infrafoundry.core.exceptions import InfraFoundryError, SecretError
+from infrafoundry.core.generated_secrets import (
+    GeneratedSecretStore,
+    build_generated_store,
+    uses_secret_backend,
+)
 from infrafoundry.core.jumphost_preflight import deployment_state
 from infrafoundry.core.orchestrator import Orchestrator
 from infrafoundry.core.provider import ResourceConfig
@@ -394,14 +400,18 @@ def secrets_host_keys(
     """Pin SSH host keys for the VMs and OCI instances that blueprints build.
 
     For each VM or instance that sets ``ssh_host_key``, records a host key in its package's SOPS
-    ``secrets.yaml`` under ``variables.ssh_host_keys.<name>``. A VM that is not deployed
+    ``secrets.yaml`` under ``variables.ssh_host_keys.<name>``, or, with ``secret_store: bitwarden``
+    in ``settings.yaml``, in the vault item ``<item_prefix><env>/ssh-host-key/<name>``.
+    A VM that is not deployed
     gets a generated key pair, which cloud-init installs at first boot. A VM that is
     already deployed is pinned: the key it presents now is recorded and the VM is not
     changed. A VM with a recorded key is skipped. Only fingerprints are printed.
 
     Also records the ed25519 host key of every OpenWrt device declared under
     ``provider_settings.openwrt`` in the environment's ``secrets.yaml`` under
-    ``ssh_host_keys.openwrt.<device>``, trust on first use from this machine. A device with a
+    ``ssh_host_keys.openwrt.<device>`` (or the vault item
+    ``<item_prefix><env>/ssh-host-key/openwrt/<device>``), trust on first use from this machine.
+    A device with a
     recorded key is skipped unless named in ``--regenerate``; ``--package`` skips devices.
 
     Run it once before the first apply, and once after upgrading a package that now sets
@@ -435,10 +445,21 @@ def secrets_host_keys(
         console.info("No VM or instance sets ssh_host_key; nothing to do.")
         return
 
+    env_config = config_manager.load_environment(env)
+    try:
+        store = build_generated_store(env_config, env, config_manager.base_dir, SecretsWriter())
+    except SecretError as exc:
+        raise click.ClickException(str(exc)) from None
+    # Vault items are keyed by resource name across the environment; SOPS keeps one per package.
+    shared: set[str] = set()
+    if uses_secret_backend(env_config):
+        names = [r.name for r in candidates]
+        shared = {n for n in names if names.count(n) > 1}
+
     plan = host_key_store.plan_actions(
         candidates, deployment_state(orchestrator.state_manager, env), regenerate
     )
-    failed = _record_openwrt_keys(config_manager, env, devices, dry_run)
+    failed = _record_openwrt_keys(store, config_manager, env, devices, dry_run)
     for item in plan:
         resource = item.resource
         label = f"{resource.name} ({resource.package_path})"
@@ -449,14 +470,20 @@ def secrets_host_keys(
             console.print(f"refused   {label}: {item.reason}", markup=False)
             failed = True
             continue
+        if resource.name in shared:
+            console.print(
+                f"refused   {label}: another package declares '{resource.name}'; "
+                "secret store items are keyed by resource name",
+                markup=False,
+            )
+            failed = True
+            continue
         if dry_run:
             verb = "pin" if item.action is host_key_store.HostKeyAction.PIN else "generate"
             console.print(f"would {verb}   {label}", markup=False)
             continue
         try:
-            path = config_manager.base_dir / env / str(resource.package_path) / "secrets.yaml"
-            host_key_store.ensure_secrets_file(path, config_manager.base_dir.parent)
-            outcome = _apply_host_key_action(item, path)
+            outcome = _apply_host_key_action(item, store)
         except (SecretError, ValueError) as exc:
             console.print(f"failed    {label}: {exc}", markup=False)
             failed = True
@@ -521,11 +548,14 @@ def _openwrt_device_actions(
 
 
 def _record_openwrt_keys(
-    config_manager: Any, env: str, devices: list[_OpenWrtDevice], dry_run: bool
+    store: GeneratedSecretStore,
+    config_manager: Any,
+    env: str,
+    devices: list[_OpenWrtDevice],
+    dry_run: bool,
 ) -> bool:
-    """Pin each OpenWrt device's key into the env ``secrets.yaml``; return whether one failed."""
+    """Pin each OpenWrt device's key into the secret store; return whether one failed."""
     failed = False
-    path = config_manager.base_dir / env / "secrets.yaml"
     for device in devices:
         label = f"openwrt {device.name}"
         if device.problem:
@@ -540,15 +570,7 @@ def _record_openwrt_keys(
             continue
         try:
             public = host_key_store.scan_public_key(device.address, None, port=device.port)
-            host_key_store.ensure_secrets_file(
-                path, config_manager.base_dir.parent, initial="ssh_host_keys: {}\n"
-            )
-            host_key_store.write_entry(
-                path,
-                device.name,
-                {"ed25519_public": public},
-                index=f'["ssh_host_keys"]["openwrt"]["{device.name}"]',
-            )
+            store.write_device_host_key(device.name, {"ed25519_public": public})
             fingerprint = host_key_store.fingerprint(public)
         except (SecretError, ValueError) as exc:
             console.print(f"failed    {label}: {exc}", markup=False)
@@ -558,7 +580,7 @@ def _record_openwrt_keys(
     return failed
 
 
-def _apply_host_key_action(item: host_key_store.PlannedAction, path: Path) -> str:
+def _apply_host_key_action(item: host_key_store.PlannedAction, store: GeneratedSecretStore) -> str:
     """Record one VM's host key and return the line to print (a fingerprint, never a key)."""
     from infrafoundry.core.ssh_host_keys import host_key_config
 
@@ -568,10 +590,8 @@ def _apply_host_key_action(item: host_key_store.PlannedAction, path: Path) -> st
         address = spec.address if spec else resource.name
         jumphost = str((resource.package_variables or {}).get("jumphost", "")).strip() or None
         public = host_key_store.scan_public_key(address, jumphost)
-        host_key_store.write_entry(path, resource.name, {"ed25519_public": public})
+        store.write_host_key(resource, {"ed25519_public": public})
         return f"pinned    {host_key_store.fingerprint(public)}"
     private, public = host_key_store.generate_keypair(resource.name)
-    host_key_store.write_entry(
-        path, resource.name, {"ed25519_private": private, "ed25519_public": public}
-    )
+    store.write_host_key(resource, {"ed25519_private": private, "ed25519_public": public})
     return f"generated {host_key_store.fingerprint(public)}"
