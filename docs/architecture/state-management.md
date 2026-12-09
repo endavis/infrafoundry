@@ -133,11 +133,11 @@ foundry state prune --env old-env --dry-run   # row counts per table
 foundry state prune --env old-env             # backup, confirm, delete
 ```
 
-It deletes the environment's resources, dependencies, deployments, events and locks in one transaction (`StateManager.prune_environment`, [ADR-0007](../decisions/0007-repository-pattern-for-state.md)), keeps the audit trail, and records a `state_pruned` audit entry. With `--provider <id>` (repeatable) it removes only those providers' resources, the dependencies touching them and the deployment events stamped with them (`StateManager.prune_providers`); deployments and locks stay, and an instance id such as `opnsense@fw-b` matches only itself. See the [CLI reference](../usage/cli-reference.md#state-prune) for the guards and options.
+It deletes the environment's resources, dependencies, deployments, events, locks and health check results in one transaction (`StateManager.prune_environment`, [ADR-0007](../decisions/0007-repository-pattern-for-state.md)), keeps the audit trail, and records a `state_pruned` audit entry. With `--provider <id>` (repeatable) it removes only those providers' resources, the dependencies touching them and the deployment events stamped with them and their health check results (`StateManager.prune_providers`; the engine's `*` crash rows go only with a whole-environment prune); deployments and locks stay, and an instance id such as `opnsense@fw-b` matches only itself. See the [CLI reference](../usage/cli-reference.md#state-prune) for the guards and options.
 
 ### Renaming an Environment
 
-After renaming an environment in the config repo, carry its history over with `foundry state rename-env --env old-env --to-env new-env`. It updates the `environment` column of resources, deployments and locks, and the `environment` key in each deployment's rollback snapshot, in one transaction (`StateManager.rename_environment`, [ADR-0007](../decisions/0007-repository-pattern-for-state.md)), then moves `generated/old-env` and records a `state_env_renamed` audit entry. Audit entries keep the old name. See the [CLI reference](../usage/cli-reference.md#state-rename-env) for the guards and options.
+After renaming an environment in the config repo, carry its history over with `foundry state rename-env --env old-env --to-env new-env`. It updates the `environment` column of resources, deployments, locks and health check results, and the `environment` key in each deployment's rollback snapshot, in one transaction (`StateManager.rename_environment`, [ADR-0007](../decisions/0007-repository-pattern-for-state.md)), then moves `generated/old-env` and records a `state_env_renamed` audit entry. Audit entries keep the old name. See the [CLI reference](../usage/cli-reference.md#state-rename-env) for the guards and options.
 
 ### Moving the State Database to PostgreSQL
 
@@ -188,7 +188,7 @@ Plans written before #1417 left `PLANNED` rows over deployed resources, so `infr
 
 ### Health Check Results
 
-`foundry health check` appends its results to the `health_check_results` table: run id, environment, check, provider, resource, status, an `expected` flag, a scrubbed message and the check time. The table is append-only and is created, with its index, by `StateManager.initialize()` on an existing SQLite or PostgreSQL database, so no migration tool is involved. `status` is a plain string rather than a database enum, so a new status never changes the schema. `state prune` and `state rename-env` do not yet touch it. See [Health Checks](../usage/health-checks.md) and [ADR-0052](../decisions/0052-health-checks-are-read-only-checks-recorded-in-a-state-table.md).
+`foundry health check` appends its results to the `health_check_results` table: run id, environment, check, provider, resource, status, an `expected` flag, a scrubbed message and the check time. The table is append-only and is created, with its index, by `StateManager.initialize()` on an existing SQLite or PostgreSQL database, so no migration tool is involved. `status` is a plain string rather than a database enum, so a new status never changes the schema. `state prune` deletes an environment's rows (or one provider's, matched exactly) and `state rename-env` rewrites their `environment` (#1874); these are the only writes besides appending. See [Health Checks](../usage/health-checks.md) and [ADR-0052](../decisions/0052-health-checks-are-read-only-checks-recorded-in-a-state-table.md).
 
 ## Backend Configuration
 

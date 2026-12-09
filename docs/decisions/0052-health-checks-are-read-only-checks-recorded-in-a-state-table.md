@@ -17,7 +17,7 @@ Accepted
 `infra doctor` validates a configuration before a change, but nothing records whether the infrastructure is reachable now or when that changed. Issue #1755 adds a health engine for that. The decisions below were made against what the code already has: #1753 classifies only "offline" (a failed TCP connect), authentication and host-key failures happen after the connect (ADR-0046), and the project has no migration tool: new tables come from `StateManager.initialize()` (`create_all` plus `ensure_indexes`).
 
 ## Decision
-- **Storage:** an append-only `health_check_results` table in the state database, created by the existing initialization on SQLite and PostgreSQL. No new dependency (no alembic). Rows are never updated.
+- **Storage:** an append-only `health_check_results` table in the state database, created by the existing initialization on SQLite and PostgreSQL. No new dependency (no alembic). Rows are never updated, except that `state rename-env` rewrites `environment` (#1874).
 - **Status is a String column, not an enum**, so a new status needs no schema change. The vocabulary is `ok`, `offline`, `auth_failed`, `host_key_changed`, `error` and `skipped`.
 - **Failure rule:** `offline`, `auth_failed`, `host_key_changed` and `error` fail the run, unless the result is `expected`. An offline `transient: true` instance is stored as `offline` with `expected` set. `skipped` never fails. `health check` exits 1 on any failure.
 - **Read-only:** a check only probes and reads. The engine's one write is one batch insert into its own table.
@@ -29,10 +29,10 @@ Accepted
 Reusing the doctor hooks avoids a second set of per-provider connectivity code. A String status and an append-only table keep the schema stable and the history complete. Skipping instead of locking keeps a health check from blocking, or being blocked by, an apply.
 
 ## Consequences
-- `state prune` and `state rename-env` do not touch the new table yet; that is a follow-up.
+- `state prune` deletes the table's rows (a provider prune matches `provider` exactly) and `state rename-env` moves them to the new name (#1874).
 - Classification of providers outside the shared validator depends on message wording.
 
 ## Related
-- Issue #1755; related #1753, #1760
+- Issue #1755; related #1753, #1760, #1874
 - ADR-0046, ADR-0023
 - Documentation: [Health Checks](../usage/health-checks.md)

@@ -6,7 +6,12 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from infrafoundry.core.exceptions import StateError
-from infrafoundry.core.state.models import Deployment, DeploymentLock, Resource
+from infrafoundry.core.state.models import (
+    Deployment,
+    DeploymentLock,
+    HealthCheckResult,
+    Resource,
+)
 
 # Tables whose ``environment`` column is rewritten, plus the JSON snapshot in
 # ``deployments.rollback_data`` that carries its own ``environment`` key.
@@ -15,6 +20,7 @@ RENAME_TABLES: tuple[str, ...] = (
     "deployments",
     "deployment_locks",
     "rollback_data",
+    "health_check_results",
 )
 
 
@@ -51,6 +57,12 @@ def _count_rows(session: Session, environment: str) -> dict[str, int]:
             .where(DeploymentLock.environment == environment),
         ),
         "rollback_data": len(_rollback_deployments(session, environment)),
+        "health_check_results": _count(
+            session,
+            select(func.count())
+            .select_from(HealthCheckResult)
+            .where(HealthCheckResult.environment == environment),
+        ),
     }
 
 
@@ -75,8 +87,9 @@ def rename_environment(
 ) -> dict[str, int]:
     """Rename (or count, when ``dry_run``) every state row of ``old`` to ``new``.
 
-    Updates the three tables with an ``environment`` column and rewrites the
-    ``environment`` key of each ``rollback_data`` snapshot inside one transaction,
+    Updates the four tables with an ``environment`` column (health check results
+    included) and rewrites the ``environment``
+    key of each ``rollback_data`` snapshot inside one transaction,
     committing once and rolling back on any error. ``audit_entries`` is never touched.
 
     Args:
@@ -104,7 +117,7 @@ def rename_environment(
 
         try:
             snapshots = _rollback_deployments(session, old)
-            for model in (Resource, Deployment, DeploymentLock):
+            for model in (Resource, Deployment, DeploymentLock, HealthCheckResult):
                 session.execute(
                     update(model).where(model.environment == old).values(environment=new)
                 )

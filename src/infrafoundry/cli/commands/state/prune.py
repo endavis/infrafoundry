@@ -87,9 +87,11 @@ def prune(
 ) -> None:
     """Delete one environment's rows from the state database.
 
-    Removes resources, dependencies, deployments, deployment events and locks.
-    With --provider only those providers' resources, the dependencies touching
-    them and their deployment events are removed. The audit trail is kept.
+    Removes resources, dependencies, deployments, deployment events, locks and
+    health check results. With --provider only those providers' resources, the
+    dependencies touching them, their deployment events and their health check
+    results are removed (engine crash rows go only with a whole-environment
+    prune). The audit trail is kept.
     On SQLite a backup is taken first.
     """
     state_manager = orchestrator.state_manager

@@ -823,7 +823,7 @@ Without `--output-dir` the backup (and the `--include-generated` archive) goes t
 
 ### `state prune`
 
-Delete one environment's rows from the state database: resources, resource dependencies, deployments, deployment events and deployment locks. Use it for state-db-only environments reported by `config doctor`. The audit trail (`audit_entries`) is kept, and the prune is recorded in it as a `state_pruned` entry.
+Delete one environment's rows from the state database: resources, resource dependencies, deployments, deployment events, deployment locks and health check results. Use it for state-db-only environments reported by `config doctor`. The audit trail (`audit_entries`) is kept, and the prune is recorded in it as a `state_pruned` entry.
 
 ```bash
 foundry state prune --env old-env --dry-run   # row counts per table, deletes nothing
@@ -834,7 +834,7 @@ foundry state prune --env prod --provider opnsense@fw-b --dry-run   # one provid
 
 **Options:** `-e/--env TEXT` (required), `-P/--provider TEXT` (repeatable), `--dry-run`, `--force`, `--yes`, `--no-backup`, `--backup-dir DIRECTORY`
 
-- With `--provider` only those providers' rows in the environment are removed: their resources, the dependencies touching them and the deployment events stamped with them (`extra_data.provider`). Deployments, locks, other providers and other environments are untouched. The dry run also lists each resource's provider, type and name.
+- With `--provider` only those providers' rows in the environment are removed: their resources, the dependencies touching them and the deployment events stamped with them (`extra_data.provider`) and their health check results (the `provider` column). The engine's crash rows (provider `*`) match no provider id and go only with a whole-environment prune. Deployments, locks, other providers and other environments are untouched. The dry run also lists each resource's provider, type and name.
 - Provider ids match exactly. `opnsense@fw-b` removes only that instance's rows and `opnsense` only the primary's, never every instance.
 - Without `--provider`, refuses an environment that still exists in the config repo unless `--force` is given (for a renamed environment).
 - With `--provider`, that environment guard does not apply. Instead it refuses a provider the environment still configures (in `providers`, in `provider_settings` including declared instances, or by a YAML resource) unless `--force` is given. Remove the objects with `infra apply` first.
@@ -848,7 +848,7 @@ foundry state prune --env prod --provider opnsense@fw-b --dry-run   # one provid
 
 ### `state rename-env`
 
-Rename an environment in the state database and move its `generated/<env>` directory, so a renamed config environment keeps its deployment history, tracked resources and rollback snapshots. It renames `resources`, `deployments` and `deployment_locks`, and rewrites the `environment` key inside each deployment's `rollback_data`, in one transaction. A `state_env_renamed` entry is written to the audit trail.
+Rename an environment in the state database and move its `generated/<env>` directory, so a renamed config environment keeps its deployment history, tracked resources and rollback snapshots. It renames `resources`, `deployments`, `deployment_locks` and `health_check_results`, and rewrites the `environment` key inside each deployment's `rollback_data`, in one transaction. A `state_env_renamed` entry is written to the audit trail.
 
 ```bash
 foundry state rename-env --env old-env --to-env new-env --dry-run   # counts and planned move
@@ -857,7 +857,7 @@ foundry state rename-env --env old-env --to-env new-env             # backs up, 
 
 **Options:** `-e/--env TEXT` (required), `--to-env TEXT` (required), `--dry-run`, `--force`, `--yes`, `--no-backup`, `--backup-dir DIRECTORY`, `--no-move-generated`
 
-- Refuses when the two names are equal, when the new name already has state rows, or when the old name has none. Nothing is changed.
+- Refuses when the two names are equal, when the new name already has state rows (health check results count), or when the old name has none. Nothing is changed.
 - Refuses unless the config repo already uses the new name (and no longer the old one); rename the config directory and the `name:` in its `settings.yaml` first, or pass `--force`.
 - Refuses an environment with an unexpired deployment lock; release it with `foundry infra unlock`.
 - Refuses when `generated/<new>` already exists or `generated/<old>` is missing (the root is `INFRAFOUNDRY_OUTPUT_DIR`, default `generated`), unless `--no-move-generated` is given.
