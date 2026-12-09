@@ -26,6 +26,7 @@ import jinja2
 from infrafoundry.core.config.filters import create_jinja2_env
 from infrafoundry.core.events.context import EventContext, EventResult
 from infrafoundry.core.events.handlers.base import BaseHandler
+from infrafoundry.core.events.handlers.secret_uris import SecretUriError, lookup_secret_uris
 from infrafoundry.core.ssh_options import STRICT_HOST_KEY_ARGS, STRICT_HOST_KEY_OPTS, host_key_hint
 from infrafoundry.core.warnings import emit_warning
 from infrafoundry.secrets.resolver import is_secret_uri
@@ -38,11 +39,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class _EnvSecretError(Exception):
-    """A ``secret://`` value in a handler's ``env`` block did not resolve.
-
-    The message names the env key and the URI and never carries a secret value.
-    """
+# Kept under its original name for the handler's own error handling.
+_EnvSecretError = SecretUriError
 
 
 # Scalar, path-free context variables copied from the local environment to the
@@ -1313,33 +1311,7 @@ class ScriptHandler(BaseHandler):
         Raises:
             _EnvSecretError: If a URI cannot be resolved; the message never has a value
         """
-        if not uris:
-            return {}
-
-        from infrafoundry.secrets.environment import SecretRefLookup
-
-        first_key, first_uri = next(iter(uris.items()))
-        if self.env_config_loader is None:
-            raise _EnvSecretError(
-                f"{label} '{first_key}': '{first_uri}': "
-                "no environment loader to resolve secret:// values"
-            )
-        try:
-            env_config = self.env_config_loader(env_name)
-        except Exception as exc:
-            raise _EnvSecretError(
-                f"{label} '{first_key}': '{first_uri}': "
-                f"cannot load environment '{env_name}' ({type(exc).__name__})"
-            ) from None
-
-        resolved: dict[str, str] = {}
-        with SecretRefLookup(env_config) as lookup:
-            for key, uri in uris.items():
-                try:
-                    resolved[key] = lookup.lookup(uri)
-                except KeyError as exc:
-                    raise _EnvSecretError(f"{label} '{key}': '{uri}': {exc.args[0]}") from None
-        return resolved
+        return lookup_secret_uris(self.env_config_loader, uris, env_name, label)
 
     def _resolve_secret_templates(
         self, custom_env: Mapping[str, Any], env_name: str

@@ -568,6 +568,7 @@ pytest_add_cli_args_test_selection = [
     "tests/unit/test_validation.py",
     "tests/unit/test_validation_helpers.py",
     "tests/unit/test_warnings.py",
+    "tests/unit/test_webhook_secret_uris.py",
     "tests/integration/",
     "tests/test_package_loader.py",
     "tests/test_properties.py",

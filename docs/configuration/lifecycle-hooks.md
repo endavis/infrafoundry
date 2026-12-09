@@ -160,6 +160,21 @@ not logged and not copied into `INFRAFOUNDRY_PACKAGE_VARS`, and a script that ru
 does not receive the `env` block. The value is resolved at run time, so `bw` starts only when a
 `secret://bitwarden/...` value is used.
 
+A `webhook` handler resolves `secret://` the same way in its `url` and in each `headers` value
+(whole values only), so a webhook URL or token need not sit in the config:
+
+```yaml
+- type: webhook
+  url: "secret://env_secrets/slack/webhook_url"
+  headers:
+    Authorization: "secret://env_secrets/slack/token"
+```
+
+A value that does not resolve fails the handler with a reason naming `url` or the header name and
+the URI, never a value, and no request is sent; `continue_on_error` decides whether the run
+aborts. A resolved URL is never logged or put in an event record; any message that includes it
+shows scheme and host only. Plain values are sent unchanged.
+
 ## Examples
 
 ### Tailscale Cleanup Before Destroy
