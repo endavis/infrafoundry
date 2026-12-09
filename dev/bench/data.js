@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796812169710,
+  "lastUpdate": 1796815169393,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -10378,6 +10378,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000015129317384071624",
             "extra": "mean: 96.82562382586937 usec\nrounds: 11072"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e3069de48eef4f17ee94b407c6e7ce14bef1d0b5",
+          "message": "feat: move a package's state between remote backends in move-package (merges PR #1864, addresses #1862)\n\nPull both states, move the package's addresses with terraform state mv\non local copies, then push the target followed by the source. Local to\nremote, remote to local and remote to remote moves work; a failure after\nthe first push restores both states. --dry-run lists the remote moves\nper provider and backend location without pushing. An uninitialised\nbackend is still refused.\n\nAddresses #1862\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T11:18:47Z",
+          "tree_id": "8d739acdb573e17c1401a696e7ff0d5fcd1ec0d5",
+          "url": "https://github.com/endavis/infrafoundry/commit/e3069de48eef4f17ee94b407c6e7ce14bef1d0b5"
+        },
+        "date": 1796815168445,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 84.74791260902197,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0008677119386416169",
+            "extra": "mean: 11.799700655913778 msec\nrounds: 93"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12726.505294373506,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000004771495303857754",
+            "extra": "mean: 78.57616658063297 usec\nrounds: 13561"
           }
         ]
       }
