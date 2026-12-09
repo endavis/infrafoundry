@@ -155,10 +155,19 @@ secret_backends:
 
 ### Moving existing entries
 
-1. Set `secret_store` as above. Existing SOPS entries keep working through the fallback, and each moves to the vault the next time it is issued or renewed.
-2. To move them now, run `foundry certs issue --env <env> --force <names>` (mind the ACME duplicate-certificate limit), then remove the old entries from the SOPS files with `sops unset`.
+`foundry secrets migrate --env <env>` moves every generated secret still in SOPS into the vault, without reissuing or regenerating anything. It covers the package `variables.acme_certificates` and `variables.ssh_host_keys` entries and the environment's `acme.accounts` and `ssh_host_keys.openwrt` entries, and writes each one with the same item layout and field encoding the issuing and `host-keys` commands use.
 
-Host keys move the same way. Existing SOPS keys keep working through the fallback. A VM key is never regenerated while it is recorded, so to move one, copy the entry into the vault item by hand or re-run `host-keys --regenerate <vm>` before the VM is built. For an OpenWrt device, `--regenerate <device>` scans it again and records the key in the vault. A `secrets migrate` command for this is tracked separately (#1869).
+1. Set `secret_store` as above. Until you migrate, SOPS entries keep working through the fallback.
+2. Run `foundry secrets migrate --env <env> --dry-run`. It decrypts the SOPS files and reads the vault, and prints `would move`, `would remove (already in vault)`, `conflict` or `refused` for each entry. It writes nothing and makes no `sops` call other than the decrypt.
+3. Run `foundry secrets migrate --env <env>`.
+4. Commit the config repo: the moved entries are gone from the `secrets.yaml` files.
+
+For each entry the order is: write the vault item, read it back and compare it, then remove the SOPS entry with `sops unset`. A failure at any step prints `failed` and leaves the SOPS entry in place, and the command exits non-zero. If the item was written but `sops unset` failed, run the command again: an item equal to the SOPS entry is not written again, only the SOPS entry is removed.
+
+- **Different item already in the vault:** the entry is reported as `conflict` and nothing changes, because the SOPS copy may be the correct one. Compare the two and delete one by hand.
+- **Same name in two packages:** vault items are keyed by name for the whole environment, so such an entry is refused for every package that has it. Nothing is written or removed for it.
+- **Malformed entries** (an account without `key_pem`, a host key without `ed25519_public`) are skipped and reported. An invalid name is refused.
+- **Output:** one line per entry with its kind, name and file. Values are never printed.
 
 ## Security notes
 

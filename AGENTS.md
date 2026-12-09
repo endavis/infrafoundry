@@ -201,6 +201,7 @@ Key commands (`foundry` via `uv run foundry ...`):
 - `secrets decrypt <file>` – decrypt and display a SOPS-encrypted file
 - `secrets rotate --env <name>` – rotate encryption keys
 - `secrets host-keys --env <name>` – record the SSH host keys blueprint scripts pin for their VMs
+- `secrets migrate --env <name> [--dry-run]` – move generated certificates, ACME accounts and SSH host keys from SOPS into the secret backend
 
 **Certs group (`certs`):**
 - `certs status --env <name>` – show the state of the declared Let's Encrypt certificates

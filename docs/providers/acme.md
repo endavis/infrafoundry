@@ -180,7 +180,7 @@ The unit needs the SOPS age key and SSH access to the targets, as an interactive
 | ACME account key and URI | The environment's `secrets.yaml`, under `acme.accounts.<directory>` |
 | State row | `ACTIVE`, with names, expiry, fingerprint and target. No key material. |
 
-That is the default, `secret_store: sops`. With `secret_store: {backend: bitwarden}` the certificate and the account are one vault item each (`infrafoundry/<env>/acme-certificate/<name>`, `infrafoundry/<env>/acme-account/<directory>`) and nothing is written to a `secrets.yaml`. See [Storing generated secrets](../configuration/secrets-vaultwarden.md#storing-generated-secrets).
+That is the default, `secret_store: sops`. With `secret_store: {backend: bitwarden}` the certificate and the account are one vault item each (`infrafoundry/<env>/acme-certificate/<name>`, `infrafoundry/<env>/acme-account/<directory>`) and nothing is written to a `secrets.yaml`. See [Storing generated secrets](../configuration/secrets-vaultwarden.md#storing-generated-secrets). To move entries already in SOPS into the vault, run `foundry secrets migrate` ([Moving existing entries](../configuration/secrets-vaultwarden.md#moving-existing-entries)).
 
 Each entry also records what the device serves, in `installed_sha256`, `installed_directory`, `installed_not_after` and `installed_names`. A reissue derives that record from the entry it replaces (an installed entry written before these keys existed describes itself), so while a renewed certificate waits to be installed the record still describes the certificate the device serves. A successful install sets all four from the new certificate. `certs status` and the renewal plan still call the renewal "not installed" during that window.
 
