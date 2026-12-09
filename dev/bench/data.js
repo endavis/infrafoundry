@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796829600178,
+  "lastUpdate": 1796844353530,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -10568,6 +10568,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000007642518493459541",
             "extra": "mean: 77.41744763867338 usec\nrounds: 14018"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b02b89904ae580740ccd6d6c15d56aa03b591799",
+          "message": "feat: add a read-only health check engine with a connectivity check (merges PR #1873, addresses #1755)\n\nfoundry health check --env <env> [--checks ...] [--json] runs pluggable\nread-only checks and records one result per target in a new\nhealth_check_results state table; foundry health status shows the latest\nresults and, with --history N, recent history. check exits 1 on a\nfailure.\n\nThe connectivity check reuses the #1753 TCP probe for providers with a\nreachability endpoint (a transient device offline is stored as offline,\nexpected, not a failure) and otherwise classifies the provider's infra\ndoctor connectivity report into ok, offline, auth_failed,\nhost_key_changed or error. ConnectivityValidator now tags its 401/403,\ntimeout and connection errors with a health_status hint. Messages are\nscrubbed of secret values and URL credentials before they are printed\nor stored.\n\nThe table is created by StateManager.initialize() on SQLite and\nPostgreSQL. A run takes no lock; checks that declare needs_lock are\nskipped with a note while an apply holds the environment lock.\nADR-0052 records the storage, status vocabulary and read-only rule.\n\nAddresses #1755\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T19:25:00Z",
+          "tree_id": "26f6c2805d73844a71eadba7f3b0352a45e1dbd5",
+          "url": "https://github.com/endavis/infrafoundry/commit/b02b89904ae580740ccd6d6c15d56aa03b591799"
+        },
+        "date": 1796844352157,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 64.446827747986,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0006352338261255467",
+            "extra": "mean: 15.516667537313355 msec\nrounds: 67"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10215.409607595215,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000013192260315097752",
+            "extra": "mean: 97.89132677132147 usec\nrounds: 11277"
           }
         ]
       }
