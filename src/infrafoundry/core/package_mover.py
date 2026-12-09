@@ -1,9 +1,10 @@
 """Move infrastructure packages between environments.
 
 Handles relocating a package's configuration directory, copying terraform
-state, removing moved resources from the source state, and updating the
-InfraFoundry state database.  All mutating steps maintain a rollback stack
-so partial failures leave the filesystem and state DB in a consistent state.
+state (or moving its addresses between remote backends), removing moved
+resources from the source state, and updating the InfraFoundry state database.
+All mutating steps maintain a rollback stack so partial failures leave the
+filesystem and state DB in a consistent state.
 """
 
 from __future__ import annotations
@@ -24,6 +25,13 @@ from infrafoundry.core.exceptions import (
     EnvironmentNotFoundError,
     PackageMoveRollbackError,
     PackageNotFoundError,
+)
+from infrafoundry.core.remote_state_move import (
+    PreparedMove,
+    RemoteStateMover,
+    StateEndpoint,
+    TargetBackend,
+    scaffold_snapshot,
 )
 from infrafoundry.core.runners.terraform_runner import TerraformRunner
 
@@ -47,6 +55,7 @@ class PackageMover:
         generated_dir: Path,
         terraform_runner: TerraformRunner | None = None,
         state_manager: Any | None = None,
+        target_backend: TargetBackend | None = None,
     ) -> None:
         """Initialize package mover.
 
@@ -58,11 +67,15 @@ class PackageMover:
             state_manager: Optional StateManager for dependency injection.
                 When None, a default instance is created during state DB
                 updates.
+            target_backend: Optional resolver of the target environment's remote
+                state location. Without it, a target provider directory that holds a
+                ``backend.tf`` and no local state counts as remote.
         """
         self.config_dir = config_dir
         self.generated_dir = generated_dir
         self._terraform_runner = terraform_runner or TerraformRunner()
         self._state_manager = state_manager
+        self._target_backend = target_backend
 
     @property
     def envs_dir(self) -> Path:
@@ -216,39 +229,42 @@ class PackageMover:
             if d.is_dir() and (d / "backend.tf").exists() and not (d / "terraform.tfstate").exists()
         }
 
-    def _refuse_remote_state(
-        self, env_name: str, addresses_by_provider: dict[str, list[str]]
-    ) -> None:
-        """Raise when the package's state lives in a remote backend.
+    def _refuse_uninitialised_remote(self, env_name: str) -> None:
+        """Raise when a remote-backed provider directory is not initialised.
 
-        move-package moves local terraform state only. Moving the config of a
-        package whose resources sit in remote state would leave them in the
-        source env's state, and its next apply would destroy them.
+        An uninitialised remote backend cannot be read, so the package's resources
+        in it could not be found or moved.
 
         Args:
             env_name: Source environment name
-            addresses_by_provider: Matched addresses per provider
 
         Raises:
-            ConfigurationError: If a remote-backed provider has matched addresses,
-                or a remote-backed directory is not initialised so its state
-                cannot be read.
+            ConfigurationError: If a remote-backed directory is not initialised.
         """
         for prov, path in self._remote_backed_dirs(env_name).items():
             if TerraformRunner.recorded_backend_type(path) is None:
                 raise ConfigurationError(
                     f"Provider '{prov}' in environment '{env_name}' uses a remote state "
                     f"backend that is not initialised ({path}), so its state cannot be "
-                    f"checked. Run terraform init for it first. move-package moves local "
-                    f"Terraform state only."
+                    f"checked. Run terraform init for it first."
                 )
-            if addresses_by_provider.get(prov):
-                listed = ", ".join(addresses_by_provider[prov])
-                raise ConfigurationError(
-                    f"Package resources are in the remote state of provider '{prov}' in "
-                    f"environment '{env_name}': {listed}. move-package moves local "
-                    f"Terraform state only, so it cannot move them."
-                )
+
+    def _target_is_remote(self, target_env: str, provider: str) -> str | None:
+        """Return the target's remote location label for a provider, or None if local.
+
+        Args:
+            target_env: Target environment name
+            provider: Provider id
+
+        Returns:
+            A location label when the target keeps this provider's state remotely.
+        """
+        if self._target_backend is not None:
+            return self._target_backend.describe(target_env, provider)
+        target_dir = self.generated_dir / target_env / "terraform" / provider
+        if (target_dir / "backend.tf").exists() and not (target_dir / "terraform.tfstate").exists():
+            return "existing backend.tf"
+        return None
 
     def _get_rendered_resource_names(
         self, env_name: str, provider_name: str, package_path: Path
@@ -357,15 +373,39 @@ class PackageMover:
         # 5. Terraform state operations
         # Get addresses across ALL providers (handles cross-provider resources)
         addresses_by_provider = self.get_terraform_addresses(source_env, provider_name, source_path)
-        self._refuse_remote_state(source_env, addresses_by_provider)
+        self._refuse_uninitialised_remote(source_env)
         # Resolve the package's resource names now: the source dir is gone before the DB update
         # and the rollback needs the same names.
         resource_names = self._get_rendered_resource_names(source_env, provider_name, source_path)
         db_providers = sorted({provider_name, *addresses_by_provider})
 
+        # A provider with a remote side moves its addresses between pulled copies of the
+        # two states; the others copy the local state file and ``state rm`` the source.
+        remote_source_dirs = self._remote_backed_dirs(source_env)
+        remote_providers: dict[str, tuple[bool, str | None]] = {}
+        for prov in sorted(addresses_by_provider):
+            target_label = self._target_is_remote(target_env, prov)
+            if prov in remote_source_dirs or target_label is not None:
+                remote_providers[prov] = (prov in remote_source_dirs, target_label)
+        local_addresses = {
+            prov: addrs
+            for prov, addrs in addresses_by_provider.items()
+            if prov not in remote_providers
+        }
+        state_moves: list[dict[str, str]] = [
+            {
+                "provider": prov,
+                "address": addr,
+                "source": "remote" if remote_providers[prov][0] else "local",
+                "target": remote_providers[prov][1] or "local",
+            }
+            for prov in sorted(remote_providers)
+            for addr in addresses_by_provider[prov]
+        ]
+
         # Plan state copy for each provider that has matching resources
         providers_to_copy: list[str] = []
-        for prov in sorted(addresses_by_provider):
+        for prov in sorted(local_addresses):
             source_tf_dir = self.generated_dir / source_env / "terraform" / prov
             target_tf_dir = self.generated_dir / target_env / "terraform" / prov
             source_state_file = source_tf_dir / "terraform.tfstate"
@@ -391,6 +431,7 @@ class PackageMover:
             and (primary_source / "terraform.tfstate").exists()
             and not (primary_target / "terraform.tfstate").exists()
             and provider_name not in providers_to_copy
+            and provider_name not in remote_providers
         ):
             providers_to_copy.append(provider_name)
             actions.append(
@@ -398,9 +439,14 @@ class PackageMover:
                 f"{primary_target / 'terraform.tfstate'}"
             )
 
-        total_addresses = sum(len(addrs) for addrs in addresses_by_provider.values())
+        total_addresses = sum(len(addrs) for addrs in local_addresses.values())
         if addresses_by_provider:
-            for prov, addrs in sorted(addresses_by_provider.items()):
+            for move in state_moves:
+                actions.append(
+                    f"terraform state mv ({move['provider']}, {move['source']} state -> "
+                    f"{move['target']} state): {move['address']}"
+                )
+            for prov, addrs in sorted(local_addresses.items()):
                 for addr in addrs:
                     actions.append(f"terraform state rm (source {prov}): {addr}")
         else:
@@ -428,6 +474,7 @@ class PackageMover:
                 "target_path": str(target_package_dir),
                 "provider": provider_name,
                 "state_addresses": addresses_by_provider,
+                "state_moves": state_moves,
             }
 
         # --- Execute with rollback support ---
@@ -485,7 +532,7 @@ class PackageMover:
             # Step 4: Remove resources from source terraform state (all providers)
             rm_results: list[dict[str, Any]] = []
             state_backups: dict[str, bytes] = {}
-            for prov, addrs in sorted(addresses_by_provider.items()):
+            for prov, addrs in sorted(local_addresses.items()):
                 src_tf = self.generated_dir / source_env / "terraform" / prov
                 state_file = src_tf / "terraform.tfstate"
                 if state_file.exists():
@@ -506,6 +553,16 @@ class PackageMover:
                     backup_path.write_bytes(backup_bytes)
 
             rollback_stack.append(_undo_state_rm)
+
+            # Step 4b: Move the addresses of providers with a remote side
+            if remote_providers:
+                self._move_remote_state(
+                    source_env,
+                    target_env,
+                    addresses_by_provider,
+                    remote_providers,
+                    rollback_stack,
+                )
 
             # Step 5: Update state DB
             db_updated = self._update_state_db(
@@ -546,6 +603,8 @@ class PackageMover:
                 "state_addresses": addresses_by_provider,
                 "state_rm_results": rm_results,
                 "state_rm_count": total_addresses,
+                "state_moves": state_moves,
+                "state_move_count": len(state_moves),
                 "state_db_updated": db_updated,
             }
 
@@ -566,6 +625,58 @@ class PackageMover:
                     rollback_errors=rollback_errors,
                 ) from original_error
             raise
+
+    def _move_remote_state(
+        self,
+        source_env: str,
+        target_env: str,
+        addresses_by_provider: dict[str, list[str]],
+        remote_providers: dict[str, tuple[bool, str | None]],
+        rollback_stack: list[Callable[[], None]],
+    ) -> None:
+        """Move the addresses of providers that have a remote state on either side.
+
+        Every init, pull and ``state mv`` runs before the first push, so a failure
+        there changes no state. Each push registers its undo on ``rollback_stack``.
+
+        Args:
+            source_env: Source environment name
+            target_env: Target environment name
+            addresses_by_provider: Matched addresses per provider
+            remote_providers: Per provider, whether the source is remote and the
+                target's remote location label (None when the target is local)
+            rollback_stack: Receives the undo steps
+
+        Raises:
+            ConfigurationError: If the target backend cannot be rendered.
+            TerraformError: If a Terraform step fails.
+        """
+        mover = RemoteStateMover(self._terraform_runner)
+        prepared: list[PreparedMove] = []
+        for prov in sorted(remote_providers):
+            source_remote, target_label = remote_providers[prov]
+            source_dir = self.generated_dir / source_env / "terraform" / prov
+            target_dir = self.generated_dir / target_env / "terraform" / prov
+            target_remote = target_label is not None
+            if target_remote:
+                rollback_stack.append(scaffold_snapshot(target_dir))
+                if self._target_backend is not None and not self._target_backend.render(
+                    target_env, prov, target_dir
+                ):
+                    raise ConfigurationError(
+                        f"Could not render the remote backend of provider '{prov}' for "
+                        f"environment '{target_env}'"
+                    )
+            prepared.append(
+                mover.prepare(
+                    StateEndpoint(source_env, prov, source_dir, source_remote),
+                    StateEndpoint(target_env, prov, target_dir, target_remote),
+                    addresses_by_provider[prov],
+                )
+            )
+        for move in prepared:
+            mover.commit_target(move, rollback_stack)
+            mover.commit_source(move, rollback_stack)
 
     @staticmethod
     def _backup_dir_contents(path: Path, store: dict[str, bytes]) -> None:

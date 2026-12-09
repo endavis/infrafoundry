@@ -13,8 +13,10 @@ from infrafoundry.core.exceptions import (
     EnvironmentNotFoundError,
     PackageMoveRollbackError,
     PackageNotFoundError,
+    TerraformError,
 )
 from infrafoundry.core.package_mover import PackageMover
+from tests.helpers.fake_state_runner import FakeStateRunner, resource_names, state_doc
 
 
 @pytest.fixture
@@ -515,30 +517,171 @@ class TestExecute:
         assert result["state_rm_results"] == []
         assert (config_dir / "envs" / "staging" / "my-cluster" / "infrafoundry.yml").exists()
 
-    @pytest.mark.parametrize("dry_run", [False, True])
-    def test_remote_backed_with_matches_refused(
+    def test_remote_backed_with_matches_moves_state(
         self,
         mover: PackageMover,
         config_dir: Path,
         generated_dir: Path,
         mock_terraform_runner: MagicMock,
-        dry_run: bool,
     ) -> None:
-        """A remote-backed provider with matched addresses is refused before any change."""
+        """Remote state on both sides: dry run lists the moves, a real run pulls, moves, pushes."""
         pkg = _create_package(
             config_dir / "envs", "prod", "web-01", provider_subdir="proxmox", resources=["vm.yaml"]
         )
         _create_resource_file(pkg, "vm.yaml", [{"name": "web-01"}])
         (config_dir / "envs" / "staging").mkdir(parents=True)
-        _make_remote(generated_dir / "prod" / "terraform" / "proxmox", initialised=True)
-        mock_terraform_runner.state_list.return_value = ["proxmox_virtual_environment_vm.web_01"]
+        source_tf = generated_dir / "prod" / "terraform" / "proxmox"
+        target_tf = generated_dir / "staging" / "terraform" / "proxmox"
+        _make_remote(source_tf, initialised=True)
+        _make_remote(target_tf, initialised=True)
+        fake = FakeStateRunner(
+            {
+                source_tf: state_doc(["web_01", "db_01"], serial=4, lineage="src"),
+                target_tf: state_doc(["other"], serial=2, lineage="tgt"),
+            }
+        )
+        mover._terraform_runner = fake.runner
+        fake.runner.state_list.return_value = ["terraform_data.web_01", "terraform_data.db_01"]
 
-        with pytest.raises(ConfigurationError, match="remote state"):
-            mover.execute("prod", "web-01", "staging", dry_run=dry_run)
+        dry = mover.execute("prod", "web-01", "staging", dry_run=True)
 
+        assert dry["state_moves"] == [
+            {
+                "provider": "proxmox",
+                "address": "terraform_data.web_01",
+                "source": "remote",
+                "target": "existing backend.tf",
+            }
+        ]
+        assert any("terraform state mv" in a for a in dry["actions"])
         assert pkg.exists()
         assert not (config_dir / "envs" / "staging" / "web-01").exists()
-        mock_terraform_runner.state_rm.assert_not_called()
+        fake.runner.state_pull.assert_not_called()
+        fake.runner.state_push.assert_not_called()
+
+        result = mover.execute("prod", "web-01", "staging")
+
+        assert result["state_move_count"] == 1
+        assert [d for d, _ in fake.pushes] == [target_tf, source_tf]
+        assert resource_names(fake.backends[target_tf]) == ["other", "web_01"]
+        assert resource_names(fake.backends[source_tf]) == ["db_01"]
+        fake.runner.state_rm.assert_not_called()
+        assert not pkg.exists()
+
+    def test_remote_target_rendered_and_rolled_back_on_failure(
+        self,
+        config_dir: Path,
+        generated_dir: Path,
+    ) -> None:
+        """A local source moves into a remote target; a failed push undoes everything."""
+        pkg = _create_package(
+            config_dir / "envs", "prod", "web-01", provider_subdir="proxmox", resources=["vm.yaml"]
+        )
+        _create_resource_file(pkg, "vm.yaml", [{"name": "web-01"}])
+        (config_dir / "envs" / "staging").mkdir(parents=True)
+        source_tf = generated_dir / "prod" / "terraform" / "proxmox"
+        target_tf = generated_dir / "staging" / "terraform" / "proxmox"
+        source_tf.mkdir(parents=True)
+        original = state_doc(["web_01", "db_01"], serial=4, lineage="src")
+        (source_tf / "terraform.tfstate").write_text(original)
+        fake = FakeStateRunner({target_tf: state_doc(["other"], serial=2, lineage="tgt")})
+        fake.runner.state_list.return_value = ["terraform_data.web_01"]
+        target_backend = MagicMock()
+        target_backend.describe.return_value = "s3:example-tfstate/staging/terraform.tfstate"
+
+        def render(env: str, provider: str, directory: Path) -> bool:
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / "backend.tf").write_text("terraform {}\n")
+            return True
+
+        target_backend.render.side_effect = render
+        mover = PackageMover(
+            config_dir=config_dir,
+            generated_dir=generated_dir,
+            terraform_runner=fake.runner,
+            target_backend=target_backend,
+        )
+        fake.fail_push_at = 0
+
+        with pytest.raises(TerraformError, match="push refused"):
+            mover.execute("prod", "web-01", "staging")
+
+        target_backend.render.assert_called_once_with("staging", "proxmox", target_tf)
+        assert (source_tf / "terraform.tfstate").read_text() == original
+        assert resource_names(fake.backends[target_tf]) == ["other"]
+        assert not (target_tf / "backend.tf").exists()
+        assert pkg.exists()
+        assert not (config_dir / "envs" / "staging" / "web-01").exists()
+
+    def test_remote_target_move_succeeds_with_local_source(
+        self,
+        config_dir: Path,
+        generated_dir: Path,
+    ) -> None:
+        """A local source and a remote target: target pushed, source file rewritten."""
+        pkg = _create_package(
+            config_dir / "envs", "prod", "web-01", provider_subdir="proxmox", resources=["vm.yaml"]
+        )
+        _create_resource_file(pkg, "vm.yaml", [{"name": "web-01"}])
+        (config_dir / "envs" / "staging").mkdir(parents=True)
+        source_tf = generated_dir / "prod" / "terraform" / "proxmox"
+        target_tf = generated_dir / "staging" / "terraform" / "proxmox"
+        source_tf.mkdir(parents=True)
+        (source_tf / "terraform.tfstate").write_text(state_doc(["web_01", "db_01"]))
+        fake = FakeStateRunner({target_tf: ""})
+        fake.runner.state_list.return_value = ["terraform_data.web_01"]
+        target_backend = MagicMock()
+        target_backend.describe.return_value = "s3:example-tfstate/key"
+        mover = PackageMover(
+            config_dir=config_dir,
+            generated_dir=generated_dir,
+            terraform_runner=fake.runner,
+            target_backend=target_backend,
+        )
+
+        result = mover.execute("prod", "web-01", "staging")
+
+        assert result["state_moves"][0]["target"] == "s3:example-tfstate/key"
+        assert resource_names(fake.backends[target_tf]) == ["web_01"]
+        assert resource_names((source_tf / "terraform.tfstate").read_text()) == ["db_01"]
+        assert not (
+            generated_dir / "staging" / "terraform" / "proxmox" / "terraform.tfstate"
+        ).exists()
+        fake.runner.state_rm.assert_not_called()
+
+    def test_mixed_local_and_remote_providers(
+        self,
+        config_dir: Path,
+        generated_dir: Path,
+    ) -> None:
+        """One provider moves remotely, the other still copies local state and rm's."""
+        pkg = _create_package(
+            config_dir / "envs", "prod", "web-01", provider_subdir="proxmox", resources=["vm.yaml"]
+        )
+        _create_resource_file(pkg, "vm.yaml", [{"name": "web-01"}])
+        (config_dir / "envs" / "staging").mkdir(parents=True)
+        remote_src = generated_dir / "prod" / "terraform" / "proxmox"
+        remote_tgt = generated_dir / "staging" / "terraform" / "proxmox"
+        local_src = generated_dir / "prod" / "terraform" / "opnsense"
+        local_src.mkdir(parents=True)
+        (local_src / "terraform.tfstate").write_text("{}")
+        _make_remote(remote_src, initialised=True)
+        _make_remote(remote_tgt, initialised=True)
+        fake = FakeStateRunner(
+            {remote_src: state_doc(["web_01"], lineage="a"), remote_tgt: state_doc([], lineage="b")}
+        )
+        fake.runner.state_list.return_value = ["terraform_data.web_01"]
+        mover = PackageMover(
+            config_dir=config_dir, generated_dir=generated_dir, terraform_runner=fake.runner
+        )
+
+        result = mover.execute("prod", "web-01", "staging")
+
+        assert sorted(result["state_addresses"]) == ["opnsense", "proxmox"]
+        assert result["state_move_count"] == 1
+        assert result["state_rm_count"] == 1
+        fake.runner.state_rm.assert_called_once_with(local_src, "terraform_data.web_01")
+        assert (generated_dir / "staging" / "terraform" / "opnsense" / "terraform.tfstate").exists()
 
     def test_uninitialised_remote_backed_refused(
         self,
