@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import copy
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -285,6 +285,10 @@ def _resolve_variable_references(variables: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+#: ``(env, resources, package_secrets)`` -> package secrets with backend host keys merged in.
+HostKeyOverlay = Callable[[str, list[ResourceConfig], dict[str, Any] | None], dict[str, Any] | None]
+
+
 class PackageLoader:
     """Loads infrastructure packages from provider subdirectories.
 
@@ -326,6 +330,7 @@ class PackageLoader:
         base_dir: Path,
         blueprint_resolver: BlueprintResolver | None = None,
         secret_provider: SecretProvider | None = None,
+        host_key_overlay: HostKeyOverlay | None = None,
     ) -> None:
         """Initialize package loader.
 
@@ -336,8 +341,12 @@ class PackageLoader:
                 raise an error.
             secret_provider: Provider used to load package secrets.yaml files.
                 Defaults to ``SopsSecretProvider`` when ``None``.
+            host_key_overlay: Called as ``(env, resources, package_secrets)`` when a resource
+                sets ``ssh_host_key``; returns the package secrets with host keys from a
+                secret backend merged in (#1868). Runs before anything is derived from them.
         """
         self.base_dir = base_dir
+        self._host_key_overlay = host_key_overlay
         self._blueprint_resolver = blueprint_resolver
         self._secret_provider = secret_provider or SopsSecretProvider()
         self._inventory_generator = InventoryGenerator()
@@ -537,6 +546,9 @@ class PackageLoader:
             )
             parsed = self._parse_resources_from_data(data, resource_file, effective_provider)
             resources.extend(parsed)
+
+        if self._host_key_overlay and any(HOST_KEY_FIELD in r.config for r in resources):
+            package_secrets = self._host_key_overlay(env_name, resources, package_secrets)
 
         package_path = self._package_path(package_dir, env_name)
         for resource in resources:

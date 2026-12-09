@@ -19,10 +19,13 @@ from infrafoundry.core.generated_secrets import (
     BackendGeneratedStore,
     SopsGeneratedStore,
     account_from_secrets,
+    apply_device_host_key_store,
     apply_generated_store,
+    apply_host_key_store,
     build_generated_store,
     entry_to_fields,
     fields_to_entry,
+    uses_secret_backend,
 )
 from infrafoundry.core.provider import ResourceConfig
 from tests.unit.core.certs.fakes import (
@@ -239,3 +242,182 @@ def test_build_returns_the_store_the_setting_selects() -> None:
         lambda _c: FakeBackend(),
     )
     assert isinstance(built, BackendGeneratedStore)
+
+
+# --- SSH host keys (#1868) ---
+
+PRIVATE = "-----BEGIN OPENSSH " + "PRIVATE KEY-----\nHOSTKEY-SENTINEL-9f3a\n"
+PUBLIC = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExampleExampleEx"
+
+
+def vm(name: str = "vm-01") -> ResourceConfig:
+    return ResourceConfig(
+        name=name,
+        type="vm",
+        provider="proxmox",
+        config={"ssh_host_key": {"address": "192.0.2.10"}},
+        package_name="demo",
+        package_path="proxmox/demo",
+        package_secrets=None,
+    )
+
+
+def host_store(backend: FakeBackend) -> BackendGeneratedStore:
+    return BackendGeneratedStore("prod", backend, "if/")
+
+
+def test_host_key_item_names() -> None:
+    store = host_store(FakeBackend())
+
+    assert store.host_key_item("vm-01") == "if/prod/ssh-host-key/vm-01"
+    assert store.device_host_key_item("office") == "if/prod/ssh-host-key/openwrt/office"
+    with pytest.raises(SecretError):
+        store.host_key_item("a/b")
+    with pytest.raises(SecretError):
+        store.device_host_key_item("")
+
+
+def test_backend_writes_a_generated_key_with_the_private_key_hidden() -> None:
+    backend = FakeBackend()
+
+    host_store(backend).write_host_key(vm(), {"ed25519_private": PRIVATE, "ed25519_public": PUBLIC})
+
+    name, fields, hidden, _notes = backend.writes[0]
+    assert name == "if/prod/ssh-host-key/vm-01"
+    assert fields == {"ed25519_private": PRIVATE, "ed25519_public": PUBLIC}
+    assert hidden == ("ed25519_private",)
+
+
+def test_backend_writes_public_only_pins() -> None:
+    backend = FakeBackend()
+    store = host_store(backend)
+
+    store.write_host_key(vm(), {"ed25519_public": PUBLIC})
+    store.write_device_host_key("office", {"ed25519_public": PUBLIC})
+
+    assert [w[0] for w in backend.writes] == [
+        "if/prod/ssh-host-key/vm-01",
+        "if/prod/ssh-host-key/openwrt/office",
+    ]
+    assert all(w[1] == {"ed25519_public": PUBLIC} for w in backend.writes)
+
+
+def test_a_failed_host_key_write_raises_secret_error_without_the_key() -> None:
+    backend = FakeBackend()
+    backend.error = RuntimeError("bw create item failed (exit 1)")
+    store = host_store(backend)
+
+    with pytest.raises(SecretError) as vm_error:
+        store.write_host_key(vm(), {"ed25519_private": PRIVATE})
+    with pytest.raises(SecretError) as device_error:
+        store.write_device_host_key("office", {"ed25519_public": PUBLIC})
+
+    assert "HOSTKEY-SENTINEL" not in str(vm_error.value)
+    assert "bw create item failed" in str(device_error.value)
+
+
+def test_sops_store_writes_host_keys_where_the_cli_always_did(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    store = SopsGeneratedStore("dev", tmp_path / "envs", MemoryWriter())  # type: ignore[arg-type]
+    base = "infrafoundry.core.ssh_host_key_store"
+    with (
+        patch(f"{base}.ensure_secrets_file") as ensure,
+        patch(f"{base}.write_entry") as write,
+    ):
+        store.write_host_key(vm(), {"ed25519_public": PUBLIC})
+        store.write_device_host_key("office", {"ed25519_public": PUBLIC})
+
+    pkg = tmp_path / "envs" / "dev" / "proxmox/demo" / "secrets.yaml"
+    env_path = tmp_path / "envs" / "dev" / "secrets.yaml"
+    assert ensure.call_args_list[0].args == (pkg, tmp_path)
+    assert write.call_args_list[0].args == (pkg, "vm-01", {"ed25519_public": PUBLIC})
+    assert ensure.call_args_list[1].args == (env_path, tmp_path)
+    assert ensure.call_args_list[1].kwargs == {"initial": "ssh_host_keys: {}\n"}
+    assert write.call_args_list[1].kwargs == {"index": '["ssh_host_keys"]["openwrt"]["office"]'}
+
+
+def test_host_key_overlay_vault_wins_and_other_keys_survive() -> None:
+    backend = FakeBackend()
+    backend.items["if/prod/ssh-host-key/vm-01"] = {"ed25519_public": PUBLIC}
+    secrets = {
+        "ssh_host_keys": {"vm-01": {"ed25519_public": "old"}, "vm-02": {"ed25519_public": "kept"}},
+        "other": 1,
+    }
+
+    merged = apply_host_key_store(bw_env(), "prod", [vm()], secrets, lambda _cfg: backend)
+
+    assert merged is not None
+    assert merged["ssh_host_keys"]["vm-01"] == {"ed25519_public": PUBLIC}
+    assert merged["ssh_host_keys"]["vm-02"] == {"ed25519_public": "kept"}
+    assert merged["other"] == 1
+    assert secrets["ssh_host_keys"]["vm-01"] == {"ed25519_public": "old"}  # type: ignore[index]  # not mutated
+    assert backend.reads == ["if/prod/ssh-host-key/"]
+
+
+def test_host_key_overlay_falls_back_to_sops_and_keeps_none() -> None:
+    backend = FakeBackend()
+    secrets = {"ssh_host_keys": {"vm-01": {"ed25519_public": "sops"}}}
+
+    assert apply_host_key_store(bw_env(), "prod", [vm()], secrets, lambda _c: backend) is secrets
+    assert apply_host_key_store(bw_env(), "prod", [vm()], None, lambda _c: backend) is None
+
+
+def test_host_key_overlay_ignores_device_items_and_invalid_names() -> None:
+    backend = FakeBackend()
+    backend.items["if/prod/ssh-host-key/openwrt/office"] = {"ed25519_public": PUBLIC}
+
+    assert (
+        apply_host_key_store(bw_env(), "prod", [vm("openwrt"), vm("a/b")], None, lambda _c: backend)
+        is None
+    )
+
+
+def test_host_key_overlay_builds_no_backend_when_not_needed() -> None:
+    def factory(_cfg: EnvironmentConfig) -> FakeBackend:
+        raise AssertionError("no backend expected")
+
+    plain = ResourceConfig(name="x", type="vm", provider="proxmox", config={})
+    assert apply_host_key_store(sops_env(), "prod", [vm()], None, factory) is None
+    assert apply_host_key_store(bw_env(), "prod", [plain], None, factory) is None
+    env = EnvironmentConfig(name="prod")
+    assert apply_host_key_store(env, "prod", [vm()], {"a": 1}, factory) == {"a": 1}
+    apply_device_host_key_store(sops_env(), "prod", factory)
+
+
+def test_host_key_overlay_backend_error_raises_without_values() -> None:
+    backend = FakeBackend()
+    backend.error = RuntimeError("bw list items failed (exit 1)")
+
+    with pytest.raises(SecretError) as error:
+        apply_host_key_store(bw_env(), "prod", [vm()], None, lambda _c: backend)
+
+    assert "HOSTKEY-SENTINEL" not in str(error.value)
+
+
+def test_device_host_key_overlay_overrides_and_falls_back() -> None:
+    backend = FakeBackend()
+    backend.items["if/prod/ssh-host-key/openwrt/office"] = {"ed25519_public": PUBLIC}
+    backend.items["if/prod/ssh-host-key/openwrt/bad/name"] = {"ed25519_public": "x"}
+    env = bw_env()
+    env.secrets = {
+        "ssh_host_keys": {
+            "openwrt": {"office": {"ed25519_public": "old"}, "garage": {"ed25519_public": "sops"}}
+        },
+    }
+    original = env.secrets
+
+    apply_device_host_key_store(env, "prod", lambda _c: backend)
+
+    assert env.secrets is not None
+    devices = env.secrets["ssh_host_keys"]["openwrt"]
+    assert devices["office"] == {"ed25519_public": PUBLIC}
+    assert devices["garage"] == {"ed25519_public": "sops"}
+    assert "bad/name" not in devices
+    assert original["ssh_host_keys"]["openwrt"]["office"] == {"ed25519_public": "old"}
+    assert backend.reads == ["if/prod/ssh-host-key/openwrt/"]
+
+
+def test_uses_secret_backend() -> None:
+    assert uses_secret_backend(bw_env())
+    assert not uses_secret_backend(sops_env())

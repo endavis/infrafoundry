@@ -13,14 +13,14 @@ from pathlib import Path
 from typing import Any
 
 from infrafoundry.core.config import ConfigManager
-from infrafoundry.core.exceptions import InfraFoundryError
+from infrafoundry.core.exceptions import InfraFoundryError, SecretError
 from infrafoundry.core.provider_instances import instance_name, split_provider_id
 from infrafoundry.providers.openwrt.devices import (
     device_settings,
     devices_declared,
     validate_devices_settings,
 )
-from infrafoundry.providers.openwrt.host_keys import device_key_name, recorded_host_key
+from infrafoundry.providers.openwrt.host_keys import device_key_name, stored_host_key
 from infrafoundry.secrets.environment import resolved_provider_settings
 
 PROVIDER_NAME = "openwrt"
@@ -150,7 +150,7 @@ def load_settings(
     settings = settings_from_mapping(merged, device_where(raw, provider_name))
     name = device_key_name(raw, provider_name)
     try:
-        key = recorded_host_key(env_config.secrets, name)
-    except ValueError as exc:
+        key = stored_host_key(env_config, env_name, name)
+    except (ValueError, SecretError) as exc:
         raise OpenWrtSettingsError(str(exc)) from None
     return replace(settings, ssh_host_key=key, host_key_name=name)

@@ -1597,6 +1597,63 @@ class TestSshHostKeys:
         _r, _e, variables = self._load(temp_dir, manifest, {"vm.yaml": "vm:\n  - name: node-1\n"})
         assert "ssh_known_hosts" not in variables
 
+    def test_overlay_values_reach_every_derived_value(self, temp_dir: Path) -> None:
+        vault_public = _HOST_KEY_PUBLIC.replace("0", "2")
+        seen: list[tuple[str, list[str], Any]] = []
+
+        def overlay(env: str, resources: list[Any], secrets: dict[str, Any] | None) -> Any:
+            seen.append((env, [r.name for r in resources], secrets))
+            merged = dict(secrets or {})
+            merged["ssh_host_keys"] = {
+                **merged.get("ssh_host_keys", {}),
+                "node-1": {"ed25519_public": vault_public},
+            }
+            return merged
+
+        manifest = {
+            "name": "example-app",
+            "resources": ["vm.yaml"],
+            "events": {"on_create": [{"type": "script", "env": {"KH": "{{ ssh_known_hosts }}"}}]},
+        }
+        loader = PackageLoader(temp_dir, host_key_overlay=overlay)
+        pkg_dir = _create_package(
+            temp_dir,
+            "dev",
+            "proxmox",
+            "example-app",
+            manifest,
+            {"vm.yaml": self._VM, "secrets.yaml": self._secrets()},
+        )
+        resources, events, variables = loader.load_package(pkg_dir, "proxmox", "dev")
+
+        assert seen[0][0] == "dev" and seen[0][1] == ["node-1", "node-2"]
+        first = variables["ssh_known_hosts"].split(";")[0]
+        assert first == f"node-1,192.0.2.10 {vault_public}"
+        keys = (resources[0].package_secrets or {})["ssh_host_keys"]
+        assert keys["node-1"] == {"ed25519_public": vault_public}
+        assert vault_public in repr(events)
+        assert "node-2" in keys
+
+    def test_overlay_not_called_without_ssh_host_key(self, temp_dir: Path) -> None:
+        calls: list[str] = []
+
+        def overlay(env: str, resources: list[Any], secrets: dict[str, Any] | None) -> Any:
+            calls.append(env)
+            return secrets
+
+        loader = PackageLoader(temp_dir, host_key_overlay=overlay)
+        pkg_dir = _create_package(
+            temp_dir,
+            "dev",
+            "proxmox",
+            "example-app",
+            {"name": "example-app", "resources": ["vm.yaml"]},
+            {"vm.yaml": "vm:\n  - name: node-1\n"},
+        )
+        loader.load_package(pkg_dir, "proxmox", "dev")
+
+        assert calls == []
+
     @staticmethod
     def _dropbear_pair() -> tuple[str, str]:
         from cryptography.hazmat.primitives import serialization

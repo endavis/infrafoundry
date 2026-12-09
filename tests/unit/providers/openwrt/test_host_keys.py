@@ -214,3 +214,110 @@ def test_failure_hint_names_path_and_fix_not_key() -> None:
     hint = pinned_failure_hint(PINNED)
     assert "ssh_host_keys.openwrt.office.ed25519_public" in hint
     assert "--regenerate office" in hint and KEY not in hint
+
+
+# --- host keys in a secret backend (#1868) ---
+
+VAULT_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleVaultPublicKey0000"
+_BACKEND = "infrafoundry.core.generated_secrets.default_backend_factory"
+
+
+def _vault_env(settings: dict[str, Any]) -> EnvironmentConfig:
+    from infrafoundry.core.config.models import (
+        BitwardenBackendConfig,
+        SecretBackendsConfig,
+        SecretStoreConfig,
+    )
+
+    env = make_env(settings)
+    env.secret_store = SecretStoreConfig(backend="bitwarden", item_prefix="if/")
+    env.secret_backends = SecretBackendsConfig(
+        bitwarden=BitwardenBackendConfig(server="https://vault.example.com")
+    )
+    return env
+
+
+def _fake_vault(items: dict[str, dict[str, str]] | None = None) -> Any:
+    from tests.unit.core.certs.fakes import FakeBackend
+
+    backend = FakeBackend()
+    backend.items.update(items or {})
+    return backend
+
+
+def test_stored_host_key_vault_wins_over_sops_and_does_not_mutate() -> None:
+    from infrafoundry.providers.openwrt.host_keys import stored_host_key
+
+    env = _vault_env({"address": "192.0.2.2"})
+    env.secrets = _secrets("openwrt", KEY)
+    backend = _fake_vault({"if/test/ssh-host-key/openwrt/openwrt": {"ed25519_public": VAULT_KEY}})
+    with patch(_BACKEND, return_value=backend):
+        assert stored_host_key(env, "test", "openwrt") == VAULT_KEY
+    assert env.secrets == _secrets("openwrt", KEY)
+
+
+def test_stored_host_key_falls_back_to_sops() -> None:
+    from infrafoundry.providers.openwrt.host_keys import stored_host_key
+
+    env = _vault_env({"address": "192.0.2.2"})
+    env.secrets = _secrets("openwrt", KEY)
+    with patch(_BACKEND, return_value=_fake_vault()):
+        assert stored_host_key(env, "test", "openwrt") == KEY
+
+
+def test_stored_host_key_malformed_vault_value_names_the_path_only() -> None:
+    from infrafoundry.providers.openwrt.host_keys import stored_host_key
+
+    env = _vault_env({"address": "192.0.2.2"})
+    backend = _fake_vault({"if/test/ssh-host-key/openwrt/openwrt": {"ed25519_public": "garbage"}})
+    with patch(_BACKEND, return_value=backend), pytest.raises(ValueError) as error:
+        stored_host_key(env, "test", "openwrt")
+    assert "ssh_host_keys.openwrt.openwrt.ed25519_public" in str(error.value)
+    assert "garbage" not in str(error.value)
+
+
+def test_stored_host_key_uses_no_backend_for_sops() -> None:
+    from infrafoundry.providers.openwrt.host_keys import stored_host_key
+
+    env = make_env({"address": "192.0.2.2"})
+    env.secrets = _secrets("openwrt", KEY)
+    with patch(_BACKEND, side_effect=AssertionError("no backend expected")):
+        assert stored_host_key(env, "test", "openwrt") == KEY
+
+
+def test_load_settings_reads_the_vault_key() -> None:
+    env = _vault_env({"primary": "office", "devices": {"office": {"address": "192.0.2.2"}}})
+    backend = _fake_vault({"if/test/ssh-host-key/openwrt/office": {"ed25519_public": VAULT_KEY}})
+    with patch(_BACKEND, return_value=backend):
+        settings = _load(env)
+    assert settings.ssh_host_key == VAULT_KEY and settings.host_key_name == "office"
+
+
+def test_load_settings_vault_error_becomes_a_settings_error() -> None:
+    env = _vault_env({"address": "192.0.2.2"})
+    backend = _fake_vault()
+    backend.error = RuntimeError("bw list failed (exit 1)")
+    with patch(_BACKEND, return_value=backend), pytest.raises(OpenWrtSettingsError) as error:
+        _load(env)
+    assert "bw list failed" in str(error.value)
+
+
+def test_validator_counts_a_vault_key_as_pinned() -> None:
+    env = _vault_env({"address": "192.0.2.2"})
+    backend = _fake_vault({"if/test/ssh-host-key/openwrt/openwrt": {"ed25519_public": VAULT_KEY}})
+    report = ValidationReport()
+    with patch(_BACKEND, return_value=backend):
+        OpenWrtValidator(env, report).validate_offline([])
+    checks = [c for c in report.results if c.check_name == "openwrt_host_key"]
+    assert checks and checks[0].passed
+
+
+def test_validator_reports_a_vault_read_failure_as_a_failed_check() -> None:
+    env = _vault_env({"address": "192.0.2.2"})
+    backend = _fake_vault()
+    backend.error = RuntimeError("bw list failed (exit 1)")
+    report = ValidationReport()
+    with patch(_BACKEND, return_value=backend):
+        OpenWrtValidator(env, report).validate_offline([])
+    checks = [c for c in report.results if c.check_name == "openwrt_host_key"]
+    assert checks and not checks[0].passed

@@ -21,7 +21,7 @@ from infrafoundry.core.exceptions import (
     PackageNotFoundError,
     ResourceFilterError,
 )
-from infrafoundry.core.generated_secrets import apply_generated_store
+from infrafoundry.core.generated_secrets import apply_generated_store, apply_host_key_store
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.provider_instances import INSTANCE_SEPARATOR, normalize_instance_providers
 from infrafoundry.core.secrets.provider import SecretProvider
@@ -78,10 +78,12 @@ class ConfigManager(PathBasedManager):
         # Initialize blueprint resolver and loaders
         self._blueprint_resolver = BlueprintResolver(base_dir)
         self.provider_centric = ProviderCentricLoader(
-            base_dir, self._blueprint_resolver, secret_provider
+            base_dir, self._blueprint_resolver, secret_provider, self._overlay_host_keys
         )
         self.resource_centric = ResourceCentricLoader(base_dir)
-        self._package_loader = PackageLoader(base_dir, self._blueprint_resolver, secret_provider)
+        self._package_loader = PackageLoader(
+            base_dir, self._blueprint_resolver, secret_provider, self._overlay_host_keys
+        )
 
         # Per-instance memoization of the two expensive loads. The environment
         # key includes INFRAFOUNDRY_IAC_TOOL because that variable is read on
@@ -298,6 +300,23 @@ class ConfigManager(PathBasedManager):
             return
         env_config = self.load_environment(env_name)
         apply_generated_store(env_config, env_name, resources)
+
+    def _overlay_host_keys(
+        self,
+        env_name: str,
+        resources: list[ResourceConfig],
+        package_secrets: dict[str, Any] | None,
+    ) -> dict[str, Any] | None:
+        """Merge host keys from the configured ``secret_store`` into a package's secrets.
+
+        Called by the package loader before it derives anything from the secrets, so the
+        known-hosts values carry the vault's keys (#1868).
+
+        Raises:
+            SecretError: If the configured backend cannot be read.
+        """
+        env_config = self.load_environment(env_name)
+        return apply_host_key_store(env_config, env_name, resources, package_secrets)
 
     def _normalize_instances(self, env_name: str, resources: list[ResourceConfig]) -> None:
         """Rewrite instance-stamped resources onto their final provider ids (#1450).

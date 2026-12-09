@@ -79,6 +79,7 @@ ssh_host_keys:
 - `--dry-run` prints `would pin` and scans nothing. `--package` limits the run to packages and skips devices.
 - A device that cannot be reached prints `failed` and the command exits 1; the other devices are still recorded.
 - With a recorded key, every SSH connection to the device (the apply and plan runs, `infra doctor`, `glinet.tailscale`, the firmware upgrade's host-key check and the certificate install) uses `StrictHostKeyChecking=yes` against a pinned `known_hosts` file that holds only that key, with `HostKeyAlias` set to `address`. A different key is refused, and the error names the `ssh_host_keys.openwrt.<device>.ed25519_public` path and the `--regenerate` fix, never the key.
+- With `secret_store: bitwarden` the key is stored in the vault item `<item_prefix><env>/ssh-host-key/openwrt/<device>` instead, and read from there when the device settings load; the SOPS entry is the fallback. A vault failure fails the settings load, and `infra doctor` reports it as a failed `openwrt_host_key` check, never with the key. See [Storing generated secrets](../configuration/secrets-vaultwarden.md#storing-generated-secrets).
 - Without a recorded key nothing changes.
 - A `ProxyJump` in your ssh configuration is not supported for a pinned device: the key is checked for the device you connect to directly.
 - `infra doctor` reports `openwrt_host_key` when the recorded value is not an ed25519 public key.

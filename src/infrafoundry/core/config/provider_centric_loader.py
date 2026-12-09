@@ -12,6 +12,7 @@ from infrafoundry.core.config.package_loader import (
     CLUSTER_FILE_KEY,
     FIREWALL_FILE_KEY,
     NESTED_PROVIDER_NAMESPACE,
+    HostKeyOverlay,
     PackageLoader,
     file_selections,
 )
@@ -33,6 +34,7 @@ class ProviderCentricLoader:
         base_dir: Path,
         blueprint_resolver: BlueprintResolver | None = None,
         secret_provider: SecretProvider | None = None,
+        host_key_overlay: HostKeyOverlay | None = None,
     ) -> None:
         """Initialize loader.
 
@@ -41,9 +43,12 @@ class ProviderCentricLoader:
             blueprint_resolver: Optional resolver for blueprint references.
             secret_provider: Provider used to load package secrets.
                 Forwarded to ``PackageLoader``.
+            host_key_overlay: Forwarded to ``PackageLoader``.
         """
         self.base_dir = base_dir
-        self._package_loader = PackageLoader(base_dir, blueprint_resolver, secret_provider)
+        self._package_loader = PackageLoader(
+            base_dir, blueprint_resolver, secret_provider, host_key_overlay
+        )
         self._pending_package_events: dict[str, list[dict[str, Any]]] = {}
 
     def load_resources(

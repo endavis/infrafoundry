@@ -148,6 +148,9 @@ secret_backends:
 - **Items:** one secure note per entry, `<item_prefix><env>/acme-certificate/<name>` (for example `infrafoundry/prod/acme-certificate/proxy`) and `<item_prefix><env>/acme-account/<directory>`. The entry is stored as custom fields: `key_pem` is hidden, `names` and `installed_names` are JSON lists, the rest is text. Each field is also addressable as `secret://bitwarden/infrafoundry/prod/acme-certificate/proxy/sha256`.
 - **Writes:** values reach `bw` only on stdin (`bw encode`, then `bw create item` or `bw edit item`), never on a command line, in a log or in an error. After each write the item is read back and compared field by field; a difference fails the certificate before it is installed, naming the fields only.
 - **Reads:** at load, the environment's entries are read with one `bw list items --search` call and overlaid onto each certificate's stored entry. The vault entry wins and the SOPS entry is the fallback, so switching the setting reissues nothing. A vault failure stops the command with an error rather than treating the certificate as never issued. An environment with no certificate resource never contacts the vault.
+- **SSH host keys:** `foundry secrets host-keys` writes through the same store. A VM or instance key goes to `<item_prefix><env>/ssh-host-key/<vm>` (for example `infrafoundry/prod/ssh-host-key/vm-01`), an OpenWrt device key to `<item_prefix><env>/ssh-host-key/openwrt/<device>` (for example `infrafoundry/prod/ssh-host-key/openwrt/office`). The fields are `ed25519_public` (text) and, for a generated key, `ed25519_private` (hidden). The command prints fingerprints only, and a failed write prints `failed` and records nothing.
+- **When host keys are read:** a package's keys are overlaid while the package loads, before `ssh_known_hosts` and the dropbear variable are derived, so every value built from them carries the vault key. OpenWrt device keys are overlaid when the device settings load. Both read the vault first and fall back to SOPS, and only an environment with a resource that sets `ssh_host_key`, or with OpenWrt devices, contacts the vault. A vault failure stops the command.
+- **Same names:** vault host keys are keyed by resource name across the whole environment, while SOPS keeps them per package. With a vault store `host-keys` refuses candidates whose names collide instead of overwriting a key.
 - **Nothing to commit:** `foundry certs issue` and `renew` report that the entry is in the vault instead of asking you to commit the config repo.
 
 ### Moving existing entries
@@ -155,7 +158,7 @@ secret_backends:
 1. Set `secret_store` as above. Existing SOPS entries keep working through the fallback, and each moves to the vault the next time it is issued or renewed.
 2. To move them now, run `foundry certs issue --env <env> --force <names>` (mind the ACME duplicate-certificate limit), then remove the old entries from the SOPS files with `sops unset`.
 
-A `secrets migrate` command for this is tracked separately.
+Host keys move the same way. Existing SOPS keys keep working through the fallback. A VM key is never regenerated while it is recorded, so to move one, copy the entry into the vault item by hand or re-run `host-keys --regenerate <vm>` before the VM is built. For an OpenWrt device, `--regenerate <device>` scans it again and records the key in the vault. A `secrets migrate` command for this is tracked separately (#1869).
 
 ## Security notes
 
