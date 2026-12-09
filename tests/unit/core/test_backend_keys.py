@@ -10,9 +10,15 @@ from unittest.mock import Mock
 import pytest
 
 from infrafoundry.core.backend_keys import (
+    _derived_value,
+    _location_field,
+    _placeholder_hint,
     assign_backend_peers,
     backend_provider_ids,
+    bare_location_warning,
     holds_bare_remote_state,
+    holds_derived_remote_state,
+    left_behind_warning,
     migration_warning,
     read_recorded_backend,
     resolve_backend_location,
@@ -208,3 +214,130 @@ def test_holds_bare_remote_state_gcs_prefix() -> None:
 def test_holds_bare_remote_state_remote_workspaces(workspaces: Any) -> None:
     assert _held("remote", {"type": "remote", "config": {"workspaces": workspaces}})
     assert not _held("remote", {"type": "remote", "config": {"workspaces": "dev"}})
+
+
+KINDS = ["s3", "azurerm", "gcs", "postgres", "remote"]
+SOLO = frozenset({A})
+
+
+def _recorded_at(kind: str, value: str, *, list_form: bool = False) -> dict[str, Any]:
+    backend = _backend(kind)
+    field = _location_field(backend.type, backend.get_backend_config())
+    assert field is not None
+    if field == "workspaces.name":
+        workspaces: Any = [{"name": value}] if list_form else {"name": value}
+        return {"type": kind, "config": {"workspaces": workspaces}}
+    return {"type": kind, "config": {field: value}}
+
+
+def _derived_for(kind: str, pid: str) -> str:
+    backend = _backend(kind)
+    location = resolve_backend_location(backend, A, SOLO)
+    assert location.field is not None and location.old is not None
+    return _derived_value(backend.type, location.field, location.old, pid)
+
+
+def _held_derived(
+    kind: str, recorded: dict[str, Any] | None, backend: BackendConfig | None = None
+) -> bool:
+    backend = backend or _backend(kind)
+    location = resolve_backend_location(backend, A, SOLO)
+    return holds_derived_remote_state(location, backend.type, recorded)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_holds_derived_remote_state_true(kind: str) -> None:
+    assert _held_derived(kind, _recorded_at(kind, _derived_for(kind, A)))
+
+
+def test_holds_derived_remote_state_remote_list_form() -> None:
+    recorded = _recorded_at("remote", _derived_for("remote", A), list_form=True)
+    assert _held_derived("remote", recorded)
+
+
+def test_holds_derived_remote_state_false_cases() -> None:
+    derived = _recorded_at("s3", _derived_for("s3", A))
+    assert not _held_derived("s3", None)
+    assert not _held_derived("s3", {**derived, "type": "local"})
+    assert not _held_derived("s3", {**derived, "type": "gcs"})
+    assert not _held_derived("s3", _recorded_at("s3", "infra/dev/terraform.tfstate"))
+    assert not _held_derived("s3", _recorded_at("s3", _derived_for("s3", B)))
+    assert not _held_derived("s3", {"type": "s3"})
+    assert not _held_derived("s3", {"type": "s3", "config": "x"})
+
+
+def test_holds_derived_remote_state_false_when_auto_moved() -> None:
+    backend = _backend("s3")
+    location = resolve_backend_location(backend, A, BOTH)
+    recorded = _recorded_at("s3", _derived_for("s3", A))
+    assert not holds_derived_remote_state(location, backend.type, recorded)
+
+
+def test_holds_derived_remote_state_false_with_placeholder() -> None:
+    backend = _backend("s3", key="infra/{provider}/terraform.tfstate")
+    assert not _held_derived("s3", _recorded_at("s3", "infra/opnsense/terraform.tfstate"), backend)
+
+
+def test_holds_derived_remote_state_for_pinned_provider() -> None:
+    backend = _backend("s3", bare_key_provider=B)
+    location = resolve_backend_location(backend, B, BOTH)
+    assert not location.auto_moved
+    recorded = _recorded_at("s3", _derived_for("s3", B))
+    assert holds_derived_remote_state(location, backend.type, recorded)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_placeholder_hint_resolves_to_the_derived_location(kind: str) -> None:
+    backend = _backend(kind)
+    location = resolve_backend_location(backend, A, SOLO)
+    assert location.field is not None and location.old is not None
+    hint = _placeholder_hint(location.field, location.old)
+    field = location.field
+    config = backend.get_backend_config()
+    if field.startswith("workspaces."):
+        config["workspaces"][field.split(".", 1)[1]] = hint
+        overrides: dict[str, Any] = {"workspaces": config["workspaces"]}
+    else:
+        overrides = {field: hint}
+    hinted = resolve_backend_location(_backend(kind, **overrides), B, SOLO)
+    assert hinted.new == resolve_backend_location(backend, B, BOTH).new
+
+
+def test_bare_location_warning_text() -> None:
+    backend = _backend("s3")
+    location = resolve_backend_location(backend, A, SOLO)
+    text = bare_location_warning(location, backend.type, env_name="dev", pinned=False)
+    parts = (
+        A,
+        "infra/dev/terraform.tfstate",
+        "infra/dev/opnsense/terraform.tfstate",
+        "infra/dev/{provider}/terraform.tfstate",
+        "terraform init -migrate-state",
+        f"generated/dev/terraform/{A}/",
+    )
+    assert all(part in text for part in parts)
+    assert "bare_key_provider" not in text
+    pinned = bare_location_warning(location, backend.type, env_name="dev", pinned=True)
+    assert "bare_key_provider" in pinned
+
+
+def test_left_behind_warning_cases() -> None:
+    backend = _backend("s3")
+    bare = _recorded_at("s3", "infra/dev/terraform.tfstate")
+    derived_a = _recorded_at("s3", _derived_for("s3", A))
+    moved = resolve_backend_location(backend, B, BOTH)
+    solo = resolve_backend_location(backend, A, SOLO)
+    assert left_behind_warning(moved, backend, bare, env_name="dev") == migration_warning(
+        moved, env_name="dev"
+    )
+    assert left_behind_warning(solo, backend, derived_a, env_name="dev") == (
+        bare_location_warning(solo, backend.type, env_name="dev", pinned=False)
+    )
+    assert left_behind_warning(solo, backend, bare, env_name="dev") is None
+    assert left_behind_warning(moved, backend, None, env_name="dev") is None
+
+
+def test_assign_backend_peers_returns_every_peer() -> None:
+    providers = {A: Mock(renders_terraform_backend=True)}
+    locations = assign_backend_peers(providers, [A], _backend("s3"))
+    assert [(loc.provider_id, loc.auto_moved) for loc in locations] == [(A, False)]

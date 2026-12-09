@@ -109,6 +109,59 @@ def test_no_warning_without_remote_state_at_the_bare_location(
     orchestrator.console.print.assert_not_called()
 
 
+SOLO_DERIVED_KEY = "dev/opnsense/terraform.tfstate"
+
+
+def test_warning_when_the_peer_set_shrinks_to_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    warnings_file = tmp_path / "warnings.jsonl"
+    monkeypatch.setenv("INFRAFOUNDRY_WARNINGS_FILE", str(warnings_file))
+    _record(tmp_path, "opnsense", SOLO_DERIVED_KEY)
+    orchestrator = _orchestrator(tmp_path, ["opnsense"], _backend())
+    orchestrator.console = Mock()
+    orchestrator._load_resources("dev")
+    orchestrator._load_resources("dev")
+    lines = warnings_file.read_text().splitlines()
+    assert len(lines) == 1
+    assert SOLO_DERIVED_KEY in lines[0]
+    assert BARE_KEY in lines[0]
+    orchestrator.console.print.assert_called_once()
+
+
+def test_warning_for_a_newly_pinned_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    warnings_file = tmp_path / "warnings.jsonl"
+    monkeypatch.setenv("INFRAFOUNDRY_WARNINGS_FILE", str(warnings_file))
+    _record(tmp_path, "opnsense@fw-b", DERIVED_KEY)
+    orchestrator = _orchestrator(tmp_path, ["opnsense", "opnsense@fw-b"], _backend("opnsense@fw-b"))
+    orchestrator.console = Mock()
+    orchestrator._load_resources("dev")
+    lines = warnings_file.read_text().splitlines()
+    assert len(lines) == 1
+    assert "bare_key_provider" in lines[0]
+
+
+@pytest.mark.parametrize(
+    ("key", "type_"),
+    [(None, "s3"), (BARE_KEY, "s3"), (SOLO_DERIVED_KEY, "local")],
+    ids=["never-initialised", "at-bare-key", "local-only"],
+)
+def test_no_warning_for_a_single_provider_without_derived_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str | None, type_: str
+) -> None:
+    warnings_file = tmp_path / "warnings.jsonl"
+    monkeypatch.setenv("INFRAFOUNDRY_WARNINGS_FILE", str(warnings_file))
+    if key is not None:
+        _record(tmp_path, "opnsense", key, type_)
+    orchestrator = _orchestrator(tmp_path, ["opnsense"], _backend())
+    orchestrator.console = Mock()
+    orchestrator._load_resources("dev")
+    assert not warnings_file.exists()
+    orchestrator.console.print.assert_not_called()
+
+
 def test_no_warning_for_single_provider(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     warnings_file = tmp_path / "warnings.jsonl"
     monkeypatch.setenv("INFRAFOUNDRY_WARNINGS_FILE", str(warnings_file))

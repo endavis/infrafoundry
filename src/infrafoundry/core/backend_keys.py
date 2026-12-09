@@ -12,7 +12,9 @@ each provider when two or more of them render a backend:
 
 The orchestrator computes the set of peers once per environment and injects it into
 every provider (``assign_backend_peers``), so the result does not depend on ``-P``.
-Nothing moves existing state; ``migration_warning`` tells the operator how.
+Nothing moves existing state. ``migration_warning`` (bare to derived) and
+``bare_location_warning`` (derived to bare, when the peer set shrinks to one provider or
+the provider becomes pinned) tell the operator how.
 """
 
 from __future__ import annotations
@@ -100,18 +102,33 @@ def _placeholder_value(backend_type: BackendType, provider_id: str) -> str:
     return provider_id
 
 
-def _auto_value(backend_type: BackendType, field: str, value: str, provider_id: str) -> str:
+def _apply_segment(field: str, value: str, segment: str) -> str:
+    """Insert a provider segment (an id, a slug or the placeholder) into a location."""
     if field == "key":
         head, sep, last = value.rpartition("/")
-        return f"{head}/{provider_id}/{last}" if sep else f"{provider_id}/{value}"
+        return f"{head}/{segment}/{last}" if sep else f"{segment}/{value}"
     if field == "prefix":
-        return f"{value.rstrip('/')}/{provider_id}"
-    slug = _slug(provider_id, backend_type)
+        return f"{value.rstrip('/')}/{segment}"
     if field == "workspaces.name":
-        return f"{value}-{slug}"
+        return f"{value}-{segment}"
     if field == "workspaces.prefix":
-        return f"{value}{slug}-"
-    return f"{value}_{slug}"  # postgres schema_name
+        return f"{value}{segment}-"
+    return f"{value}_{segment}"  # postgres schema_name
+
+
+def _auto_value(backend_type: BackendType, field: str, value: str, provider_id: str) -> str:
+    segment = provider_id if field in {"key", "prefix"} else _slug(provider_id, backend_type)
+    return _apply_segment(field, value, segment)
+
+
+def _derived_value(backend_type: BackendType, field: str, old: str, provider_id: str) -> str:
+    """Return the location the automatic rule gives a provider among several peers."""
+    return _auto_value(backend_type, field, old, provider_id)
+
+
+def _placeholder_hint(field: str, old: str) -> str:
+    """Return the location, with ``{provider}``, that resolves to the derived one."""
+    return _apply_segment(field, old, PROVIDER_PLACEHOLDER)
 
 
 def resolve_backend_location(
@@ -231,6 +248,100 @@ def migration_warning(location: BackendLocation, *, env_name: str) -> str:
     )
 
 
+def holds_derived_remote_state(
+    location: BackendLocation,
+    backend_type: BackendType,
+    recorded: Mapping[str, Any] | None,
+) -> bool:
+    """Return True when a provider's recorded remote state sits at its derived location.
+
+    This is the reverse of ``holds_bare_remote_state``: the provider now renders the
+    configured location as written (it is the only peer, or it is pinned), but its
+    state was initialised while several providers shared the backend.
+
+    Args:
+        location: The provider's resolved location.
+        backend_type: The environment's configured backend type.
+        recorded: The backend Terraform recorded for the provider, or ``None``.
+
+    Returns:
+        True only when the recorded backend is the configured remote type and its
+        location equals what the automatic rule would derive for this provider.
+    """
+    if recorded is None or location.field is None or location.old is None:
+        return False
+    if location.new != location.old or PROVIDER_PLACEHOLDER in location.old:
+        return False
+    if backend_type == BackendType.LOCAL or recorded.get("type") != backend_type.value:
+        return False
+    config = recorded.get("config")
+    if not isinstance(config, dict):
+        return False
+    derived = _derived_value(backend_type, location.field, location.old, location.provider_id)
+    return _recorded_location(location.field, config) == derived
+
+
+def bare_location_warning(
+    location: BackendLocation, backend_type: BackendType, *, env_name: str, pinned: bool
+) -> str:
+    """Return the warning telling an operator a provider's derived remote state is left behind.
+
+    Args:
+        location: The provider's resolved location.
+        backend_type: The environment's configured backend type.
+        env_name: Environment name.
+        pinned: True when ``backend.bare_key_provider`` names the provider.
+    """
+    field = location.field or ""
+    old = location.old or ""
+    derived = _derived_value(backend_type, field, old, location.provider_id)
+    hint = _placeholder_hint(field, old)
+    cause = (
+        "it is named by `backend.bare_key_provider`"
+        if pinned
+        else "it is the only provider of this environment that renders a backend"
+    )
+    fix = f"set the location to '{hint}'"
+    if pinned:
+        fix += " and drop `backend.bare_key_provider`"
+    return (
+        f"Provider '{location.provider_id}' now renders its remote state at '{old}' because "
+        f"{cause}, but its existing remote state is at '{derived}'. To keep using the "
+        f"existing state, {fix}, or move the state with `terraform init -migrate-state` "
+        f"in generated/{env_name}/terraform/{location.provider_id}/ after `plan`."
+    )
+
+
+def left_behind_warning(
+    location: BackendLocation,
+    backend: BackendConfig,
+    recorded: Mapping[str, Any] | None,
+    *,
+    env_name: str,
+) -> str | None:
+    """Return the warning for a provider whose recorded remote state the location leaves behind.
+
+    Args:
+        location: The provider's resolved location.
+        backend: The environment's backend configuration.
+        recorded: The backend Terraform recorded for the provider, or ``None``.
+        env_name: Environment name.
+
+    Returns:
+        The warning for either direction, or ``None`` when nothing is left behind.
+    """
+    if location.auto_moved and holds_bare_remote_state(location, backend.type, recorded):
+        return migration_warning(location, env_name=env_name)
+    if holds_derived_remote_state(location, backend.type, recorded):
+        return bare_location_warning(
+            location,
+            backend.type,
+            env_name=env_name,
+            pinned=backend.bare_key_provider == location.provider_id,
+        )
+    return None
+
+
 def assign_backend_peers(
     providers: Mapping[str, Any],
     resource_provider_ids: Iterable[str],
@@ -244,7 +355,8 @@ def assign_backend_peers(
         backend: The environment's backend configuration, or ``None``.
 
     Returns:
-        The locations the automatic rule moved, sorted by provider id.
+        The resolved location of every provider that renders a backend, sorted by
+        provider id. ``auto_moved`` marks the ones the automatic rule moved.
 
     Raises:
         InvalidConfigurationError: ``bare_key_provider`` names no provider that renders
@@ -263,5 +375,4 @@ def assign_backend_peers(
             f"backend.bare_key_provider '{pin}' is not a provider of this environment "
             f"(expected one of: {', '.join(sorted(peers))})"
         )
-    moved = [resolve_backend_location(backend, pid, peers) for pid in sorted(peers)]
-    return [location for location in moved if location.auto_moved]
+    return [resolve_backend_location(backend, pid, peers) for pid in sorted(peers)]
