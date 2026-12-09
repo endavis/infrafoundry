@@ -630,7 +630,17 @@ foundry infra list --env dev --format json
 
 ### `infra move-package`
 
-Move a package from one environment to another. Relocates the config directory, copies Terraform state, removes moved resources from source state, and updates the InfraFoundry state database. Only local Terraform state is moved: a package whose resources are in a remote state backend is refused, so they are not left behind for the source environment to destroy.
+Move a package from one environment to another. Relocates the config directory, moves the package's Terraform state to the target and updates the InfraFoundry state database.
+
+Local state is copied and the moved resources are removed from the source state. When the state of a provider is in a remote backend on either side, the moved addresses go from one state to the other instead: both states are pulled, `terraform state mv` runs on local copies, then the target state is pushed and after it the source state. The target location comes from the target environment's backend settings, derived per provider like `infra plan` does ([ADR-0025](../decisions/0025-remote-state-locations-are-derived-per-provider-when-several-share-an-environment.md)), so the credentials of both environments are loaded.
+
+- Every init, pull and `state mv` runs before the first push; a failure there changes no state.
+- Before each push the state is read again and the move stops when its serial or lineage changed. After each push it is read back and compared.
+- If a step fails, the pushed states are put back (the original document, the current lineage, a newer serial; never `-force`), local files are restored, and the config directory is left where it was.
+- A remote backend that is not initialised is refused: run `terraform init` for it first.
+- `--dry-run` lists every address that would move, with the kind of state on each side, and changes nothing.
+- Pulled state can hold secrets; it is never logged and is kept only in a temporary directory.
+- When the package holds the last resource of a provider in the source environment, that provider leaves the source's set of backend providers, and the derived state locations of the remaining providers can change. Check `infra plan` of the source environment after the move.
 
 ```bash
 foundry infra move-package --env dev --package my-app --to-env staging

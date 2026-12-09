@@ -1,6 +1,7 @@
 """Unit tests for the 'infra move-package' CLI command."""
 
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -171,3 +172,71 @@ def test_relative_output_dir_is_made_absolute(
         )
 
     assert mover_cls.call_args.kwargs["generated_dir"] == (tmp_path / "rel").resolve()
+
+
+def _invoke(cli_runner: CliRunner, tmp_path: Path) -> Any:
+    return cli_runner.invoke(
+        main,
+        [
+            "-c",
+            str(tmp_path),
+            "infra",
+            "move-package",
+            "--env",
+            "prod",
+            "--package",
+            "web-01",
+            "--to-env",
+            "staging",
+        ],
+    )
+
+
+def test_reports_moved_resources_and_loads_both_environments(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    """The moved count is printed and both environments' credentials are loaded (#1862)."""
+    result_data = {
+        "dry_run": False,
+        "actions": [],
+        "source_path": "s",
+        "target_path": "t",
+        "provider": "proxmox",
+        "state_addresses": {"proxmox": ["terraform_data.web_01"]},
+        "state_rm_count": 0,
+        "state_move_count": 3,
+        "state_db_updated": False,
+    }
+    with (
+        patch("infrafoundry.cli.commands.infra.move_package.PackageMover") as mover_cls,
+        patch("infrafoundry.cli.main._load_env_credentials") as load_credentials,
+    ):
+        mover_cls.return_value.execute.return_value = result_data
+        result = _invoke(cli_runner, tmp_path)
+
+    assert result.exit_code == 0
+    assert "Moved 3 resource(s) between terraform states" in result.output
+    assert [c.args[0] for c in load_credentials.call_args_list] == ["prod", "staging"]
+    assert mover_cls.call_args.kwargs["target_backend"] is not None
+
+
+def test_orchestrator_is_built_only_when_the_adapter_needs_it(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    """Building the mover does not build an orchestrator (#1862)."""
+    with (
+        patch("infrafoundry.cli.commands.infra.move_package.PackageMover") as mover_cls,
+        patch("infrafoundry.cli.main._get_orchestrator") as get_orchestrator,
+    ):
+        mover_cls.return_value.execute.return_value = {
+            "dry_run": True,
+            "actions": [],
+            "source_path": "s",
+            "target_path": "t",
+            "provider": "p",
+            "state_addresses": {},
+        }
+        result = _invoke(cli_runner, tmp_path)
+
+    assert result.exit_code == 0
+    get_orchestrator.assert_not_called()

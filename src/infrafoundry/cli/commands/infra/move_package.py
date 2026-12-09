@@ -2,6 +2,7 @@
 
 import click
 
+from infrafoundry.core.config.config_manager import ConfigManager
 from infrafoundry.core.exceptions import (
     ConfigurationError,
     EnvironmentNotFoundError,
@@ -10,6 +11,7 @@ from infrafoundry.core.exceptions import (
 )
 from infrafoundry.core.package_mover import PackageMover
 from infrafoundry.core.paths import output_root
+from infrafoundry.core.remote_state_move import OrchestratorTargetBackend
 
 from ...utils import console, raise_cli_error
 
@@ -49,7 +51,20 @@ def move_package(
 
         generated_dir = output_root()
 
-        mover = PackageMover(config_dir=repo_root, generated_dir=generated_dir)
+        # Remote state on either side needs both environments' backend credentials
+        from ...main import _get_orchestrator, _load_env_credentials
+
+        _load_env_credentials(env, repo_root)
+        _load_env_credentials(to_env, repo_root)
+        strict_config = (ctx.obj or {}).get("strict_config")
+        target_backend = OrchestratorTargetBackend(
+            ConfigManager(base_dir=repo_root / "envs"),
+            lambda: _get_orchestrator(repo_root, strict_config),
+        )
+
+        mover = PackageMover(
+            config_dir=repo_root, generated_dir=generated_dir, target_backend=target_backend
+        )
 
         if dry_run:
             console.header(f"Dry run: move package '{package}' from '{env}' to '{to_env}'")
@@ -74,6 +89,9 @@ def move_package(
                 f"Moved package '{package}' from '{env}' to '{to_env}' "
                 f"(provider: {result['provider']})"
             )
+            move_count = result.get("state_move_count", 0)
+            if move_count:
+                console.info(f"  Moved {move_count} resource(s) between terraform states")
             rm_count = result.get("state_rm_count", 0)
             if rm_count:
                 console.info(f"  Removed {rm_count} resource(s) from source terraform state")

@@ -1307,6 +1307,104 @@ class TerraformRunner(BaseRunner):
             logger.warning("terraform state rm %s failed in %s: %s", address, working_dir, e.stderr)
             return False
 
+    def _run_state_command(self, args: list[str], working_dir: Path, action: str) -> str:
+        """Run a ``terraform state`` subcommand and return its stdout.
+
+        Never logs the output: pulled state can hold secrets.
+
+        Args:
+            args: Arguments after the binary, for example ``["state", "pull"]``.
+            working_dir: Directory to run in.
+            action: Short description for the error message.
+
+        Returns:
+            Standard output of the command.
+
+        Raises:
+            TerraformError: If the command exits non-zero.
+        """
+        try:
+            result = subprocess.run(  # tool_path binary, runner-built list argv, no shell
+                [self.tool_path, *args],
+                cwd=working_dir,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+        except subprocess.CalledProcessError as e:
+            raise TerraformError(
+                f"{action} failed in {working_dir}: {e.stderr}",
+                exit_code=e.returncode,
+                stderr=e.stderr,
+            ) from e
+        return result.stdout
+
+    def state_pull(self, working_dir: Path) -> str:
+        """Read the current state of the backend a directory is initialised for.
+
+        Args:
+            working_dir: Initialised Terraform working directory.
+
+        Returns:
+            The state document as JSON text; empty when the backend holds no state.
+
+        Raises:
+            TerraformError: If ``terraform state pull`` fails.
+        """
+        return self._run_state_command(["state", "pull"], working_dir, "terraform state pull")
+
+    def state_push(self, working_dir: Path, state_file: Path) -> None:
+        """Write a state document to the backend a directory is initialised for.
+
+        ``terraform state push`` takes the backend lock and refuses a document whose
+        lineage differs or whose serial is not newer.
+
+        Args:
+            working_dir: Initialised Terraform working directory.
+            state_file: File holding the state document to push.
+
+        Raises:
+            TerraformError: If ``terraform state push`` fails.
+        """
+        self._run_state_command(
+            ["state", "push", str(state_file)],
+            working_dir,
+            "terraform state push",
+        )
+
+    def state_mv_files(
+        self, source_state: Path, target_state: Path, addresses: list[str], scratch_dir: Path
+    ) -> None:
+        """Move resource addresses from one local state file to another.
+
+        Runs ``terraform state mv -state=<source> -state-out=<target>`` once per address,
+        keeping the address. Terraform creates the target file when it is missing or empty
+        and writes a ``.backup`` file next to each state file.
+
+        Args:
+            source_state: Local state file to move out of.
+            target_state: Local state file to move into.
+            addresses: Resource addresses to move.
+            scratch_dir: Directory to run in; it holds no configuration.
+
+        Raises:
+            TerraformError: If any ``terraform state mv`` fails.
+        """
+        for address in addresses:
+            self._run_state_command(
+                [
+                    "state",
+                    "mv",
+                    f"-state={source_state}",
+                    f"-state-out={target_state}",
+                    address,
+                    address,
+                ],
+                scratch_dir,
+                f"terraform state mv {address}",
+            )
+
     def get_resource_ids(self, provider: ProviderBase) -> dict[str, str]:
         """Extract Terraform resource IDs from state.
 

@@ -1828,3 +1828,74 @@ def test_initialize_migrate_state_force_copy_bypasses_guard(
     args = mock_run.call_args[0][0]
     assert "-migrate-state" in args
     assert "-force-copy" in args
+
+
+class TestStateFileCommands:
+    """state_pull, state_push and state_mv_files (#1862)."""
+
+    @staticmethod
+    def _ok(stdout: str = "") -> SimpleNamespace:
+        return SimpleNamespace(returncode=0, stdout=stdout, stderr="")
+
+    def test_state_pull_returns_stdout(self, runner: TerraformRunner, tmp_path: Path) -> None:
+        with (
+            patch("shutil.which", return_value="/usr/bin/terraform"),
+            patch("subprocess.run", return_value=self._ok('{"serial": 1}')) as mock_run,
+        ):
+            assert runner.state_pull(tmp_path) == '{"serial": 1}'
+        assert mock_run.call_args[0][0] == ["/usr/bin/terraform", "state", "pull"]
+        assert mock_run.call_args[1]["cwd"] == tmp_path
+        assert mock_run.call_args[1]["stdin"] == subprocess.DEVNULL
+
+    def test_state_push_passes_the_file(self, runner: TerraformRunner, tmp_path: Path) -> None:
+        state_file = tmp_path / "push.tfstate"
+        with (
+            patch("shutil.which", return_value="/usr/bin/terraform"),
+            patch("subprocess.run", return_value=self._ok()) as mock_run,
+        ):
+            runner.state_push(tmp_path, state_file)
+        assert mock_run.call_args[0][0] == [
+            "/usr/bin/terraform",
+            "state",
+            "push",
+            str(state_file),
+        ]
+
+    def test_state_mv_files_runs_once_per_address(
+        self, runner: TerraformRunner, tmp_path: Path
+    ) -> None:
+        src, dst = tmp_path / "s.tfstate", tmp_path / "d.tfstate"
+        with (
+            patch("shutil.which", return_value="/usr/bin/terraform"),
+            patch("subprocess.run", return_value=self._ok()) as mock_run,
+        ):
+            runner.state_mv_files(src, dst, ["a.one", "a.two"], tmp_path)
+        assert mock_run.call_count == 2
+        assert mock_run.call_args_list[0][0][0] == [
+            "/usr/bin/terraform",
+            "state",
+            "mv",
+            f"-state={src}",
+            f"-state-out={dst}",
+            "a.one",
+            "a.one",
+        ]
+        assert mock_run.call_args_list[1][0][0][-1] == "a.two"
+        assert mock_run.call_args_list[0][1]["cwd"] == tmp_path
+
+    @pytest.mark.parametrize("command", ["pull", "push", "mv"])
+    def test_failures_raise_terraform_error(
+        self, runner: TerraformRunner, tmp_path: Path, command: str
+    ) -> None:
+        error = subprocess.CalledProcessError(1, "terraform", stderr="backend unreachable")
+        with (
+            patch("shutil.which", return_value="/usr/bin/terraform"),
+            patch("subprocess.run", side_effect=error),
+            pytest.raises(TerraformError, match="backend unreachable"),
+        ):
+            if command == "pull":
+                runner.state_pull(tmp_path)
+            elif command == "push":
+                runner.state_push(tmp_path, tmp_path / "f")
+            else:
+                runner.state_mv_files(tmp_path / "a", tmp_path / "b", ["x.y"], tmp_path)
