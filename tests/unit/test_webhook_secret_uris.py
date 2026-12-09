@@ -109,7 +109,7 @@ class TestWebhookSecretUris:
         ):
             result = handler.execute(_ctx())
         assert not result.success
-        assert "https://hooks.example.com" in (result.reason or "")
+        assert result.reason == "Webhook error: ValueError for https://hooks.example.com"
         for text in (result.reason or "", result.stderr, result.stdout, caplog.text, str(result)):
             assert _FAKE_TOKEN not in text
             assert "dummy-path-1836" not in text
