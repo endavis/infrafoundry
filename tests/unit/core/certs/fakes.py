@@ -208,11 +208,29 @@ class FakeRun:
         return _Result()
 
 
+class _Failed:
+    returncode = 1
+    stdout = ""
+    stderr = "sops: key not found\n"
+
+
 class FakeSopsRun(FakeRun):
-    """A ``sops set`` stand-in that edits a JSON file the way sops would, for the store tests."""
+    """A ``sops set``/``unset`` stand-in that edits a JSON file the way sops would."""
 
     def __call__(self, argv: list[str], **kwargs: Any) -> Any:
         result = super().__call__(argv, **kwargs)
+        if argv[:2] == ["sops", "unset"] and self.returncode == 0 and result.returncode == 0:
+            path = Path(argv[2])
+            data = json.loads(path.read_text(encoding="utf-8") or "{}")
+            keys = [k.strip('"') for k in argv[3].replace("[", "").split("]") if k]
+            node: Any = data
+            for key in keys[:-1]:
+                node = node.get(key) if isinstance(node, dict) else None
+            if not isinstance(node, dict) or keys[-1] not in node:
+                return _Failed()
+            del node[keys[-1]]
+            path.write_text(json.dumps(data), encoding="utf-8")
+            return result
         if argv[:3] == ["sops", "set", "--value-stdin"] and self.returncode == 0:
             path = Path(argv[3])
             data = json.loads(path.read_text(encoding="utf-8") or "{}")

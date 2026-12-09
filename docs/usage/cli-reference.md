@@ -104,6 +104,7 @@ InfraFoundry commands are organized into six domain groups plus two top-level ut
 | Decrypt a file | `foundry secrets decrypt <file>` |
 | Rotate encryption keys | `foundry secrets rotate --env <env> --generate-new-key` |
 | Record pinned VM SSH host keys | `foundry secrets host-keys --env <env>` |
+| Move generated secrets from SOPS to the secret backend | `foundry secrets migrate --env <env>` |
 | List policies | `foundry policy list` |
 | Check blueprint requirements | `foundry deps check --env <env>` |
 | Install blueprint requirements | `foundry deps sync --env <env>` |
@@ -1084,6 +1085,29 @@ foundry secrets host-keys --env dev --regenerate office   # re-pin an OpenWrt de
 ```
 
 **Options:** `-e/--env TEXT` (required), `--package TEXT` (repeatable; package path or name), `--regenerate TEXT` (repeatable; replaces the key of a VM that is not deployed; for a VM pinned while deployed, run it after the destroy and before the rebuild; for an OpenWrt device, scans and replaces its key), `--dry-run`
+
+### `secrets migrate`
+
+Move the generated secrets still in SOPS into the secret backend selected by `secret_store` in
+`settings.yaml`: package certificates (`variables.acme_certificates`) and VM host keys
+(`variables.ssh_host_keys`), and the environment's ACME accounts (`acme.accounts`) and OpenWrt device
+keys (`ssh_host_keys.openwrt`). Each vault item is written, read back and compared before its SOPS
+entry is removed with `sops unset`. Nothing is reissued or regenerated, and values are never
+printed. See
+[Moving existing entries](../configuration/secrets-vaultwarden.md#moving-existing-entries).
+
+- A vault item equal to the SOPS entry only has the SOPS entry removed, so a rerun is safe.
+- A different vault item is a `conflict`: nothing changes for that entry.
+- A name that two packages declare is `refused` for both.
+- It fails with a message when `secret_store` is unset or `sops`.
+- It exits non-zero on any `failed`, `conflict` or `refused` entry. Commit the config repo afterwards.
+
+```bash
+foundry secrets migrate --env prod --dry-run
+foundry secrets migrate --env prod
+```
+
+**Options:** `-e/--env TEXT` (required), `--dry-run`
 
 ---
 

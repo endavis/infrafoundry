@@ -1,8 +1,8 @@
 """Atomic writes into SOPS-encrypted ``secrets.yaml`` files.
 
-The file is copied, ``sops set --value-stdin`` changes the copy, and ``os.replace`` swaps it
-in. The value goes to sops on stdin, so no key is ever on a command line or in a plaintext
-file, and a crash leaves either the old file or the new one.
+The file is copied, ``sops set --value-stdin`` (or ``sops unset``) changes the copy, and
+``os.replace`` swaps it in. The value goes to sops on stdin, so no key is ever on a command
+line or in a plaintext file, and a crash leaves either the old file or the new one.
 """
 
 from __future__ import annotations
@@ -101,6 +101,53 @@ class SecretsWriter:
         except OSError as exc:
             raise CertificateStoreError(
                 f"could not write {path.name}: {exc.strerror or exc.__class__.__name__}"
+            ) from None
+        finally:
+            temp.unlink(missing_ok=True)
+
+    def unset_value(self, path: Path, keys: Sequence[str]) -> None:
+        """Remove the entry at ``keys`` from the encrypted file, atomically.
+
+        The same copy, edit and ``os.replace`` pattern as ``write_value``. An emptied parent
+        mapping stays in the file. A missing entry is an error, not a no-op.
+
+        Args:
+            path: The encrypted ``secrets.yaml``; it must exist.
+            keys: The key path, for example ``("variables", "acme_certificates", "proxy")``.
+
+        Raises:
+            CertificateStoreError: If a key is not a plain identifier, the file is missing, or
+                sops fails.
+        """
+        if not keys or not all(_KEY_RE.fullmatch(k) for k in keys):
+            raise CertificateStoreError(
+                "a secrets key may only hold letters, digits, '_', '-', '.'"
+            )
+        if not path.exists():
+            raise CertificateStoreError(f"{path.name} does not exist")
+        index = "".join(f'["{k}"]' for k in keys)
+        temp = temp_path(path)
+        try:
+            shutil.copy2(path, temp)
+            result = self._run(
+                ["sops", "unset", str(temp), index],
+                capture_output=True,
+                text=True,
+                timeout=_TIMEOUT_SECONDS,
+                check=False,
+            )
+            if result.returncode != 0:
+                detail = (result.stderr or "").strip().splitlines()
+                raise CertificateStoreError(
+                    f"sops failed to remove an entry from {path.name} (exit {result.returncode})"
+                    + (f": {detail[-1]}" if detail else "")
+                )
+            os.replace(temp, path)
+        except subprocess.TimeoutExpired:
+            raise CertificateStoreError(f"sops timed out editing {path.name}") from None
+        except OSError as exc:
+            raise CertificateStoreError(
+                f"could not edit {path.name}: {exc.strerror or exc.__class__.__name__}"
             ) from None
         finally:
             temp.unlink(missing_ok=True)

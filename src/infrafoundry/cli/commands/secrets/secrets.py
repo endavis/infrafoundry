@@ -595,3 +595,88 @@ def _apply_host_key_action(item: host_key_store.PlannedAction, store: GeneratedS
     private, public = host_key_store.generate_keypair(resource.name)
     store.write_host_key(resource, {"ed25519_private": private, "ed25519_public": public})
     return f"generated {host_key_store.fingerprint(public)}"
+
+
+@secrets.command("migrate")
+@click.option("--env", "-e", required=True, help="Environment name (e.g., dev, prod)")
+@click.option("--dry-run", is_flag=True, help="Show what would be done without changing anything")
+@with_orchestrator("Secrets migration failed")
+def secrets_migrate(
+    _ctx: click.Context,
+    orchestrator: Orchestrator,
+    env: str,
+    dry_run: bool,
+) -> None:
+    """Move generated secrets from SOPS files into the configured secret backend.
+
+    Moves the certificates (``variables.acme_certificates``) and VM host keys
+    (``variables.ssh_host_keys``) of the package ``secrets.yaml`` files, and the ACME accounts
+    (``acme.accounts``) and OpenWrt device keys (``ssh_host_keys.openwrt``) of the
+    environment's ``secrets.yaml``, into vault items under ``secret_store.item_prefix``.
+    Each item is written, read back and compared before its SOPS entry is removed with
+    ``sops unset``. Nothing is reissued. A vault item that already equals the SOPS entry
+    only has the SOPS entry removed; a different one is a conflict and nothing changes.
+    Values are never printed.
+
+    Needs ``secret_store.backend`` other than ``sops`` in ``settings.yaml``. Commit the
+    config repo afterwards.
+
+    Examples:
+
+        # Show what would move
+        foundry secrets migrate --env prod --dry-run
+
+        # Move it
+        foundry secrets migrate --env prod
+    """
+    from infrafoundry.core.generated_secrets import BackendGeneratedStore
+    from infrafoundry.core.generated_secrets_migration import (
+        collect_entries,
+        plan_migration,
+        run_migration,
+    )
+    from infrafoundry.core.secrets.providers.sops import SopsSecretProvider
+
+    config_manager = orchestrator.config_manager
+    env_config = config_manager.load_environment(env)
+    if not uses_secret_backend(env_config):
+        raise click.ClickException(
+            "secrets migrate needs secret_store.backend other than 'sops' in settings.yaml; "
+            "there is nowhere to move the secrets to."
+        )
+    try:
+        store = build_generated_store(env_config, env, config_manager.base_dir, SecretsWriter())
+        if not isinstance(store, BackendGeneratedStore):
+            raise SecretError("secret_store does not select a secret backend")
+        provider = SopsSecretProvider()
+        collected = collect_entries(
+            config_manager.base_dir / env,
+            store,
+            provider.load_secret,
+            rel_to=config_manager.base_dir,
+        )
+        vault = store.stored_items() if collected.entries else {}
+    except SecretError as exc:
+        raise click.ClickException(str(exc)) from None
+
+    planned = plan_migration(collected.entries, vault)
+    reports = collected.reports + run_migration(
+        planned, store, SecretsWriter(), dry_run=dry_run, rel_to=config_manager.base_dir
+    )
+    if not reports:
+        console.info("Nothing to migrate: no generated secrets are left in SOPS.")
+        return
+    for report in reports:
+        reason = f": {report.reason}" if report.reason else ""
+        console.print(f"{report.outcome:<9} {report.label}{reason}", markup=False)
+    bad = {"failed", "conflict", "refused"}
+    failed = any(r.outcome in bad for r in reports)
+    changed = any(r.outcome in ("moved", "removed") for r in reports)
+    if dry_run:
+        console.print("Dry run: nothing was written or removed.", markup=False)
+    elif changed:
+        console.print(
+            "Commit the config repo: the entries were removed from the SOPS files.", markup=False
+        )
+    if failed:
+        sys.exit(1)

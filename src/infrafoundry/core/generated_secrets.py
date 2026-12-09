@@ -16,6 +16,9 @@ SSH host keys (#1868) use the same store: ``<item_prefix><env>/ssh-host-key/<vm>
 ``<item_prefix><env>/ssh-host-key/openwrt/<device>``, with ``ed25519_private`` hidden. They are
 overlaid where they are read: onto a package's secrets while the package loads, and onto the
 environment secrets when the OpenWrt device settings load.
+
+``foundry secrets migrate`` (#1869) moves the entries still in SOPS into the vault, through the
+public ``stored_items``, ``read_item`` and ``write_fields`` of ``BackendGeneratedStore``.
 """
 
 from __future__ import annotations
@@ -55,6 +58,9 @@ DEVICE_SEGMENT = "openwrt"
 _HOST_KEY_HIDDEN = ("ed25519_private",)
 _HOST_KEY_FIELDS = ("ed25519_private", "ed25519_public")
 _OPENWRT_SECTION = "openwrt"
+#: Fields stored hidden, public for the migration (#1869) so it encodes like the writers.
+CERT_HIDDEN_FIELDS = _HIDDEN_FIELDS
+HOST_KEY_HIDDEN_FIELDS = _HOST_KEY_HIDDEN
 
 
 class ItemBackend(Protocol):
@@ -326,6 +332,37 @@ class BackendGeneratedStore:
             self.account_item(directory_id),
             {"key_pem": record.key_pem, "uri": record.uri or ""},
         )
+
+    def stored_items(self) -> dict[str, dict[str, str | None]]:
+        """Return every item of this environment, as name -> fields.
+
+        Raises:
+            SecretError: If the vault cannot be read.
+        """
+        return self._read(self._base())
+
+    def read_item(self, item: str) -> dict[str, str | None] | None:
+        """Return the fields of the item named exactly ``item``, or ``None``.
+
+        Raises:
+            SecretError: If the vault cannot be read.
+        """
+        return self._read(item).get(item)
+
+    def write_fields(
+        self,
+        item: str,
+        fields: dict[str, str],
+        *,
+        hidden: tuple[str, ...],
+        error: type[InfraFoundryError] = SecretError,
+    ) -> None:
+        """Write one item with exactly ``fields``.
+
+        Raises:
+            InfraFoundryError: If the item could not be stored; the message has no value.
+        """
+        self._write(item, fields, hidden=hidden, error=error)
 
     def _read(self, prefix: str) -> dict[str, dict[str, str | None]]:
         try:
