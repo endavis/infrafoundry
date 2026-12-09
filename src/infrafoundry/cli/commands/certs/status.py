@@ -32,7 +32,8 @@ def status(ctx: click.Context, orchestrator: Orchestrator, env: str) -> None:
     env_config = _common.load_environment(orchestrator, env)
     raw = env_config.provider_settings.get(PROVIDER_NAME) or {}
     renew = int(raw.get("renew_before_days", DEFAULT_RENEW_BEFORE_DAYS))
-    service = _common.build_service(orchestrator, env, deps, renew, record=False)
+    store = _common.build_store(orchestrator, env, env_config, deps)
+    service = _common.build_service(orchestrator, env, deps, renew, record=False, store=store)
     for item in service.status(resources):
         expiry = (
             f"{item.not_after:%Y-%m-%d} ({item.days_left}d)" if item.not_after is not None else "-"

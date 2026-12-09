@@ -1,0 +1,40 @@
+---
+title: "ADR-0051: Generated secrets are stored in a secret backend, one vault item per entry, selected per environment"
+description: secret_store in settings.yaml keeps generated certificates and ACME account keys as one vault item each instead of in SOPS files.
+date: 2026-12-09
+audience:
+  - contributors
+tags:
+  - adr
+---
+
+# ADR-0051: Generated secrets are stored in a secret backend, one vault item per entry, selected per environment
+
+## Status
+Accepted
+
+## Context
+InfraFoundry generates secrets: certificates and ACME account keys (ADR-0040), and soon SSH host keys (ADR-0032). Every one was written into a SOPS `secrets.yaml` in the config repo, so an environment that keeps its secrets in a vault (ADR-0034) still needs SOPS, an age key and a config repo commit for them. The bitwarden backend was read-only (#1867).
+
+## Decision
+`secret_store` in an environment's `settings.yaml` selects where generated secrets are kept: `sops` (default, unchanged) or `bitwarden`.
+
+- **One item per entry:** `<item_prefix><env>/acme-certificate/<name>` and `<item_prefix><env>/acme-account/<directory_id>`, a secure note whose custom fields hold the entry (`key_pem` hidden, lists JSON-encoded). An organization requires a collection, because an API-key user needs one to create organization items.
+- **Write capability:** the bitwarden backend gains `write_item`, `read_items` and `set_secret` and a `supports_write` flag. `secret://` resolution stays read-only. Values reach `bw` only on stdin (`bw encode`, `bw create item`, `bw edit item`); every write is read back and compared, and a mismatch names the fields only.
+- **Store interface:** `GeneratedSecretStore` has a SOPS implementation (the former logic of `CertificateService`) and a backend implementation. `CertificateService` writes the entry before it installs, so a failed write means no install.
+- **Readers unchanged:** `ConfigManager` overlays the backend entries onto each certificate resource's `package_secrets` at load, with one `bw list items` call and only when a certificate resource exists. The backend entry wins and the SOPS entry is the fallback, so switching the setting reissues nothing. A backend failure raises and never reads as "never issued".
+- **Scope:** certificates and ACME accounts. SSH host keys (#1868) and a `secrets migrate` command (#1869) follow separately; until then migration is the documented manual steps.
+
+## Rationale
+Keeping one item per entry lets each field be addressed by `secret://bitwarden/<item>/<field>` and edited alone. An overlay at load covers every reader (`certs status`, renewal planning, the MikroTik, OMV, ONTAP and GL.iNet installed-certificate lookups) with one change, where rewriting the config to `secret://` URIs would need a config repo commit and cannot express a nested record. Failing closed on a backend error prevents a silently missing entry from making `certs issue` order a certificate again. Reading back after the write guards against `bw` behavior that changes between versions.
+
+## Related Issues
+- Issue #1867: store generated certificates and ACME account keys in a secret backend
+- Issue #1868: store generated SSH host keys in a secret backend
+- Issue #1869: add a secrets migrate command
+
+## Related Documentation
+- [Bitwarden / Vaultwarden secret backend: Storing generated secrets](../configuration/secrets-vaultwarden.md#storing-generated-secrets)
+- [ACME provider: Where things are stored](../providers/acme.md#where-things-are-stored)
+- [ADR-0034: A Bitwarden secret backend resolves through the bw CLI with private per-run CLI state](0034-a-bitwarden-secret-backend-resolves-through-the-bw-cli-with-private-per-run-cli-state.md)
+- [ADR-0040: Per-device Let's Encrypt certificates are issued by InfraFoundry over ACME](0040-per-device-lets-encrypt-certificates-are-issued-by-infrafoundry-over-acme-with-cloudflare-dns-01-and-installed-through-an-optional-provider-hook.md)

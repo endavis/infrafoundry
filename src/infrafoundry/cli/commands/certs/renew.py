@@ -18,7 +18,7 @@ import click
 from infrafoundry.cli.decorators import with_orchestrator
 from infrafoundry.core.certs.models import CertificateError
 from infrafoundry.core.certs.service import certificate_resources
-from infrafoundry.core.exceptions import LockAcquisitionError
+from infrafoundry.core.exceptions import LockAcquisitionError, SecretError
 
 from . import _common
 from .issue import EXIT_FAILED, EXIT_LOCKED, LOCK_TTL
@@ -67,6 +67,7 @@ def renew(
         return
     env_config = _common.load_environment(orchestrator, env)
     settings = _common.load_settings(env_config)
+    store = _common.build_store(orchestrator, env, env_config, deps)
     service = _common.build_service(
         orchestrator,
         env,
@@ -74,6 +75,7 @@ def renew(
         settings.renew_before_days,
         record=not dry_run,
         command="certs renew",
+        store=store,
     )
     try:
         # A device that replaced its certificate is only found by asking it: never in a dry run.
@@ -96,7 +98,10 @@ def renew(
         return
     if not plans:
         return
-    account = _common.stored_account(env_config, settings)
+    try:
+        account = _common.stored_account(env_config, settings, store)
+    except SecretError as exc:
+        raise click.UsageError(str(exc)) from None
     issuer = _common.build_issuer(settings, deps)
     try:
         with orchestrator.environment_lock(env, timeout=lock_timeout, ttl=LOCK_TTL):
@@ -116,6 +121,6 @@ def renew(
         if outcome.action != "skipped":
             click.echo(f"{outcome.action:<10} {outcome.name}: {outcome.message}")
     if any(o.action in ("issued", "installed") for o in outcomes):
-        click.echo("Commit the config repo: the encrypted certificate store changed.")
+        click.echo(store.changed_message)
     if any(o.action == "failed" for o in outcomes):
         sys.exit(EXIT_FAILED)

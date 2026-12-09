@@ -30,6 +30,13 @@ from infrafoundry.core.certs.schema import raw_settings_problems, settings_from_
 from infrafoundry.core.certs.service import CertificateService
 from infrafoundry.core.certs.store import SecretsWriter
 from infrafoundry.core.events.types import EventType
+from infrafoundry.core.exceptions import SecretError
+from infrafoundry.core.generated_secrets import (
+    BackendFactory,
+    GeneratedSecretStore,
+    account_from_secrets,
+    build_generated_store,
+)
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.state.models import DeploymentStatus, ResourceState
 from infrafoundry.secrets.environment import resolved_provider_settings
@@ -52,6 +59,7 @@ class CertsDeps:
     acme_client: Callable[[AcmeSettings], AcmeClient] = lambda s: LibAcmeClient(s.directory)
     session: Callable[[], HttpSession] = _requests_session
     writer: Callable[[], SecretsWriter] = SecretsWriter
+    store_backend: BackendFactory | None = None
     verify: Callable[[CertificateTarget, str], None] | None = None
     nameserver_query: NameserverQuery = query_nameserver
     sleep: Callable[[float], None] = time.sleep
@@ -84,14 +92,42 @@ def load_settings(env_config: EnvironmentConfig) -> AcmeSettings:
         raise click.UsageError(str(exc)) from None
 
 
-def stored_account(env_config: EnvironmentConfig, settings: AcmeSettings) -> AccountRecord | None:
-    """Return the account stored for the settings' directory, if any."""
-    acme: Any = (env_config.secrets or {}).get("acme")
-    accounts = acme.get("accounts") if isinstance(acme, dict) else None
-    entry = accounts.get(settings.directory_id) if isinstance(accounts, dict) else None
-    if not isinstance(entry, dict) or not entry.get("key_pem"):
-        return None
-    return AccountRecord(key_pem=str(entry["key_pem"]), uri=entry.get("uri"))
+def stored_account(
+    env_config: EnvironmentConfig,
+    settings: AcmeSettings,
+    store: GeneratedSecretStore | None = None,
+) -> AccountRecord | None:
+    """Return the account stored for the settings' directory, if any.
+
+    Args:
+        env_config: The environment, with its decrypted secrets.
+        settings: The resolved ACME settings.
+        store: The generated-secret store; the environment secrets alone when ``None``.
+    """
+    secrets = env_config.secrets
+    if store is None:
+        return account_from_secrets(secrets, settings.directory_id)
+    return store.read_account(secrets, settings.directory_id)
+
+
+def build_store(
+    orchestrator: Orchestrator, env: str, env_config: EnvironmentConfig, deps: CertsDeps
+) -> GeneratedSecretStore:
+    """Build the generated-secret store the environment's ``secret_store`` selects.
+
+    Raises:
+        click.UsageError: If the store cannot be set up. The message carries no value.
+    """
+    try:
+        return build_generated_store(
+            env_config,
+            env,
+            orchestrator.config_manager.base_dir,
+            deps.writer(),
+            deps.store_backend,
+        )
+    except SecretError as exc:
+        raise click.UsageError(str(exc)) from None
 
 
 def build_issuer(settings: AcmeSettings, deps: CertsDeps) -> CertificateIssuer:
@@ -118,8 +154,9 @@ def build_service(
     *,
     record: bool,
     command: str = "certs issue",
+    store: GeneratedSecretStore | None = None,
 ) -> CertificateService:
-    """Build the service for an environment."""
+    """Build the service for an environment; ``store`` defaults to the SOPS store."""
     providers = dict(orchestrator.providers)
     for provider in providers.values():
         # API-based installs (a Proxmox node) read the environment's credentials
@@ -130,6 +167,7 @@ def build_service(
         env=env,
         envs_dir=orchestrator.config_manager.base_dir,
         writer=deps.writer(),
+        store=store,
         providers=providers,
         default_renew_days=default_renew_days,
         verify=deps.verify,

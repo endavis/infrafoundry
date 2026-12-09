@@ -77,7 +77,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from infrafoundry.secrets.protocol import SecretBackendError, SecretNotFoundError
 
@@ -273,8 +273,17 @@ class _BitwardenSession:
 
     # -- process plumbing -------------------------------------------------------------------
 
-    def run(self, args: list[str], extra_env: dict[str, str] | None = None) -> str:
+    def run(
+        self,
+        args: list[str],
+        extra_env: dict[str, str] | None = None,
+        *,
+        stdin: str | None = None,
+    ) -> str:
         """Run ``bw <args> --nointeraction`` against the private state, returning stdout.
+
+        ``stdin`` carries item values to ``bw encode`` / ``create`` / ``edit``; it never reaches
+        argv, logs or exception text.
 
         Raises:
             SecretBackendError: ``bw`` is missing, timed out, or could not be started.
@@ -297,6 +306,7 @@ class _BitwardenSession:
                 text=True,
                 check=False,
                 env=env,
+                input=stdin,
                 timeout=_BW_TIMEOUT_SECONDS,
             )
         except subprocess.TimeoutExpired as exc:
@@ -499,7 +509,10 @@ def _get_session(
 
 
 class BitwardenSecretBackend:
-    """Read-only secret backend over the ``bw`` CLI.
+    """Secret backend over the ``bw`` CLI: ``secret://`` reads, plus item writes for stores.
+
+    ``secret://`` resolution stays read-only (``register()`` reports ``read_only``); the write
+    methods (``write_item``, ``set_secret``) serve the generated-secret store (ADR-0051).
 
     Args:
         config: Keys ``server`` (https URL), optional ``organization`` and ``collection``
@@ -511,6 +524,8 @@ class BitwardenSecretBackend:
     Raises:
         SecretBackendError: On a bad config or an unresolvable credential.
     """
+
+    supports_write: ClassVar[bool] = True
 
     def __init__(self, config: dict[str, Any]) -> None:
         """Validate the config and resolve the bootstrap credentials (no ``bw`` call)."""
@@ -722,6 +737,144 @@ class BitwardenSecretBackend:
             )
         return _as_str(matches[0].get("value"))
 
+    def read_items(self, prefix: str) -> dict[str, dict[str, str | None]]:
+        """Return every in-scope item whose exact name starts with ``prefix``.
+
+        Returns:
+            Item name -> field name -> value. Custom fields only; a duplicated field keeps the
+            last value.
+
+        Raises:
+            SecretBackendError: ``bw`` failed, or two items share a name.
+        """
+        session = self._session()
+        with session.lock:
+            rows = self._list_items(session, prefix)
+        out: dict[str, dict[str, str | None]] = {}
+        for row in rows:
+            name = row.get("name")
+            if not isinstance(name, str) or not name.startswith(prefix):
+                continue
+            if name in out:
+                raise SecretBackendError(
+                    f"Bitwarden item '{name}' is ambiguous (more than one item shares that name)"
+                )
+            out[name] = _custom_fields(row)
+        return out
+
+    def write_item(
+        self,
+        name: str,
+        fields: dict[str, str],
+        *,
+        hidden: tuple[str, ...] = (),
+        notes: str | None = None,
+    ) -> None:
+        """Create or replace the secure-note item ``name`` with exactly ``fields``.
+
+        Values travel only on stdin (``bw encode`` then ``bw create item`` / ``bw edit item``).
+        The item is re-read afterwards and compared field by field.
+
+        Args:
+            name: Exact item name.
+            fields: Custom fields to store.
+            hidden: Names of the fields stored as hidden (type 1).
+            notes: Item notes; kept as-is on an existing item when ``None``.
+
+        Raises:
+            SecretBackendError: ``bw`` failed or the read-back differs (field names only).
+        """
+        session = self._session()
+        with session.lock:
+            try:
+                self._write_item(session, name, fields, hidden, notes)
+            except _BwError as exc:
+                raise SecretBackendError(f"bw {exc.subcommand} failed (exit {exc.code})") from None
+            session.item_cache.clear()
+            try:
+                stored = self._fetch_item(session, name)
+            except SecretNotFoundError:
+                raise SecretBackendError(
+                    f"Bitwarden item '{name}' was not found after writing it"
+                ) from None
+            actual = _custom_fields(stored)
+            bad = sorted(k for k in fields if (actual.get(k) or "") != fields[k])
+            bad += sorted(k for k in actual if k not in fields)
+            if bad:
+                raise SecretBackendError(
+                    f"Bitwarden item '{name}' differs after writing in fields: {', '.join(bad)}"
+                )
+
+    def _write_item(
+        self,
+        session: _BitwardenSession,
+        name: str,
+        fields: dict[str, str],
+        hidden: tuple[str, ...],
+        notes: str | None,
+    ) -> None:
+        org_id, col_id = session.scope_ids()
+        session.item_cache.clear()
+        try:
+            existing: dict[str, Any] | None = self._fetch_item(session, name)
+        except SecretNotFoundError:
+            existing = None
+        field_rows = [
+            {"name": k, "value": v, "type": 1 if k in hidden else 0} for k, v in fields.items()
+        ]
+        if existing is not None:
+            item_id = str(existing.get("id"))
+            current = session.run_json(["get", "item", item_id])
+            if not isinstance(current, dict):
+                raise SecretBackendError("bw get returned an unexpected shape")
+            current["fields"] = field_rows
+            if notes is not None:
+                current["notes"] = notes
+            encoded = session.run(["encode"], stdin=json.dumps(current)).strip()
+            session.run(["edit", "item", item_id], stdin=encoded)
+            return
+        payload: dict[str, Any] = {
+            "organizationId": org_id,
+            "collectionIds": [col_id] if col_id else None,
+            "folderId": None,
+            "type": 2,
+            "name": name,
+            "notes": notes,
+            "favorite": False,
+            "fields": field_rows,
+            "secureNote": {"type": 0},
+        }
+        encoded = session.run(["encode"], stdin=json.dumps(payload)).strip()
+        session.run(["create", "item"], stdin=encoded)
+
+    def set_secret(self, key: str, value: str) -> None:
+        """Set one hidden custom field, ``<item>/<field>``, merging into the item's fields.
+
+        Raises:
+            SecretBackendError: A bad key, or ``bw`` failed.
+        """
+        if "/" not in key:
+            raise SecretBackendError("bitwarden secret key must be <item>/<field>")
+        name, field = key.rsplit("/", 1)
+        if not name or not field:
+            raise SecretBackendError("bitwarden secret key must be <item>/<field>")
+        session = self._session()
+        with session.lock:
+            session.item_cache.clear()
+            try:
+                existing = self._fetch_item(session, name)
+            except SecretNotFoundError:
+                existing = {}
+        current = _custom_fields(existing)
+        merged = {k: v for k, v in current.items() if v is not None}
+        merged[field] = value
+        hidden = {
+            str(f["name"])
+            for f in (existing.get("fields") or [])
+            if isinstance(f, dict) and f.get("type") == 1 and f.get("name") is not None
+        }
+        self.write_item(name, merged, hidden=tuple(sorted(hidden | {field})))
+
     def list_secrets(self, prefix: str = "") -> list[str]:
         """List exact item names in scope (never values), optionally by name prefix."""
         session = self._session()
@@ -742,6 +895,15 @@ class BitwardenSecretBackend:
 
 def _as_str(value: Any) -> str | None:
     return None if value is None else str(value)
+
+
+def _custom_fields(item: dict[str, Any]) -> dict[str, str | None]:
+    """Return an item's custom fields as name -> value."""
+    return {
+        str(f["name"]): _as_str(f.get("value"))
+        for f in (item.get("fields") or [])
+        if isinstance(f, dict) and f.get("name") is not None
+    }
 
 
 def register() -> SecretBackendMetadata:

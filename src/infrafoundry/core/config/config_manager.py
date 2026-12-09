@@ -21,6 +21,7 @@ from infrafoundry.core.exceptions import (
     PackageNotFoundError,
     ResourceFilterError,
 )
+from infrafoundry.core.generated_secrets import apply_generated_store
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.provider_instances import INSTANCE_SEPARATOR, normalize_instance_providers
 from infrafoundry.core.secrets.provider import SecretProvider
@@ -277,7 +278,26 @@ class ConfigManager(PathBasedManager):
         all_resources.extend(self.resource_centric.get_resources_for_provider(env_name, provider))
 
         self._normalize_instances(env_name, all_resources)
+        self._apply_generated_store(env_name, all_resources)
         return all_resources
+
+    def _apply_generated_store(self, env_name: str, resources: list[ResourceConfig]) -> None:
+        """Overlay generated secrets from the configured ``secret_store`` onto certificates.
+
+        Returns at once unless a certificate resource exists, so an environment without one
+        never reads its settings here and never contacts a vault (#1867).
+
+        Args:
+            env_name: Environment name.
+            resources: Freshly loaded resources, changed in place.
+
+        Raises:
+            SecretError: If the configured backend cannot be read.
+        """
+        if not any(r.provider == "acme" and r.type == "certificate" for r in resources):
+            return
+        env_config = self.load_environment(env_name)
+        apply_generated_store(env_config, env_name, resources)
 
     def _normalize_instances(self, env_name: str, resources: list[ResourceConfig]) -> None:
         """Rewrite instance-stamped resources onto their final provider ids (#1450).
@@ -474,6 +494,7 @@ class ConfigManager(PathBasedManager):
                 + "\n\nEach resource name must be unique within its provider."
             )
 
+        self._apply_generated_store(env_name, all_resources)
         self._resources_cache[env_name] = (
             all_resources,
             copy.deepcopy(self.provider_centric._pending_package_events),

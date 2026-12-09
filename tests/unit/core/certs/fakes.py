@@ -248,6 +248,35 @@ class MemoryWriter:
         self.history.append((tuple(keys), dict(value)))
 
 
+class FakeBackend:
+    """An in-memory ``ItemBackend``."""
+
+    def __init__(self) -> None:
+        self.items: dict[str, dict[str, str]] = {}
+        self.reads: list[str] = []
+        self.writes: list[tuple[str, dict[str, str], tuple[str, ...], str | None]] = []
+        self.error: Exception | None = None
+
+    def read_items(self, prefix: str) -> dict[str, dict[str, str | None]]:
+        self.reads.append(prefix)
+        if self.error:
+            raise self.error
+        return {k: dict(v) for k, v in self.items.items() if k.startswith(prefix)}
+
+    def write_item(
+        self,
+        name: str,
+        fields: dict[str, str],
+        *,
+        hidden: tuple[str, ...] = (),
+        notes: str | None = None,
+    ) -> None:
+        if self.error:
+            raise self.error
+        self.writes.append((name, dict(fields), hidden, notes))
+        self.items[name] = dict(fields)
+
+
 def certificate_resource(
     name: str = "proxy-cert",
     *,

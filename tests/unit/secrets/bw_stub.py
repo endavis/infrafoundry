@@ -7,7 +7,9 @@ given, like the real ``bw``. Its behaviour is driven by variables that do not st
 ``BW_`` (the backend strips those): ``STUB_BW_LOG``, ``STUB_BW_FIXTURE`` and ``STUB_BW_FAIL``.
 Optional modes: ``STUB_BW_EMPTY_UNLOCKS=<n>`` (the first n unlocks print nothing and exit 0),
 ``STUB_BW_SYNC_WHILE_LOCKED=1``, ``STUB_BW_EMPTY_UNTIL_SYNC=1`` and
-``STUB_BW_FAIL_SYNC_WHILE_LOCKED=<n>``.
+``STUB_BW_FAIL_SYNC_WHILE_LOCKED=<n>``. It also serves ``encode``, ``create item`` and
+``edit item <id>`` (items persist in the fixture file; the log records only ``stdin_len``), and
+``STUB_BW_DROP_FIELD=<name>`` makes a write lose that custom field, for read-back tests.
 """
 
 from __future__ import annotations
@@ -39,7 +41,7 @@ ITEM_ID = "11111111-1111-4111-8111-111111111111"
 OTHER_ORG_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 
 STUB = """#!/usr/bin/env python3
-import json, os, sys, uuid
+import base64, json, os, sys, uuid
 argv = [a for a in sys.argv[1:] if a != "--nointeraction"]
 appdir = os.environ.get("BITWARDENCLI_APPDATA_DIR")
 env_keys = ("BW_CLIENTID", "BW_CLIENTSECRET", "BW_PASSWORD", "BW_SESSION", "BW_SERVER")
@@ -63,6 +65,9 @@ rec = {
     ),
     "env": {k: os.environ.get(k) for k in env_keys},
 }
+stdin_text = sys.stdin.read() if argv[:1] and argv[0] in ("encode", "create", "edit") else None
+if stdin_text is not None:
+    rec["stdin_len"] = len(stdin_text)  # length only: values are never logged
 with open(os.environ["STUB_BW_LOG"], "a") as f:
     f.write(json.dumps(rec) + "\\n")
 if os.environ.get("STUB_BW_FAIL") == argv[0]:
@@ -135,6 +140,24 @@ elif cmd == "get" and argv[1] == "item":
     print(json.dumps(found[0]))
 elif cmd == "get" and argv[1] == "totp":
     print("123456")
+elif cmd == "encode":
+    print(base64.b64encode(stdin_text.encode()).decode())
+elif cmd in ("create", "edit") and argv[1] == "item":
+    item = json.loads(base64.b64decode(stdin_text.strip()).decode())
+    drop = os.environ.get("STUB_BW_DROP_FIELD")
+    if drop and item.get("fields"):
+        item["fields"] = [f for f in item["fields"] if f.get("name") != drop]
+    if cmd == "create":
+        item["id"] = str(uuid.uuid4())
+        fx["items"].append(item)
+    else:
+        found = [i for i in fx["items"] if i["id"] == argv[2]]
+        if not found:
+            sys.stderr.write("Not found.\\n"); sys.exit(1)
+        found[0].update(item)
+        item = found[0]
+    json.dump(fx, open(os.environ["STUB_BW_FIXTURE"], "w"))
+    print(json.dumps(item))
 else:
     sys.exit(2)
 """
@@ -288,6 +311,7 @@ def install_stub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> StubBw:
         "STUB_BW_SYNC_WHILE_LOCKED",
         "STUB_BW_EMPTY_UNTIL_SYNC",
         "STUB_BW_FAIL_SYNC_WHILE_LOCKED",
+        "STUB_BW_DROP_FIELD",
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("BW_CLIENTID", CLIENT_ID)

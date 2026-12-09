@@ -199,6 +199,7 @@ nav:
     - ADR-0048 State database moves between backends by a Core copy command: decisions/0048-state-database-moves-between-backends-by-a-core-copy-command.md
     - ADR-0049 Proxmox corosync links are managed additively by a direct runner that edits corosync.conf over SSH: decisions/0049-proxmox-corosync-links-are-managed-additively-by-a-direct-runner-that-edits-corosyncconf-over-ssh.md
     - ADR-0050 OpenWrt device SSH host keys are recorded in the config repo with explicit trust on first use: decisions/0050-openwrt-device-ssh-host-keys-are-recorded-in-the-config-repo-with-explicit-trust-on-first-use.md
+    - "ADR-0051 Generated secrets are stored in a secret backend, one vault item per entry, selected per environment": decisions/0051-generated-secrets-are-stored-in-a-secret-backend-one-vault-item-per-entry-selected-per-environment.md
     - ADR-9001 uv: decisions/9001-use-uv-for-package-management.md
     - ADR-9002 doit: decisions/9002-use-doit-for-task-automation.md
     - ADR-9003 ruff: decisions/9003-use-ruff-for-linting-and-formatting.md
