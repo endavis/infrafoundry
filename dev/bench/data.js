@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796825852722,
+  "lastUpdate": 1796828042794,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -10492,6 +10492,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000007474427087814524",
             "extra": "mean: 77.93822913848746 usec\nrounds: 14057"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2b6aa739c49f0d215fb5277cdbde30970247822e",
+          "message": "feat: store generated ssh host keys in the secret backend (merges PR #1871, addresses #1868)\n\nWith secret_store set to bitwarden, secrets host-keys writes VM key\npairs and OpenWrt device public keys to vault items\n(<prefix><env>/ssh-host-key/<vm>, .../ssh-host-key/openwrt/<device>)\ninstead of SOPS. The private key is a hidden field and the write is\nread back; a failed write records nothing.\n\nReads overlay vault items over SOPS: package host keys at package load,\nbefore ssh_known_hosts, dropbear variables and event env values are\nderived, and OpenWrt device keys when settings and validation load\nthem. SOPS stays the fallback and the default is unchanged. With the\nvault store the command refuses candidates whose names collide across\npackages, since vault items are keyed per environment.\n\nAddresses #1868\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T14:53:18Z",
+          "tree_id": "327da8d196e928c0c21aa5e41679f23c902ae754",
+          "url": "https://github.com/endavis/infrafoundry/commit/2b6aa739c49f0d215fb5277cdbde30970247822e"
+        },
+        "date": 1796828041427,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 80.99832461015737,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00038641099127409765",
+            "extra": "mean: 12.34593437349441 msec\nrounds: 83"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 11278.618811379516,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000004555190883252611",
+            "extra": "mean: 88.66333872291649 usec\nrounds: 12122"
           }
         ]
       }
