@@ -16,8 +16,7 @@ from infrafoundry.core.audit import AuditLogger
 from infrafoundry.core.backend_keys import (
     assign_backend_peers,
     backend_provider_ids,
-    holds_bare_remote_state,
-    migration_warning,
+    left_behind_warning,
     read_recorded_backend,
 )
 from infrafoundry.core.config import ConfigManager
@@ -362,13 +361,15 @@ class Orchestrator:
             if backend is None:
                 continue
             tf_dir = self.output_dir / env_name / "terraform" / location.provider_id
-            if not holds_bare_remote_state(location, backend.type, read_recorded_backend(tf_dir)):
+            message = left_behind_warning(
+                location, backend, read_recorded_backend(tf_dir), env_name=env_name
+            )
+            if message is None:
                 continue
             shown = (env_name, location.provider_id, location.new)
             if shown in self._backend_warnings_shown:
                 continue
             self._backend_warnings_shown.add(shown)
-            message = migration_warning(location, env_name=env_name)
             self.console.print(f"[yellow]Warning: {message}[/yellow]")
             logger.debug(message)
             emit_warning("backend_state_key", message)

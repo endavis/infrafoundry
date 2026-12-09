@@ -354,6 +354,18 @@ backend:
     region: us-east-1
 ```
 
+The reverse direction warns the same way. When a provider's recorded remote state sits at its
+derived location but it now renders the bare one, because it became the only provider of the
+environment that renders a backend (its siblings' last resources were removed or moved out with
+`infra move-package`) or because `bare_key_provider` newly pins it, the warning names the location
+the state sits at. Fix it by writing the `{provider}` form of the derived location into the
+location field (for `s3` with a key of `infra/dev/terraform.tfstate`, that is
+`infra/dev/{provider}/terraform.tfstate`), dropping `bare_key_provider` when it was the pin, or by
+running `terraform init -migrate-state` in `generated/<env>/terraform/<provider>/` after `plan`.
+
+Both warnings read the working directory's recorded backend, so a fresh checkout that was never
+initialised gets none, in either direction.
+
 ### Migrating Local State to a Remote Backend
 
 `plan`, `apply` and `destroy` refuse to continue when a provider directory has a `backend.tf` but its
