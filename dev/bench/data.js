@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796822792116,
+  "lastUpdate": 1796825852722,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -10454,6 +10454,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000010732656980270912",
             "extra": "mean: 80.77849528444315 usec\nrounds: 14208"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b7f67bc880c7fb7af6c064d0251337dbd02134fb",
+          "message": "feat: store generated certificates and acme account keys in a secret backend (merges PR #1870, addresses #1867)\n\nfeat: store generated certificates and acme account keys in a secret backend (#1867)\n\nA per-environment `secret_store: {backend: sops|bitwarden, item_prefix}` setting\nchooses where `certs issue` and `certs renew` keep certificates and ACME account\nkeys. The default stays SOPS.\n\n- The Bitwarden backend can write: write_item creates or edits one secure-note\n  item per entry in the configured organization and collection, passing values\n  only on stdin (bw encode, then create/edit), and reads the item back before\n  returning. secret:// resolution stays read-only.\n- core/generated_secrets.py adds a store interface with a SOPS store (the\n  previous logic) and a backend store, one item per certificate and per ACME\n  directory.\n- ConfigManager overlays vault entries onto package_secrets at load, so every\n  existing reader sees them; the vault entry wins and SOPS is the fallback.\n- CertificateService writes through the store before installing, so a failed\n  write installs nothing and reports the certificate as failed.\n- ADR-0051, with amendments to ADR-0034 and ADR-0040, and docs for the setting,\n  the item layout and the migration steps.\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T14:16:43Z",
+          "tree_id": "501f94a47eb7c0cc4d786e91fbff09ea79fc0368",
+          "url": "https://github.com/endavis/infrafoundry/commit/b7f67bc880c7fb7af6c064d0251337dbd02134fb"
+        },
+        "date": 1796825851544,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 82.59826826511606,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0002023175070859425",
+            "extra": "mean: 12.1067913529409 msec\nrounds: 85"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12830.673868957334,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000007474427087814524",
+            "extra": "mean: 77.93822913848746 usec\nrounds: 14057"
           }
         ]
       }
