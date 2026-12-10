@@ -107,7 +107,7 @@ opnsense:
 | `lock` | both | Never add, update or delete. |
 | `name` | both | Copied into the config by the loaders. Accepted and ignored: not sent to the box and not the identity (`description` is). |
 
-`refid` and `serial` are assigned by the box and are not YAML fields. A literal `crt` or `csr` is a validation warning (public material, but keep it with its key). Messages and logs name the resource and field and never include a value derived from `crt`, `prv` or `csr`.
+`refid` and `serial` are assigned by the box and are not YAML fields. A literal `crt` or `csr` is a validation warning (public material, but keep it with its key). The exception is a `trust_ca` with no `prv`, such as an imported third-party root: its literal `crt` is public only and raises no warning. Messages and logs name the resource and field and never include a value derived from `crt`, `prv` or `csr`.
 
 **Identity and drift.** A live object matches its YAML entry by `descr`. Two live objects with the same `descr` stop the plan with an error. `crt` is compared as normalized PEM against the row's raw `crt_payload`. `prv` and `csr` are compared only when both sides are non-empty, since the box may not return them. A certificate's `caref` is compared with the resolved CA `refid`.
 
