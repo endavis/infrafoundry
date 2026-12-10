@@ -266,18 +266,21 @@ Run drift detection on a schedule:
 
 ### 2. Drift Alerts
 
-Configure notifications for drift detection:
+Send drift detection to a webhook or ntfy topic by listing the event under `health.notify`:
 
 ```yaml
-# notifications.yaml
-notifications:
-  - type: slack
-    events:
-      - drift_detected
-    webhook_url: https://hooks.slack.com/services/...
-    channels:
-      - "#infrastructure-alerts"
+# envs/<env>/settings.yaml
+health:
+  notify:
+    - name: ops
+      type: webhook
+      url: secret://sops/health/hook_url
+      events:
+        - drift_detected
+        - after_apply
 ```
+
+Automated drift remediation re-emits these events with an `automated` flag; the notifier skips those copies, so each drift or apply is sent once. See [Notifications](../configuration/notifications.md).
 
 ### 3. Drift Categories
 
@@ -323,7 +326,7 @@ See [Drift Remediation Guide](drift-remediation.md) for automated remediation.
 
 - [Drift Remediation](drift-remediation.md) - Automated drift remediation
 - [State Management](../architecture/state-management.md) - Understanding state tracking
-- [Notifications](../configuration/notifications.md) - Setting up drift alerts
+- [Notifications](../configuration/notifications.md) - Setting up drift alerts through `health.notify`
 - [Runner Protocols](../development/runner-protocol-quick-reference.md) - DriftDetectable protocol
 
 ---

@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 from pydantic import ValidationError
 
-from infrafoundry.core.config.models import EnvironmentConfig, HealthConfig, interval_seconds
+from infrafoundry.core.config.models import (
+    EnvironmentConfig,
+    HealthConfig,
+    NotifyEvent,
+    interval_seconds,
+)
+from infrafoundry.core.events import EventType
 
 
 def _health(**kwargs: Any) -> HealthConfig:
@@ -104,3 +110,30 @@ def test_mute_daily_format(daily: str) -> None:
 
 def test_mute_daily_accepts_wrapping_window() -> None:
     assert _health(mute=[{"daily": "23:00-02:00"}]).mute[0].daily == "23:00-02:00"
+
+
+def _entry(**kwargs: Any) -> dict[str, Any]:
+    return {"name": "ops", "type": "webhook", "url": "https://hooks.example.com/x", **kwargs}
+
+
+def test_notifier_events_default_to_empty() -> None:
+    assert _health(notify=[_entry()]).notify[0].events == []
+
+
+def test_notifier_events_accepts_a_valid_list() -> None:
+    cfg = _health(notify=[_entry(events=["drift_detected", "after_apply"])])
+    assert cfg.notify[0].events == ["drift_detected", "after_apply"]
+
+
+def test_notifier_events_rejects_an_unknown_name() -> None:
+    with pytest.raises(ValidationError):
+        _health(notify=[_entry(events=["before_plan"])])
+
+
+def test_notifier_events_rejects_duplicates() -> None:
+    with pytest.raises(ValidationError, match="duplicates"):
+        _health(notify=[_entry(events=["after_apply", "after_apply"])])
+
+
+def test_every_notify_event_is_an_event_type() -> None:
+    assert {EventType(name) for name in get_args(NotifyEvent)}

@@ -10,6 +10,7 @@ import yaml
 
 from infrafoundry.core.base_manager import PathBasedManager
 from infrafoundry.core.config.blueprint_resolver import BlueprintResolver
+from infrafoundry.core.config.deprecated_settings import NOTIFICATIONS_DEPRECATION
 from infrafoundry.core.config.models import EnvironmentConfig, IaCTool, PackageManifest
 from infrafoundry.core.config.package_loader import PackageLoader
 from infrafoundry.core.config.provider_centric_loader import ProviderCentricLoader
@@ -185,6 +186,9 @@ class ConfigManager(PathBasedManager):
         # exists for this env). This is what enables resource-level
         # ``terraform_secrets:`` references to resolve at apply time.
         self._populate_secrets(env_name, env_config)
+
+        if env_config.notifications is not None:
+            self._log_warning(f"{env_name}: {NOTIFICATIONS_DEPRECATION}")
 
         self._log_debug(f"Loaded environment config: {env_name}")
         self._env_cache[cache_key] = env_config

@@ -9,6 +9,7 @@ import click
 
 from infrafoundry.core.config import ConfigManager
 from infrafoundry.core.config.deprecated_secret_uris import find_deprecated_secret_uris
+from infrafoundry.core.config.deprecated_settings import find_deprecated_notifications
 from infrafoundry.core.config_env import ConfigEnvResult
 from infrafoundry.core.exceptions import InfraFoundryError
 from infrafoundry.core.requirements.manager import RequirementsManager
@@ -199,6 +200,35 @@ def _check_deprecated_secret_uris(config_dir: Path | None) -> list[CheckResult]:
             suggestion="Rename them to 'secret://sops/'; env_secrets is a deprecated alias",
         )
         for rel, count in find_deprecated_secret_uris(root)
+    ]
+
+
+def _check_deprecated_notifications(config_dir: Path | None) -> list[CheckResult]:
+    """Warn about environments whose settings.yaml still has a ``notifications:`` block.
+
+    Args:
+        config_dir: Path to the config repository, or ``None``.
+
+    Returns:
+        One warning per affected file; empty when there is none or no config repo.
+    """
+    if config_dir:
+        root = config_dir
+    elif config_repo := os.getenv("INFRAFOUNDRY_CONFIG_REPO"):
+        root = Path(config_repo)
+    else:
+        return []
+    return [
+        CheckResult(
+            name=f"Deprecated notifications block ({rel})",
+            status="warning",
+            message="the 'notifications' block is ignored",
+            suggestion=(
+                "Move the channels to health.notify with an events: list; "
+                "see docs/configuration/notifications.md"
+            ),
+        )
+        for rel in find_deprecated_notifications(root)
     ]
 
 
@@ -538,6 +568,7 @@ def doctor(ctx: click.Context, output_format: str, deep: bool) -> None:
         results.append(_check_blueprints())
         results.extend(_check_requirements(config_dir))
         results.extend(_check_deprecated_secret_uris(config_dir))
+        results.extend(_check_deprecated_notifications(config_dir))
 
         if output_format == "json":
             render_check_results_json(results)

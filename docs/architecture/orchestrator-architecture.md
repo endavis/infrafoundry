@@ -46,7 +46,7 @@ The Orchestrator is a thin coordinator that wires providers, runners, policy che
   - Runners via DeploymentExecutor (IaC runner execution; Ansible is not run by plan or apply, see the note after the workflow outline)
   - StateManager (deployments/resources/events)
   - EventManager (BEFORE/AFTER/FAILED events across lifecycle)
-  - NotificationManager (subscribed to events)
+  - EventNotifier (subscribed to events; delivers to `health.notify` notifiers)
 - **Workflow outline:**
   1. Create deployment record; emit BEFORE event.
   2. Load/validate resources; check policies; group by provider.

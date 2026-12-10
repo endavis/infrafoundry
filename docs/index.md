@@ -28,7 +28,7 @@ This index provides a structured overview of the available documentation.
 - **[Secret Backend: Bitwarden / Vaultwarden](configuration/secrets-vaultwarden.md)**: Resolve `secret://bitwarden/...` values from a Bitwarden or Vaultwarden vault.
 - **[Policy Configuration](configuration/policy-configuration.md)**: Defining and enforcing infrastructure policies.
 - **[Separate Config Repo](configuration/separate-config-repo.md)**: Best practices for maintaining configurations in a separate repository.
-- **[Notifications](configuration/notifications.md)**: Setting up and customizing system notifications.
+- **[Notifications](configuration/notifications.md)**: Sending drift, policy and apply events to webhooks and ntfy through `health.notify`.
 - **[Blueprints](configuration/blueprints.md)**: Using blueprints for reusable infrastructure patterns.
 - **[Dependency Ordering](configuration/dependency-ordering.md)**: How providers and resources are ordered, and what you control.
 

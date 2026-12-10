@@ -42,7 +42,7 @@ event_manager.emit_event(EventType.RESOURCE_CREATED, environment="prod", data={"
 - **Event types:** Lifecycle (`BEFORE/AFTER/FAILED` for PLAN/APPLY/DESTROY), runner lifecycle (`RUNNER_STARTING/COMPLETED/FAILED`), resource lifecycle (`RESOURCE_*`), drift (`DRIFT_*`), policy (`POLICY_*`), validation.
 - **Event object:** `event_type`, `environment`, `data` (context), `timestamp`.
 - **Managers:** `EventManager` supports `subscribe`, `subscribe_all`, and `emit_event`.
-- **Integration:** `NotificationManager` listens to events and forwards to configured channels.
+- **Integration:** `EventNotifier` listens to events and forwards them to the `health.notify` notifiers that opted in (see [Notifications](../configuration/notifications.md)).
 
 ### Runner Lifecycle Events (Deprecated)
 

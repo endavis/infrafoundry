@@ -100,7 +100,7 @@ With `--due-only`, a check runs when its interval has elapsed since its newest r
 
 ## Notifications
 
-A status change is sent to every notifier in `health.notify`. A change is a result whose status differs from the last recorded non-`skipped` status of the same target, where at least one side is a failure: `ok` to `offline` notifies, so does the recovery back to `ok`, and so does `offline` to `auth_failed`. An expected offline transient device never notifies, `skipped` never does, and a target seen for the first time notifies only when it is failing. Every `health check` run notifies, manual ones included, because a manual run records the new status and the change would otherwise be lost.
+A status change is sent to every notifier in `health.notify`. A notifier can also receive orchestration events (drift, policy, plan, apply and destroy outcomes) by listing them under `events:`; see [Notifications](../configuration/notifications.md). A change is a result whose status differs from the last recorded non-`skipped` status of the same target, where at least one side is a failure: `ok` to `offline` notifies, so does the recovery back to `ok`, and so does `offline` to `auth_failed`. An expected offline transient device never notifies, `skipped` never does, and a target seen for the first time notifies only when it is failing. Every `health check` run notifies, manual ones included, because a manual run records the new status and the change would otherwise be lost.
 
 ```yaml
 health:
@@ -115,6 +115,7 @@ health:
       headers:
         X-Api-Key: secret://sops/health/hook_key
       timeout: 10          # seconds, 1 to 60
+      events: [drift_detected, apply_failed]   # optional: orchestration events, none by default
 ```
 
 `url`, `token` (ntfy only) and each `headers` value may be a whole `secret://` URI (env, sops or bitwarden). They are resolved before any check runs, so a bad URI fails at once. The resolved URL must be `http://` or `https://`. Error messages name the notifier and the URI, or the host of the URL, and never a resolved value.
@@ -122,7 +123,7 @@ health:
 - **webhook:** one JSON POST per change: `source` (`infrafoundry`), `event` (`health.transition`), `environment`, `check`, `provider`, `resource`, `old_status` (`null` for a new target), `new_status`, `expected`, `message`, `checked_at` and `run_id`.
 - **ntfy:** a POST to the topic URL with the scrubbed message as body and the headers `Title`, `Priority` (`high` for a failure, `default` for a recovery), `Tags` and, with a token, `Authorization: Bearer`. These header names follow the ntfy documentation; they were not checked against a live server.
 
-A change that was muted, or whose delivery failed, is not sent again later: the next run compares against the status it recorded. A failed delivery prints an error and makes the run exit 1. The notifiers here are separate from the `notifications.channels` setting.
+A change that was muted, or whose delivery failed, is not sent again later: the next run compares against the status it recorded. A failed delivery prints an error and makes the run exit 1. `health.notify` replaces the deprecated `notifications` block of `settings.yaml`, which was ignored.
 
 ## Muting
 

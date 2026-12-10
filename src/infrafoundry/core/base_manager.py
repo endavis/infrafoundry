@@ -21,8 +21,8 @@ class BaseManager(ABC):
     - Initialization
     - Optional context manager support
 
-    All managers (SecretManager, ConfigManager, StateManager, EventManager,
-    NotificationManager) should inherit from this class to ensure consistent
+    All managers (SecretManager, ConfigManager, StateManager, EventManager)
+    should inherit from this class to ensure consistent
     behavior across the codebase.
 
     Example:

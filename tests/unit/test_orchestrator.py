@@ -8,9 +8,9 @@ from unittest.mock import MagicMock, Mock, patch
 import pytest
 
 from infrafoundry.core.config import ConfigManager
-from infrafoundry.core.events import EventManager
+from infrafoundry.core.events import EventManager, EventType
 from infrafoundry.core.exceptions import ResourceFilterError
-from infrafoundry.core.notifications import NotificationManager
+from infrafoundry.core.health.event_notify import EventNotifier
 from infrafoundry.core.orchestrator import Orchestrator, OrchestratorStrictConfig
 from infrafoundry.core.policy import PolicyEngine
 from infrafoundry.core.provider import ProviderBase
@@ -40,7 +40,7 @@ class TestOrchestratorInit:
         assert isinstance(orchestrator.state_manager, StateManager)
         assert isinstance(orchestrator.event_manager, EventManager)
         assert isinstance(orchestrator.policy_engine, PolicyEngine)
-        assert isinstance(orchestrator.notification_manager, NotificationManager)
+        assert isinstance(orchestrator.event_notifier, EventNotifier)
         assert orchestrator.providers == {}
 
     def test_event_manager_resolves_handler_env_through_the_config_manager(
@@ -126,39 +126,17 @@ class TestOrchestratorInit:
 
 
 class TestOrchestratorNotifications:
-    """Tests for notification setup and handling."""
+    """Tests for the event notifier wiring (#1895)."""
 
-    def test_setup_notifications_with_channels(self, tmp_path: Path) -> None:
-        """Test that notifications are set up when channels exist."""
-        config_manager = Mock(spec=ConfigManager)
-        config_manager.base_dir = tmp_path
-        event_manager = Mock(spec=EventManager)
-
-        # Mock notification manager with channels
-        notification_manager = Mock(spec=NotificationManager)
-        notification_manager.channels = {"slack": Mock()}
-
-        with patch.object(Orchestrator, "_setup_notifications") as mock_setup:
-            orchestrator = Orchestrator(
-                config_manager=config_manager,
-                event_manager=event_manager,
-            )
-            orchestrator.notification_manager = notification_manager
-            orchestrator._setup_notifications()
-
-            mock_setup.assert_called()
-
-    def test_setup_notifications_without_channels(self, tmp_path: Path) -> None:
-        """Test that notifications are skipped when no channels configured."""
+    def test_event_notifier_is_subscribed_to_drift_events(self, tmp_path: Path) -> None:
+        """The orchestrator subscribes the event notifier to the events notifiers opt in to."""
         config_manager = Mock(spec=ConfigManager)
         config_manager.base_dir = tmp_path
 
-        orchestrator = Orchestrator(
-            config_manager=config_manager,
-        )
+        orchestrator = Orchestrator(config_manager=config_manager, output_dir=tmp_path / "out")
 
-        # Should not raise error when no channels
-        orchestrator._setup_notifications()
+        callbacks = orchestrator.event_manager._callbacks[EventType.DRIFT_DETECTED]
+        assert orchestrator.event_notifier.handle in callbacks
 
 
 class TestOrchestratorProviderManagement:

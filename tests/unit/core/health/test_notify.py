@@ -11,10 +11,14 @@ import pytest
 
 from infrafoundry.core.config.models import EnvironmentConfig, HealthNotifierConfig
 from infrafoundry.core.health.notify import (
+    EventMessage,
     HealthNotifyError,
     ResolvedNotifier,
+    event_ntfy_request,
+    event_webhook_request,
     ntfy_request,
     resolve_notifiers,
+    send_event,
     send_transitions,
     webhook_request,
 )
@@ -151,3 +155,109 @@ def test_send_with_no_transitions_posts_nothing() -> None:
         send_transitions([ResolvedNotifier("a", "webhook", "https://x.example.com")], [], post=post)
         == []
     )
+
+
+def _message(severity: str = "warning", event: str = "drift_detected") -> EventMessage:
+    return EventMessage(
+        event=event,
+        environment="prod",
+        severity=severity,  # type: ignore[arg-type]
+        title="Drift detected",
+        message="Drift detected in prod",
+        details={"provider": "fw-prod", "to_add": 1},
+    )
+
+
+def test_resolve_fills_events() -> None:
+    env = _env(url="https://hooks.example.com/x")
+    (notifier,) = resolve_notifiers(
+        env, [_cfg(url="secret://sops/health/url", events=["after_apply", "drift_detected"])]
+    )
+    assert notifier.events == frozenset({"after_apply", "drift_detected"})
+
+
+def test_event_webhook_payload_has_exactly_the_documented_keys() -> None:
+    notifier = ResolvedNotifier("ops", "webhook", "https://hooks.example.com/x", {"X-A": "b"})
+    url, body, headers = event_webhook_request(notifier, _message(), now=T0)
+    assert url == "https://hooks.example.com/x"
+    assert json.loads(body) == {
+        "source": "infrafoundry",
+        "event": "drift_detected",
+        "environment": "prod",
+        "severity": "warning",
+        "title": "Drift detected",
+        "message": "Drift detected in prod",
+        "details": {"provider": "fw-prod", "to_add": 1},
+        "occurred_at": T0.isoformat(),
+    }
+    assert headers == {"Content-Type": "application/json", "X-A": "b"}
+
+
+@pytest.mark.parametrize(
+    ("severity", "priority", "tags"),
+    [
+        ("error", "high", "x"),
+        ("warning", "default", "warning"),
+        ("info", "default", "white_check_mark"),
+    ],
+)
+def test_event_ntfy_headers_follow_severity(severity: str, priority: str, tags: str) -> None:
+    notifier = ResolvedNotifier("ops", "ntfy", "https://ntfy.example.com/t", token="tok")
+    _, body, headers = event_ntfy_request(notifier, _message(severity))
+    assert body == b"Drift detected in prod"
+    assert headers["Title"] == "[prod] Drift detected"
+    assert headers["Priority"] == priority
+    assert headers["Tags"] == tags
+    assert headers["Authorization"] == "Bearer tok"
+
+
+def test_event_ntfy_without_token_has_no_authorization() -> None:
+    notifier = ResolvedNotifier("ops", "ntfy", "https://ntfy.example.com/t", {"X-K": "v"})
+    _, _, headers = event_ntfy_request(notifier, _message())
+    assert "Authorization" not in headers
+    assert headers["X-K"] == "v"
+
+
+def test_send_event_posts_only_to_subscribed_notifiers() -> None:
+    notifiers = [
+        ResolvedNotifier(
+            "a", "webhook", "https://hooks.example.com/a", events=frozenset({"drift_detected"})
+        ),
+        ResolvedNotifier(
+            "b", "webhook", "https://hooks.example.com/b", events=frozenset({"after_apply"})
+        ),
+        ResolvedNotifier("c", "webhook", "https://hooks.example.com/c"),
+    ]
+    urls: list[str] = []
+
+    def post(url: str, body: bytes, headers: Mapping[str, str], timeout: int) -> None:
+        urls.append(url)
+
+    assert send_event(notifiers, _message(), post=post) == []
+    assert urls == ["https://hooks.example.com/a"]
+
+
+@pytest.mark.parametrize(
+    ("exc", "expected"),
+    [
+        (HTTPError("https://x", 503, "err", None, None), "HTTP error 503"),  # type: ignore[arg-type]
+        (URLError("boom"), "connection failed"),
+        (TimeoutError(), "timed out"),
+    ],
+)
+def test_send_event_returns_redacted_errors(exc: Exception, expected: str) -> None:
+    notifiers = [
+        ResolvedNotifier(
+            "ops",
+            "webhook",
+            "https://user:pw@hooks.example.com/path?k=v",
+            events=frozenset({"drift_detected"}),
+        )
+    ]
+
+    def post(url: str, body: bytes, headers: Mapping[str, str], timeout: int) -> None:
+        raise exc
+
+    assert send_event(notifiers, _message(), post=post) == [
+        f"ops (https://hooks.example.com): {expected}"
+    ]

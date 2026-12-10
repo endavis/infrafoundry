@@ -52,7 +52,6 @@ Keep InfraFoundry framework code and infrastructure configs in distinct reposito
       resources/ or provider folders
       age.key (git-ignored)
   policies/                 # optional policy files
-  notifications.yaml        # optional global notifications
   .sops.yaml                # per-env rules
   secrets/age.key           # shared age key (git-ignored); .envrc points SOPS_AGE_KEY_FILE here
   infrafoundry.env          # settings for running InfraFoundry against this repo (committed, no secrets)

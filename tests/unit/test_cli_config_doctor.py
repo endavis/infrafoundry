@@ -557,3 +557,28 @@ class TestConfigDoctorDeprecatedSecretUris:
         data = json.loads(result.output)
         assert data["summary"]["total"] == 6 + 2
         assert not [c for c in data["checks"] if c["name"].startswith("Deprecated")]
+
+
+class TestDeprecatedNotificationsCheck:
+    """``config doctor`` flags a ``notifications:`` block in settings.yaml (#1895)."""
+
+    def test_block_gives_a_warning_pointing_to_health_notify(self, temp_config_dir: Path) -> None:
+        from infrafoundry.cli.commands.config.doctor import _check_deprecated_notifications
+
+        settings = temp_config_dir / "envs" / "dev" / "settings.yaml"
+        settings.write_text(settings.read_text() + "notifications:\n  channels: []\n")
+        (row,) = _check_deprecated_notifications(temp_config_dir)
+        assert row.status == "warning"
+        assert Path("envs", "dev", "settings.yaml").as_posix() in row.name
+        assert "health.notify" in (row.suggestion or "")
+
+    def test_clean_config_gives_no_rows(self, temp_config_dir: Path) -> None:
+        from infrafoundry.cli.commands.config.doctor import _check_deprecated_notifications
+
+        assert _check_deprecated_notifications(temp_config_dir) == []
+
+    def test_unset_config_dir_gives_no_rows(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from infrafoundry.cli.commands.config.doctor import _check_deprecated_notifications
+
+        monkeypatch.delenv("INFRAFOUNDRY_CONFIG_REPO", raising=False)
+        assert _check_deprecated_notifications(None) == []

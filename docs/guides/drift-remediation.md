@@ -65,8 +65,8 @@ drift_remediation:
 | `max_to_add` | int | `3` | Maximum resources to add automatically |
 | `max_to_change` | int | `3` | Maximum resources to change automatically |
 | `max_to_destroy` | int | `0` | Maximum resources to destroy (0 = never destroy) |
-| `notify_on_drift` | bool | `true` | Emit events when drift is detected |
-| `notify_on_remediation` | bool | `true` | Emit events when remediation is applied |
+| `notify_on_drift` | bool | `true` | Emit the remediator's own event when drift is detected |
+| `notify_on_remediation` | bool | `true` | Emit the remediator's own event when remediation is applied |
 | `dry_run` | bool | `false` | Detect drift but never auto-apply |
 
 ## CLI Commands
@@ -161,7 +161,7 @@ Drift remediation emits events for:
 - Remediation apply started (before_apply)
 - Remediation completed (after_apply)
 
-Configure notification handlers in `notifications.yaml` to get alerts.
+To get alerts, list the events under `health.notify` in `settings.yaml` (see [Notifications](../configuration/notifications.md)). The remediator's own `drift_detected` and `after_apply` events carry an `automated` flag and the notifier skips them, because the detector and the apply already sent the same events. `notify_on_drift` and `notify_on_remediation` therefore control only the remediator's own handler events.
 
 ## Common Workflows
 
@@ -337,17 +337,18 @@ foundry infra drift history --limit 50 > weekly_drift_report.txt
 
 ### 5. Combine with Notifications
 
-Configure notifications for drift events:
+Send drift and apply events to a webhook or ntfy topic through `health.notify`:
 ```yaml
-# notifications.yaml
-notifications:
-  - type: email
-    events:
-      - drift_detected
-      - before_apply
-      - after_apply
-    recipients:
-      - devops@example.com
+# envs/<env>/settings.yaml
+health:
+  notify:
+    - name: ops
+      type: ntfy
+      url: https://ntfy.example.com/infra
+      events:
+        - drift_detected
+        - after_apply
+        - apply_failed
 ```
 
 ### 6. Test Before Scheduling

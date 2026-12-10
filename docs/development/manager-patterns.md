@@ -20,14 +20,14 @@ Managers inherit from `BaseManager` or `PathBasedManager` for consistent logging
 
 ## When to Use This
 
-- Creating managers that handle config, state, secrets, or notifications.
+- Creating managers that handle config, state, or secrets.
 - Building component managers/services for provider-specific workflows.
 - Ensuring consistent initialization/logging/error patterns.
 
 ## Quick Start
 
 - Use `BaseManager` for non-path managers (state, events).
-- Use `PathBasedManager` for path-centric managers (config, secrets, notifications).
+- Use `PathBasedManager` for path-centric managers (config, secrets).
 - Call `super().__init__()` first in constructors; follow the standard init order.
 
 ## Architecture Details
@@ -39,8 +39,7 @@ Managers inherit from `BaseManager` or `PathBasedManager` for consistent logging
   ├── EventManager
   └── PathBasedManager
       ├── ConfigManager
-      ├── SecretManager
-      └── NotificationManager
+      └── SecretManager
 
   Component Managers (3-layer)
   ├── BaseComponentManager

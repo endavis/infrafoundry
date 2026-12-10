@@ -882,7 +882,6 @@ class TestPackageEventsIntegration:
         with (
             patch("infrafoundry.core.orchestrator.StateManager"),
             patch("infrafoundry.core.orchestrator.PolicyEngine"),
-            patch("infrafoundry.core.orchestrator.NotificationManager"),
             patch("infrafoundry.core.orchestrator.AuditLogger"),
             patch("infrafoundry.core.orchestrator.ProviderRegistryService") as mock_prs,
         ):

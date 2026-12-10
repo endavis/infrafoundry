@@ -32,7 +32,7 @@ InfraFoundry standardizes managers, providers, and runners to keep logging, erro
 
 ## Architecture Details
 
-- **Module organization:** Core packages split into `core/config`, `core/state`, `core/dependencies`, `core/notifications`, `core/policy`, `core/validation_helpers`, `core/runners`, with re-exported public APIs for compatibility.
+- **Module organization:** Core packages split into `core/config`, `core/state`, `core/dependencies`, `core/policy`, `core/validation_helpers`, `core/runners`, with re-exported public APIs for compatibility.
 - **BaseManager:** Standard logging helpers, `_handle_error`, context manager support, and `cleanup()` contract.
 - **PathBasedManager:** Adds path resolution, directory creation, path validation, and env-var helpers for filesystem-centric managers.
 - **Provider mixins:**
