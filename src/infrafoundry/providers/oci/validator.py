@@ -456,7 +456,10 @@ class OCIValidator:
             return
 
         context = OCIApiContext(
-            resources=resources, compartment_ocid=compartment_ocid, region=region
+            resources=resources,
+            compartment_ocid=compartment_ocid,
+            tenancy_ocid=tenancy_ocid,
+            region=region,
         )
 
         try:

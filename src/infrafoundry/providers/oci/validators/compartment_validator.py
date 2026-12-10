@@ -75,6 +75,15 @@ class CompartmentValidator(SpecializedValidator[OCIApiContext]):
         if not compartment_ocid or compartments is None:
             return
 
+        if context.tenancy_ocid and compartment_ocid == context.tenancy_ocid:
+            # The compartment list holds only child compartments, never the root.
+            self.report.add_check(
+                check_name="oci_compartment_exists",
+                passed=True,
+                message=f"Compartment '{compartment_ocid}' is the root compartment (tenancy)",
+            )
+            return
+
         compartment_map = {c.get("id", ""): c.get("name", "") for c in compartments}
 
         if compartment_ocid in compartment_map:

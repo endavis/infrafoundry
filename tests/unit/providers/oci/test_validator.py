@@ -363,6 +363,20 @@ class TestValidateAPIReferences:
         assert image_ctx.resources == resources
         assert image_ctx.existing_images == images
 
+    def test_tenancy_ocid_reaches_compartment_context(self, validator: OCIValidator) -> None:
+        """The tenancy OCID is passed to the compartment validator's context."""
+        mock_client = MagicMock()
+        mock_client.list_resources.return_value = []
+        validator._create_client = MagicMock(return_value=mock_client)  # type: ignore[method-assign]
+        validator.compartment_validator.validate = MagicMock()  # type: ignore[method-assign]
+        validator.network_validator.validate = MagicMock()  # type: ignore[method-assign]
+        validator.image_validator.validate = MagicMock()  # type: ignore[method-assign]
+
+        validator._validate_api_references([])
+
+        ctx = validator.compartment_validator.validate.call_args.args[0]
+        assert ctx.tenancy_ocid == "ocid1.tenancy.oc1..example"
+
 
 class TestSafeList:
     """Tests for _safe_list helper."""
