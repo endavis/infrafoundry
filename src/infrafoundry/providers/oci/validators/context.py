@@ -17,6 +17,7 @@ class OCIApiContext(ValidationContext):
 
     Attributes:
         compartment_ocid: The compartment OCID from provider settings.
+        tenancy_ocid: The tenancy OCID, which is also the root compartment's OCID.
         compartments: Compartment dicts from the OCI API.
         existing_vcns: VCN dicts from the OCI API.
         existing_subnets: Subnet dicts from the OCI API.
@@ -26,6 +27,7 @@ class OCIApiContext(ValidationContext):
     """
 
     compartment_ocid: str
+    tenancy_ocid: str = ""
     compartments: list[dict[str, Any]] | None = None
     existing_vcns: list[dict[str, Any]] | None = None
     existing_subnets: list[dict[str, Any]] | None = None
