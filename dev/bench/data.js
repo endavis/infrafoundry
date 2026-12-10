@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796915640537,
+  "lastUpdate": 1796919014351,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -10796,6 +10796,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000005003905044396353",
             "extra": "mean: 86.94683442691603 usec\nrounds: 12345"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9e6d7220a9f9969759148d10a0a674799a7788a5",
+          "message": "refactor: remove the unreachable aws, azure and file secret mechanisms (merges PR #1887, addresses #1883)\n\nNo configuration, CLI command or loader could select the AWS Secrets\nManager or Azure Key Vault secret providers, or the file secret\nbackend: the package only ever imports SopsSecretProvider, and the\nenvironment's resolver never configures the file backend. They made the\nsecrets model look larger than it is and carried three runtime\ndependencies used nowhere else.\n\nRemove both providers, the file backend with its entry point, export\nand tests, their documentation pages and nav entries, and the boto3,\nazure-identity and azure-keyvault-secrets dependencies plus the dev\ndependency types-boto3. uv.lock only loses those packages and the ones\nthey alone pulled in; no other version changes. The architecture page\nrecords the removal, and the plugin design docs note the shipped\nbackends are env, env_secrets and bitwarden.\n\nAddresses #1883\n\nBREAKING CHANGE: AWSSecretsManagerProvider\n(infrafoundry.core.secrets.providers.aws), AzureKeyVaultProvider\n(infrafoundry.core.secrets.providers.azure) and FileSecretBackend\n(infrafoundry.secrets.backends.file, secret://file) are removed, along\nwith the boto3, azure-identity and azure-keyvault-secrets dependencies.\nUse SOPS files or secret://bitwarden instead.\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T16:09:20Z",
+          "tree_id": "00b3e81c7624de1ef4d0c095a36d50964e8bb446",
+          "url": "https://github.com/endavis/infrafoundry/commit/9e6d7220a9f9969759148d10a0a674799a7788a5"
+        },
+        "date": 1796919013425,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 45.90790314552406,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00027832082691428404",
+            "extra": "mean: 21.782741782609566 msec\nrounds: 46"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6161.6082154681235,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000015740651693265214",
+            "extra": "mean: 162.2952912665879 usec\nrounds: 6561"
           }
         ]
       }
