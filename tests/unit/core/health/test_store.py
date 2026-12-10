@@ -126,3 +126,28 @@ def test_ddl_compiles_for_postgresql() -> None:
 
     assert "health_check_results" in ddl
     assert len(index_ddl) == 3
+
+
+def test_last_known_skips_a_newer_skipped_row(manager: StateManager) -> None:
+    store = HealthStore(manager.SessionLocal)
+    store.record("r1", "prod", [_res("fw-prod", HealthStatus.OK)], T0)
+    store.record("r2", "prod", [_res("fw-prod", HealthStatus.SKIPPED)], T0 + timedelta(minutes=1))
+    store.record("r3", "test", [_res("fw-prod", HealthStatus.OFFLINE)], T0 + timedelta(minutes=2))
+
+    known = store.last_known("prod")
+
+    assert list(known) == [("connectivity", "fw-prod", None)]
+    assert known[("connectivity", "fw-prod", None)].run_id == "r1"
+    assert store.last_known("empty") == {}
+
+
+def test_last_run_times_is_newest_per_check_in_utc(manager: StateManager) -> None:
+    store = HealthStore(manager.SessionLocal)
+    store.record("r1", "prod", [_res("fw-prod", HealthStatus.OK)], T0)
+    store.record("r2", "prod", [_res("fw-prod", HealthStatus.SKIPPED)], T0 + timedelta(minutes=5))
+    store.record("r3", "test", [_res("fw-test", HealthStatus.OK)], T0 + timedelta(hours=1))
+
+    times = store.last_run_times("prod")
+
+    assert times == {"connectivity": T0 + timedelta(minutes=5)}
+    assert times["connectivity"].tzinfo is not None

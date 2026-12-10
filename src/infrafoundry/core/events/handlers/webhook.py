@@ -169,7 +169,7 @@ class WebhookHandler(BaseHandler):
 
         except Exception as e:
             duration = time.monotonic() - start_time
-            detail = f"{type(e).__name__} for {_redact_url(url)}" if url_is_secret else str(e)
+            detail = f"{type(e).__name__} for {redact_url(url)}" if url_is_secret else str(e)
             return EventResult(
                 success=False,
                 reason=f"Webhook error: {detail}",
@@ -238,7 +238,7 @@ class WebhookHandler(BaseHandler):
         return payload
 
 
-def _redact_url(url: str) -> str:
+def redact_url(url: str) -> str:
     """Reduce a URL to scheme and host, dropping path, query, userinfo and port."""
     try:
         parts = urlsplit(url)

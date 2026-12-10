@@ -219,7 +219,7 @@ Key commands (`foundry` via `uv run foundry ...`):
 - `deps sync --env <name> [--dry-run]` – install the unmet ones
 
 **Health group (`health`):**
-- `health check --env <name> [--checks <names>] [--json]` – run read-only health checks (connectivity) and record the results; exits 1 on a failure
+- `health check --env <name> [--checks <names>] [--due-only] [--unattended] [--json]` – run read-only health checks (connectivity), record the results and notify on status changes; exits 1 on a failure
 - `health status --env <name> [--history N] [--json]` – show the latest recorded health results
 
 **Provider group (`provider`):**

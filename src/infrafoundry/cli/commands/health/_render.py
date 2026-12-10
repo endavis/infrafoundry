@@ -4,6 +4,7 @@ from rich.markup import escape
 from rich.table import Table
 
 from infrafoundry.core.health.store import StoredResult
+from infrafoundry.core.health.transitions import Transition
 
 from ...utils import console
 
@@ -34,3 +35,15 @@ def render_table(rows: list[StoredResult], *, with_time: bool = False) -> None:
             cells.append(row.checked_at.strftime("%Y-%m-%d %H:%M:%S"))
         table.add_row(*cells)
     console.print(table)
+
+
+def render_transitions(transitions: list[Transition], muted: set[int]) -> None:
+    """Print one line per status transition; ``muted`` holds the indexes that were not sent."""
+    console.header("Status changes")
+    for index, t in enumerate(transitions):
+        old = t.old_status or "new"
+        suffix = " [dim](muted)[/dim]" if index in muted else ""
+        console.print(
+            f"  {escape(t.check_name)} {escape(t.target)}: "
+            f"{escape(old)} -> {escape(t.new_status)}{suffix}"
+        )

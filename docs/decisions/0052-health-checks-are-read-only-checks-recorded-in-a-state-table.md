@@ -34,5 +34,6 @@ Reusing the doctor hooks avoids a second set of per-provider connectivity code. 
 
 ## Related
 - Issue #1755; related #1753, #1760, #1874
+- [ADR-0054](0054-health-notifications-fire-on-transitions-derived-from-recorded-results.md) (notifications and scheduling built on these results, #1756)
 - ADR-0046, ADR-0023
 - Documentation: [Health Checks](../usage/health-checks.md)
