@@ -189,3 +189,4 @@ The Issue contains the full discussion; the ADR summarizes the outcome.
 | [0050](0050-openwrt-device-ssh-host-keys-are-recorded-in-the-config-repo-with-explicit-trust-on-first-use.md) | OpenWrt device SSH host keys are recorded in the config repo with explicit trust on first use | Accepted |
 | [0051](0051-generated-secrets-are-stored-in-a-secret-backend-one-vault-item-per-entry-selected-per-environment.md) | Generated secrets are stored in a secret backend, one vault item per entry, selected per environment | Accepted |
 | [0052](0052-health-checks-are-read-only-checks-recorded-in-a-state-table.md) | Health checks are read-only checks recorded in a state table | Accepted |
+| [0053](0053-config-and-secrets-edits-go-through-one-validated-committed-write-path.md) | Config and secrets edits go through one validated, committed write path | Accepted |

@@ -26,6 +26,7 @@ from infrafoundry.core.secrets.age_key_manager import create_sops_config
 
 from ...decorators import with_orchestrator
 from ...utils import console, raise_cli_error
+from ..config_edit_common import build_editor, run_edit
 
 
 @click.group()
@@ -680,3 +681,57 @@ def secrets_migrate(
         )
     if failed:
         sys.exit(1)
+
+
+def _stdin_is_tty() -> bool:
+    return sys.stdin.isatty()
+
+
+def _read_secret_value() -> str:
+    """Read a secret from a hidden prompt (terminal) or from stdin (pipe)."""
+    if _stdin_is_tty():
+        return str(click.prompt("Value", hide_input=True, confirmation_prompt=True))
+    text = sys.stdin.read()
+    return text.removesuffix("\n").removesuffix("\r")
+
+
+@secrets.command("set")
+@click.option("--env", "-e", required=True, help="Environment name (e.g., dev, prod)")
+@click.argument("file")
+@click.argument("key_path")
+@click.option("--no-commit", is_flag=True, help="Change the file but do not commit it")
+@click.option("--dry-run", is_flag=True, help="Run the checks without writing or committing")
+@with_orchestrator("Secrets set failed")
+def secrets_set(
+    _ctx: click.Context,
+    orchestrator: Orchestrator,
+    env: str,
+    file: str,
+    key_path: str,
+    no_commit: bool,
+    dry_run: bool,
+) -> None:
+    """Set one secret value in a SOPS-encrypted file of an environment.
+
+    FILE is relative to the environment directory. KEY_PATH is dotted. The value is never an
+    argument: it is read from a hidden prompt on a terminal, or from stdin when piped. It is
+    stored as a string and never printed.
+
+    The environment is validated offline after the change, which is reverted if validation
+    fails. Otherwise only that file is committed. Nothing is ever pushed. Plain files are
+    refused: use ``foundry config set``.
+
+    Examples:
+
+        foundry secrets set --env test secrets.yaml variables.admin_password
+
+        printf '%s' "$VALUE" | foundry secrets set --env test pkg/secrets.yaml variables.token
+    """
+    editor = build_editor(orchestrator, env)
+    secret = None if dry_run else _read_secret_value()
+    run_edit(
+        lambda: editor.set_secret_value(
+            file, key_path, secret, commit=not no_commit, dry_run=dry_run
+        ),
+        show_diff=False,
+    )

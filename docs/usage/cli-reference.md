@@ -53,6 +53,8 @@ InfraFoundry commands are organized into six domain groups plus two top-level ut
 | Compare two environments | `foundry config diff --env-a dev --env-b prod` |
 | Show resolved config | `foundry config show --env <env>` |
 | Create a new environment | `foundry config create <name>` |
+| Set one config value | `foundry config set --env <env> <file> <key.path> <value>` |
+| Set one secret value | `foundry secrets set --env <env> <file> <key.path>` |
 | Create from a blueprint | `foundry config new create <blueprint> <dir>` |
 | Export Proxmox config to YAML | `foundry provider proxmox export --env <env> --output <dir>` |
 | Dump raw Proxmox API state | `foundry provider proxmox dump --env <env> --output <file>.json` |
@@ -275,6 +277,33 @@ foundry config show --env dev --settings-only
 ```
 
 **Options:** `-e/--env TEXT` (required), `-p/--provider TEXT`, `-t/--resource-type TEXT`, `-r/--resource TEXT`, `--format [table|yaml|json]`, `--settings-only`
+
+### `config set`
+
+Set one value in a plain YAML file of an environment, validate it and commit it. `FILE` is relative
+to the environment directory (`envs/<env>/`), `KEY_PATH` is dotted (`vlans.0.mtu`) and `VALUE` is
+parsed as YAML, so `3` is a number and `[a, b]` a list. Comments, key order and quoting stay as
+they are. The same layer (`core/config_edit`, [ADR-0053](../decisions/0053-config-and-secrets-edits-go-through-one-validated-committed-write-path.md))
+backs `secrets set` and the planned web service.
+
+- It refuses a file outside the environment directory (`..`, an absolute path or a symlink out), a
+  missing file, a non-YAML file and an encrypted file (use `secrets set`).
+- Unless `--no-commit`, it refuses a directory that is not a git repository and a file with
+  uncommitted changes, before writing anything.
+- It changes the file, then validates the whole environment offline. If validation fails, the
+  file is restored, the errors are printed and the command exits 1.
+- It commits only that file, as `chore(<env>): set <key.path> in <file>`, and never pushes. If the
+  commit fails, the file is restored.
+- A missing last key is added next to its siblings; a missing intermediate key, a flow-style or
+  empty parent and a multi-document file are refused.
+
+```bash
+foundry config set --env test network/vlans.yaml vlans.0.mtu 9000
+foundry config set --env test settings.yaml defaults.enabled true --dry-run
+foundry config set --env prod settings.yaml defaults.enabled true --no-commit
+```
+
+**Options:** `-e/--env TEXT` (required), `--no-commit`, `--dry-run` (prints the diff, writes nothing)
 
 ### `config create`
 
@@ -1111,6 +1140,26 @@ foundry secrets migrate --env prod
 ```
 
 **Options:** `-e/--env TEXT` (required), `--dry-run`
+
+### `secrets set`
+
+Set one string value in a SOPS-encrypted file of an environment, validate it and commit it. `FILE`
+and `KEY_PATH` work as for [`config set`](#config-set), but the value is never an argument: it is
+read from a hidden prompt (asked twice) on a terminal, or from stdin when piped, with one trailing
+newline removed. It is stored as a string (`0123` and `true` stay strings), and it is never printed,
+logged or put in a commit message. Only encrypted bytes reach the disk.
+
+- It refuses a file that is not encrypted (use `config set`) and an empty value.
+- The checks, rollback and commit are those of `config set`; the file's encrypted bytes are
+  restored on a failure.
+- `--dry-run` runs the checks without reading a value.
+
+```bash
+foundry secrets set --env test secrets.yaml variables.admin_password
+printf '%s' "$TOKEN" | foundry secrets set --env test pkg/secrets.yaml variables.api_token
+```
+
+**Options:** `-e/--env TEXT` (required), `--no-commit`, `--dry-run`
 
 ---
 

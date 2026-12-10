@@ -13,6 +13,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
+import yaml
+from pydantic import ValidationError as PydanticValidationError
 from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
@@ -25,6 +27,7 @@ from infrafoundry.core.drift_detector import DriftDetector
 from infrafoundry.core.events import EventAbortedError, EventManager, EventType
 from infrafoundry.core.exceptions import (
     ConfigValidationError,
+    InfraFoundryError,
     OrphanedResourceConflictError,
     ProviderFilterError,
     TerraformError,
@@ -515,6 +518,35 @@ class ValidationOrchestrator:
 
         self._print_overall_summary(results)
         return results
+
+    def check_environment_offline(self, env_name: str) -> list[str]:
+        """Run the network-free validation of a whole environment and return its errors.
+
+        The config cache is cleared first, so a file edited since the last load is read
+        again. A load or parse failure is returned as one error.
+
+        Args:
+            env_name: Environment name.
+
+        Returns:
+            The error messages, each prefixed with the provider name; empty when valid.
+        """
+        self.config_manager.clear_cache()
+        try:
+            env_config = self.config_manager.load_environment(env_name)
+            if not env_config:
+                return [f"environment '{env_name}' not found"]
+            _all, resources_by_provider = self._load_resources(env_name)
+            batches = self._iter_provider_batches(resources_by_provider, None, False, env_name)
+            reports = self.validate_offline(env_config, batches, resources_by_provider)
+        except (InfraFoundryError, yaml.YAMLError, PydanticValidationError) as exc:
+            return [f"could not load environment '{env_name}': {exc}"]
+        return [
+            f"{name}: {result.message}"
+            for name, report in reports.items()
+            for result in report.results
+            if not result.passed and result.level == ValidationLevel.ERROR
+        ]
 
     def validate_offline(
         self,

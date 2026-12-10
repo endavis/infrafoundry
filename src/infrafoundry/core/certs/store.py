@@ -8,9 +8,7 @@ line or in a plaintext file, and a crash leaves either the old file or the new o
 from __future__ import annotations
 
 import json
-import os
 import re
-import shutil
 import subprocess  # nosec B404  # runs sops with list args
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -18,18 +16,21 @@ from typing import Any
 
 from infrafoundry.core.certs.models import CertificateStoreError
 from infrafoundry.core.exceptions import SecretError
+from infrafoundry.core.sops_edit import (
+    TEMP_MARK,
+    SopsEditError,
+    set_value,
+    sops_index,
+    temp_path,
+)
+from infrafoundry.core.sops_edit import unset_value as unset_edit
 from infrafoundry.core.ssh_host_key_store import ensure_secrets_file
 
 Run = Callable[..., "subprocess.CompletedProcess[Any]"]
 
 _KEY_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
-_TIMEOUT_SECONDS = 60
-TEMP_MARK = ".infrafoundry-new"
 
-
-def temp_path(path: Path) -> Path:
-    """Return the sibling copy ``sops set`` edits; it keeps the extension so sops reads YAML."""
-    return path.with_name(path.stem + TEMP_MARK + path.suffix)
+__all__ = ["TEMP_MARK", "SecretsWriter", "temp_path"]
 
 
 class SecretsWriter:
@@ -77,33 +78,16 @@ class SecretsWriter:
             )
         if not path.exists():
             raise CertificateStoreError(f"{path.name} does not exist")
-        index = "".join(f'["{k}"]' for k in keys)
-        temp = temp_path(path)
         try:
-            shutil.copy2(path, temp)
-            result = self._run(
-                ["sops", "set", "--value-stdin", str(temp), index],
-                input=json.dumps(value),
-                capture_output=True,
-                text=True,
-                timeout=_TIMEOUT_SECONDS,
-                check=False,
+            set_value(
+                path,
+                sops_index(keys),
+                json.dumps(value),
+                self._run,
+                what=f"writing {path.name}",
             )
-            if result.returncode != 0:
-                detail = (result.stderr or "").strip().splitlines()
-                raise CertificateStoreError(
-                    f"sops failed to write {path.name} (exit {result.returncode})"
-                    + (f": {detail[-1]}" if detail else "")
-                )
-            os.replace(temp, path)
-        except subprocess.TimeoutExpired:
-            raise CertificateStoreError(f"sops timed out writing {path.name}") from None
-        except OSError as exc:
-            raise CertificateStoreError(
-                f"could not write {path.name}: {exc.strerror or exc.__class__.__name__}"
-            ) from None
-        finally:
-            temp.unlink(missing_ok=True)
+        except SopsEditError as exc:
+            raise CertificateStoreError(str(exc)) from None
 
     def unset_value(self, path: Path, keys: Sequence[str]) -> None:
         """Remove the entry at ``keys`` from the encrypted file, atomically.
@@ -125,29 +109,12 @@ class SecretsWriter:
             )
         if not path.exists():
             raise CertificateStoreError(f"{path.name} does not exist")
-        index = "".join(f'["{k}"]' for k in keys)
-        temp = temp_path(path)
         try:
-            shutil.copy2(path, temp)
-            result = self._run(
-                ["sops", "unset", str(temp), index],
-                capture_output=True,
-                text=True,
-                timeout=_TIMEOUT_SECONDS,
-                check=False,
+            unset_edit(
+                path,
+                sops_index(keys),
+                self._run,
+                what=f"removing an entry from {path.name}",
             )
-            if result.returncode != 0:
-                detail = (result.stderr or "").strip().splitlines()
-                raise CertificateStoreError(
-                    f"sops failed to remove an entry from {path.name} (exit {result.returncode})"
-                    + (f": {detail[-1]}" if detail else "")
-                )
-            os.replace(temp, path)
-        except subprocess.TimeoutExpired:
-            raise CertificateStoreError(f"sops timed out editing {path.name}") from None
-        except OSError as exc:
-            raise CertificateStoreError(
-                f"could not edit {path.name}: {exc.strerror or exc.__class__.__name__}"
-            ) from None
-        finally:
-            temp.unlink(missing_ok=True)
+        except SopsEditError as exc:
+            raise CertificateStoreError(str(exc)) from None

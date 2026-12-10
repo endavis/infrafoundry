@@ -27,6 +27,7 @@ from typing import Any
 
 from infrafoundry.core.exceptions import SecretError
 from infrafoundry.core.provider import ResourceConfig
+from infrafoundry.core.sops_edit import sops_set
 from infrafoundry.core.ssh_host_keys import (
     HOST_KEYS_VARIABLE,
     host_key_entry,
@@ -330,9 +331,4 @@ def write_entry(
         raise SecretError(f"resource name '{name}' cannot name a host key")
     if index is None:
         index = f'["variables"]["{HOST_KEYS_VARIABLE}"]["{name}"]'
-    _run(
-        run,
-        ["sops", "set", "--value-stdin", str(path), index],
-        f"writing the host key of '{name}'",
-        json.dumps(entry),
-    )
+    sops_set(path, index, json.dumps(entry), run, what=f"writing the host key of '{name}'")

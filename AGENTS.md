@@ -163,6 +163,7 @@ Key commands (`foundry` via `uv run foundry ...`):
 - `config new create <blueprint> <dir>` – create infrastructure from blueprints
 - `config migrate --env <name> --provider <p> --component <c>` – migrate existing infra to config
 - `config schema <export|list|show>` – JSON schemas for IDE autocomplete
+- `config set --env <name> <file> <key.path> <value> [--no-commit] [--dry-run]` – set one value in a plain config file, validate offline and commit it
 
 **Infra group (`infra`):**
 - `infra doctor --env <name>` – validate infrastructure against provider APIs. Supports `--provider/-P <name>` (repeatable) to scope to specific provider(s).
@@ -202,6 +203,7 @@ Key commands (`foundry` via `uv run foundry ...`):
 - `secrets rotate --env <name>` – rotate encryption keys
 - `secrets host-keys --env <name>` – record the SSH host keys blueprint scripts pin for their VMs
 - `secrets migrate --env <name> [--dry-run]` – move generated certificates, ACME accounts and SSH host keys from SOPS into the secret backend
+- `secrets set --env <name> <file> <key.path> [--no-commit] [--dry-run]` – set one value in a SOPS file (from a prompt or stdin), validate offline and commit it
 
 **Certs group (`certs`):**
 - `certs status --env <name>` – show the state of the declared Let's Encrypt certificates
