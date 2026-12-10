@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796925758134,
+  "lastUpdate": 1796929744747,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -10910,6 +10910,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000006292422535437157",
             "extra": "mean: 116.98315757708163 usec\nrounds: 8948"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "294bcb74b0bb04b112dd01bf1880972f7ead519c",
+          "message": "fix: treat the tenancy ocid as the root compartment in the oci doctor (merges PR #1891, addresses #1890)\n\nThe compartment list the validator fetches holds only the tenancy's child\ncompartments, so a compartment_ocid set to the tenancy (the root\ncompartment) was reported as not found. The tenancy OCID now reaches the\nvalidator context and counts as an existing compartment.\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T19:08:17Z",
+          "tree_id": "defbb33c608a55239b92d1ce12116cb4077f9432",
+          "url": "https://github.com/endavis/infrafoundry/commit/294bcb74b0bb04b112dd01bf1880972f7ead519c"
+        },
+        "date": 1796929743199,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 82.96911997212283,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0005602804531202215",
+            "extra": "mean: 12.05267695181044 msec\nrounds: 83"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12538.170451195,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000010437687743153024",
+            "extra": "mean: 79.75645281682154 usec\nrounds: 14041"
           }
         ]
       }
