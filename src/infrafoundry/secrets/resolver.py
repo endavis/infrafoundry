@@ -114,12 +114,12 @@ class SecretResolver:
         The backend will be instantiated on first use.
 
         Args:
-            backend_name: Backend name (e.g., "env", "file", "vault")
+            backend_name: Backend name (e.g., "env", "env_secrets", "bitwarden")
             config: Backend-specific configuration
 
         Example:
             >>> resolver = SecretResolver()
-            >>> resolver.configure_backend('file', {'base_path': '/run/secrets'})
+            >>> resolver.configure_backend('env', {'prefix': 'APP_'})
         """
         self._backend_configs[backend_name] = config
         # Clear any cached backend instance
@@ -161,7 +161,7 @@ class SecretResolver:
         """Get or create a backend instance.
 
         Args:
-            backend_name: Backend name (e.g., "env", "file")
+            backend_name: Backend name (e.g., "env", "bitwarden")
 
         Returns:
             Backend instance

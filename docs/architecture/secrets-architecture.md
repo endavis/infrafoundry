@@ -39,7 +39,7 @@ manager.save_secret("envs/dev/settings.yaml", data)
 - **SecretManager:** Facade that injects a `SecretProvider`, manages per-environment locations, and exposes load/save.
 - **SecretProvider interface:** `load_secret(location) -> dict`, `save_secret(location, data) -> None`.
 - **Default provider:** `SopsSecretProvider` (file-based, age-encrypted, per-env keys).
-- **Extensibility:** Implement `SecretProvider` for Vault, AWS Secrets Manager, Azure Key Vault, etc.; inject into `SecretManager`.
+- **Extensibility:** Implement `SecretProvider` for example Vault; inject into `SecretManager`.
 - **Design principles:** Dependency injection, interface segregation, environment isolation, backend agnostic to callers.
 
 ## Validation and Checks
@@ -197,6 +197,10 @@ keys are not secret and are passed to scripts as `ssh_known_hosts`.
 - [Per-Package Secrets](../configuration/infrastructure-packages.md#per-package-secrets)
 - [Configuration Guide](../configuration/overview.md)
 - [Validation and Pre-Flight Checks](../usage/validation.md)
+
+## Removed providers
+
+`AWSSecretsManagerProvider` (`infrafoundry.core.secrets.providers.aws`), `AzureKeyVaultProvider` (`infrafoundry.core.secrets.providers.azure`) and the `secret://file` backend (`infrafoundry.secrets.backends.file`) were removed because no configuration could select them. Use SOPS files or `secret://bitwarden/...` instead.
 
 ## Troubleshooting
 

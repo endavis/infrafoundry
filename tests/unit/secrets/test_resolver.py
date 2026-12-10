@@ -1,11 +1,8 @@
 """Tests for secret resolver."""
 
-from pathlib import Path
-
 import pytest
 
 from infrafoundry.secrets.backends.env import EnvSecretBackend
-from infrafoundry.secrets.backends.file import FileSecretBackend
 from infrafoundry.secrets.resolver import (
     SECRET_URI_PATTERN,
     SecretResolutionError,
@@ -210,32 +207,6 @@ class TestSecretResolver:
 
         assert "db/password" not in caplog.text
         assert "secret123" not in caplog.text
-
-    def test_resolve_file_backend(self, tmp_path: Path) -> None:
-        """Test resolving secret from file backend."""
-        # Mock the registry
-        from infrafoundry.core.plugin_system import get_registry
-        from infrafoundry.core.plugin_system.plugin_type import PluginMetadata
-
-        registry = get_registry()
-        registry.register(
-            PluginMetadata(
-                name="file",
-                version="1.0.0",
-                plugin_type="secret_backend",
-                description="Test",
-                implementation=FileSecretBackend,
-            )
-        )
-
-        secret_file = tmp_path / "token"
-        secret_file.write_text("my-token\n")
-
-        resolver = SecretResolver()
-        resolver.configure_backend("file", {"base_path": str(tmp_path)})
-
-        value = resolver.resolve("secret://file/token")
-        assert value == "my-token"
 
     def test_resolve_backend_error(self) -> None:
         """Test error when backend fails."""
@@ -479,7 +450,8 @@ class TestRealRegistryDiscovery:
             resolver.configure_backend("env", {})
             resolver._get_backend("env")
 
-        assert {"env", "env_secrets", "file"} <= set(names)
+        assert {"env", "env_secrets", "bitwarden"} <= set(names)
+        assert "file" not in names
         assert sorted(m.name for m in registry.list_by_type("secret_backend")) == names
 
 

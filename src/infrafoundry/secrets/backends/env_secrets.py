@@ -15,9 +15,8 @@ The dotted-path lookup walks the dict by ``/``-split path:
     →  config["secrets"]["opnsense"]["carp_passwords"]["lan_carp_1"]
 
 This mirrors the shape of the existing ``EnvSecretBackend`` (env-var
-based) and ``FileSecretBackend`` (filesystem based); the only difference
-is the source of secret material (a dict held in memory vs. environment
-variables vs. files).
+based); the only difference is the source of secret material (a dict
+held in memory vs. environment variables).
 
 Example:
     >>> backend = EnvSecretsBackend(

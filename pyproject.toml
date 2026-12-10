@@ -22,9 +22,6 @@ dependencies = [
     "sqlalchemy>=2.0.51",
     "opnsense-openapi>=0.8.1",
     "pyinfra>=3.10.0",
-    "boto3>=1.43.67",
-    "azure-identity>=1.15.0",
-    "azure-keyvault-secrets>=4.11.0",
     "packaging>=24.0",
     "defusedxml>=0.7.1",
     "acme>=5.10.0",
@@ -53,7 +50,6 @@ dev = [
     "pyyaml>=6.0.4",
     "radon>=6.0",
     "ruff>=0.17.6",
-    "types-boto3>=1.43.67",
     "types-defusedxml>=0.7.0.20260504",
     "types-PyYAML>=6.0.12.20261122",
     "types-requests>=2.33.0.20260712",
@@ -101,7 +97,6 @@ aiqum = "infrafoundry.providers.aiqum:register"
 [project.entry-points."infrafoundry.secrets"]
 env = "infrafoundry.secrets.backends.env:register"
 env_secrets = "infrafoundry.secrets.backends.env_secrets:register"
-file = "infrafoundry.secrets.backends.file:register"
 bitwarden = "infrafoundry.secrets.backends.bitwarden:register"
 
 [build-system]

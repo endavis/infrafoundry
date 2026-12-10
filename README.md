@@ -17,7 +17,7 @@ A pluggable infrastructure code generator and orchestration framework that turns
 ## Features
 
 - **Providers:** AWS, ESXi, host (existing machines, configured with Ansible), Kubernetes, MikroTik, OCI, OpenWrt, OPNsense, Proxmox and Tailscale. Providers are pluggable, so you can add your own.
-- **Secrets:** SOPS/age, Vaultwarden/Bitwarden, AWS Secrets Manager and Azure Key Vault backends.
+- **Secrets:** SOPS/age and Vaultwarden/Bitwarden (`secret://bitwarden`), plus `secret://env` for values from the process environment.
 - **YAML-only configuration** that generates Terraform and Ansible artifacts.
 - **Separate config repos**, with GitHub and GitLab CI/CD examples.
 - **State and history tracking** in SQLite or PostgreSQL.
@@ -53,7 +53,7 @@ and set up secrets first (`uv run foundry secrets init`); see the
 - **Environments:** each environment (for example `dev` or `prod`) is a directory in the config repo with its own settings, resources and keys.
 - **Packages:** self-contained directories that bundle resource templates, variables and event handlers into one deployable unit. See [Infrastructure Packages](docs/configuration/infrastructure-packages.md).
 - **Blueprints:** reusable patterns that scaffold a configuration or service (`foundry config new create <blueprint> <dir>`). See [Blueprints](docs/configuration/blueprints.md).
-- **Secrets:** encrypted per environment with SOPS and age, or held in Vaultwarden, AWS Secrets Manager or Azure Key Vault. See [Secrets Architecture](docs/architecture/secrets-architecture.md).
+- **Secrets:** encrypted per environment with SOPS and age, or held in Vaultwarden/Bitwarden. See [Secrets Architecture](docs/architecture/secrets-architecture.md).
 
 ## Everyday Command Flow
 
