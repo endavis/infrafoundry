@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796912568653,
+  "lastUpdate": 1796915640537,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -10758,6 +10758,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000010783903771515293",
             "extra": "mean: 159.32561087547685 usec\nrounds: 6602"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ac1e5e8b1f263ed9bbf4e6d071dabf24bc969672",
+          "message": "feat: let secrets set write one field of a secret-backend reference (merges PR #1886, addresses #1882)\n\nfoundry secrets set --env <env> secret://<backend>/<item>/<field> sets\none field of an existing item in a writable secret backend (Bitwarden or\nVaultwarden today). The value comes from a hidden prompt or stdin, is\nnever printed, and is read back and compared after the write. Nothing is\ncommitted: the config repository is unchanged and the backend's item\nhistory is the record.\n\nBitwardenSecretBackend gains update_field and describe_field:\npassword, username and notes update the login and notes values that\nget_secret reads; a custom field keeps its type and a new one is added\nhidden; uri, totp and SSH-key fields are refused; a missing item is an\nerror and nothing is created. set_secret and write_item are unchanged.\n\nAn unconfigured or read-only backend is refused before a value is read.\nA reference that no config in the environment uses prints a warning.\n--dry-run reads no value, reports whether the item and field exist and\nrefuses what a real write would refuse. The SOPS form of the command is\nunchanged. ADR-0053 now records this second write target.\n\nAddresses #1882\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T15:13:02Z",
+          "tree_id": "82cf2aa58f0f3d4bffd4ccea484dc6300bb6f998",
+          "url": "https://github.com/endavis/infrafoundry/commit/ac1e5e8b1f263ed9bbf4e6d071dabf24bc969672"
+        },
+        "date": 1796915639733,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 73.65224225900852,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00034090997986618095",
+            "extra": "mean: 13.57731915999731 msec\nrounds: 75"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 11501.281289781278,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000005003905044396353",
+            "extra": "mean: 86.94683442691603 usec\nrounds: 12345"
           }
         ]
       }
