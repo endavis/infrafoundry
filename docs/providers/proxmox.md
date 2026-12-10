@@ -277,6 +277,50 @@ expression. The resolved value lands in the user-data and in Terraform state, so
 public material such as a public key. Only whole values match; a URI inside other text is left
 alone. On the AWS and OCI providers a URI stays literal, and a literal key works on all three.
 
+### Cloud-init network config
+
+Proxmox builds a VM's cloud-init network config from `ipconfig` and renames NIC 0 to `eth0`. On an
+image whose initramfs already brought the NIC up, for example Ubuntu 26.04, that rename fails and
+the config is never applied. Set `cloud_init_network: true` on the VM to have InfraFoundry write
+its own network config instead: NIC 0 is matched by MAC address and is not renamed, so it keeps its
+kernel name (for example `ens18`). The file is passed as `initialization.network_data_file_id`
+and Proxmox uses it in place of the config it would generate. `ip_config` and `dns` are rendered as
+before. The default (key unset or `false`) is the previous behavior.
+
+```yaml
+vms:
+  - name: web-01
+    target_node: node1
+    clone:
+      vm_id: 9000
+    cloud_init_network: true
+    cloud_init_extra:
+      packages: [curl]
+    network:
+      - bridge: vmbr0
+        macaddr: "02:00:00:00:00:01"
+    ipconfig: ip=192.0.2.10/24,gw=192.0.2.1
+    cloud_init_dns:
+      servers: [192.0.2.53]
+      domain: example.com
+```
+
+The config is written only when all of these hold; otherwise Proxmox keeps generating it and
+`foundry` warns with the reason:
+
+- the VM is not an `iso` VM and uploads a user-data snippet (`cloud_init_snippets`,
+  `cloud_init_extra` or `tailscale`); the network file goes on the same snippets storage and node;
+- `network[0]` has a `macaddr`, because Proxmox assigns a missing MAC only at create time;
+- the addressing is DHCP (`ipconfig` containing `dhcp`, or unset on a clone), or a static
+  `ip=<ipv4>/<prefix length>[,gw=<ipv4>]` together with `cloud_init_dns.servers`.
+
+Only NIC 0 is configured. DNS comes from DHCP or from `cloud_init_dns` (`servers` and `domain`),
+never from the Proxmox host, which is why the option is opt-in: a DHCP subnet that hands out no DNS
+server leaves the VM without one unless `cloud_init_dns` is set.
+
+`network_data_file_id` forces a new VM when it changes, so the VM resource ignores changes to it.
+Setting the key on an existing VM does not replace it; recreate the VM to get the config.
+
 ### Cloning a template in the same apply
 
 A `vm` whose `clone.vm_id` equals the `vmid` of a `template` in the same
@@ -315,7 +359,7 @@ To adopt:
    "1 to import" and that the remaining diff is acceptable.
 3. Apply, then remove the field (leaving it is harmless).
 
-Related resources are not imported: the cloud-init user-data file of a VM and
+Related resources are not imported: the cloud-init user-data and network-data files of a VM and
 the downloaded image file of a `download_image` template. Review their diff in
 the plan.
 

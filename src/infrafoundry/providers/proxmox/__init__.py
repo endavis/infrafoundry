@@ -30,6 +30,7 @@ from infrafoundry.core.types import ProxmoxProviderSettings
 from infrafoundry.core.validation import ValidationLevel, ValidationReport, run_validators
 from infrafoundry.core.validation_helpers import resolved_env_or_report
 
+from .cloud_init_network import build_network_data
 from .validator import ProxmoxValidator
 from .validators import (
     ContainerConfigValidator,
@@ -129,6 +130,21 @@ def _with_ip_tags(vm: ResourceConfig) -> ResourceConfig:
     merged = sorted({str(t) for t in tags or []} | set(addresses))
     result = copy.deepcopy(vm)
     result.config["tags"] = merged
+    return result
+
+
+def _with_cloud_init_network_data(vm: ResourceConfig) -> ResourceConfig:
+    """Add the rendered cloud-init network config as ``cloud_init_network_data`` (#1876).
+
+    Only a VM with ``cloud_init_network: true`` that meets the rules in
+    ``cloud_init_network.build_network_data`` gets it; any other VM is returned unchanged.
+    The template then uploads the file and passes it as ``network_data_file_id``.
+    """
+    data = build_network_data(vm.config)
+    if data is None:
+        return vm
+    result = copy.deepcopy(vm)
+    result.config["cloud_init_network_data"] = data
     return result
 
 
@@ -442,6 +458,7 @@ class ProxmoxProvider(
                 processed = self._process_cloud_init_snippets(vm)
                 processed = self._normalize_vm_config(processed)
                 processed = _with_ip_tags(processed)
+                processed = _with_cloud_init_network_data(processed)
                 regular_vms.append(processed)
 
         if regular_vms:

@@ -60,6 +60,7 @@ _TEMPLATE_NAME_PREFIXES = (
     "template_",
     "cloud_image_",
     "cloud_init_user_data_",
+    "cloud_init_network_data_",
 )
 
 _SDN_OBJECT_TYPE = re.compile(r"^proxmox_sdn_(zone|vnet)")

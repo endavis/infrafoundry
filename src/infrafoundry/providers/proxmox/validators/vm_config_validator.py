@@ -8,6 +8,7 @@ from typing import Any, override
 
 from infrafoundry.core.protocols import SpecializedValidator
 from infrafoundry.core.validation import ValidationLevel, ValidationReport
+from infrafoundry.providers.proxmox.cloud_init_network import fallback_reason
 from infrafoundry.providers.proxmox.validators.context import ProxmoxConfigContext
 from infrafoundry.providers.proxmox.validators.import_id import import_id_problems
 
@@ -98,6 +99,7 @@ class VMConfigValidator(SpecializedValidator[ProxmoxConfigContext]):
             self._validate_import_id(name, resource.import_id, config)
             self._validate_agent_timeout(name, config)
             self._validate_ip_tags(name, config)
+            self._validate_cloud_init_network(name, config)
             self._validate_ip_addresses(name, config)
 
     def _validate_ip_addresses(self, name: str, config: dict[str, Any]) -> None:
@@ -128,6 +130,37 @@ class VMConfigValidator(SpecializedValidator[ProxmoxConfigContext]):
                 f"VM '{name}': ip_tags '{config['ip_tags']}' is invalid. Must be true or false."
             ),
             level=ValidationLevel.ERROR,
+        )
+
+    def _validate_cloud_init_network(self, name: str, config: dict[str, Any]) -> None:
+        """Error if cloud_init_network is not a boolean; warn when the opt-in cannot apply."""
+        if "cloud_init_network" not in config:
+            return
+        value = config["cloud_init_network"]
+        if not isinstance(value, bool):
+            self._error(
+                name,
+                "cloud_init_network",
+                f"cloud_init_network '{value}' is invalid. Must be true or false.",
+            )
+            return
+        if "ova_source" in config or "disk_image_source" in config:
+            return
+        # User-data is only built at generation time; any source of it counts here.
+        probe = dict(config)
+        if any(k in config for k in ("cloud_init_snippets", "cloud_init_extra", "tailscale")):
+            probe["cloud_init_user_data"] = ""
+        reason = fallback_reason(probe)
+        if reason is None:
+            return
+        self.report.add_check(
+            check_name=f"proxmox_vm_{name}_cloud_init_network",
+            passed=False,
+            message=(
+                f"VM '{name}': cloud_init_network is set but not applied: {reason}. "
+                "Proxmox keeps generating the network config."
+            ),
+            level=ValidationLevel.WARNING,
         )
 
     def _validate_agent_timeout(self, name: str, config: dict[str, Any]) -> None:
