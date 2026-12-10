@@ -11,6 +11,7 @@ import click
 
 from infrafoundry.core import ssh_host_key_store as host_key_store
 from infrafoundry.core.certs.store import SecretsWriter
+from infrafoundry.core.config_edit import ConfigEditError
 from infrafoundry.core.exceptions import InfraFoundryError, SecretError
 from infrafoundry.core.generated_secrets import (
     GeneratedSecretStore,
@@ -26,7 +27,7 @@ from infrafoundry.core.secrets.age_key_manager import create_sops_config
 
 from ...decorators import with_orchestrator
 from ...utils import console, raise_cli_error
-from ..config_edit_common import build_editor, run_edit
+from ..config_edit_common import build_backend_editor, build_editor, run_edit
 
 
 @click.group()
@@ -697,8 +698,8 @@ def _read_secret_value() -> str:
 
 @secrets.command("set")
 @click.option("--env", "-e", required=True, help="Environment name (e.g., dev, prod)")
-@click.argument("file")
-@click.argument("key_path")
+@click.argument("file", metavar="FILE|SECRET_URI")
+@click.argument("key_path", required=False)
 @click.option("--no-commit", is_flag=True, help="Change the file but do not commit it")
 @click.option("--dry-run", is_flag=True, help="Run the checks without writing or committing")
 @with_orchestrator("Secrets set failed")
@@ -707,11 +708,11 @@ def secrets_set(
     orchestrator: Orchestrator,
     env: str,
     file: str,
-    key_path: str,
+    key_path: str | None,
     no_commit: bool,
     dry_run: bool,
 ) -> None:
-    """Set one secret value in a SOPS-encrypted file of an environment.
+    """Set one secret value in a SOPS-encrypted file, or one field of a backend item.
 
     FILE is relative to the environment directory. KEY_PATH is dotted. The value is never an
     argument: it is read from a hidden prompt on a terminal, or from stdin when piped. It is
@@ -721,12 +722,25 @@ def secrets_set(
     fails. Otherwise only that file is committed. Nothing is ever pushed. Plain files are
     refused: use ``foundry config set``.
 
+    With a ``secret://<backend>/<key>`` reference instead of FILE KEY_PATH, one field of an
+    existing item in a writable secret backend is set. The value is read back and compared;
+    nothing is committed (the backend keeps the item history) and ``--no-commit`` is ignored.
+
     Examples:
 
         foundry secrets set --env test secrets.yaml variables.admin_password
 
+        printf '%s' "$VALUE" | foundry secrets set --env test secret://bitwarden/app-db/password
+
         printf '%s' "$VALUE" | foundry secrets set --env test pkg/secrets.yaml variables.token
     """
+    if file.startswith("secret://"):
+        if key_path is not None:
+            raise click.UsageError("a secret:// reference takes no KEY_PATH")
+        _set_backend_secret(orchestrator, env, file, dry_run)
+        return
+    if key_path is None:
+        raise click.UsageError("Missing argument 'KEY_PATH'.")
     editor = build_editor(orchestrator, env)
     secret = None if dry_run else _read_secret_value()
     run_edit(
@@ -734,4 +748,35 @@ def secrets_set(
             file, key_path, secret, commit=not no_commit, dry_run=dry_run
         ),
         show_diff=False,
+    )
+
+
+def _set_backend_secret(orchestrator: Orchestrator, env: str, uri: str, dry_run: bool) -> None:
+    """Set one field of a secret-backend item, or report what a dry run would do."""
+    try:
+        with build_backend_editor(orchestrator, env) as editor:
+            target = editor.target(uri)
+            if not target.referenced:
+                console.print(
+                    f"Warning: no config in environment '{env}' references {uri}; "
+                    "setting it anyway.",
+                    markup=False,
+                )
+            if dry_run:
+                state = editor.inspect(target)
+                action = "set" if state.field_exists else "add"
+                console.print(
+                    f"Dry run: would {action} {uri} in backend '{target.backend}' "
+                    f"(item exists: yes, field exists: {'yes' if state.field_exists else 'no'}). "
+                    "Nothing was read or written.",
+                    markup=False,
+                )
+                return
+            editor.write(target, _read_secret_value())
+    except ConfigEditError as exc:
+        raise click.ClickException(str(exc)) from None
+    console.print(
+        f"Set {uri} in backend '{target.backend}'. No commit: the config repository is "
+        "unchanged; the backend's item history is the record.",
+        markup=False,
     )

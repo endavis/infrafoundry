@@ -481,3 +481,12 @@ class TestRealRegistryDiscovery:
 
         assert {"env", "env_secrets", "file"} <= set(names)
         assert sorted(m.name for m in registry.list_by_type("secret_backend")) == names
+
+
+def test_get_backend_returns_the_configured_instance() -> None:
+    resolver = SecretResolver()
+    resolver.configure_backend("env_secrets", {"secrets": {}})
+    backend = resolver.get_backend("env_secrets")
+    assert backend is resolver.get_backend("env_secrets")
+    with pytest.raises(SecretResolutionError, match="not configured"):
+        resolver.get_backend("nope")

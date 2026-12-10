@@ -143,6 +143,20 @@ class SecretResolver:
             except Exception as e:
                 logger.warning(f"Error closing backend {backend_name}: {e}")
 
+    def get_backend(self, backend_name: str) -> SecretBackend:
+        """Return the configured backend instance, creating it on first use.
+
+        Args:
+            backend_name: Backend name (e.g., "bitwarden")
+
+        Returns:
+            Backend instance
+
+        Raises:
+            SecretResolutionError: If the backend is not configured or cannot be loaded
+        """
+        return self._get_backend(backend_name)
+
     def _get_backend(self, backend_name: str) -> SecretBackend:
         """Get or create a backend instance.
 

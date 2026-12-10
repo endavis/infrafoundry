@@ -204,6 +204,7 @@ Key commands (`foundry` via `uv run foundry ...`):
 - `secrets host-keys --env <name>` – record the SSH host keys blueprint scripts pin for their VMs
 - `secrets migrate --env <name> [--dry-run]` – move generated certificates, ACME accounts and SSH host keys from SOPS into the secret backend
 - `secrets set --env <name> <file> <key.path> [--no-commit] [--dry-run]` – set one value in a SOPS file (from a prompt or stdin), validate offline and commit it
+- `secrets set --env <name> secret://<backend>/<key> [--dry-run]` – write one field of a writable secret-backend item (no commit)
 
 **Certs group (`certs`):**
 - `certs status --env <name>` – show the state of the declared Let's Encrypt certificates

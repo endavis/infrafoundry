@@ -8,6 +8,7 @@ from collections.abc import Callable
 import click
 
 from infrafoundry.core.config_edit import (
+    BackendSecretEditor,
     ConfigEditError,
     ConfigEditor,
     ConfigEditValidationError,
@@ -30,6 +31,18 @@ def build_editor(orchestrator: Orchestrator, env: str) -> ConfigEditor:
         env,
         validate=lambda: orchestrator.validate_offline_errors(env),
     )
+
+
+def build_backend_editor(orchestrator: Orchestrator, env: str) -> BackendSecretEditor:
+    """Build the editor that writes one field of a secret-backend item for ``env``.
+
+    Args:
+        orchestrator: The orchestrator of the run.
+        env: Environment name.
+    """
+    config_manager = orchestrator.config_manager
+    env_config = config_manager.load_environment(env)
+    return BackendSecretEditor(config_manager.base_dir / env, env, env_config)
 
 
 def run_edit(edit: Callable[[], EditResult], *, show_diff: bool) -> None:
