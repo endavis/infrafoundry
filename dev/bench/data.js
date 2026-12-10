@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796936304909,
+  "lastUpdate": 1796942704088,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -11024,6 +11024,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000017398679521198518",
             "extra": "mean: 80.80709431908245 usec\nrounds: 13836"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a307073f6e62739dd30d5745f4fcbdb11969fc70",
+          "message": "fix: deliver orchestration events through the health.notify notifiers (merges PR #1896, addresses #1895)\n\nThe environment notifications block was parsed but never reached the\nnotification manager, so configured channels received nothing and nothing\nwarned. Orchestration events (drift, policy, plan/apply/destroy failures\nand completions) now go to the health.notify notifiers that opt in with an\nevents: list, reusing their secret:// resolution and delivery. Payloads\ncarry whitelisted, scrubbed fields only; remediator re-emits are skipped;\na setup or delivery failure warns and never changes a run's result. The\nnotifications block is deprecated and ignored, with a warning on load and\nin config doctor. The unused NotificationManager and its notifiers are\nremoved. ADR-0055 records the decision; the notifications, drift and health\ndocs describe the new path and the migration.\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T22:44:14Z",
+          "tree_id": "df1573a45ef44da687a198111eca11a766c32ffb",
+          "url": "https://github.com/endavis/infrafoundry/commit/a307073f6e62739dd30d5745f4fcbdb11969fc70"
+        },
+        "date": 1796942702325,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 64.82704594493622,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0003081347664711884",
+            "extra": "mean: 15.425660469696478 msec\nrounds: 66"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10324.718528703032,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000007041986404206057",
+            "extra": "mean: 96.85494061847493 usec\nrounds: 10963"
           }
         ]
       }
