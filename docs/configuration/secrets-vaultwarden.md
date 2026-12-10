@@ -9,6 +9,8 @@ tags:
 
 # Bitwarden / Vaultwarden secret backend
 
+For which secrets belong in the vault and which in SOPS files, see [Where secrets live](where-secrets-live.md). This page is the vault reference.
+
 The `bitwarden` backend resolves `secret://bitwarden/<item>/<field>` from a Bitwarden or Vaultwarden vault, read-only. It works wherever `secret://sops/...` works: provider settings, OPNsense component configs, collector devices, the `env:` block of script handlers and whole-value package variables (both resolved when the handler runs, see [below](#package-variables)), the Terraform and Ansible secret bridges, and whole-value URIs in a Proxmox VM's `cloud_init_extra` (see [below](#using-vault-values-in-terraform_secrets-and-host-tailscale-auth)). The design is recorded in [ADR-0034](../decisions/0034-a-bitwarden-secret-backend-resolves-through-the-bw-cli-with-private-per-run-cli-state.md).
 
 ## Prerequisites
@@ -53,7 +55,7 @@ Provider settings resolve for every provider, wherever the provider reads them: 
 - The Terraform environment variable builder resolves only the settings keys it maps to a variable.
 - For a provider with instances (OPNsense `firewalls:`, Kubernetes `clusters:`), only the shared top-level keys and the checked instance's entry are resolved. A URI that cannot be resolved is reported once per instance, labelled with the instance name, and never fails a sibling instance.
 
-Provider settings also accept `secret://env/<VAR>`, which reads the controller's own environment. The name is uppercased and `/` becomes `_`, so `secret://env/oci/user_ocid` reads `OCI_USER_OCID`. A variable that is not set fails with the URI and the variable name, never a value; the offline checks report it the same way (skipped when presence is not checked). Only provider settings accept `env`; the bridges and config fields do not.
+Provider settings also accept `secret://env/<VAR>`, which reads the controller's own environment. The name is uppercased and `/` becomes `_`, so `secret://env/oci/user_ocid` reads `OCI_USER_OCID`. A variable that is not set fails with the URI and the variable name, never a value; the offline checks report it the same way (skipped when presence is not checked). Only provider settings and the vault's bootstrap credentials accept `env`; the bridges and config fields do not (see [Where secrets live](where-secrets-live.md#the-three-pointers)).
 
 ### Credential sources
 
@@ -131,7 +133,7 @@ Plan-time validation and `infra doctor` stay offline. A `sops` URI is checked ag
 
 ## Package variables
 
-A package variable (in `infrafoundry.yml` or the package's `secrets.yaml`) that is wholly a `secret://<backend>/<key>` URI resolves when a script handler runs. The script gets the resolved value in `INFRAFOUNDRY_VAR_<key>` and in `INFRAFOUNDRY_PACKAGE_VARS`, and a jumphost run gets it in the JSON sent over stdin. Only `env_secrets` and (when configured) `bitwarden` are allowed, never `env`. The vault is queried only when a handler runs with such a variable.
+A package variable (in `infrafoundry.yml` or the package's `secrets.yaml`) that is wholly a `secret://<backend>/<key>` URI resolves when a script handler runs. The script gets the resolved value in `INFRAFOUNDRY_VAR_<key>` and in `INFRAFOUNDRY_PACKAGE_VARS`, and a jumphost run gets it in the JSON sent over stdin. Only `sops` (its deprecated alias `env_secrets` also works) and (when configured) `bitwarden` are allowed, never `env`. The vault is queried only when a handler runs with such a variable.
 
 - Resource templates render the URI unchanged and never the resolved value, so no vault value is written to `generated/`. Use the variable only in fields that accept a whole URI: `terraform_secrets`, a Proxmox VM's `cloud_init_extra`, handler `env:` and component configs.
 - A URI embedded in a longer string, or nested in a list or dict variable, is not resolved. Plan-time validation warns when a URI variable is used inside a larger string of a resource config.
@@ -182,7 +184,7 @@ For each entry the order is: write the vault item, read it back and compare it, 
 
 ## Security notes
 
-- The master password is needed to decrypt the vault. Keep it in a masked CI variable or in SOPS, never in `settings.yaml`.
+- The master password is needed to decrypt the vault. Keep it in a masked CI variable or in SOPS, never in `settings.yaml` (see [the bootstrap chain](where-secrets-live.md#the-bootstrap-chain)).
 - Exceptions and logs carry at most the `bw` subcommand, the item or field reference and a reason. `bw` stderr is discarded, because a failed request makes it print a stack trace.
 - Resolved values reach providers in memory. For Terraform they travel as `TF_VAR_*` and are never written to generated `.tf` files; a value still lands in the Terraform state, as with any secret.
 - `secret://bitwarden/...` resolution is read-only. The only writes are the generated-secret store below, which creates and edits items under its own prefix and nowhere else.
