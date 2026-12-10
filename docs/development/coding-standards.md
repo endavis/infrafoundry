@@ -34,7 +34,7 @@ Guidelines for exceptions, typing, structure, testing, and docs to keep InfraFou
 
 - **Exception handling:** Use specific exceptions first; fallback to `InfraFoundryError`; final `Exception` only as last resort. `InfraFoundryError` supports `context` for debugging. CLI: use `raise_cli_error` for user-facing errors.
 - **Typing:** Full annotations on params/returns; avoid `Any` unless necessary; prefer modern hints (`list[str]`, `dict[str, str]`, `X | None`); use `@override` on implementations.
-- **Structure:** Follow package organization (`core/config`, `core/state`, `core/dependencies`, `core/notifications`, `core/policy`, `core/validation_helpers`, `core/runners`); re-export public APIs via `__init__.py` for compatibility.
+- **Structure:** Follow package organization (`core/config`, `core/state`, `core/dependencies`, `core/policy`, `core/validation_helpers`, `core/runners`); re-export public APIs via `__init__.py` for compatibility.
 - **Managers/providers:** Inherit `BaseManager`/`PathBasedManager`; use mixins (TemplateRendererMixin/ResourceGrouperMixin) to avoid duplication; call `super().__init__()`.
 - **Error patterns:** Defensive catches in events/notifications/orchestration to avoid crashes; record failures in state and re-raise when appropriate.
 - **Logging:** Use structured/log-level appropriate logging; avoid print in core logic.

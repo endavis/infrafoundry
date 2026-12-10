@@ -57,8 +57,9 @@ Each manager has a single, well-defined responsibility:
 - **`EventManager`** (`src/infrafoundry/core/events/`)
   Sole responsibility: Dispatch lifecycle events to subscribers
 
-- **`NotificationManager`** (`src/infrafoundry/core/notifications/manager.py`)
-  Sole responsibility: Route events to notification channels (Slack, webhooks)
+- **`EventNotifier`** (`src/infrafoundry/core/health/event_notify.py`)
+  Sole responsibility: Deliver opted-in orchestration events to the `health.notify` notifiers
+  (replaced `NotificationManager`, #1895)
 
 ##### Workflow Orchestrators
 

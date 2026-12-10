@@ -492,7 +492,6 @@ pytest_add_cli_args_test_selection = [
     "tests/unit/test_managed_set.py",
     "tests/unit/test_manifest_utils.py",
     "tests/unit/test_minio_blueprint.py",
-    "tests/unit/test_notifications.py",
     "tests/unit/test_oci_k3s_cluster_blueprint.py",
     "tests/unit/test_oci_k3s_cluster_bootstrap.py",
     "tests/unit/test_oci_k3s_cluster_compartment.py",

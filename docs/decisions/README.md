@@ -191,3 +191,4 @@ The Issue contains the full discussion; the ADR summarizes the outcome.
 | [0052](0052-health-checks-are-read-only-checks-recorded-in-a-state-table.md) | Health checks are read-only checks recorded in a state table | Accepted |
 | [0053](0053-config-and-secrets-edits-go-through-one-validated-committed-write-path.md) | Config and secrets edits go through one validated, committed write path | Accepted |
 | [0054](0054-health-notifications-fire-on-transitions-derived-from-recorded-results.md) | Health notifications fire on transitions derived from recorded results | Accepted |
+| [0055](0055-orchestration-events-notify-through-healthnotify-notifiers.md) | Orchestration events notify through health.notify notifiers | Accepted |

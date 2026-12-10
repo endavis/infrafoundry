@@ -169,7 +169,10 @@ class SecretStoreConfig(BaseModel):
 
 
 class NotificationChannelConfig(BaseModel):
-    """Configuration for a single notification channel."""
+    """Configuration for a single notification channel.
+
+    Deprecated and ignored: use ``health.notify`` with an ``events:`` list (#1895).
+    """
 
     name: str
     type: str  # webhook, slack, email
@@ -180,7 +183,10 @@ class NotificationChannelConfig(BaseModel):
 
 
 class NotificationsConfig(BaseModel):
-    """Configuration for notifications in an environment."""
+    """Configuration for notifications in an environment.
+
+    Deprecated and ignored: use ``health.notify`` with an ``events:`` list (#1895).
+    """
 
     channels: list[NotificationChannelConfig] = Field(default_factory=list)
 
@@ -226,10 +232,24 @@ class HealthCheckScheduleConfig(BaseModel):
         return value
 
 
+NotifyEvent = Literal[
+    "drift_detected",
+    "policy_violation",
+    "policy_check_failed",
+    "plan_failed",
+    "after_apply",
+    "apply_failed",
+    "after_destroy",
+    "destroy_failed",
+]
+
+
 class HealthNotifierConfig(BaseModel):
     """One ``health.notify`` entry: a webhook or an ntfy topic.
 
     ``url``, ``token`` and each ``headers`` value may be a whole ``secret://`` URI.
+    ``events`` opts the notifier in to orchestration events (#1895); health transitions go to
+    every notifier regardless.
     """
 
     name: str = Field(pattern=_HEALTH_NAME_PATTERN)
@@ -238,12 +258,20 @@ class HealthNotifierConfig(BaseModel):
     headers: dict[str, str] = Field(default_factory=dict)
     token: str | None = None
     timeout: int = Field(default=10, ge=1, le=60)
+    events: list[NotifyEvent] = Field(default_factory=list)
 
     @field_validator("url")
     @classmethod
     def _valid_url(cls, value: str) -> str:
         if not value.startswith(("http://", "https://", "secret://")):
             raise ValueError("url must start with http://, https:// or secret://")
+        return value
+
+    @field_validator("events")
+    @classmethod
+    def _unique_events(cls, value: list[NotifyEvent]) -> list[NotifyEvent]:
+        if len(set(value)) != len(value):
+            raise ValueError("events must not contain duplicates")
         return value
 
     @model_validator(mode="after")
@@ -329,8 +357,12 @@ class EnvironmentConfig(BaseModel):
     hooks: HooksConfig | None = None
     # Event handlers registered from settings.yaml (event_type -> handler configs)
     events: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
-    # Notification channels for this environment
-    notifications: NotificationsConfig | None = None
+    # Deprecated and ignored: use ``health.notify`` with ``events:`` (#1895)
+    notifications: NotificationsConfig | None = Field(
+        default=None,
+        description="Deprecated, use health.notify with an events: list (#1895)",
+        json_schema_extra={"deprecated": True},
+    )
     # Infrastructure as Code tool selection (terraform or opentofu)
     iac_tool: IaCTool = IaCTool.TERRAFORM
     # Read-only collectors for unmanaged network devices (``infra collect``)

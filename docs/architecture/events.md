@@ -44,8 +44,8 @@ InfraFoundry implements a synchronous publish-subscribe event system for orchest
                     │            │            │
                     v            v            v
               ┌──────────┐ ┌──────────┐ ┌──────────┐
-              │Notification│State     │ Audit    │
-              │Manager   │ │Manager   │ │Logger   │
+              │Event     │ │State     │ │Audit     │
+              │Notifier  │ │Manager   │ │Logger    │
               └──────────┘ └──────────┘ └──────────┘
 ```
 
@@ -136,14 +136,14 @@ Categorized event types for different lifecycle phases and operations.
 
 ### Built-in Consumers
 
-#### NotificationManager
+#### EventNotifier
 
-Forwards events to configured notification channels (email, Slack, webhooks).
+Forwards events to the `health.notify` notifiers (webhooks and ntfy topics) that opted in.
 
 **Subscription:**
-- Subscribes to all events via `subscribe_all()`
-- Filters based on notification configuration
-- Routes to appropriate channels
+- Subscribes to the events a notifier can list under `events:` via `subscribe()`
+- Resolves the notifiers of an environment once, on its first matching event
+- Never raises: a delivery failure prints a warning
 
 #### StateManager
 

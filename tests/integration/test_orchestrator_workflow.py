@@ -209,10 +209,10 @@ class TestOrchestratorWorkflow:
         assert output_dir.is_dir()
         assert orchestrator.output_dir == output_dir
 
-    def test_notification_manager_integration(
+    def test_event_notifier_integration(
         self, mock_config_dir: Any, mock_secret_manager: SecretManager, temp_dir: Path
     ) -> None:
-        """Test that notification manager is initialized."""
+        """Test that the event notifier is initialized."""
         config = ConfigManager(mock_config_dir / "envs")
         output_dir = temp_dir / "output"
 
@@ -221,8 +221,8 @@ class TestOrchestratorWorkflow:
             output_dir=output_dir,
         )
 
-        # Notification manager should exist
-        assert orchestrator.notification_manager is not None
+        # Event notifier should exist
+        assert orchestrator.event_notifier is not None
 
     def test_default_state_manager_created(
         self, mock_config_dir: Any, mock_secret_manager: SecretManager, temp_dir: Path

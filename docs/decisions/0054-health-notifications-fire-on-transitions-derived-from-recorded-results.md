@@ -35,4 +35,5 @@ Deriving changes from the immutable results table keeps the schema stable and ne
 ## Related
 - Issue #1756; related #1755, #1760
 - ADR-0052
+- Extended by ADR-0055 (#1895): orchestration events use the same notifiers
 - Documentation: [Health Checks](../usage/health-checks.md)

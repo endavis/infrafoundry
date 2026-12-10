@@ -24,12 +24,12 @@ from infrafoundry.core.config.backend_config import BackendConfig
 from infrafoundry.core.dependencies import DependencyGraph
 from infrafoundry.core.deployment_executor import DeploymentExecutor, default_max_workers
 from infrafoundry.core.drift_detector import DriftDetector
-from infrafoundry.core.events import Event, EventManager, EventType
+from infrafoundry.core.events import EventManager
 from infrafoundry.core.exceptions import ProviderFilterError, ResourceFilterError
 from infrafoundry.core.execution_planner import ExecutionPlanner
+from infrafoundry.core.health.event_notify import EventNotifier
 from infrafoundry.core.health.types import HealthContext
 from infrafoundry.core.hooks import HookManager
-from infrafoundry.core.notifications import NotificationManager
 from infrafoundry.core.orchestrator_workflows import (
     ApplyOrchestrator,
     DestroyOrchestrator,
@@ -102,9 +102,12 @@ class Orchestrator:
             state_manager: State manager instance (creates default if None)
             event_manager: Event manager instance (creates default if None)
             policy_dir: Directory containing policy files (defaults to ./policies)
-            notifications_config: Path to notifications config file
+            notifications_config: Ignored; deprecated (#1895). Orchestration events are
+                delivered through the ``health.notify`` notifiers.
             strict_config: Configuration for strict-mode safeguards
         """
+        # Kept only so the public constructor signature does not change (#1895).
+        del notifications_config
         self.config_manager = config_manager
         self.output_dir = output_dir or output_root()
         self.output_dir.mkdir(parents=True, exist_ok=True)
@@ -120,7 +123,8 @@ class Orchestrator:
         # Script handlers resolve secret:// values in their env block through this (#1833)
         self.event_manager.env_config_loader = self.config_manager.load_environment
         self.policy_engine = PolicyEngine(policy_dir)
-        self.notification_manager = NotificationManager(notifications_config)
+        # Orchestration events go to the opted-in health.notify notifiers (#1895)
+        self.event_notifier = EventNotifier(self.config_manager.load_environment, self.console)
 
         # Initialize audit logger with event bus subscription
         self.audit_logger = AuditLogger(
@@ -230,8 +234,8 @@ class Orchestrator:
             get_providers=self._get_providers,
         )
 
-        # Subscribe notification manager to events
-        self._setup_notifications()
+        # Subscribe the event notifier to the events notifiers can opt in to
+        self.event_notifier.subscribe(self.event_manager)
 
     def _get_current_user(self) -> str:
         """Get current system user."""
@@ -254,20 +258,6 @@ class Orchestrator:
     ) -> None:
         """Wrapper for check_policies to match PlanOrchestrator interface."""
         self.check_policies(env_name, resources, enforce=enforce)
-
-    def _setup_notifications(self) -> None:
-        """Set up notification handlers for events."""
-        if not self.notification_manager or not self.notification_manager.channels:
-            return
-
-        # Subscribe to all events
-        def event_handler(event: Event) -> None:
-            """Forward events to notification manager."""
-            self.notification_manager.notify(event.event_type.value, event.environment, event.data)
-
-        # Subscribe to all event types
-        for event_type in EventType:
-            self.event_manager.subscribe(event_type, event_handler)
 
     def register_provider(self, provider: ProviderBase) -> None:
         """Register a provider plugin.
