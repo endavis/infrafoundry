@@ -1982,6 +1982,51 @@ class TestDeletePhase:
             "plain.apply(single)",
         ]
 
+    def _progress_lines(
+        self, provider: MagicMock, delete_pass: dict[str, Any], forward_pass: dict[str, Any]
+    ) -> list[str]:
+        """Run one split type with distinct per-phase results; return its progress lines."""
+
+        def _apply(env: str, resources: list[Any], **kwargs: Any) -> dict[str, Any]:
+            return dict(delete_pass if kwargs.get("deletes_only") else forward_pass)
+
+        instance = MagicMock()
+        instance.apply.side_effect = _apply
+        cls = MagicMock(return_value=instance)
+        cls.DELETE_SCOPE = "managed_set"
+        cls.SPLIT_DELETE_PHASE = True
+        provider.get_direct_api_resource_types.return_value = {"unbound.forwards": cls}
+        resources = [_yaml("unbound.forwards", "f")]
+        runner = OPNsenseDirectRunner()
+        runner.console = MagicMock()
+        with patch.object(OPNsenseDirectRunner, "_load_provider_resources", return_value=resources):
+            runner.apply(provider, managed_resources={})
+        printed = [str(c.args[0]) for c in runner.console.print.call_args_list]
+        return [line for line in printed if "unbound.forwards" in line]
+
+    def test_empty_delete_pass_prints_no_progress_line(self, provider_with_env: MagicMock) -> None:
+        """A delete pass that deleted nothing is silent; only the forward line prints (#1877)."""
+        lines = self._progress_lines(
+            provider_with_env,
+            {**_APPLY_OK},
+            {**_APPLY_OK, "resources_updated": 1},
+        )
+        assert len(lines) == 1
+        assert "applied 0 adds, 1 updates, 0 deletes" in lines[0]
+        assert not any("applied 0 adds, 0 updates, 0 deletes" in line for line in lines)
+
+    def test_delete_pass_with_deletions_prints_distinct_line(
+        self, provider_with_env: MagicMock
+    ) -> None:
+        """A delete pass that deleted resources is labelled as the delete pass (#1877)."""
+        lines = self._progress_lines(
+            provider_with_env,
+            {**_APPLY_OK, "resources_deleted": 2},
+            {**_APPLY_OK},
+        )
+        assert any("deleted 2 (delete pass)" in line for line in lines)
+        assert not any("applied 0 adds, 0 updates, 2 deletes" in line for line in lines)
+
     def test_assignment_deletes_before_vlan_delete(self, provider_with_env: MagicMock) -> None:
         """OPNsense refuses to delete an assigned VLAN, so the assignment goes first (#1271)."""
         log: list[str] = []

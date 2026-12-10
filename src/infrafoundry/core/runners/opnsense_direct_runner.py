@@ -1107,7 +1107,9 @@ class OPNsenseDirectRunner(BaseRunner):
                 totals.hook_keys.add(hook_key)
 
         label = self._label(provider)
-        self._log_apply_progress(type_name, result, created, updated, deleted, label)
+        self._log_apply_progress(
+            type_name, result, created, updated, deleted, label, deletes_only=deletes_only
+        )
         self._print_warnings(result.get("warnings"), label)
         return None
 
@@ -1222,12 +1224,23 @@ class OPNsenseDirectRunner(BaseRunner):
         updated: int,
         deleted: int,
         label: str = "opnsense_direct",
+        *,
+        deletes_only: bool = False,
     ) -> None:
         """Log per-type apply progress, surfacing read-only informational messages.
 
         Read-only components (e.g., ``interface_assignments``) include a
         ``message`` key in their result so the no-op is loud, not silent.
+
+        The delete pass of a split type prints a distinct line, and only when it
+        deleted something, so it is not mistaken for the forward pass (#1877).
         """
+        if deletes_only:
+            if deleted > 0:
+                self.console.print(
+                    f"  [dim]{label}: {type_name}: deleted {deleted} (delete pass)[/dim]"
+                )
+            return
         message = result.get("message")
         if message:
             self.console.print(f"  [dim]{label}: {type_name}: {message}[/dim]")
