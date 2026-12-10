@@ -70,6 +70,23 @@ resource "proxmox_virtual_environment_file" "cloud_init_user_data_{{ vm.name | r
   }
 }
 {% endif %}
+{% if vm.config.cloud_init_network_data is defined %}
+
+# Cloud-init network config (cloud_init_network: true, #1876): NIC 0 matched by MAC, no rename
+resource "proxmox_virtual_environment_file" "cloud_init_network_data_{{ vm.name | replace('-', '_') }}" {
+  content_type = "snippets"
+  datastore_id = "{{ vm.config.cloud_init_snippets_storage | default('stor01') }}"
+  node_name    = "{{ vm.config.target_node }}"
+
+  source_raw {
+    data = <<-EOF
+    {{ vm.config.cloud_init_network_data | indent(4) }}
+    EOF
+
+    file_name = "cloud-init-network-data-{{ vm.name }}.yml"
+  }
+}
+{% endif %}
 
 resource "proxmox_virtual_environment_vm" "{{ vm.config.name | replace('-', '_') }}" {
 {% set vm_deps = [] %}
@@ -221,6 +238,11 @@ resource "proxmox_virtual_environment_vm" "{{ vm.config.name | replace('-', '_')
     user_data_file_id = proxmox_virtual_environment_file.cloud_init_user_data_{{ vm.name | replace('-', '_') }}.id
     {% endif %}
 
+    {% if vm.config.cloud_init_network_data is defined %}
+    # Cloud-init network config (#1876)
+    network_data_file_id = proxmox_virtual_environment_file.cloud_init_network_data_{{ vm.name | replace('-', '_') }}.id
+
+    {% endif %}
     {% if vm.config.cloud_init_dns is defined %}
     dns {
       servers = {{ vm.config.cloud_init_dns.servers | tojson }}
@@ -246,6 +268,14 @@ resource "proxmox_virtual_environment_vm" "{{ vm.config.name | replace('-', '_')
   {% if vm.config.tags is defined %}
   # Tags
   tags = {{ vm.config.tags | tojson }}
+  {% endif %}
+  {% if vm.config.cloud_init_network_data is defined %}
+
+  # network_data_file_id is ForceNew and reads back as "" on a VM created without it (#1876).
+  # Ignore it so an existing VM is not replaced and a later file change does not cascade.
+  lifecycle {
+    ignore_changes = [initialization[0].network_data_file_id]
+  }
   {% endif %}
 }
 
