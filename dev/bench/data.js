@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796906616983,
+  "lastUpdate": 1796909516226,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -10682,6 +10682,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000012084535091804812",
             "extra": "mean: 116.53193188373545 usec\nrounds: 9014"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4296d61c414e490a027696ecf0f6a65ac33e0260",
+          "message": "fix: label the opnsense delete-pass progress line and skip it when empty (merges PR #1879, addresses #1877)\n\nWhen deletes are split out, opnsense_direct applies in a delete pass and\na forward pass, and both printed the same \"applied N adds, N updates, N\ndeletes\" line. The delete pass always showed 0 adds and 0 updates, which\nread as the planned change not being applied.\n\nThe delete pass now prints \"deleted N (delete pass)\", only when it\ndeleted something. Forward-pass and single-pass lines are unchanged.\n\nAddresses #1877\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T13:31:16Z",
+          "tree_id": "67630b3ede2d13def8d722b23a90583356964a6f",
+          "url": "https://github.com/endavis/infrafoundry/commit/4296d61c414e490a027696ecf0f6a65ac33e0260"
+        },
+        "date": 1796909515352,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 85.59618690613955,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0007314831439334585",
+            "extra": "mean: 11.682763405063236 msec\nrounds: 79"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 13815.33849112426,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00000686331550718757",
+            "extra": "mean: 72.38331515673362 usec\nrounds: 15056"
           }
         ]
       }
