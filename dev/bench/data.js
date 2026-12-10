@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796909516226,
+  "lastUpdate": 1796912568653,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -10720,6 +10720,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00000686331550718757",
             "extra": "mean: 72.38331515673362 usec\nrounds: 15056"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b0aeffb3393c1d7711b2f2ab023132986b4d39e7",
+          "message": "feat: add config set and secrets set commands with validation and git commit (merges PR #1881, addresses #1880)\n\nAdd a core config-edit layer (core/config_edit) and two commands on top:\n\n- foundry config set --env <env> <file> <key.path> <value> sets one\n  value in a plain YAML file. Only the value's text is replaced, so\n  comments, key order and quoting are kept.\n- foundry secrets set --env <env> <file> <key.path> sets one value in a\n  SOPS file through sops set --value-stdin. The value comes from a\n  hidden prompt or stdin, never an argument, and is never printed or\n  written to disk in plaintext.\n\nBoth resolve the file inside the environment directory, refuse a\nplain/SOPS mismatch and a dirty file, run the offline validators, restore\nthe file on a validation or commit failure, and commit only that file\nwith the editor's git identity. Nothing is pushed. --dry-run and\n--no-commit are supported.\n\nThe one-key sops set/unset code moves to core/sops_edit.py and the\ncertificate and SSH host-key stores use it. ADR-0053 records the single\nwrite path, which the planned web editor will reuse.\n\nAddresses #1880\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T14:21:57Z",
+          "tree_id": "58c58569d2547d0e6517a40af7c08b038960a3c7",
+          "url": "https://github.com/endavis/infrafoundry/commit/b0aeffb3393c1d7711b2f2ab023132986b4d39e7"
+        },
+        "date": 1796912567471,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 44.70242248390856,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0017945249680426767",
+            "extra": "mean: 22.370152319149323 msec\nrounds: 47"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6276.454830489017,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000010783903771515293",
+            "extra": "mean: 159.32561087547685 usec\nrounds: 6602"
           }
         ]
       }
