@@ -650,6 +650,20 @@ class Orchestrator:
             env_name, resource_filter, verbose, provider_filter=provider_filter
         )
 
+    def validate_offline_errors(self, env_name: str) -> list[str]:
+        """Return the network-free validation errors of an environment.
+
+        Used after a config edit to decide whether to keep it. The config cache is cleared
+        first, and a load failure comes back as one error.
+
+        Args:
+            env_name: Environment name.
+
+        Returns:
+            Error messages; empty when the environment is valid.
+        """
+        return self.validation_orchestrator.check_environment_offline(env_name)
+
     def health_context(self, env_name: str) -> HealthContext:
         """Return what the health checks work on: the environment's providers and resources.
 

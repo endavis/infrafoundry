@@ -28,6 +28,18 @@ class SopsCreationRuleError(SopsError):
     """No ``.sops.yaml`` creation rule matches the file being encrypted."""
 
 
+def is_sops_encrypted(text: str) -> bool:
+    """Tell whether YAML text is SOPS-encrypted.
+
+    Args:
+        text: The file content.
+
+    Returns:
+        True when both the ``sops:`` metadata key and ``ENC[AES256_GCM,`` markers are present.
+    """
+    return "sops:" in text and "ENC[AES256_GCM," in text
+
+
 def load_yaml_with_sops(file_path: Path) -> dict[str, Any]:
     """Load a YAML file, decrypting with SOPS if encrypted.
 
@@ -44,7 +56,7 @@ def load_yaml_with_sops(file_path: Path) -> dict[str, Any]:
     with open(file_path, encoding="utf-8") as f:
         raw = f.read()
 
-    if "sops:" in raw and "ENC[AES256_GCM," in raw:
+    if is_sops_encrypted(raw):
         result = subprocess.run(  # trusted sops command
             ["sops", "--decrypt", str(file_path)],
             capture_output=True,

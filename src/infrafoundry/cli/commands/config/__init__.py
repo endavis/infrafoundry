@@ -9,6 +9,7 @@ from .doctor import doctor
 from .envs import envs
 from .migrate import migrate
 from .new import new
+from .set_value import set_value
 from .show import show
 
 
@@ -27,6 +28,7 @@ config.add_command(schema)
 config.add_command(show)
 config.add_command(new)
 config.add_command(migrate)
+config.add_command(set_value)
 
 
 __all__ = ["config"]

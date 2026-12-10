@@ -236,3 +236,12 @@ class TestSopsSecretProvider:
             result = provider.load_secret(yaml_file)
 
         assert result == {"database": {"host": "db.local", "port": 5432}}
+
+
+def test_is_sops_encrypted_needs_both_markers() -> None:
+    from infrafoundry.core.config.sops import is_sops_encrypted
+
+    assert is_sops_encrypted("k: ENC[AES256_GCM,data]\nsops:\n  version: 3\n")
+    assert not is_sops_encrypted("sops:\n  version: 3\n")
+    assert not is_sops_encrypted("k: ENC[AES256_GCM,data]\n")
+    assert not is_sops_encrypted("k: plain\n")

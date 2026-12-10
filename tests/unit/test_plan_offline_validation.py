@@ -6,7 +6,7 @@ import io
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -556,3 +556,54 @@ def test_no_packages_report_without_uri_variables() -> None:
     reports = validation.validate_offline(EnvironmentConfig(name="dev"), batches, h.resources)
 
     assert "packages" not in reports
+
+
+def _check_orchestrator(
+    provider: _OfflineProvider, config_manager: MagicMock
+) -> ValidationOrchestrator:
+    res = {"proxmox": [_res("vm1")]}
+    return ValidationOrchestrator(
+        config_manager=config_manager,
+        console=Console(file=io.StringIO(), width=200),
+        get_providers=lambda: cast(Any, {"proxmox": provider}),
+        load_resources=lambda env: ([r for rs in res.values() for r in rs], dict(res)),
+        iter_provider_batches=lambda by_provider, _f, _r, _e: [
+            ProviderResourceBatch(n, rs, len(rs)) for n, rs in by_provider.items()
+        ],
+    )
+
+
+def test_check_environment_offline_returns_errors_and_ignores_warnings() -> None:
+    manager = MagicMock()
+    manager.load_environment.return_value = EnvironmentConfig(name="dev")
+    errors = _check_orchestrator(
+        _offline_provider(ValidationLevel.ERROR, "broken reference"), manager
+    ).check_environment_offline("dev")
+    assert errors == ["proxmox: broken reference"]
+
+    warned = _check_orchestrator(
+        _offline_provider(ValidationLevel.WARNING, "heads up"), manager
+    ).check_environment_offline("dev")
+    assert warned == []
+
+
+def test_check_environment_offline_clears_the_cache_before_loading() -> None:
+    calls: list[str] = []
+
+    def load(name: str) -> EnvironmentConfig:
+        calls.append("load")
+        return EnvironmentConfig(name=name)
+
+    manager = MagicMock()
+    manager.clear_cache.side_effect = lambda: calls.append("clear")
+    manager.load_environment.side_effect = load
+    _check_orchestrator(_offline_provider(None), manager).check_environment_offline("dev")
+    assert calls == ["clear", "load"]
+
+
+def test_check_environment_offline_turns_a_load_failure_into_one_error() -> None:
+    manager = MagicMock()
+    manager.load_environment.side_effect = ConfigValidationError("bad yaml")
+    errors = _check_orchestrator(_offline_provider(None), manager).check_environment_offline("dev")
+    assert len(errors) == 1
+    assert "could not load environment 'dev'" in errors[0]
