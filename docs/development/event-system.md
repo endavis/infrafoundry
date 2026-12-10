@@ -378,7 +378,7 @@ Scripts and playbooks receive resource context via environment variables:
 | `INFRAFOUNDRY_WARNINGS_FILE` | Per-apply JSONL warnings file (set during `infra apply`). Scripts may append records of the form `{"source":"x","message":"y"}`; the framework groups them by source and renders a summary panel at the end of apply. |
 
 A script handler's own `env:` block is added to these. A value that is a whole
-`secret://env_secrets/...` or `secret://bitwarden/<item>/<field>` URI is resolved when the handler
+`secret://sops/...` or `secret://bitwarden/<item>/<field>` URI is resolved when the handler
 runs, through the same lookup as the Terraform and Ansible secret bridges (`secret://env` is not
 accepted). The event bus gets the environment loader from the orchestrator
 (`UnifiedEventBus.env_config_loader`). An unresolvable URI fails the handler with a reason that

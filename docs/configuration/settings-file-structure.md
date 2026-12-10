@@ -121,7 +121,7 @@ Each environment uses a single SOPS-encrypted `settings.yaml` to define metadata
 
 ### Secret URIs in provider settings
 
-A `provider_settings` value may be a `secret://` URI instead of a literal. `secret://env_secrets/<path>` reads the decrypted SOPS secrets, `secret://bitwarden/<item>/<field>` reads Vaultwarden (see [Vaultwarden Secrets](secrets-vaultwarden.md#where-provider-settings-resolve)) and `secret://env/<VAR>` reads the controller's environment. The last one keeps per-controller identity out of a shared `settings.yaml`:
+A `provider_settings` value may be a `secret://` URI instead of a literal. `secret://sops/<path>` reads the decrypted SOPS secrets (`secret://env_secrets/<path>` is a deprecated alias that still works; `config doctor` warns about it), `secret://bitwarden/<item>/<field>` reads Vaultwarden (see [Vaultwarden Secrets](secrets-vaultwarden.md#where-provider-settings-resolve)) and `secret://env/<VAR>` reads the controller's environment. The last one keeps per-controller identity out of a shared `settings.yaml`:
 
 ```yaml
 provider_settings:

@@ -8,6 +8,7 @@ from pathlib import Path
 import click
 
 from infrafoundry.core.config import ConfigManager
+from infrafoundry.core.config.deprecated_secret_uris import find_deprecated_secret_uris
 from infrafoundry.core.config_env import ConfigEnvResult
 from infrafoundry.core.exceptions import InfraFoundryError
 from infrafoundry.core.requirements.manager import RequirementsManager
@@ -171,6 +172,34 @@ def _check_requirements(config_dir: Path | None) -> list[CheckResult]:
                 )
             )
     return results
+
+
+def _check_deprecated_secret_uris(config_dir: Path | None) -> list[CheckResult]:
+    """Warn about files that still use ``secret://env_secrets/`` instead of ``secret://sops/``.
+
+    Reports the relative file path and the count only, never a value.
+
+    Args:
+        config_dir: Path to the config repository, or ``None``.
+
+    Returns:
+        One warning per affected file; empty when there is none or no config repo.
+    """
+    if config_dir:
+        root = config_dir
+    elif config_repo := os.getenv("INFRAFOUNDRY_CONFIG_REPO"):
+        root = Path(config_repo)
+    else:
+        return []
+    return [
+        CheckResult(
+            name=f"Deprecated secret URI ({rel})",
+            status="warning",
+            message=f"{count} 'secret://env_secrets/' reference(s)",
+            suggestion="Rename them to 'secret://sops/'; env_secrets is a deprecated alias",
+        )
+        for rel, count in find_deprecated_secret_uris(root)
+    ]
 
 
 def _check_state_backend() -> CheckResult:
@@ -508,6 +537,7 @@ def doctor(ctx: click.Context, output_format: str, deep: bool) -> None:
         results.append(_check_consistency(config_dir, deep))
         results.append(_check_blueprints())
         results.extend(_check_requirements(config_dir))
+        results.extend(_check_deprecated_secret_uris(config_dir))
 
         if output_format == "json":
             render_check_results_json(results)

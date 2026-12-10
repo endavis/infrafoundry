@@ -1025,7 +1025,7 @@ class AcmeListService(BaseService):
                 if not flat:
                     continue
                 config[raw_key] = (
-                    f"secret://env_secrets/opnsense/acmeclient/{spec.sub}/{handle}/{raw_key}"
+                    f"secret://sops/opnsense/acmeclient/{spec.sub}/{handle}/{raw_key}"
                     if spec.is_secret(raw_key)
                     else flat
                 )
@@ -1049,7 +1049,7 @@ class AcmeListService(BaseService):
         if not flat:
             return
         if spec.is_secret(key):
-            config[key] = f"secret://env_secrets/opnsense/acmeclient/{spec.sub}/{handle}/{key}"
+            config[key] = f"secret://sops/opnsense/acmeclient/{spec.sub}/{handle}/{key}"
         elif fspec.kind == INT:
             if flat.isascii() and flat.isdigit():
                 config[key] = int(flat)

@@ -19,8 +19,8 @@ One NAS per environment, under `provider_settings.omv` in `envs/<env>/settings.y
 provider_settings:
   omv:
     api_url: http://192.0.2.10
-    username: secret://env_secrets/omv/username
-    password: secret://env_secrets/omv/password
+    username: secret://sops/omv/username
+    password: secret://sops/omv/password
     allow_http: true          # first install only
 ```
 

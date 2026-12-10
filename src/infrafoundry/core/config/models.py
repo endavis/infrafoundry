@@ -89,16 +89,17 @@ class CollectorsConfig(BaseModel):
         return self
 
 
-_CREDENTIAL_URI_PREFIXES = ("secret://env/", "secret://env_secrets/")
+_CREDENTIAL_URI_PREFIXES = ("secret://env/", "secret://sops/", "secret://env_secrets/")
 
 
 class BitwardenBackendConfig(BaseModel):
     """The ``secret_backends.bitwarden`` block of ``settings.yaml``.
 
     ``client_id``, ``client_secret`` and ``master_password`` are ``secret://`` URIs naming
-    where the bootstrap credentials come from. Only the ``env`` and ``env_secrets`` backends
-    are accepted, so a credential can never point back into the vault. ``device_id_file``
-    optionally overrides where the ``bw`` device id (app id) is persisted between runs.
+    where the bootstrap credentials come from. Only the ``env`` and ``sops`` (deprecated alias
+    ``env_secrets``) backends are accepted, so a credential can never point back into the
+    vault. ``device_id_file`` optionally overrides where the ``bw`` device id (app id) is
+    persisted between runs.
     """
 
     server: str
@@ -131,7 +132,7 @@ class BitwardenBackendConfig(BaseModel):
     def _credential_uri(cls, value: str) -> str:
         if not value.startswith(_CREDENTIAL_URI_PREFIXES) or value.endswith("/"):
             raise ValueError(
-                "must be a secret://env/<key> or secret://env_secrets/<path> URI "
+                "must be a secret://env/<key> or secret://sops/<path> URI "
                 "(a credential cannot be read from the vault itself)"
             )
         return value

@@ -123,3 +123,15 @@ def test_doctor_warns_when_the_lockout_override_is_set() -> None:
         c.check_name == "qnap_allow_lockout_risk"
         for c in _connect(lambda settings: FakeQnapSwitch()).results
     )
+
+
+def test_sops_secret_uri_is_checked_against_the_secrets() -> None:
+    settings = {**RAW_SETTINGS, "password": "secret://sops/qnap/password"}
+    report = ValidationReport()
+    QnapValidator(make_env(settings, SECRETS), report).validate_offline([firmware()])
+    assert "qnap_secret_password" not in _names(report)
+    report = ValidationReport()
+    QnapValidator(make_env(settings, {"qnap": {"username": "u"}}), report).validate_offline(
+        [firmware()]
+    )
+    assert "qnap_secret_password" in _names(report)

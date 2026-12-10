@@ -11,6 +11,7 @@ from infrafoundry.core.config.models import EnvironmentConfig
 from infrafoundry.core.exceptions import InfraFoundryError
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.validation import ValidationLevel, ValidationReport
+from infrafoundry.secrets.resolver import sops_uri_path
 
 from .client import RouterOSClient, RouterOSReader
 from .components.update import check_update_resources
@@ -18,7 +19,6 @@ from .schema import SPECS, check_resources, desired_from_resources
 from .settings import PROVIDER_NAME, MikroTikSettings, load_settings, upgrade_timeout_problem
 
 MIN_MAJOR_VERSION = 7
-_SECRET_PREFIX = "secret://env_secrets/"  # nosec B105  # URI scheme, not a password
 _REQUIRED = ("api_url", "username", "password")
 _REFERENCES: dict[str, tuple[str, ...]] = {
     "interface.bridge.port": ("interface", "bridge"),
@@ -83,8 +83,9 @@ class MikroTikValidator:
             self.report.add_check("mikrotik_upgrade_timeout", False, timeout_problem)
         flat = _flatten(self.env_config.secrets or {})
         for key, value in raw.items():
-            if isinstance(value, str) and value.startswith(_SECRET_PREFIX):
-                path = value[len(_SECRET_PREFIX) :].replace("/", ".")
+            secret_path = sops_uri_path(value) if isinstance(value, str) else None
+            if secret_path is not None:
+                path = secret_path.replace("/", ".")
                 if path not in flat:
                     self.report.add_check(
                         f"mikrotik_secret_{key}",

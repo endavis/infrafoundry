@@ -97,3 +97,13 @@ def test_connectivity_without_a_config_dir_is_a_finding() -> None:
     report = ValidationReport()
     AiqumValidator(make_env(RAW_SETTINGS), report).validate_connectivity()
     assert _names(report) == ["aiqum_connectivity"]
+
+
+def test_sops_secret_uri_is_checked_against_the_secrets(spec_dir: Path) -> None:
+    settings = {**_settings(spec_dir), "password": "secret://sops/aiqum/password"}
+    report = ValidationReport()
+    AiqumValidator(make_env(settings, SECRETS), report).validate_offline([source()])
+    assert "aiqum_secret_password" not in _names(report)
+    report = ValidationReport()
+    AiqumValidator(make_env(settings, {}), report).validate_offline([source()])
+    assert "aiqum_secret_password" in _names(report)

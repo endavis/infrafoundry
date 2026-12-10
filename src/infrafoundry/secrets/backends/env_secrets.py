@@ -1,4 +1,7 @@
-"""In-memory env-secrets backend.
+"""In-memory env-secrets backend (the deprecated ``env_secrets`` name of ``sops``).
+
+``secret://sops/<path>`` is the preferred name; ``secret://env_secrets/<path>`` stays as a
+deprecated alias served by this same class.
 
 This module provides a secret backend that reads secrets from an
 in-memory dict supplied at construction time. The backend is the first

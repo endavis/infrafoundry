@@ -36,7 +36,7 @@ Source of truth for "supported": `OPNsenseProvider.get_resource_types()` in `src
 | `<nat>/outbound/mode` | `firewall.source_nat` | Supported (direct-API; #1333). A singleton with one key, `snat_mode` (`automatic`, `hybrid`, `advanced` or `disabled`), written through `firewall/source_nat/set`; the `source_nat_apply` hook calls `firewall/source_nat/apply` once per apply. Needs OPNsense 26.1 or later. See [Outbound NAT mode](#outbound-nat-mode-1333). |
 | `<OPNsense>/Gateways` | `gateways` | Supported (direct-API; #721). Identity is the natural-key `name` (OPNsense enforces uniqueness server-side). Dynamic/virtual gateways synthesized from interface DHCP state (e.g., `WAN_DHCP`, `WAN_DHCP6`) are silently excluded from the diff — they're recreated from interface state on reconfigure and must not appear in YAML. |
 | `<staticroutes>/route` | `static_routes` | Supported (direct-API; #722). Identity is the natural-key tuple `(network, gateway)` (OPNsense exposes no server-unique `name` field on routes — operator-facing YAML `name` is metadata only and never travels on the wire). The `gateway` field cross-references either a managed `gateways` resource declared in YAML or a live system gateway (e.g., `WAN_DHCP`, `WAN_DHCP6`); the validator enforces protocol-family match (IPv4 CIDR → IPv4 gateway, IPv6 CIDR → IPv6 gateway). |
-| `<virtualip>/vip` | `virtual_ips` | Supported (direct-API; #723). Identity is the natural-key tuple `(interface, mode, address, vhid)` — including `mode` and `vhid` lets multiple CARP VIPs coexist on the same interface+address (different `vhid`s) and distinguishes ipalias from CARP at the same IP. Modes are `ipalias` / `carp` / `proxyarp` only (the issue body's draft also listed `alias` / `other`; the live probe is authoritative — those values are not accepted). The `interface` field cross-references either a managed `interface_assignments` resource declared in YAML or a live overview interface. **CARP `password` is the first direct-API secret-bearing field** — operators provide a `secret://env_secrets/<dotted/path>` URI in YAML and the password is resolved at apply time by the new `EnvSecretsBackend` (see [ADR-0014 §"Secrets handling"](../decisions/0014-opnsense-direct-api-apply-mechanism.md#secrets-handling)); plaintext values in YAML are accepted but produce a soft warning. Two offline plan-time checks (#1391): a WARNING when a CARP `vhid` is reused across interfaces, and an ERROR when a CARP address is outside its interface's static subnet in config (or an `ipalias` subnet on it). |
+| `<virtualip>/vip` | `virtual_ips` | Supported (direct-API; #723). Identity is the natural-key tuple `(interface, mode, address, vhid)` — including `mode` and `vhid` lets multiple CARP VIPs coexist on the same interface+address (different `vhid`s) and distinguishes ipalias from CARP at the same IP. Modes are `ipalias` / `carp` / `proxyarp` only (the issue body's draft also listed `alias` / `other`; the live probe is authoritative — those values are not accepted). The `interface` field cross-references either a managed `interface_assignments` resource declared in YAML or a live overview interface. **CARP `password` is the first direct-API secret-bearing field** — operators provide a `secret://sops/<dotted/path>` URI in YAML and the password is resolved at apply time by the new `EnvSecretsBackend` (see [ADR-0014 §"Secrets handling"](../decisions/0014-opnsense-direct-api-apply-mechanism.md#secrets-handling)); plaintext values in YAML are accepted but produce a soft warning. Two offline plan-time checks (#1391): a WARNING when a CARP `vhid` is reused across interfaces, and an ERROR when a CARP address is outside its interface's static subnet in config (or an `ipalias` subnet on it). |
 | `<OPNsense>/unboundplus/hosts/host/alias` | `unbound_host_alias` | Supported (direct-API; #724). Identity is the natural-key tuple `(host_uuid, hostname)` — OPNsense keys aliases by parent host_override UUID; the operator-facing YAML uses `(host_name, hostname)` and the component manager resolves `host_name` → parent UUID at apply time by reading `searchHostOverride` rows. The `host` field cross-references either a managed `unbound_host_override` resource declared in YAML or a live host override (`hostname` or `hostname.domain` form). |
 | `<OPNsense>/unboundplus/domains/domain` | — | **Merged into `unbound_forward`** (per OPNsense API; see [ADR-0013 §"Implementation order" #5 amendment](../decisions/0013-opnsense-full-iac-migration.md#implementation-order), #724). A `Forward` entry with `type=forward, domain="example.com"` is what the GUI calls a "domain override"; with `domain=""` it is a global forwarder. There is no separate REST surface for domain overrides. |
 | `<OPNsense>/unboundplus/forwarding/host` | `unbound_forward` | Supported (direct-API; #724). Identity is the natural-key tuple `(type, domain, server, port)` — including `type` (forward / dot) lets DoT and plain forwarders coexist for the same domain/server/port. **Envelope key on the wire is `dot` regardless of `type` value** (counter-intuitive but empirically confirmed). Field names match the wire format verbatim — `verify` not `verify_cn`; `forward_tcp_upstream` not `forward_tls_upstream`. Empty `domain` = global forwarder; non-empty = per-domain forwarder (a.k.a. domain override). |
@@ -84,23 +84,23 @@ opnsense:
       - name: vpn-ca
         config:
           description: vpn.example.com CA
-          crt: secret://env_secrets/trust/vpn_ca/crt
-          prv: secret://env_secrets/trust/vpn_ca/prv
+          crt: secret://sops/trust/vpn_ca/crt
+          prv: secret://sops/trust/vpn_ca/prv
     certs:
       - name: vpn-server
         config:
           description: vpn.example.com
           type: server
           ca_ref: vpn-ca
-          crt: secret://env_secrets/trust/vpn_server/crt
-          prv: secret://env_secrets/trust/vpn_server/prv
+          crt: secret://sops/trust/vpn_server/crt
+          prv: secret://sops/trust/vpn_server/prv
 ```
 
 | Field | Types | Meaning |
 | --- | --- | --- |
 | `description` | both | Wire `descr` and the identity. Defaults to the resource `name`. |
 | `crt` | both | PEM certificate. Required. |
-| `prv` | both | PEM private key. Use a `secret://env_secrets/<path>` URI; a literal key is a validation error. |
+| `prv` | both | PEM private key. Use a `secret://sops/<path>` URI; a literal key is a validation error. |
 | `csr` | certs | PEM signing request. Optional. |
 | `ca_ref` | certs | Name of the `trust.cas` resource that signed it. Resolved to the live CA `refid`; see `ca_refids_by_name` in `services/trust.py`, which the OpenVPN work (#808) reuses; `cert_refids_by_name` is its counterpart for an instance's `cert_ref` (#1320). |
 | `type` | certs | `server`, `client` or `combined`. Sent as `cert_type` on add and update; not compared. On import the box keeps the type it derives from the certificate (see below). |
@@ -152,7 +152,7 @@ opnsense:
         config:
           method: dns01
           dns_service: dns_cf
-          dns_cf_token: secret://env_secrets/opnsense/acmeclient/validations/example-dns/dns_cf_token
+          dns_cf_token: secret://sops/opnsense/acmeclient/validations/example-dns/dns_cf_token
     actions:
       - name: restart-gui
         config:
@@ -250,7 +250,7 @@ For `method: dns01`, `dns_service` is required. A `dns_<provider>_*` field that 
 
 ### Secrets
 
-`eab_hmac`, every `dns_<provider>_*` field and action fields named like a credential (`*_password`, `*_pass`, `*_tokenkey`, `*_apikey`, `*_token`, `*_key`) take `secret://` URIs, resolved before the diff. A literal value is a validator warning. Values are compared, but never logged, never put in a warning or error, and never in the changed-field list. `config migrate` emits `secret://env_secrets/opnsense/acmeclient/<type>/<handle>/<field>` for every non-empty secret and never the value.
+`eab_hmac`, every `dns_<provider>_*` field and action fields named like a credential (`*_password`, `*_pass`, `*_tokenkey`, `*_apikey`, `*_token`, `*_key`) take `secret://` URIs, resolved before the diff. A literal value is a validator warning. Values are compared, but never logged, never put in a warning or error, and never in the changed-field list. `config migrate` emits `secret://sops/opnsense/acmeclient/<type>/<handle>/<field>` for every non-empty secret and never the value.
 
 ### Plugin not installed
 
@@ -295,8 +295,8 @@ opnsense:
             - vpn.example.com
           ca_ref: vpn-ca
           cert_ref: vpn-client-cert
-          username: secret://env_secrets/openvpn/office/username
-          password: secret://env_secrets/openvpn/office/password
+          username: secret://sops/openvpn/office/username
+          password: secret://sops/openvpn/office/password
           data_ciphers:
             - AES-256-GCM
           remote_cert_tls: true
@@ -316,7 +316,7 @@ opnsense:
 | `ca_ref` | Required. Name of the `trust.cas` resource; resolved to the live CA `refid` (sent as wire `ca`). |
 | `cert_ref` | Optional. Name of the `trust.certs` resource; resolved to the live certificate `refid` (sent as wire `cert`). Omitted: `cert` is neither sent nor compared, so a certificate set by hand is never cleared. Certificate-only, username/password-only and combined authentication all work. |
 | `tls_key_ref` | Optional. Name of the `openvpn.static_keys` resource ([#1319](#openvpn-static-keys-1319)); resolved to the live static key `uuid` (sent as wire `tls_key`). Omitted: `tls_key` is neither sent nor compared, so a key set by hand is never cleared. |
-| `username`, `password` | `secret://env_secrets/<path>` URIs; a literal is a validation error. `password` is write-only: never compared, sent on add and on update only with `update_password: true`. |
+| `username`, `password` | `secret://sops/<path>` URIs; a literal is a validation error. `password` is write-only: never compared, sent on add and on update only with `update_password: true`. |
 | `update_password` | Boolean; send `password` on update too. |
 | `auth` | Auth digest name. |
 | `data_ciphers` | List; wire `data-ciphers`; compared as a set. |
@@ -363,7 +363,7 @@ opnsense:
         config:
           description: Office tls-crypt key
           mode: crypt
-          key: secret://env_secrets/openvpn/office/tls_key
+          key: secret://sops/openvpn/office/tls_key
     instances:
       - name: office-vpn
         config:
@@ -377,7 +377,7 @@ opnsense:
 | --- | --- |
 | `description` | Wire `description` and the identity. Defaults to the resource `name`. A changed description is a delete plus an add; two live keys with the same description raise a drift error. |
 | `mode` | Required. `auth`, `crypt` or `crypt-v2`. Always sent and compared: the model's empty template silently selects `crypt`, and a wrong mode breaks the tunnel. |
-| `key` | Required. A `secret://env_secrets/<path>` URI; a literal is a validation error. After resolution it must be a PEM-style block with BEGIN and END markers. |
+| `key` | Required. A `secret://sops/<path>` URI; a literal is a validation error. After resolution it must be a PEM-style block with BEGIN and END markers. |
 | `update_key` | Boolean. Send `key` on update too, whatever the comparison found. |
 | `lock` | Never add, update or delete. |
 
@@ -463,7 +463,7 @@ opnsense:
       enable_snat: true
     auth:
       login_server: https://controlplane.example.com
-      pre_auth_key: secret://env_secrets/opnsense/tailscale/auth/pre_auth_key
+      pre_auth_key: secret://sops/opnsense/tailscale/auth/pre_auth_key
     subnets:
       - name: lab-v4
         config:
@@ -524,8 +524,8 @@ opnsense:
     auth:
       login_server: https://controlplane.tailscale.com
       mint:
-        oauth_client_id: secret://env_secrets/opnsense/tailscale/auth/oauth_client_id
-        oauth_client_secret: secret://env_secrets/opnsense/tailscale/auth/oauth_client_secret
+        oauth_client_id: secret://sops/opnsense/tailscale/auth/oauth_client_id
+        oauth_client_secret: secret://sops/opnsense/tailscale/auth/oauth_client_secret
         tags: [tag:example]
         expiry_seconds: 3600
 ```
@@ -562,7 +562,7 @@ Deletes use the managed set ([ADR-0018](../decisions/0018-opnsense-direct-api-de
 
 ### Migrate
 
-`foundry config migrate --provider opnsense --component tailscale.settings` writes every mapped field present on the box. `tailscale.auth` writes `login_server`, and `pre_auth_key` only as the placeholder `secret://env_secrets/opnsense/tailscale/auth/pre_auth_key` when the box holds a key; the key itself is never written. `tailscale.subnets` writes one entry per live subnet. The handle is a slug of the description, else of the CIDR, with `-2`, `-3` ... when a resource of the environment or an earlier row already uses it.
+`foundry config migrate --provider opnsense --component tailscale.settings` writes every mapped field present on the box. `tailscale.auth` writes `login_server`, and `pre_auth_key` only as the placeholder `secret://sops/opnsense/tailscale/auth/pre_auth_key` when the box holds a key; the key itself is never written. `tailscale.subnets` writes one entry per live subnet. The handle is a slug of the description, else of the CIDR, with `-2`, `-3` ... when a resource of the environment or an earlier row already uses it.
 
 ### Plugin not installed
 
@@ -626,9 +626,9 @@ opnsense:
       mailserver:
         - mail.example.com
       port: 25
-      password: secret://env_secrets/opnsense/monit/settings/password
-      httpd_password: secret://env_secrets/opnsense/monit/settings/httpd_password
-      mmonit_url: secret://env_secrets/opnsense/monit/settings/mmonit_url
+      password: secret://sops/opnsense/monit/settings/password
+      httpd_password: secret://sops/opnsense/monit/settings/httpd_password
+      mmonit_url: secret://sops/opnsense/monit/settings/mmonit_url
     alerts:
       - name: ops-example-com
         config:
@@ -712,7 +712,7 @@ Every key is optional; only declared keys are compared and written. The OPNsense
 
 Lists (`mailserver`, `httpd_allow`) are written in the order given and compared as sets. The stock defaults are `interval: 120`, `start_delay: 120`, `port: 25`, `httpd_port: 2812` and `mmonit_timeout: 5`.
 
-**Secrets.** `password`, `httpd_password` and `mmonit_url` take `secret://` URIs, resolved before the diff; an empty string is allowed. A non-empty literal is a validator WARNING. They are compared plainly against the live value and are never logged, put in an error message or shown in a plan: the plan map shows `[REDACTED]`. The write body echoes the flattened live `general` with the declared fields overwritten, but never a live secret field you did not declare. MVC `set` leaves fields it is not sent alone, so a masked value on the box can never overwrite the stored one. `config migrate` writes `secret://env_secrets/opnsense/monit/settings/<field>` for a non-empty secret and `""` for an empty one, never the value.
+**Secrets.** `password`, `httpd_password` and `mmonit_url` take `secret://` URIs, resolved before the diff; an empty string is allowed. A non-empty literal is a validator WARNING. They are compared plainly against the live value and are never logged, put in an error message or shown in a plan: the plan map shows `[REDACTED]`. The write body echoes the flattened live `general` with the declared fields overwritten, but never a live secret field you did not declare. MVC `set` leaves fields it is not sent alone, so a masked value on the box can never overwrite the stored one. `config migrate` writes `secret://sops/opnsense/monit/settings/<field>` for a non-empty secret and `""` for an empty one, never the value.
 
 ### Identity, handles and references
 
@@ -769,7 +769,7 @@ One `monit/service/reconfigure` fires per apply, through the shared `monit_recon
 - `config migrate` for all four types exported the stock set (1 alert, 11 tests, 4 services), with the service `tests` written as handles. A plan of that export against the box showed zero changes for all four types.
 - `infra destroy` deleted 4 services, then 1 alert and 11 tests; settings was untouched.
 - The rebuild plan showed 16 adds. The apply created all 16 rows, `add*` replies carried the `uuid` the service references resolve to, and the `monit_reconfigure` hook ran once. The re-plan showed zero changes, and the services' test links on the box matched the stock set.
-- `httpd_password` set through a `secret://env_secrets/...` URI applied as one settings update, and the re-plan showed zero changes, so the box echoes the stored value and the plain compare holds. Setting it back to `""` applied and left the stored value empty, again with a clean re-plan.
+- `httpd_password` set through a `secret://sops/...` URI applied as one settings update, and the re-plan showed zero changes, so the box echoes the stored value and the plain compare holds. Setting it back to `""` applied and left the stored value empty, again with a clean re-plan.
 - With one test removed from the YAML, `infra plan --add-only` showed 0 deletes, against 1 delete without the flag.
 
 **Not verified live:**
@@ -1024,7 +1024,7 @@ Configure the pair on the primary only. Leave `this_server_name` empty so each n
 | `update_password` | not a wire field | bool |
 | `reset` | not a wire field | bool; `true` switches HA sync off |
 
-**Password.** Use a `secret://env_secrets/...` URI; a plaintext value is a validator WARNING. A readable live password is compared and written on a difference. When the box returns it empty or masked it cannot be compared, so it never counts as drift: the resolved password is still sent when another declared field is written in the same apply, or when `update_password: true` is set. A plan warns when the password is unreadable, no flag is set and nothing else changes. The password is never logged, shown in a plan (`[REDACTED]`) or echoed back, and an empty `password` is rejected. A stored password is cleared only through `reset: true`.
+**Password.** Use a `secret://sops/...` URI; a plaintext value is a validator WARNING. A readable live password is compared and written on a difference. When the box returns it empty or masked it cannot be compared, so it never counts as drift: the resolved password is still sent when another declared field is written in the same apply, or when `update_password: true` is set. A plan warns when the password is unreadable, no flag is set and nothing else changes. The password is never logged, shown in a plan (`[REDACTED]`) or echoed back, and an empty `password` is rejected. A stored password is cleared only through `reset: true`.
 
 **Validation.** On plan: unknown keys, types, IP formats, the `pfsync_version` enum, the `sync_items` shape and `update_password` without `password`. In `infra doctor`: `pfsync_interface` must be a managed interface assignment or an interface the box offers, and each `sync_items` entry must be one the box offers. The manager also refuses an unknown value before any write.
 
@@ -1036,7 +1036,7 @@ Configure the pair on the primary only. Leave `this_server_name` empty so each n
 
 **Sync after apply.** See [Sync after apply (#1390)](#sync-after-apply-1390) below.
 
-**Migrate.** `config migrate --component hasync.settings` exports the fields on the box; `password` is only the placeholder `secret://env_secrets/opnsense/hasync/password` when the box holds one.
+**Migrate.** `config migrate --component hasync.settings` exports the fields on the box; `password` is only the placeholder `secret://sops/opnsense/hasync/password` when the box holds one.
 
 ```yaml
 opnsense:
@@ -1048,7 +1048,7 @@ opnsense:
       pfsync_version: "1400"
       synchronize_to_ip: 192.0.2.2
       username: fw-test-sync
-      password: secret://env_secrets/opnsense/hasync/password
+      password: secret://sops/opnsense/hasync/password
       sync_items: [aliases, rules, virtualip]
 ```
 
@@ -1276,7 +1276,7 @@ Each gap row in the matrix above corresponds to a planned feature issue. The imp
 1. `interface_assignments` (read-only / migrate shipped in #711; write-path mechanism decided in ADR-0014 amendment #717 via a forked PHP REST controller; production conversion of `OPNsenseDirectRunner.apply()` completed in #720 (2026-05-03))
 2. `nat_rules` — outbound + 1:1 shipped in #713 (direct-API). Port forwards shipped in #725 as a third `kind` on `nat_rules` via direct-API at `firewall/d_nat` — the 2026-05-04 re-probe of `26.1.6_2` found that the stock `DNatController` ships with the standard CRUD verbs at the snake-case URL (`firewall/d_nat/<action>`); the original 2026-05-03 probe used `firewall/dnat` (concatenated) and incorrectly concluded the controller was absent.
 3. `gateways` (#721, completed) and `static_routes` (#722, completed)
-4. `virtual_ips` (#723, completed) — direct-API, natural-key tuple `(interface, mode, address, vhid)`; modes `ipalias` / `carp` / `proxyarp`; CARP `password` flows via `secret://env_secrets/<path>` URIs resolved at apply time by the new `EnvSecretsBackend`.
+4. `virtual_ips` (#723, completed) — direct-API, natural-key tuple `(interface, mode, address, vhid)`; modes `ipalias` / `carp` / `proxyarp`; CARP `password` flows via `secret://sops/<path>` URIs resolved at apply time by the new `EnvSecretsBackend`.
 5. Unbound extensions — scope reduced to two resources (`unbound_host_alias`, `unbound_forward`); `domain_override` merged into `unbound_forward` per the live API (#724, completed)
 6. `config migrate` extractors for every supported and newly-added resource type
 7. `firewall_rules` — migrated to direct-API targeting the OPNsense MVC stateful filter controller `firewall/filter/*` (#742, [ADR-0015](../decisions/0015-opnsense-firewall-rules-direct-api-via-mvc-controller.md), completed). Field coverage is ~50 scalar/enum fields (full MVC `getRule` template); legacy `<filter>/rule` and the browningluke terraform path were retired in the same PR. Operators with existing legacy rulesets either use the one-time GUI migration at `/ui/firewall/migration` on the source box (no REST surface) or export them with `--include-legacy` (#1497, [guide](../guides/legacy-firewall-rule-migration.md)); do not do both on the same rules.

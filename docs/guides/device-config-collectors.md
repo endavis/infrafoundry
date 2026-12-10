@@ -37,18 +37,18 @@ collectors:
     - name: ont-isp
       type: huawei-ont-web
       address: http://192.0.2.1
-      username: secret://env_secrets/ont-isp/username
-      password: secret://env_secrets/ont-isp/password
+      username: secret://sops/ont-isp/username
+      password: secret://sops/ont-isp/password
     - name: switch-core
       type: routeros-rest
       address: http://192.0.2.2
-      username: secret://env_secrets/switch-core/username
-      password: secret://env_secrets/switch-core/password
+      username: secret://sops/switch-core/username
+      password: secret://sops/switch-core/password
     - name: switch-core-qnap
       type: qnap-qsw-rest
       address: https://192.0.2.3
-      username: secret://env_secrets/switch-core-qnap/username
-      password: secret://env_secrets/switch-core-qnap/password
+      username: secret://sops/switch-core-qnap/username
+      password: secret://sops/switch-core-qnap/password
       options:
         tls_fingerprint: "AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89"
     - name: travel-router
@@ -63,7 +63,7 @@ Device names are kebab-case. Optional fields: `port`, `verify_ssl` (default `tru
 root, must stay inside it and must not be under `envs/`, where it would be discovered as a
 provider.
 
-With a `secret_backends.bitwarden` block in `settings.yaml`, `secret://bitwarden/<item>/<field>` works wherever `secret://env_secrets/...` does. See [Bitwarden / Vaultwarden secret backend](../configuration/secrets-vaultwarden.md).
+With a `secret_backends.bitwarden` block in `settings.yaml`, `secret://bitwarden/<item>/<field>` works wherever `secret://sops/...` does. See [Bitwarden / Vaultwarden secret backend](../configuration/secrets-vaultwarden.md).
 
 ## Output
 

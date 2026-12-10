@@ -5,8 +5,8 @@
     provider_settings:
       aiqum:
         host: aiqum.example.com               # the Unified Manager address
-        username: secret://env_secrets/aiqum/username
-        password: secret://env_secrets/aiqum/password
+        username: secret://sops/aiqum/username
+        password: secret://sops/aiqum/password
         tls_fingerprint: "AB:CD:..."           # SHA-256 of AIQUM's certificate
         ca_bundle: certs/aiqum-ca.pem          # or validate the chain against a CA bundle
         verify_ssl: true                       # or against the system store

@@ -25,7 +25,7 @@ Design (ADR-0034):
   a not-found answer is cached too, ``bw`` failures and ambiguous names are not, ``totp`` is
   fetched every time, and the cache is cleared at teardown. See ``_find_item``.
 * Credentials reach ``bw`` only through the subprocess environment, never argv. They are
-  ``secret://env/...`` or ``secret://env_secrets/...`` URIs, so they cannot point into the vault.
+  ``secret://env/...`` or ``secret://sops/...`` URIs, so they cannot point into the vault.
 * Exceptions carry at most the ``bw`` subcommand name, the item or field reference and a reason.
   Never stderr (a failed fetch makes ``bw`` print a stack trace), values or credentials.
 
@@ -110,7 +110,7 @@ _KNOWN_VAULT_STATES = ("unauthenticated", "locked", "unlocked")
 _sleep = time.sleep  # module-level so tests can replace it
 _APP_ID_KEY = "global_applicationId_appId"
 _APP_ID_MAX_BYTES = 128
-_ALLOWED_CREDENTIAL_BACKENDS = ("env", "env_secrets")
+_ALLOWED_CREDENTIAL_BACKENDS = ("env", "sops", "env_secrets")
 _CREDENTIAL_SETTINGS = ("client_id", "client_secret", "master_password")
 # Each setting defaults to the env var the bw CLI itself reads (BW_CLIENTID, ...).
 _DEFAULT_CREDENTIAL_URIS = dict(
@@ -544,8 +544,8 @@ class BitwardenSecretBackend:
     Args:
         config: Keys ``server`` (https URL), optional ``organization`` and ``collection``
             (UUID or exact name), ``client_id`` / ``client_secret`` / ``master_password``
-            (``secret://env/...`` or ``secret://env_secrets/...`` URIs) and ``env_secrets``
-            (the decrypted secrets dict backing ``secret://env_secrets/...``), and optional
+            (``secret://env/...`` or ``secret://sops/...`` URIs) and ``env_secrets``
+            (the decrypted secrets dict backing ``secret://sops/...``), and optional
             ``device_id_file`` (absolute path of the persisted ``bw`` device id; ``~`` expands).
 
     Raises:
@@ -588,7 +588,8 @@ class BitwardenSecretBackend:
 
         resolver = SecretResolver()
         resolver.configure_backend("env", {"prefix": ""})
-        resolver.configure_backend("env_secrets", {"secrets": config.get("env_secrets") or {}})
+        for name in ("sops", "env_secrets"):
+            resolver.configure_backend(name, {"secrets": config.get("env_secrets") or {}})
         out: dict[str, str] = {}
         try:
             for setting in _CREDENTIAL_SETTINGS:
@@ -601,7 +602,8 @@ class BitwardenSecretBackend:
                     ) from None
                 if backend_name not in _ALLOWED_CREDENTIAL_BACKENDS:
                     raise SecretBackendError(
-                        f"bitwarden '{setting}' must use the env or env_secrets backend"
+                        f"bitwarden '{setting}' must use the env or env_secrets backend "
+                        "(secret://sops/ included)"
                     )
                 try:
                     value = resolver.resolve(str(uri))

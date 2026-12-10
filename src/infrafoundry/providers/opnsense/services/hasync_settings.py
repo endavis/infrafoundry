@@ -110,7 +110,7 @@ PFSYNC_VERSIONS: tuple[str, ...] = ("1301", "1400")
 REDACTED = "[REDACTED]"
 
 #: Placeholder written by migrate when the box holds a password.
-PASSWORD_PLACEHOLDER = "secret://env_secrets/opnsense/hasync/password"  # nosec B105  # a secret:// URI placeholder, not a password
+PASSWORD_PLACEHOLDER = "secret://sops/opnsense/hasync/password"  # nosec B105  # a secret:// URI placeholder, not a password
 
 _PASSWORD_WIRE = FIELD_MAP["password"]
 _ITEMS_WIRE = FIELD_MAP["sync_items"]

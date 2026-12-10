@@ -83,7 +83,7 @@ inputs:
   - name: automation_ssh_key
     description: >-
       Empty: the apply script uses the operator's ssh agent. Otherwise a secret:// URI
-      (secret://env_secrets/... or secret://bitwarden/<item>/private_key of an SSH Key item) to an unencrypted
+      (secret://sops/... or secret://bitwarden/<item>/private_key of an SSH Key item) to an unencrypted
       private key the script loads into a private ssh-agent; needs automation_ssh_public_key
     default: ""
   - name: automation_ssh_public_key

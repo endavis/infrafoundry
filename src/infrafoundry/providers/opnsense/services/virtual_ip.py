@@ -62,7 +62,7 @@ Identity contract recap:
 Secrets:
 
 - The CARP ``password`` field accepts either a plaintext value or a
-  ``secret://env_secrets/<dotted/path>`` URI. The component manager
+  ``secret://sops/<dotted/path>`` URI. The component manager
   resolves URIs via ``SecretResolver`` before handing the config to
   this service; the service is unaware of secrets.
 - ``export_to_yaml`` (used by ``migrate``) redacts the password since
@@ -94,7 +94,7 @@ _DEFAULT_ADVSKEW = "0"
 # Placeholder substituted into exported YAML for CARP passwords —
 # OPNsense never returns the plaintext on ``getItem``, so a migration
 # round-trip can never reproduce the secret.
-_PASSWORD_REDACTED_PLACEHOLDER = "secret://env_secrets/opnsense/carp_passwords/REPLACE_ME"  # nosec B105  # secret:// placeholder URI, not a secret
+_PASSWORD_REDACTED_PLACEHOLDER = "secret://sops/opnsense/carp_passwords/REPLACE_ME"  # nosec B105  # secret:// placeholder URI, not a secret
 
 
 # ---------------------------------------------------------------------------

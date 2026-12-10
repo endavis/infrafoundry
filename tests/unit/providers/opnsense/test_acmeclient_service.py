@@ -435,7 +435,7 @@ def test_export_rows_secret_placeholders_and_display_name() -> None:
     assert config["dns_sleep"] == 30
     assert config["enabled"] is True
     assert config["dns_cf_token"] == (
-        "secret://env_secrets/opnsense/acmeclient/validations/example-dns/dns_cf_token"
+        "secret://sops/opnsense/acmeclient/validations/example-dns/dns_cf_token"
     )
     assert "dns_aws_secret" not in config
     assert "statusCode" not in config

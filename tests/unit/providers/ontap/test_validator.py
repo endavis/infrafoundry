@@ -124,3 +124,15 @@ def test_references_skip_the_cluster_when_the_schema_is_broken() -> None:
     fake = FakeOntapService()
     report = _connect(fake, [lif(vlan=3)], refs=True)
     assert "ontap_schema_lif1" in _names(report) and fake.reads == []
+
+
+def test_sops_secret_uri_is_checked_against_the_secrets(spec_dir: Path) -> None:
+    settings = {**_settings(spec_dir), "password": "secret://sops/ontap/password"}
+    report = ValidationReport()
+    OntapValidator(make_env(settings, SECRETS), report).validate_offline([lif()])
+    assert "ontap_secret_password" not in _names(report)
+    report = ValidationReport()
+    OntapValidator(make_env(settings, {"ontap": {"username": "u"}}), report).validate_offline(
+        [lif()]
+    )
+    assert "ontap_secret_password" in _names(report)

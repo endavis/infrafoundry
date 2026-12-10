@@ -1,6 +1,6 @@
 """Shared ``secret://`` resolution for OPNsense list managers (ADR-0014, #805).
 
-Loads the environment's secret tree once, resolves every ``secret://env_secrets/...``
+Loads the environment's secret tree once, resolves every ``secret://sops/...``
 URI in the config of the resources of one type, and returns copies. The originals
 are untouched. Used by the ``system_users``, ``openvpn_instances``,
 ``openvpn_static_keys`` and ``virtual_ip`` managers; tests patch ``_secrets.ConfigManager``.

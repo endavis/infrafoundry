@@ -883,7 +883,7 @@ class TestExportToYaml:
         text = svc.export_to_yaml()
         # Password redacted as a secret:// URI placeholder so the
         # operator must populate the real secret.
-        assert "secret://env_secrets/" in text
+        assert "secret://sops/" in text
         assert "REPLACE_ME" in text
         assert "vhid: '1'" in text or 'vhid: "1"' in text or "vhid: 1" in text
 
@@ -936,7 +936,7 @@ class TestLiveToExportConfig:
         assert cfg["mode"] == "carp"
         assert cfg["vhid"] == "5"
         assert "password" in cfg
-        assert cfg["password"].startswith("secret://env_secrets/")
+        assert cfg["password"].startswith("secret://sops/")
         assert cfg["nosync"] is False
 
     def test_proxyarp_no_extra_fields(self) -> None:

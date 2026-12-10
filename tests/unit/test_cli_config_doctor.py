@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import pytest
 import yaml
-from click.testing import CliRunner
+from click.testing import CliRunner, Result
 
 from infrafoundry.cli.commands.config.doctor import _check_sops_keys
 from infrafoundry.cli.commands.doctor_utils import CheckResult
@@ -497,3 +497,63 @@ class TestCheckSopsKeys:
             main, ["-c", str(temp_config_dir), "config", "doctor", "--format", "json"]
         )
         assert "config repo default" in result.output, result.output
+
+
+_OLD_URI = "secret://env_secrets/app-db/password"
+
+
+def _run_doctor(cli_runner: CliRunner, config_dir: Path, *extra: str) -> Result:
+    with (
+        patch(_STATE_BACKEND, return_value=_ok("State Backend")),
+        patch(_SOPS_KEYS, return_value=_ok("SOPS/Age Keys")),
+        patch(_CONSISTENCY, return_value=_ok("State Consistency")),
+        patch(_BLUEPRINTS, return_value=_ok("Blueprints")),
+    ):
+        return cli_runner.invoke(main, ["-c", str(config_dir), "config", "doctor", *extra])
+
+
+@pytest.mark.unit
+class TestConfigDoctorDeprecatedSecretUris:
+    """The deprecated ``secret://env_secrets/`` prefix is a warning, never an error (#1884)."""
+
+    def test_warns_with_file_and_count_only(
+        self, cli_runner: CliRunner, temp_config_dir: Path
+    ) -> None:
+        settings = temp_config_dir / "envs" / "dev" / "settings.yaml"
+        settings.write_text(settings.read_text() + f"extra:\n  a: {_OLD_URI}\n  b: {_OLD_URI}\n")
+        result = _run_doctor(cli_runner, temp_config_dir)
+        assert result.exit_code == 0
+        output = result.output
+        assert "envs/dev/settings.yaml" in output
+        assert "2" in output
+        assert "app-db" not in output
+        assert "secret://sops/" in output
+
+    def test_json_includes_the_warning(self, cli_runner: CliRunner, temp_config_dir: Path) -> None:
+        settings = temp_config_dir / "envs" / "dev" / "settings.yaml"
+        settings.write_text(settings.read_text() + f"extra: {_OLD_URI}\n")
+        result = _run_doctor(cli_runner, temp_config_dir, "--format", "json")
+        assert result.exit_code == 0
+        data = json.loads(result.output)
+        rows = [c for c in data["checks"] if c["name"].startswith("Deprecated secret URI")]
+        assert [c["status"] for c in rows] == ["warning"]
+        assert "envs/dev/settings.yaml" in rows[0]["name"]
+        assert data["summary"]["total"] == 6 + 2 + 1
+
+    def test_encrypted_file_is_reported(self, cli_runner: CliRunner, temp_config_dir: Path) -> None:
+        secrets = temp_config_dir / "envs" / "dev" / "secrets.yaml"
+        secrets.write_text("sops: {}\nENC[AES256_GCM,data]\n")
+        with patch(
+            "infrafoundry.core.config.deprecated_secret_uris.load_yaml_with_sops",
+            return_value={"x": _OLD_URI},
+        ):
+            result = _run_doctor(cli_runner, temp_config_dir)
+        assert result.exit_code == 0
+        assert "envs/dev/secrets.yaml" in result.output
+        assert "app-db" not in result.output
+
+    def test_clean_repo_adds_no_rows(self, cli_runner: CliRunner, temp_config_dir: Path) -> None:
+        result = _run_doctor(cli_runner, temp_config_dir, "--format", "json")
+        data = json.loads(result.output)
+        assert data["summary"]["total"] == 6 + 2
+        assert not [c for c in data["checks"] if c["name"].startswith("Deprecated")]

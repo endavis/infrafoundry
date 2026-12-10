@@ -10,13 +10,12 @@ from infrafoundry.core.config.models import EnvironmentConfig
 from infrafoundry.core.exceptions import InfraFoundryError
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.validation import ValidationLevel, ValidationReport
+from infrafoundry.secrets.resolver import sops_uri_path
 
 from .client import QnapClient
 from .components.firmware import FirmwareClient, check_firmware_resources, read_firmware
 from .schema import check_resources
 from .settings import PROVIDER_NAME, QnapSettings, load_settings, raw_settings_problems
-
-_SECRET_PREFIX = "secret://env_secrets/"  # nosec B105  # URI scheme, not a password
 
 ClientFactory = Callable[[QnapSettings], FirmwareClient]
 
@@ -66,8 +65,9 @@ class QnapValidator:
             self.report.add_check(f"qnap_settings_{index}", False, problem)
         flat = _flatten(self.env_config.secrets or {})
         for key, value in raw.items():
-            if isinstance(value, str) and value.startswith(_SECRET_PREFIX):
-                path = value[len(_SECRET_PREFIX) :].replace("/", ".")
+            secret_path = sops_uri_path(value) if isinstance(value, str) else None
+            if secret_path is not None:
+                path = secret_path.replace("/", ".")
                 if path not in flat:
                     self.report.add_check(
                         f"qnap_secret_{key}",

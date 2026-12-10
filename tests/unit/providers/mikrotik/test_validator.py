@@ -127,3 +127,14 @@ def test_offline_update_resource_findings_and_timeout() -> None:
     validator, report = _validator(settings={**GOOD, "upgrade_timeout": 5})
     validator.validate_offline([resource("system.package.update", "ros")])
     assert _failed(report) == ["mikrotik_upgrade_timeout"]
+
+
+def test_sops_secret_uri_checked_like_the_deprecated_prefix() -> None:
+    settings = {**GOOD, "password": "secret://sops/mikrotik/password"}
+    report = ValidationReport()
+    MikroTikValidator(make_env(settings, SECRETS), report).validate_offline([])
+    assert _failed(report) == []
+
+    report = ValidationReport()
+    MikroTikValidator(make_env(settings, {}), report).validate_offline([])
+    assert _failed(report) == ["mikrotik_secret_password"]

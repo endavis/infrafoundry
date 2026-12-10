@@ -32,6 +32,23 @@ _DISCOVERY_LOCK = threading.Lock()
 SECRET_URI_PATTERN = re.compile(r"^secret://([^/]+)/(.+)$")
 
 
+# ``sops`` names the environment's decrypted SOPS secrets; ``env_secrets`` is its deprecated alias.
+SOPS_BACKENDS = frozenset({"sops", "env_secrets"})
+SOPS_URI_PREFIXES = ("secret://sops/", "secret://env_secrets/")
+
+
+def sops_uri_path(value: str) -> str | None:
+    """Return the path of a ``secret://sops/`` (or deprecated ``secret://env_secrets/``) URI.
+
+    Returns:
+        The path after the prefix, or ``None`` when ``value`` is neither.
+    """
+    for prefix in SOPS_URI_PREFIXES:
+        if value.startswith(prefix):
+            return value[len(prefix) :]
+    return None
+
+
 def is_secret_uri(value: str) -> bool:
     """Return True when ``value`` starts with ``secret://`` (well-formed or not).
 

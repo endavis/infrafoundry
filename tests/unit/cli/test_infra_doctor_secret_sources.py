@@ -99,6 +99,23 @@ class TestCollect:
         assert "unknown secret key 'db.missing'" in (rows[1].reason or "")
         assert PLACEHOLDER not in repr(rows)
 
+    @pytest.mark.parametrize("backend", ["sops", "env_secrets"])
+    def test_sops_uri_resolved_from_the_secrets_file(self, backend: str) -> None:
+        rows = _collect(
+            [_res({"terraform_secrets": [f"secret://{backend}/db/password"]})],
+            {"db": {"password": PLACEHOLDER}},
+        )
+        assert [r.status for r in rows] == [SourceStatus.RESOLVED]
+        assert rows[0].source == "envs/test/secrets.yaml"
+        assert PLACEHOLDER not in repr(rows)
+
+    def test_sops_uri_missing_path_unresolved(self) -> None:
+        rows = _collect(
+            [_res({"terraform_secrets": ["secret://sops/db/missing"]})],
+            {"db": {"password": PLACEHOLDER}},
+        )
+        assert [r.status for r in rows] == [SourceStatus.UNRESOLVED]
+
     def test_unprefixed_with_no_env_secrets(self) -> None:
         rows = _collect([_res({"terraform_secrets": ["db.password"]})], None)
         assert rows[0].status is SourceStatus.UNRESOLVED

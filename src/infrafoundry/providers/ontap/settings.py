@@ -5,8 +5,8 @@
     provider_settings:
       ontap:
         host: cluster1.example.com            # the cluster management LIF
-        username: secret://env_secrets/ontap/username
-        password: secret://env_secrets/ontap/password
+        username: secret://sops/ontap/username
+        password: secret://sops/ontap/password
         tls_fingerprint: "AB:CD:..."           # SHA-256 of the cluster's certificate
         ca_bundle: certs/ca.pem                # or validate the chain against a CA bundle
         verify_ssl: true                       # or against the system store

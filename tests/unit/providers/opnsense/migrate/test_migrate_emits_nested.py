@@ -1324,7 +1324,7 @@ class TestMigrateHasyncEmitsNested:
             svc_cls.from_environment.return_value = HasyncSettingsService(client)
             yaml_text = str(HasyncSettingsManager(tmp_path).migrate("test-env"))
         leaf = _assert_nested_path_present(yaml_text, "hasync.settings", expected_shape="dict")
-        assert leaf["password"] == "secret://env_secrets/opnsense/hasync/password"
+        assert leaf["password"] == "secret://sops/opnsense/hasync/password"
         assert leaf["sync_items"] == ["aliases", "rules"]
         assert leaf["pfsync_version"] == "1400"
         assert leaf["pfsync_interface"] == "lan"

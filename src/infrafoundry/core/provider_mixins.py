@@ -710,7 +710,7 @@ class TerraformGeneratorMixin:
         never logged.
 
         Only the keys in ``mapping`` are resolved: ``secret://`` URIs in the provider
-        settings (env_secrets or bitwarden) resolve after any gated env-var override, and
+        settings (sops or bitwarden) resolve after any gated env-var override, and
         an unmapped URI never starts a vault client.
 
         Args:
@@ -772,7 +772,7 @@ class TerraformGeneratorMixin:
     def _resolve_settings_secret_uris(
         env_config: EnvironmentConfig, provider_settings: dict[str, Any]
     ) -> dict[str, Any]:
-        """Resolve ``secret://env_secrets/...`` URIs in provider settings.
+        """Resolve ``secret://sops/...`` URIs in provider settings.
 
         Args:
             env_config: Environment configuration carrying the decrypted secrets.

@@ -19,8 +19,8 @@ The API is not documented by the vendor. It was read from the web UI's JavaScrip
 provider_settings:
   qnap:
     api_url: https://192.0.2.10
-    username: secret://env_secrets/qnap/username
-    password: secret://env_secrets/qnap/password
+    username: secret://sops/qnap/username
+    password: secret://sops/qnap/password
     tls_fingerprint: "AB:CD:EF:..."   # SHA-256 of the switch's certificate
     # verify_ssl: false               # unsafe: skips the pin
     # timeout: 10

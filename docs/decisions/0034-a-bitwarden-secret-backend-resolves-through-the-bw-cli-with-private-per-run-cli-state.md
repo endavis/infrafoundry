@@ -50,6 +50,8 @@ A read-only `bitwarden` backend resolves `secret://bitwarden/<item>/<field>` thr
 
 - The backend can also write: `write_item`, `read_items` and `set_secret` back the generated-secret store (`secret_store`). `secret://` resolution stays read-only; values reach `bw` only on stdin (#1867, ADR-0051).
 
+- `secret://sops/<path>` is now the name for the environment's decrypted SOPS secrets, and `secret://env_secrets/<path>` stays as a deprecated alias of the same backend. Bootstrap credentials, the bridges and package variables accept either; `config doctor` warns about the old prefix (#1884).
+
 ## Related Issues
 - Issue #1520: add a bitwarden/vaultwarden secret:// backend
 - Issue #1590: pass the vaultwarden master password to bw by environment variable
@@ -60,6 +62,7 @@ A read-only `bitwarden` backend resolves `secret://bitwarden/<item>/<field>` thr
 - Issue #1837: read bitwarden ssh key items and accept a secret public key in the reverse-proxy blueprint
 - Issue #1852: resolve secret:// URIs in package variables
 - Issue #1867: store generated certificates and acme account keys in a secret backend
+- Issue #1884: add secret://sops/ as the name for env_secrets and deprecate the old prefix
 
 ## Related Documentation
 - [Bitwarden / Vaultwarden secret backend](../configuration/secrets-vaultwarden.md)

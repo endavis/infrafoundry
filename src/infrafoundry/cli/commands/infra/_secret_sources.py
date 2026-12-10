@@ -3,7 +3,7 @@
 Lists, for the resources a scoped ``infra doctor`` run covers, where each secret reference
 resolves from: the owning package's ``secrets.yaml`` (``package.<key>``), another provider's
 Terraform outputs at apply time (``outputs.<provider>.<output>``), a ``secret://`` backend
-(``env_secrets`` from the environment's ``secrets.yaml``, ``bitwarden`` at apply time), or the
+(``sops`` from the environment's ``secrets.yaml``, ``bitwarden`` at apply time), or the
 environment's ``secrets.yaml``. Rows hold the reference and its source, never a secret value.
 """
 
@@ -26,7 +26,7 @@ from infrafoundry.core.terraform_outputs import parse_output_ref
 from infrafoundry.core.validation_helpers.terraform_secrets_validator import output_ref_problem
 from infrafoundry.providers.kubernetes.secret_refs import SECRET_MAP_FIELDS, shape_errors
 from infrafoundry.secrets.environment import SecretRefLookup
-from infrafoundry.secrets.resolver import is_secret_uri, parse_secret_uri
+from infrafoundry.secrets.resolver import SOPS_BACKENDS, is_secret_uri, parse_secret_uri
 
 from ...utils import console
 
@@ -134,7 +134,7 @@ def _uri_row(
     if problem is not None:
         return _unresolved(resource, field, ref, f"'{ref}': {problem}")
     backend, _ = parse_secret_uri(ref)
-    if backend == "env_secrets":
+    if backend in SOPS_BACKENDS:
         source = f"envs/{env_name}/{DEFAULT_SECRETS_FILENAME}"
         status = SourceStatus.RESOLVED
     else:
@@ -158,7 +158,7 @@ def collect_secret_sources(
         env_secrets: Loader for the environment's secrets dict. Called at most once, and
             only when a reference falls back to the environment's secrets file.
         env_config: Loader for the environment, used to know which ``secret://`` backends are
-            configured. Called at most once. Without it only ``env_secrets`` URIs are accepted.
+            configured. Called at most once. Without it only ``sops`` URIs are accepted.
 
     Returns:
         Rows in resource order; never holds a secret value.

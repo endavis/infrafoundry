@@ -95,7 +95,7 @@ _SECRET_WIRES: frozenset[str] = frozenset(FIELDS[k].wire for k in SECRET_FIELDS)
 
 def secret_placeholder(key: str) -> str:
     """Return the ``secret://`` placeholder that migrate writes for a secret key."""
-    return f"secret://env_secrets/opnsense/monit/settings/{key}"
+    return f"secret://sops/opnsense/monit/settings/{key}"
 
 
 def serialize_setting(key: str, value: Any) -> str:

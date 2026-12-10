@@ -55,12 +55,12 @@ providers:
 provider_settings:
   opnsense:
     api_url: https://fw-test.example.com
-    api_key: secret://env_secrets/opnsense/api_key
-    api_secret: secret://env_secrets/opnsense/api_secret
+    api_key: secret://sops/opnsense/api_key
+    api_secret: secret://sops/opnsense/api_secret
     verify_ssl: true
 ```
 
-With a `secret_backends.bitwarden` block in `settings.yaml`, `secret://bitwarden/<item>/<field>` works wherever `secret://env_secrets/...` does. See [Bitwarden / Vaultwarden secret backend](../configuration/secrets-vaultwarden.md). These values resolve for the API client and for `infra doctor`. Values under `firewalls.<name>` resolve per firewall, and the gated `OPNSENSE_*` environment override still applies first.
+With a `secret_backends.bitwarden` block in `settings.yaml`, `secret://bitwarden/<item>/<field>` works wherever `secret://sops/...` does. See [Bitwarden / Vaultwarden secret backend](../configuration/secrets-vaultwarden.md). These values resolve for the API client and for `infra doctor`. Values under `firewalls.<name>` resolve per firewall, and the gated `OPNSENSE_*` environment override still applies first.
 
 | Key | Default | Meaning |
 |-----|---------|---------|
@@ -257,13 +257,13 @@ provider_settings:
     firewalls:
       fw-a:
         api_url: https://fw-a.example.com
-        api_key: secret://env_secrets/opnsense/fw_a_key
-        api_secret: secret://env_secrets/opnsense/fw_a_secret
+        api_key: secret://sops/opnsense/fw_a_key
+        api_secret: secret://sops/opnsense/fw_a_secret
         ha_backup: fw-b         # compare CARP state with fw-b in `infra doctor`; also re-sync it when it lacks a CARP VIP
       fw-b:
         api_url: https://fw-b.example.com
-        api_key: secret://env_secrets/opnsense/fw_b_key
-        api_secret: secret://env_secrets/opnsense/fw_b_secret
+        api_key: secret://sops/opnsense/fw_b_key
+        api_secret: secret://sops/opnsense/fw_b_secret
         ha_sync_after_apply: false
 ```
 

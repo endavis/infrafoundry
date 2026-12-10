@@ -54,7 +54,7 @@ provider_settings:
     connect_timeout: 10               # seconds, default 10
 ```
 
-`secret://env_secrets/...` references resolve from the environment's SOPS secrets. Over SSH the provider stores no password; the one exception is the web password of a [`glinet.firmware`](#glinet-firmware) resource. With a `secret_backends.bitwarden` block in `settings.yaml`, `secret://bitwarden/<item>/<field>` works wherever `secret://env_secrets/...` does ([Bitwarden / Vaultwarden secret backend](../configuration/secrets-vaultwarden.md)).
+`secret://sops/...` references resolve from the environment's SOPS secrets. Over SSH the provider stores no password; the one exception is the web password of a [`glinet.firmware`](#glinet-firmware) resource. With a `secret_backends.bitwarden` block in `settings.yaml`, `secret://bitwarden/<item>/<field>` works wherever `secret://sops/...` does ([Bitwarden / Vaultwarden secret backend](../configuration/secrets-vaultwarden.md)).
 
 To manage several devices from one environment, see [Several devices per environment](#several-devices-per-environment).
 
@@ -249,7 +249,7 @@ provider_settings:
     devices:
       office:
         address: 192.0.2.2
-        web_password: secret://env_secrets/openwrt/office_web
+        web_password: secret://sops/openwrt/office_web
         tls_fingerprint: "AB:CD:EF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC"
 ```
 
