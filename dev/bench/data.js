@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796922113287,
+  "lastUpdate": 1796925758134,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -10872,6 +10872,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000013188071121746323",
             "extra": "mean: 126.8632160967998 usec\nrounds: 8598"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0b054e11cbf4e24b676205a99e2d1960c6ead69c",
+          "message": "docs: add a where secrets live page with the two-store model (merges PR #1889, addresses #1885)\n\n* docs: add a where secrets live page with the two-store model\n\nAdd docs/configuration/where-secrets-live.md as the first Secret Providers\nentry: the two stores, the three secret:// pointers, a decision table, the\nbootstrap chain and the change commands. Link it from the Vaultwarden,\nsettings structure and secrets architecture pages.\n\nAddresses #1885\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\n* docs: describe env_secrets as the deprecated alias of sops\n\nThe sops prefix is now in main, so the where-secrets-live page no longer\nsays the old spelling is the only one the code accepts, and the vault page\nlists sops as the backend package variables allow.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T18:01:49Z",
+          "tree_id": "a5e20f898da6d5ff6a027a7bd9ddc51139aa5e40",
+          "url": "https://github.com/endavis/infrafoundry/commit/0b054e11cbf4e24b676205a99e2d1960c6ead69c"
+        },
+        "date": 1796925757436,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 55.446198654905366,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00020967726330372178",
+            "extra": "mean: 18.035501517857963 msec\nrounds: 56"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 8548.239085964899,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000006292422535437157",
+            "extra": "mean: 116.98315757708163 usec\nrounds: 8948"
           }
         ]
       }
