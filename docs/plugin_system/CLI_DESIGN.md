@@ -448,23 +448,7 @@ With the 'env' backend, this maps to environment variable:
   {env_var}
 
 Set this variable:
-  export {env_var}=your-secret-value
-
-Or use a different secret backend:
-  foundry config set secrets.backend file"""
-
-
-class FileSecretBackend:
-    def get_not_found_help(self, key: str) -> str:
-        return f"""The configuration references: secret://{key}
-
-With the 'file' backend, this should be in: {self.path}
-
-Add this secret:
-  foundry secrets set {key} your-secret-value
-
-Or view all secrets:
-  foundry secrets list"""
+  export {env_var}=your-secret-value"""
 ```
 
 ---

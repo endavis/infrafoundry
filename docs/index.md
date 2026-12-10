@@ -26,8 +26,6 @@ This index provides a structured overview of the available documentation.
 - **[YAML Only Config](configuration/yaml-only-config.md)**: Guide to using the pure YAML configuration approach.
 - **[Per-Environment Credentials](configuration/per-environment-credentials.md)**: Managing credentials specific to different environments.
 - **[Secret Backend: Bitwarden / Vaultwarden](configuration/secrets-vaultwarden.md)**: Resolve `secret://bitwarden/...` values from a Bitwarden or Vaultwarden vault.
-- **[Secret Provider: AWS](configuration/secrets-aws.md)**: Using AWS Secrets Manager for secrets.
-- **[Secret Provider: Azure](configuration/secrets-azure.md)**: Using Azure Key Vault for secrets.
 - **[Policy Configuration](configuration/policy-configuration.md)**: Defining and enforcing infrastructure policies.
 - **[Separate Config Repo](configuration/separate-config-repo.md)**: Best practices for maintaining configurations in a separate repository.
 - **[Notifications](configuration/notifications.md)**: Setting up and customizing system notifications.

@@ -38,7 +38,7 @@ InfraFoundry uses a **generic, extensible plugin architecture** that supports mu
 
 **[SECRET_BACKEND_DESIGN.md](./SECRET_BACKEND_DESIGN.md)** - Secret backend plugin type design
 - Secret backend protocol
-- Built-in backends (env, file)
+- Built-in backends (env, env_secrets, bitwarden)
 - Secret resolution system
 - Provider integration
 - Security considerations

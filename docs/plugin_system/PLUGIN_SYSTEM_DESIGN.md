@@ -1109,7 +1109,10 @@ See [SECRET_BACKEND_DESIGN.md](./SECRET_BACKEND_DESIGN.md) for full details.
 
 **Built-in Backends** (ship with core):
 - `env` - Environment variables (default)
-- `file` - JSON file storage
+- `env_secrets` - Secrets held in the config
+- `bitwarden` - Bitwarden / Vaultwarden
+
+(`file` was removed in #1883.)
 
 **Third-Party Backends** (community):
 - `vault` - HashiCorp Vault

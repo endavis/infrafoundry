@@ -125,8 +125,6 @@ nav:
     - Per-Environment Credentials: configuration/per-environment-credentials.md
     - Secret Providers:
       - Bitwarden / Vaultwarden: configuration/secrets-vaultwarden.md
-      - AWS Secrets Manager: configuration/secrets-aws.md
-      - Azure Key Vault: configuration/secrets-azure.md
     - Policy Configuration: configuration/policy-configuration.md
     - Separate Config Repo: configuration/separate-config-repo.md
     - Notifications: configuration/notifications.md
