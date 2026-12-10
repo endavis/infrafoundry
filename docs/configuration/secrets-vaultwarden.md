@@ -85,6 +85,17 @@ The credentials are read only when the first `secret://bitwarden/...` value is r
 
 The three SSH key names read the item's `sshKey`. On an SSH Key item a custom field with the same name is an error, never a silent pick. On any other item they fall back to a custom field of that name, and an item with neither is an error that names the item and the field. Built-in names win over a custom field of the same name. A missing field, a custom field name used twice and an empty value are all errors; none of them includes a value.
 
+## Setting one field from the CLI
+
+`foundry secrets set --env <env> secret://bitwarden/<item>/<field>` writes one field of an existing item. The value comes from a hidden prompt or stdin, never an argument. The item must exist: nothing is created. `secret://` resolution itself stays read-only.
+
+- `username` and `password` need a login on the item.
+- `notes` sets the item notes.
+- Any other name is a custom field. An existing text or hidden field keeps its type; a new one is added hidden. A boolean or linked field, a name used twice and an ambiguous item are refused.
+- `uri`, `totp` and the SSH key fields (`private_key`, `public_key`, `fingerprint`) are refused.
+
+The item is read back and compared after the write. Nothing is committed; use `--dry-run` to see whether the item and field exist.
+
 ## How the session works
 
 - **Private state.** Each InfraFoundry process creates a private `0700` directory and passes it to every `bw` call as `BITWARDENCLI_APPDATA_DIR`. Your own `bw` login, server setting and `BW_SESSION` are never read, changed or logged out, and inherited `BW_*` variables are removed from the `bw` environment. The cost is a fresh login per process.

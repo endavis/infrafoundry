@@ -15,7 +15,7 @@ from infrafoundry.secrets.backends.bitwarden import (
     close_bitwarden_sessions,
     register,
 )
-from infrafoundry.secrets.protocol import SecretBackendError
+from infrafoundry.secrets.protocol import SecretBackendError, SecretNotFoundError
 from tests.unit.secrets.bw_stub import COL_ID, ORG_ID, SERVER, StubBw, install_stub
 
 pytestmark = pytest.mark.unit
@@ -151,3 +151,133 @@ def test_set_secret_merges_into_existing_fields(stub: StubBw) -> None:
 def test_set_secret_rejects_a_bad_key(stub: StubBw, key: str) -> None:
     with pytest.raises(SecretBackendError):
         make().set_secret(key, "v")
+
+
+# -- update_field / describe_field (secrets set) ------------------------------------------
+
+
+def test_update_field_sets_the_login_password_only(stub: StubBw) -> None:
+    backend = make()
+    before = stored(stub, "Router Admin")
+    backend.update_field("Router Admin/password", SENTINEL)
+    after = stored(stub, "Router Admin")
+    assert after["login"]["password"] == SENTINEL
+    assert backend.get_secret("Router Admin/password") == SENTINEL
+    assert after["login"]["username"] == before["login"]["username"]
+    assert after["login"]["uris"] == before["login"]["uris"]
+    assert after["fields"] == before["fields"]  # custom 'password' shadow untouched
+    assert after["notes"] == before["notes"]
+    assert after["id"] == before["id"]
+
+
+def test_update_field_sets_username_and_notes(stub: StubBw) -> None:
+    backend = make()
+    backend.update_field("Router Admin/username", "new-user")
+    backend.update_field("Router Admin/notes", "new notes")
+    item = stored(stub, "Router Admin")
+    assert item["login"]["username"] == "new-user"
+    assert item["notes"] == "new notes"
+
+
+def test_update_field_keeps_the_type_of_an_existing_custom_field(stub: StubBw) -> None:
+    backend = make()
+    backend.update_field("Router Admin/api_key", SENTINEL)
+    fields = {f["name"]: f for f in stored(stub, "Router Admin")["fields"]}
+    assert fields["api_key"]["value"] == SENTINEL
+    assert fields["api_key"]["type"] == 1
+    backend.write_item("cfg/app", {"url": "a"})
+    backend.update_field("cfg/app/url", "b")
+    row = stored(stub, "cfg/app")["fields"][0]
+    assert (row["value"], row["type"]) == ("b", 0)
+
+
+def test_update_field_adds_a_new_custom_field_hidden(stub: StubBw) -> None:
+    backend = make()
+    backend.update_field("Router Admin Backup/token", SENTINEL)
+    item = stored(stub, "Router Admin Backup")
+    assert item["fields"] == [{"name": "token", "value": SENTINEL, "type": 1}]
+    assert item["login"]["password"] == "fixture-backup-789"
+
+
+def test_update_field_never_creates_an_item(stub: StubBw) -> None:
+    with pytest.raises(SecretNotFoundError, match="Nope"):
+        make().update_field("Nope/password", SENTINEL)
+    assert "create" not in stub.subcommands()
+    assert "edit" not in stub.subcommands()
+
+
+def test_update_field_refuses_login_fields_on_an_item_without_a_login(stub: StubBw) -> None:
+    backend = make()
+    backend.write_item("cfg/note", {"a": "1"})
+    with pytest.raises(SecretBackendError, match="no login"):
+        backend.update_field("cfg/note/password", SENTINEL)
+    assert "edit" not in stub.subcommands()
+
+
+@pytest.mark.parametrize("field", ["uri", "totp", "private_key", "public_key", "fingerprint"])
+def test_unsettable_fields_are_refused(stub: StubBw, field: str) -> None:
+    backend = make()
+    with pytest.raises(SecretBackendError, match="cannot be set"):
+        backend.update_field(f"Router Admin/{field}", SENTINEL)
+    with pytest.raises(SecretBackendError, match="cannot be set"):
+        backend.describe_field(f"Router Admin/{field}")
+    assert "edit" not in stub.subcommands()
+
+
+def test_update_field_refuses_ambiguous_item_and_duplicate_field(stub: StubBw) -> None:
+    backend = make()
+    with pytest.raises(SecretBackendError, match="ambiguous"):
+        backend.update_field("Twin/password", SENTINEL)
+    with pytest.raises(SecretBackendError, match="2 custom fields"):
+        backend.update_field("Router Admin/dup", SENTINEL)
+    assert "edit" not in stub.subcommands()
+
+
+def test_update_field_refuses_a_non_text_custom_field(stub: StubBw) -> None:
+    items = json.loads(stub.fixture.read_text(encoding="utf-8"))
+    for item in items["items"]:
+        if item["name"] == "Router Admin Backup":
+            item["fields"] = [{"name": "flag", "value": "true", "type": 2}]
+    stub.fixture.write_text(json.dumps(items), encoding="utf-8")
+    with pytest.raises(SecretBackendError, match="cannot be set"):
+        make().update_field("Router Admin Backup/flag", SENTINEL)
+    assert "edit" not in stub.subcommands()
+
+
+def test_update_field_never_leaks_the_value(
+    stub: StubBw, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    backend = make()
+    backend.update_field("Router Admin/password", SENTINEL)
+    calls = stub.calls()
+    assert SENTINEL not in json.dumps(calls)
+    assert all(c["stdin_len"] > 0 for c in calls if c["argv"][0] in ("encode", "edit"))
+    assert SENTINEL not in caplog.text
+    monkeypatch.setenv("STUB_BW_FAIL", "edit")
+    with pytest.raises(SecretBackendError) as exc:
+        backend.update_field("Router Admin/password", SENTINEL)
+    assert str(exc.value) == "bw edit failed (exit 1)"
+    assert SENTINEL not in str(exc.value)
+
+
+def test_describe_field_reports_existence_without_reading_values(stub: StubBw) -> None:
+    backend = make()
+    assert tuple(backend.describe_field("Router Admin/password")) == (True, True)
+    assert tuple(backend.describe_field("Router Admin/api_key")) == (True, True)
+    assert tuple(backend.describe_field("Router Admin Backup/token")) == (True, False)
+    assert tuple(backend.describe_field("Nope/password")) == (False, False)
+
+
+def test_describe_field_refuses_what_update_field_refuses(stub: StubBw) -> None:
+    backend = make()
+    backend.write_item("cfg/note", {"a": "1"})
+    with pytest.raises(SecretBackendError, match="no login"):
+        backend.describe_field("cfg/note/password")
+    with pytest.raises(SecretBackendError, match="ambiguous"):
+        backend.describe_field("Twin/password")
+    with pytest.raises(SecretBackendError, match="2 custom fields"):
+        backend.describe_field("Router Admin/dup")
+    assert "edit" not in stub.subcommands()
+    assert "edit" not in stub.subcommands()
+    assert not any(c["argv"][:2] == ["get", "totp"] for c in stub.calls())

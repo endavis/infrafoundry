@@ -65,6 +65,7 @@ item.
 from __future__ import annotations
 
 import atexit
+import copy
 import hashlib
 import json
 import logging
@@ -77,7 +78,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple
 
 from infrafoundry.secrets.protocol import SecretBackendError, SecretNotFoundError
 
@@ -96,6 +97,11 @@ _SSH_KEY_FIELDS = {
     "public_key": "publicKey",
     "fingerprint": "keyFingerprint",
 }
+# Fields ``update_field`` refuses: structured (``uri``, ``totp``) or SSH-key material.
+_UNSETTABLE_FIELDS = frozenset({"uri", "totp", *_SSH_KEY_FIELDS})
+# Custom field types ``update_field`` may overwrite: text (0) and hidden (1). Linked and boolean
+# fields are refused.
+_SETTABLE_FIELD_TYPES = (0, 1)
 # An unlock can exit 0 with no session key (#1609). A ``bw sync`` while still locked, then one
 # more unlock, recovered it in a measured run, so an empty unlock is retried this many times.
 _UNLOCK_RETRIES = 2
@@ -508,11 +514,32 @@ def _get_session(
     return session
 
 
+class FieldState(NamedTuple):
+    """Whether an item and one of its fields exist (never the value)."""
+
+    item_exists: bool
+    field_exists: bool
+
+
+def _split_key(key: str) -> tuple[str, str]:
+    """Split ``<item>/<field>`` on the last ``/``, with the same checks as ``get_secret``."""
+    if "/" not in key:
+        raise SecretBackendError(
+            "bitwarden secret key must be <item>/<field> (e.g. secret://bitwarden/name/password)"
+        )
+    name, field = key.rsplit("/", 1)
+    if not name or not field:
+        raise SecretBackendError("bitwarden secret key must be <item>/<field>")
+    return name, field
+
+
 class BitwardenSecretBackend:
     """Secret backend over the ``bw`` CLI: ``secret://`` reads, plus item writes for stores.
 
     ``secret://`` resolution stays read-only (``register()`` reports ``read_only``); the write
     methods (``write_item``, ``set_secret``) serve the generated-secret store (ADR-0051).
+    ``update_field`` and ``describe_field`` are the second writer, for ``secrets set``: they
+    change one field of an existing item and never create one.
 
     Args:
         config: Keys ``server`` (https URL), optional ``organization`` and ``collection``
@@ -875,6 +902,97 @@ class BitwardenSecretBackend:
         }
         self.write_item(name, merged, hidden=tuple(sorted(hidden | {field})))
 
+    def update_field(self, key: str, value: str) -> None:
+        """Set one field of an existing item, ``<item>/<field>``; never create an item.
+
+        ``username`` and ``password`` need a login; ``notes`` is the item notes; any other name is
+        a custom field (kept as text or hidden if it exists, added hidden otherwise). ``uri``,
+        ``totp`` and the SSH-key fields are refused. The value travels only on stdin.
+
+        Raises:
+            SecretNotFoundError: The item does not exist.
+            SecretBackendError: A bad key, a refused field, an ambiguous item or field, or ``bw``
+                failed.
+        """
+        name, field = _split_key(key)
+        _refuse_unsettable(name, field)
+        session = self._session()
+        with session.lock:
+            session.item_cache.clear()
+            try:
+                found = self._fetch_item(session, name)
+                item_id = str(found.get("id"))
+                current = session.run_json(["get", "item", item_id])
+                if not isinstance(current, dict):
+                    raise SecretBackendError("bw get returned an unexpected shape")
+                self._apply_field(current, name, field, value)
+                encoded = session.run(["encode"], stdin=json.dumps(current)).strip()
+                session.run(["edit", "item", item_id], stdin=encoded)
+            except _BwError as exc:
+                raise SecretBackendError(f"bw {exc.subcommand} failed (exit {exc.code})") from None
+            finally:
+                session.item_cache.clear()
+
+    @staticmethod
+    def _apply_field(current: dict[str, Any], name: str, field: str, value: str) -> None:
+        if field in ("username", "password"):
+            login = current.get("login")
+            if not isinstance(login, dict):
+                raise SecretBackendError(
+                    f"Bitwarden item '{name}' has no login; '{field}' cannot be set"
+                )
+            login[field] = value
+            return
+        if field == "notes":
+            current["notes"] = value
+            return
+        fields = current.get("fields")
+        rows = fields if isinstance(fields, list) else []
+        matches = [f for f in rows if isinstance(f, dict) and f.get("name") == field]
+        if len(matches) > 1:
+            raise SecretBackendError(
+                f"Bitwarden item '{name}' has {len(matches)} custom fields named '{field}'"
+            )
+        if matches:
+            if matches[0].get("type", 0) not in _SETTABLE_FIELD_TYPES:
+                raise SecretBackendError(
+                    f"custom field '{field}' of Bitwarden item '{name}' is not a text or "
+                    "hidden field and cannot be set"
+                )
+            matches[0]["value"] = value
+            return
+        current["fields"] = [*rows, {"name": field, "value": value, "type": 1}]
+
+    def describe_field(self, key: str) -> FieldState:
+        """Report whether the item and the field exist, without reading any value.
+
+        A missing item is reported, not raised. Any other case ``update_field`` would refuse (no
+        login, an ambiguous or non-text custom field) raises here too.
+
+        Raises:
+            SecretBackendError: A bad key, a refused field, an ambiguous item, or ``bw`` failed.
+        """
+        name, field = _split_key(key)
+        _refuse_unsettable(name, field)
+        session = self._session()
+        with session.lock:
+            session.item_cache.clear()
+            try:
+                item = self._fetch_item(session, name)
+            except SecretNotFoundError:
+                return FieldState(item_exists=False, field_exists=False)
+            except _BwError as exc:
+                raise SecretBackendError(f"bw {exc.subcommand} failed (exit {exc.code})") from None
+        self._apply_field(copy.deepcopy(item), name, field, "")  # same refusals, nothing written
+        if field in ("username", "password"):
+            login = item.get("login")
+            exists = isinstance(login, dict) and login.get(field) is not None
+        elif field == "notes":
+            exists = bool(item.get("notes"))
+        else:
+            exists = field in _custom_fields(item)
+        return FieldState(item_exists=True, field_exists=exists)
+
     def list_secrets(self, prefix: str = "") -> list[str]:
         """List exact item names in scope (never values), optionally by name prefix."""
         session = self._session()
@@ -891,6 +1009,11 @@ class BitwardenSecretBackend:
 
     def close(self) -> None:
         """No-op: the session is shared per process and closed at exit."""
+
+
+def _refuse_unsettable(name: str, field: str) -> None:
+    if field in _UNSETTABLE_FIELDS:
+        raise SecretBackendError(f"field '{field}' of Bitwarden item '{name}' cannot be set")
 
 
 def _as_str(value: Any) -> str | None:

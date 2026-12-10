@@ -54,7 +54,7 @@ InfraFoundry commands are organized into six domain groups plus two top-level ut
 | Show resolved config | `foundry config show --env <env>` |
 | Create a new environment | `foundry config create <name>` |
 | Set one config value | `foundry config set --env <env> <file> <key.path> <value>` |
-| Set one secret value | `foundry secrets set --env <env> <file> <key.path>` |
+| Set one secret value | `foundry secrets set --env <env> <file> <key.path>` or `secret://<backend>/<key>` |
 | Create from a blueprint | `foundry config new create <blueprint> <dir>` |
 | Export Proxmox config to YAML | `foundry provider proxmox export --env <env> --output <dir>` |
 | Dump raw Proxmox API state | `foundry provider proxmox dump --env <env> --output <file>.json` |
@@ -1154,9 +1154,21 @@ logged or put in a commit message. Only encrypted bytes reach the disk.
   restored on a failure.
 - `--dry-run` runs the checks without reading a value.
 
+**Backend reference.** With `secret://<backend>/<key>` instead of `FILE KEY_PATH`, one field of an
+existing item in a writable secret backend is set (today `bitwarden`; see
+[Setting one field from the CLI](../configuration/secrets-vaultwarden.md#setting-one-field-from-the-cli)).
+A `KEY_PATH` next to a `secret://` reference is a usage error, as is a missing `KEY_PATH` for a file.
+The value is read as above. The command refuses an unconfigured or read-only backend (`env`,
+`env_secrets`, `file`) before reading a value, writes the one field, reads it back and compares it.
+Nothing is committed: the config repository is unchanged and the backend's item history is the
+record. A URI that no plain YAML file of the environment references prints a warning and is still
+written. `--dry-run` reports whether the item and field exist and reads and writes no value.
+`--no-commit` is accepted and ignored.
+
 ```bash
 foundry secrets set --env test secrets.yaml variables.admin_password
 printf '%s' "$TOKEN" | foundry secrets set --env test pkg/secrets.yaml variables.api_token
+printf '%s' "$VALUE" | foundry secrets set --env test secret://bitwarden/app-db/password
 ```
 
 **Options:** `-e/--env TEXT` (required), `--no-commit`, `--dry-run`
