@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796930860908,
+  "lastUpdate": 1796936304909,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -10986,6 +10986,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000008040839066224134",
             "extra": "mean: 100.30933979162386 usec\nrounds: 11613"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "46b34485c3cb04db0e3cc3d9d6d408cd5933acb1",
+          "message": "feat: schedule health checks and notify on status changes (merges PR #1894, addresses #1756)\n\nhealth check gains --due-only, which runs only the checks whose\nhealth.checks.<name>.interval has elapsed, and --unattended, which fails\nfast with a clear message before anything decrypts SOPS when the age key\nis missing or passphrase-protected or the bitwarden backend cannot unlock\nunattended. Notifications (generic webhook and ntfy, configured under\nhealth.notify with secret:// URL, token and header values) fire only on\nstatus transitions, derived from the recorded results with no new table.\nhealth.mute silences matching transitions until a time or in a daily\nwindow. The health checks docs gain scheduling (systemd user timer),\ncadence, notification, muting and unattended sections, and ADR-0054\nrecords the design.\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T20:57:37Z",
+          "tree_id": "a25dbfeba90513b2202f767928236a20509a6f00",
+          "url": "https://github.com/endavis/infrafoundry/commit/46b34485c3cb04db0e3cc3d9d6d408cd5933acb1"
+        },
+        "date": 1796936303718,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 83.75318881936374,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0008162946679330648",
+            "extra": "mean: 11.939843892472783 msec\nrounds: 93"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12375.151073386038,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000017398679521198518",
+            "extra": "mean: 80.80709431908245 usec\nrounds: 13836"
           }
         ]
       }
