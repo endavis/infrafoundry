@@ -1203,10 +1203,14 @@ statuses, transient devices, locking and the JSON shape.
 ```bash
 foundry health check --env prod
 foundry health check --env prod --checks connectivity --json
+foundry health check --env prod --due-only --unattended
 ```
 
 **Options:** `-e/--env TEXT` (required), `--checks TEXT` (comma-separated, default all),
-`--json`. Exits 1 when a check fails, 2 for an unknown check name.
+`--due-only` (run only the checks whose `health.checks.<name>.interval` has elapsed),
+`--unattended` (fail at once instead of prompting for a passphrase or an unlock), `--json`.
+Status changes go to the `health.notify` notifiers unless a `health.mute` rule applies. Exits 1
+when a check fails or a notification could not be delivered, 2 for an unknown check name.
 
 ### `health status`
 

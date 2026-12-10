@@ -695,6 +695,24 @@ class TestCredentialUris:
         assert stub.calls() == []
 
 
+class TestBootstrapCredentialsProblem:
+    """The offline check an unattended health run uses (#1756)."""
+
+    def test_none_when_the_credentials_resolve(self, stub: StubBw) -> None:
+        assert bitwarden.bootstrap_credentials_problem({}) is None
+        assert stub.calls() == []
+
+    def test_names_the_setting_when_one_is_missing(
+        self, stub: StubBw, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("BW_PASSWORD")
+        problem = bitwarden.bootstrap_credentials_problem({})
+        assert problem is not None
+        assert "master_password" in problem
+        assert MASTER not in problem
+        assert stub.calls() == []
+
+
 def test_register_metadata() -> None:
     meta = register()
     assert meta.name == "bitwarden"

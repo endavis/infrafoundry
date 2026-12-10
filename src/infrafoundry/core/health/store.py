@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session, sessionmaker
 
 from infrafoundry.core.health.types import FAILURE_STATUSES, CheckResult
@@ -135,3 +136,39 @@ class HealthStore:
                 seen.add(key)
                 newest.append(_stored(row))
         return sorted(newest, key=lambda s: (s.check_name, s.provider, s.resource or ""))
+
+    def last_known(self, environment: str) -> dict[tuple[str, str, str | None], StoredResult]:
+        """Return the newest non-``skipped`` result per (check, provider, resource).
+
+        A ``skipped`` row says nothing about the target, so it never hides the last real status.
+        """
+        with self.SessionLocal() as session:
+            rows = (
+                session.query(HealthCheckResult)
+                .filter(
+                    HealthCheckResult.environment == environment,
+                    HealthCheckResult.status != "skipped",
+                )
+                .order_by(HealthCheckResult.checked_at.desc(), HealthCheckResult.id.desc())
+                .all()
+            )
+            known: dict[tuple[str, str, str | None], StoredResult] = {}
+            for row in rows:
+                known.setdefault((row.check_name, row.provider, row.resource), _stored(row))
+        return known
+
+    def last_run_times(self, environment: str) -> dict[str, datetime]:
+        """Return the newest ``checked_at`` per check name, as timezone-aware UTC."""
+        with self.SessionLocal() as session:
+            rows = (
+                session.query(HealthCheckResult.check_name, func.max(HealthCheckResult.checked_at))
+                .filter(HealthCheckResult.environment == environment)
+                .group_by(HealthCheckResult.check_name)
+                .all()
+            )
+        out: dict[str, datetime] = {}
+        for name, when in rows:
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=UTC)
+            out[name] = when.astimezone(UTC)
+        return out

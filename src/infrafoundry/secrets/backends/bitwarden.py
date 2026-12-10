@@ -1013,6 +1013,25 @@ class BitwardenSecretBackend:
         """No-op: the session is shared per process and closed at exit."""
 
 
+def bootstrap_credentials_problem(config: dict[str, Any]) -> str | None:
+    """Tell why the bitwarden bootstrap credentials cannot be read, or ``None`` if they can.
+
+    Resolves the three credential URIs from the environment and the decrypted secrets, and
+    never calls ``bw``, so it contacts no vault and prompts for nothing.
+
+    Args:
+        config: The backend config from ``bitwarden_backend_config``.
+
+    Returns:
+        The error text (it names the setting and URI, never a value), or ``None``.
+    """
+    try:
+        BitwardenSecretBackend._resolve_credentials(config)
+    except SecretBackendError as exc:
+        return str(exc)
+    return None
+
+
 def _refuse_unsettable(name: str, field: str) -> None:
     if field in _UNSETTABLE_FIELDS:
         raise SecretBackendError(f"field '{field}' of Bitwarden item '{name}' cannot be set")

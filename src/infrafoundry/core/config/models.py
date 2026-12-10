@@ -2,6 +2,7 @@
 
 import os
 import re
+from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
 
@@ -184,6 +185,125 @@ class NotificationsConfig(BaseModel):
     channels: list[NotificationChannelConfig] = Field(default_factory=list)
 
 
+_INTERVAL_RE = re.compile(r"^(\d+)([smhd])$")
+_INTERVAL_UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+_MIN_INTERVAL_SECONDS = 60
+_DAILY_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)$")
+_HEALTH_NAME_PATTERN = r"^[a-z0-9][a-z0-9-]*$"
+
+
+def interval_seconds(text: str) -> int:
+    """Return the length of an interval such as ``5m`` in seconds.
+
+    Args:
+        text: A number followed by ``s``, ``m``, ``h`` or ``d``.
+
+    Returns:
+        The interval in seconds.
+
+    Raises:
+        ValueError: If ``text`` is malformed or shorter than one minute.
+    """
+    match = _INTERVAL_RE.match(text.strip())
+    if match is None:
+        raise ValueError(f"invalid interval '{text}' (use a number and s, m, h or d, e.g. 5m)")
+    seconds = int(match.group(1)) * _INTERVAL_UNITS[match.group(2)]
+    if seconds < _MIN_INTERVAL_SECONDS:
+        raise ValueError(f"interval '{text}' is shorter than the 1m minimum")
+    return seconds
+
+
+class HealthCheckScheduleConfig(BaseModel):
+    """Per-check schedule under ``health.checks.<name>``."""
+
+    interval: str | None = None
+
+    @field_validator("interval")
+    @classmethod
+    def _valid_interval(cls, value: str | None) -> str | None:
+        if value is not None:
+            interval_seconds(value)
+        return value
+
+
+class HealthNotifierConfig(BaseModel):
+    """One ``health.notify`` entry: a webhook or an ntfy topic.
+
+    ``url``, ``token`` and each ``headers`` value may be a whole ``secret://`` URI.
+    """
+
+    name: str = Field(pattern=_HEALTH_NAME_PATTERN)
+    type: Literal["webhook", "ntfy"]
+    url: str
+    headers: dict[str, str] = Field(default_factory=dict)
+    token: str | None = None
+    timeout: int = Field(default=10, ge=1, le=60)
+
+    @field_validator("url")
+    @classmethod
+    def _valid_url(cls, value: str) -> str:
+        if not value.startswith(("http://", "https://", "secret://")):
+            raise ValueError("url must start with http://, https:// or secret://")
+        return value
+
+    @model_validator(mode="after")
+    def _token_only_for_ntfy(self) -> "HealthNotifierConfig":
+        if self.token is not None and self.type != "ntfy":
+            raise ValueError("token is only valid for an ntfy notifier")
+        return self
+
+
+class HealthMuteConfig(BaseModel):
+    """One ``health.mute`` rule: silences matching transitions while it is active.
+
+    ``target`` is an fnmatch glob matched against ``provider`` or ``provider/resource``;
+    ``check`` is an exact check name; an omitted field matches everything. At least one of
+    ``until`` (timezone-aware) and ``daily`` (``HH:MM-HH:MM`` in host local time) is required.
+    """
+
+    target: str | None = None
+    check: str | None = None
+    until: datetime | None = None
+    daily: str | None = None
+    reason: str | None = None
+
+    @field_validator("until")
+    @classmethod
+    def _aware_until(cls, value: datetime | None) -> datetime | None:
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("until must include a timezone offset, e.g. 2026-01-01T06:00:00+00:00")
+        return value
+
+    @field_validator("daily")
+    @classmethod
+    def _valid_daily(cls, value: str | None) -> str | None:
+        if value is not None and not _DAILY_RE.match(value):
+            raise ValueError("daily must look like HH:MM-HH:MM, e.g. 23:00-02:00")
+        return value
+
+    @model_validator(mode="after")
+    def _needs_a_limit(self) -> "HealthMuteConfig":
+        if self.until is None and self.daily is None:
+            raise ValueError("a mute rule needs until or daily; there is no permanent silence")
+        return self
+
+
+class HealthConfig(BaseModel):
+    """The ``health:`` section of ``settings.yaml``."""
+
+    checks: dict[str, HealthCheckScheduleConfig] = Field(default_factory=dict)
+    notify: list[HealthNotifierConfig] = Field(default_factory=list)
+    mute: list[HealthMuteConfig] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _unique_notifier_names(self) -> "HealthConfig":
+        names = [n.name for n in self.notify]
+        dupes = sorted({n for n in names if names.count(n) > 1})
+        if dupes:
+            raise ValueError(f"duplicate notifier name(s): {', '.join(dupes)}")
+        return self
+
+
 class EnvironmentConfig(BaseModel):
     """Environment-specific configuration."""
 
@@ -219,6 +339,8 @@ class EnvironmentConfig(BaseModel):
     secret_backends: SecretBackendsConfig | None = None
     # Where generated secrets (certificates, ACME account keys) are stored (#1867)
     secret_store: SecretStoreConfig | None = None
+    # Health check schedule, notifiers and mute rules (#1756)
+    health: HealthConfig | None = None
     # Decrypted secrets for this environment.
     #
     # NOTE: This field is NOT loaded from settings.yaml. It is populated by
