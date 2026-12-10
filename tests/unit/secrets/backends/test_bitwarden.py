@@ -662,6 +662,20 @@ class TestCredentialUris:
         assert login["env"]["BW_CLIENTID"] == "from-sops-id"
         assert login["env"]["BW_CLIENTSECRET"] == "from-sops-sec"
 
+    def test_sops_uris(self, stub: StubBw, monkeypatch: pytest.MonkeyPatch) -> None:
+        for name in ("BW_CLIENTID", "BW_CLIENTSECRET", "BW_PASSWORD"):
+            monkeypatch.delenv(name)
+        backend = make(
+            client_id="secret://sops/bw/id",
+            client_secret="secret://sops/bw/secret",
+            master_password="secret://sops/bw/master",
+            env_secrets={"bw": {"id": "from-sops-id", "secret": "from-sops-sec", "master": "m"}},
+        )
+        backend.get_secret("Router Admin/password")
+        login = next(c for c in stub.calls() if c["argv"][0] == "login")
+        assert login["env"]["BW_CLIENTID"] == "from-sops-id"
+        assert login["env"]["BW_CLIENTSECRET"] == "from-sops-sec"
+
     def test_vault_credential_rejected(self, stub: StubBw) -> None:
         with pytest.raises(SecretBackendError, match="env or env_secrets"):
             make(master_password="secret://bitwarden/other/password")

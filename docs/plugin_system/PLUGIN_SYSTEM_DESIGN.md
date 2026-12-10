@@ -1109,7 +1109,7 @@ See [SECRET_BACKEND_DESIGN.md](./SECRET_BACKEND_DESIGN.md) for full details.
 
 **Built-in Backends** (ship with core):
 - `env` - Environment variables (default)
-- `env_secrets` - Secrets held in the config
+- `sops` - Secrets held in the config (`env_secrets` is its deprecated alias)
 - `bitwarden` - Bitwarden / Vaultwarden
 
 (`file` was removed in #1883.)

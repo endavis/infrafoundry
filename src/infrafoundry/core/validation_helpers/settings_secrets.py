@@ -78,7 +78,7 @@ def report_settings_secret_problems(
 ) -> None:
     """Report offline problems with the provider's settings URIs (shape and backend only).
 
-    ``check_presence`` False also skips the lookup of an ``env_secrets`` path.
+    ``check_presence`` False also skips the lookup of a ``sops`` path.
     """
     base, _ = split_provider_id(provider_name)
     problems = provider_settings_secret_problems(env_config, base, check_presence=check_presence)

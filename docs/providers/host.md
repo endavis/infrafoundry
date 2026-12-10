@@ -42,7 +42,7 @@ host:
         - playbooks/base.yml
       vars:
         db_password: outputs.storage.db_password   # another provider's Terraform output
-        backup_token: secret://env_secrets/backup.token
+        backup_token: secret://sops/backup.token
         backup_bucket: example-backup               # a plain value
     tailscale:
       auth:
@@ -52,7 +52,7 @@ host:
       advertise_tags: [tag:example]
 ```
 
-`client_id_secret`, `client_secret_secret` and `auth_key_secret` take a dotted secret path or a `secret://env_secrets/...` or `secret://bitwarden/...` URI. See [Bitwarden / Vaultwarden secret backend](../configuration/secrets-vaultwarden.md).
+`client_id_secret`, `client_secret_secret` and `auth_key_secret` take a dotted secret path or a `secret://sops/...` or `secret://bitwarden/...` URI. See [Bitwarden / Vaultwarden secret backend](../configuration/secrets-vaultwarden.md).
 
 | Field | Meaning |
 | :--- | :--- |

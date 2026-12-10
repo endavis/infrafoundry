@@ -39,8 +39,8 @@ When it is missing, `infra doctor` and every run name the path and the exact dow
 provider_settings:
   aiqum:
     host: aiqum.example.com               # the Unified Manager address
-    username: secret://env_secrets/aiqum/username
-    password: secret://env_secrets/aiqum/password
+    username: secret://sops/aiqum/username
+    password: secret://sops/aiqum/password
     tls_fingerprint: "AB:CD:EF:..."       # SHA-256 of AIQUM's certificate
     # ca_bundle: certs/aiqum-https.pem    # validate the chain against this CA bundle instead
     # verify_ssl: true                    # or against the system CA store
@@ -86,7 +86,7 @@ resources:
       address: 192.0.2.80                    # the cluster management address
       name: cluster1                         # optional: the name AIQUM shows
       username: admin                        # default admin; the ONTAP user AIQUM logs in as
-      password: secret://env_secrets/ontap/admin_password   # or package.<key>
+      password: secret://sops/ontap/admin_password   # or package.<key>
 
   - name: old-cluster
     type: admin.datasources.cluster

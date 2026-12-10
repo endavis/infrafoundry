@@ -3,7 +3,7 @@
 Mirrors the layout of ``components/static_route.py`` and the rest of the
 direct-API component family. The unique aspect of this manager is that
 it carries secrets: CARP passwords flow via
-``secret://env_secrets/<dotted/path>`` URIs.
+``secret://sops/<dotted/path>`` URIs.
 
 Resolution flow:
 
@@ -304,7 +304,7 @@ class VirtualIPManager(BaseComponentManager):
         """Resolve ``secret://`` URIs in each resource and parse to ``VirtualIPConfig``.
 
         Delegates to the shared ``_secrets.resolve_resource_secrets``
-        helper, which resolves ``secret://env_secrets/<path>`` URIs in
+        helper, which resolves ``secret://sops/<path>`` URIs in
         every resource's ``config`` against the env's secret tree.
 
         Args:

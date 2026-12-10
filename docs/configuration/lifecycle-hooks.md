@@ -143,16 +143,16 @@ that cannot be loaded, fails the handler with an error naming the `env` key and 
 value; `continue_on_error` decides whether the run aborts. The script never receives the literal
 template text or an empty string in its place.
 
-`secret://` is an alternative for a whole value (`secret://env_secrets/<path>` reads the same
+`secret://` is an alternative for a whole value (`secret://sops/<path>` reads the same
 secrets with `/` in place of `.`). An `env` value that is a whole `secret://` URI is resolved when the handler runs:
 
 ```yaml
 env:
-  DEPLOY_TOKEN: "secret://env_secrets/deploy/token"
+  DEPLOY_TOKEN: "secret://sops/deploy/token"
   VAULT_PASSWORD: "secret://bitwarden/Deploy Account/password"
 ```
 
-`env_secrets` (the environment's decrypted secrets) is always available, and `bitwarden` when
+`sops` (the environment's decrypted secrets) is always available, and `bitwarden` when
 the environment configures it. `secret://env/<VAR>` is not accepted here. A value that does not
 resolve fails the handler, naming the `env` key and the URI, never a value, and `continue_on_error`
 decides whether the run aborts. Resolved values go only into the script's environment; they are
@@ -165,9 +165,9 @@ A `webhook` handler resolves `secret://` the same way in its `url` and in each `
 
 ```yaml
 - type: webhook
-  url: "secret://env_secrets/slack/webhook_url"
+  url: "secret://sops/slack/webhook_url"
   headers:
-    Authorization: "secret://env_secrets/slack/token"
+    Authorization: "secret://sops/slack/token"
 ```
 
 A value that does not resolve fails the handler with a reason naming `url` or the header name and

@@ -96,7 +96,7 @@ def resolve_device(
     """Resolve ``secret://`` references of one device and check its required fields.
 
     Args:
-        env_config: The environment (its decrypted ``secrets`` back ``secret://env_secrets``).
+        env_config: The environment (its decrypted ``secrets`` back ``secret://sops``).
         device: The device entry.
 
     Raises:

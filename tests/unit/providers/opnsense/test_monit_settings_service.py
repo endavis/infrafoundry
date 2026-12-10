@@ -189,8 +189,8 @@ def test_export_emits_placeholders_never_secret_values(caplog: pytest.LogCapture
         out = _service(box).export_to_yaml()
     assert SECRET not in out and SECRET not in caplog.text
     config = yaml.safe_load(out)["opnsense"]["monit"]["settings"]
-    assert config["password"] == "secret://env_secrets/opnsense/monit/settings/password"
-    assert config["mmonit_url"] == "secret://env_secrets/opnsense/monit/settings/mmonit_url"
+    assert config["password"] == "secret://sops/opnsense/monit/settings/password"
+    assert config["mmonit_url"] == "secret://sops/opnsense/monit/settings/mmonit_url"
     assert config["httpd_password"] == ""
     assert config["mailserver"] == ["mail.example.com"]
     assert config["enabled"] is False and config["interval"] == 120

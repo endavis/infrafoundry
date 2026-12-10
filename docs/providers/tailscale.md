@@ -49,8 +49,8 @@ providers:
 
 provider_settings:
   tailscale:
-    oauth_client_id: secret://env_secrets/tailscale/oauth_client_id
-    oauth_client_secret: secret://env_secrets/tailscale/oauth_client_secret
+    oauth_client_id: secret://sops/tailscale/oauth_client_id
+    oauth_client_secret: secret://sops/tailscale/oauth_client_secret
     tailnet: "-"        # the credential's own tailnet (the default)
     # scopes: [policy_file, auth_keys, devices:core, devices:routes, dns]
     # base_url: https://api.tailscale.com
@@ -63,7 +63,7 @@ tailscale:
   oauth_client_secret: example-client-secret
 ```
 
-To use an API key instead of OAuth, set `api_key: secret://env_secrets/tailscale/api_key` and leave the `oauth_*` settings out. Setting `api_key` together with `oauth_client_*` is an error, as is `oauth_client_id` without `oauth_client_secret`, or `scopes` without OAuth.
+To use an API key instead of OAuth, set `api_key: secret://sops/tailscale/api_key` and leave the `oauth_*` settings out. Setting `api_key` together with `oauth_client_*` is an error, as is `oauth_client_id` without `oauth_client_secret`, or `scopes` without OAuth.
 
 Credentials are never written to generated files. The URIs are resolved when the runner starts and passed to Terraform only as `TF_VAR_tailscale_*` environment variables. Every variable defaults to null.
 
@@ -248,8 +248,8 @@ opnsense:
   tailscale:
     auth:
       mint:
-        oauth_client_id: secret://env_secrets/opnsense/tailscale/auth/oauth_client_id
-        oauth_client_secret: secret://env_secrets/opnsense/tailscale/auth/oauth_client_secret
+        oauth_client_id: secret://sops/opnsense/tailscale/auth/oauth_client_id
+        oauth_client_secret: secret://sops/opnsense/tailscale/auth/oauth_client_secret
         tags: [tag:example]
 ```
 
@@ -265,7 +265,7 @@ opnsense:
   tailscale:
     auth:
       update_pre_auth_key: true
-      pre_auth_key: secret://env_secrets/opnsense/tailscale/auth/pre_auth_key
+      pre_auth_key: secret://sops/opnsense/tailscale/auth/pre_auth_key
 ```
 
 ### dns_nameservers, dns_preferences, dns_search_paths
@@ -335,7 +335,7 @@ resources:
 
 | Field | Meaning |
 | :--- | :--- |
-| `auth.auth_key_secret` | Secret path, or a `secret://env_secrets/...` or `secret://bitwarden/...` URI, of a static auth key. Exactly one of this or `auth.oauth` is required. |
+| `auth.auth_key_secret` | Secret path, or a `secret://sops/...` or `secret://bitwarden/...` URI, of a static auth key. Exactly one of this or `auth.oauth` is required. |
 | `auth.oauth.client_secret_secret` | Secret path or `secret://` URI of an OAuth client secret, passed to the module as its auth key. Requires `advertise_tags`. |
 | `auth.oauth.client_id_secret` | Secret path or `secret://` URI of the OAuth client id. Optional for joining; required for removal on destroy. |
 | `hostname` | Tailnet hostname. Defaults to the resource name. |

@@ -38,8 +38,8 @@ provider_settings:
     directory: staging               # staging (default) | production | https://...
     renew_before_days: 30            # optional, 1-60
     cloudflare:
-      api_token: secret://env_secrets/acme/cloudflare_api_token
-      zone_id: secret://env_secrets/acme/cloudflare_zone_id
+      api_token: secret://sops/acme/cloudflare_api_token
+      zone_id: secret://sops/acme/cloudflare_zone_id
     propagation:                     # optional
       timeout: 180                   # seconds to wait for the TXT records to be visible
       interval: 5

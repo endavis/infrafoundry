@@ -34,14 +34,14 @@ providers:
 provider_settings:
   mikrotik:
     api_url: https://192.0.2.2
-    username: secret://env_secrets/mikrotik/username
-    password: secret://env_secrets/mikrotik/password
+    username: secret://sops/mikrotik/username
+    password: secret://sops/mikrotik/password
     verify_ssl: true   # default
     timeout: 10        # seconds, default
     upgrade_timeout: 900   # seconds per reboot stage; default 900, range 120-3600
 ```
 
-`secret://env_secrets/...` references resolve from the environment's SOPS secrets. The password never appears in logs or error messages. With a `secret_backends.bitwarden` block in `settings.yaml`, `secret://bitwarden/<item>/<field>` works wherever `secret://env_secrets/...` does ([Bitwarden / Vaultwarden secret backend](../configuration/secrets-vaultwarden.md)).
+`secret://sops/...` references resolve from the environment's SOPS secrets. The password never appears in logs or error messages. With a `secret_backends.bitwarden` block in `settings.yaml`, `secret://bitwarden/<item>/<field>` works wherever `secret://sops/...` does ([Bitwarden / Vaultwarden secret backend](../configuration/secrets-vaultwarden.md)).
 
 `api_url` may use `http`: RouterOS can serve REST on `www` without TLS. Basic-auth credentials then travel in plaintext, so `infra doctor` warns.
 
@@ -333,7 +333,7 @@ provider_settings:
   mikrotik:
     api_url: http://192.0.2.241
     username: admin
-    password: secret://env_secrets/mikrotik/password
+    password: secret://sops/mikrotik/password
 ```
 
 The bootstrap enables `www` (plain HTTP) because `www-ssl` needs a certificate

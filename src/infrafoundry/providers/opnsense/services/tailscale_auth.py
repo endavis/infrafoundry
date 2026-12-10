@@ -97,7 +97,7 @@ MINT_DESCRIPTION = "infrafoundry opnsense tailscale auth"
 MINT_TIMEOUT = 30.0
 
 #: Placeholder written by migrate when the box holds a key.
-KEY_PLACEHOLDER = "secret://env_secrets/opnsense/tailscale/auth/pre_auth_key"
+KEY_PLACEHOLDER = "secret://sops/opnsense/tailscale/auth/pre_auth_key"
 
 _LOGIN_WIRE = FIELD_MAP["login_server"]
 _KEY_WIRE = FIELD_MAP["pre_auth_key"]

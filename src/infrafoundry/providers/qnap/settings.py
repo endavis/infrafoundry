@@ -5,8 +5,8 @@
     provider_settings:
       qnap:
         api_url: https://192.0.2.10
-        username: secret://env_secrets/qnap/username
-        password: secret://env_secrets/qnap/password
+        username: secret://sops/qnap/username
+        password: secret://sops/qnap/password
         tls_fingerprint: "AB:CD:..."   # SHA-256 of the switch's certificate
         management_vlan: 1             # optional: the VLAN the management address lives on
         protected_ports: [1, lag1]     # optional: ports that carry your management traffic

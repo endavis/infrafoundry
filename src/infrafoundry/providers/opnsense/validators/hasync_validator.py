@@ -161,7 +161,7 @@ class HasyncValidator(SpecializedValidator[OPNsenseValidationContext]):
         self._add(
             name,
             "hasync.settings password is a plaintext string; consider using a "
-            "'secret://env_secrets/<path>' URI instead so the secret is sourced "
+            "'secret://sops/<path>' URI instead so the secret is sourced "
             "from the encrypted env secrets file",
             ValidationLevel.WARNING,
         )

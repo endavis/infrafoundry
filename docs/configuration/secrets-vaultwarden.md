@@ -9,7 +9,7 @@ tags:
 
 # Bitwarden / Vaultwarden secret backend
 
-The `bitwarden` backend resolves `secret://bitwarden/<item>/<field>` from a Bitwarden or Vaultwarden vault, read-only. It works wherever `secret://env_secrets/...` works: provider settings, OPNsense component configs, collector devices, the `env:` block of script handlers and whole-value package variables (both resolved when the handler runs, see [below](#package-variables)), the Terraform and Ansible secret bridges, and whole-value URIs in a Proxmox VM's `cloud_init_extra` (see [below](#using-vault-values-in-terraform_secrets-and-host-tailscale-auth)). The design is recorded in [ADR-0034](../decisions/0034-a-bitwarden-secret-backend-resolves-through-the-bw-cli-with-private-per-run-cli-state.md).
+The `bitwarden` backend resolves `secret://bitwarden/<item>/<field>` from a Bitwarden or Vaultwarden vault, read-only. It works wherever `secret://sops/...` works: provider settings, OPNsense component configs, collector devices, the `env:` block of script handlers and whole-value package variables (both resolved when the handler runs, see [below](#package-variables)), the Terraform and Ansible secret bridges, and whole-value URIs in a Proxmox VM's `cloud_init_extra` (see [below](#using-vault-values-in-terraform_secrets-and-host-tailscale-auth)). The design is recorded in [ADR-0034](../decisions/0034-a-bitwarden-secret-backend-resolves-through-the-bw-cli-with-private-per-run-cli-state.md).
 
 ## Prerequisites
 
@@ -60,7 +60,7 @@ Provider settings also accept `secret://env/<VAR>`, which reads the controller's
 `client_id`, `client_secret` and `master_password` are `secret://` URIs. Only two backends are accepted, so a credential can never point back into the vault:
 
 - `secret://env/<key>` reads an environment variable. With the empty prefix the defaults map to `BW_CLIENTID`, `BW_CLIENTSECRET` and `BW_PASSWORD`.
-- `secret://env_secrets/<path>` reads the environment's decrypted SOPS secrets, for example `secret://env_secrets/bitwarden/master_password`.
+- `secret://sops/<path>` reads the environment's decrypted SOPS secrets, for example `secret://sops/bitwarden/master_password`.
 
 The credentials are read only when the first `secret://bitwarden/...` value is resolved. A run that never resolves one never starts `bw` and needs none of them.
 
@@ -123,11 +123,11 @@ A reference is classified in this order, and the first match wins:
 3. `package.` ([ADR-0031](../decisions/0031-secret-references-resolve-from-the-owning-packages-secretsyaml-through-a-package-prefix.md))
 4. An unprefixed dotted path into the environment's `secrets.yaml`
 
-Only `env_secrets` and (when configured) `bitwarden` are allowed in these bridges; `env` and `file` are not.
+Only `sops` and (when configured) `bitwarden` are allowed in these bridges; `env` and `file` are not.
 
 The Terraform variable is named `secret_<backend>_<slug(key)>`, where the slug lowercases the key and turns each run of non-alphanumeric characters into `_`. `secret://bitwarden/Router Admin/password` becomes `secret_bitwarden_router_admin_password`, declared `sensitive` and passed as `TF_VAR_*`. Two URIs that give the same name fail with a message naming only the references.
 
-Plan-time validation and `infra doctor` stay offline. An `env_secrets` URI is checked against the decrypted secrets. A `bitwarden` URI is checked only for shape and a configured backend, and `infra doctor` lists it as apply time. The vault is queried at apply time, and only when such a reference is present. A `data_secrets` value must already be base64, as with SOPS secrets; that is not checked for a URI at plan time.
+Plan-time validation and `infra doctor` stay offline. A `sops` URI is checked against the decrypted secrets. A `bitwarden` URI is checked only for shape and a configured backend, and `infra doctor` lists it as apply time. The vault is queried at apply time, and only when such a reference is present. A `data_secrets` value must already be base64, as with SOPS secrets; that is not checked for a URI at plan time.
 
 ## Package variables
 
@@ -135,7 +135,7 @@ A package variable (in `infrafoundry.yml` or the package's `secrets.yaml`) that 
 
 - Resource templates render the URI unchanged and never the resolved value, so no vault value is written to `generated/`. Use the variable only in fields that accept a whole URI: `terraform_secrets`, a Proxmox VM's `cloud_init_extra`, handler `env:` and component configs.
 - A URI embedded in a longer string, or nested in a list or dict variable, is not resolved. Plan-time validation warns when a URI variable is used inside a larger string of a resource config.
-- Plan-time validation stays offline: it checks the URI shape, the configured backend and `env_secrets` presence, and never contacts the vault.
+- Plan-time validation stays offline: it checks the URI shape, the configured backend and `sops` presence, and never contacts the vault.
 - Variables the framework reads itself (`jumphost`, `ssh_public_key`, certificate install settings) are not resolved.
 
 ## Storing generated secrets

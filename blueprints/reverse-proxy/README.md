@@ -112,7 +112,7 @@ The apply script can use its own key instead, so an apply needs no human to unlo
 
 1. Create an unencrypted key: `ssh-keygen -t ed25519 -N '' -f automation_key`.
 2. Store the private key in Bitwarden or `secrets.yaml` and set `automation_ssh_key` to its
-   `secret://` URI (`secret://env_secrets/...` or `secret://bitwarden/<item>/<field>`). Set
+   `secret://` URI (`secret://sops/...` or `secret://bitwarden/<item>/<field>`). Set
    `automation_ssh_public_key` to the public key line.
 
    Alternatively generate the key as an SSH Key item in Bitwarden or Vaultwarden and set

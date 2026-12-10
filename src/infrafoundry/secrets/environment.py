@@ -4,11 +4,12 @@ Every place that resolves ``secret://`` values from an environment (provider set
 component configs, collector devices, ``terraform_secrets`` and the host Tailscale auth ref) goes
 through this module, so a backend added to ``settings.yaml`` works everywhere at once.
 
-Backends configured for an environment: ``env_secrets`` (the decrypted ``secrets.yaml``) always,
-and ``bitwarden`` when ``secret_backends.bitwarden`` is set. ``env`` and ``file`` are deliberately
-not opened to config fields or to the Terraform/Ansible bridges. Provider settings alone may
-also use ``secret://env/<VAR>`` (the controller's environment), through ``allow_env=True``, so a
-shared ``settings.yaml`` can leave per-controller identity to each machine.
+Backends configured for an environment: ``sops`` and its deprecated alias ``env_secrets``
+(the decrypted ``secrets.yaml``) always, and ``bitwarden`` when ``secret_backends.bitwarden``
+is set. ``env`` and ``file`` are deliberately not opened to config fields or to the
+Terraform/Ansible bridges. Provider settings alone may also use
+``secret://env/<VAR>`` (the controller's environment), through ``allow_env=True``, so a shared
+``settings.yaml`` can leave per-controller identity to each machine.
 
 Provider settings resolve at each consumer, never when the environment config loads, so ``bw``
 starts only when a bitwarden URI is actually resolved. :func:`resolved_provider_settings` and
@@ -29,6 +30,7 @@ from typing import TYPE_CHECKING, Any
 from infrafoundry.core.provider_instances import instance_name, instance_spec, split_provider_id
 from infrafoundry.secrets.backends.env import env_var_name
 from infrafoundry.secrets.resolver import (
+    SOPS_BACKENDS,
     SecretResolutionError,
     SecretResolver,
     is_secret_uri,
@@ -49,7 +51,7 @@ def configured_backends(
     ``env`` (the process environment) is included only with ``allow_env``, which provider
     settings pass and the bridges and config fields do not.
     """
-    names = {"env_secrets"}
+    names = set(SOPS_BACKENDS)
     if allow_env:
         names.add("env")
     backends = getattr(env_config, "secret_backends", None)
@@ -77,7 +79,8 @@ def build_secret_resolver(
     if allow_env:
         resolver.configure_backend("env", {})
     env_secrets = env_config.secrets if env_config.secrets is not None else {}
-    resolver.configure_backend("env_secrets", {"secrets": env_secrets})
+    for name in sorted(SOPS_BACKENDS):
+        resolver.configure_backend(name, {"secrets": env_secrets})
     bitwarden = bitwarden_backend_config(env_config)
     if bitwarden is not None:
         resolver.configure_backend("bitwarden", bitwarden)
@@ -91,7 +94,8 @@ def bitwarden_backend_config(env_config: EnvironmentConfig) -> dict[str, Any] | 
         env_config: The environment, with its decrypted ``secrets`` populated.
 
     Returns:
-        The ``secret_backends.bitwarden`` settings plus ``env_secrets`` for the credential URIs.
+        The ``secret_backends.bitwarden`` settings plus ``env_secrets`` (the decrypted
+        secrets) for the credential URIs.
     """
     backends = env_config.secret_backends
     if backends is None or backends.bitwarden is None:
@@ -218,7 +222,7 @@ def provider_settings_secret_problems(
 ) -> list[str]:
     """Check the provider's settings URIs offline: shape and configured backend only.
 
-    With ``check_presence`` False an ``env_secrets`` path is not looked up either.
+    With ``check_presence`` False a ``sops`` path is not looked up either.
 
     Returns:
         Messages ``provider_settings.<base>.<path>: '<uri>': <problem>``; never a value.
@@ -257,7 +261,7 @@ class SecretRefLookup:
 
     Example:
         >>> with SecretRefLookup(env_config) as lookup:  # doctest: +SKIP
-        ...     value = lookup.lookup("secret://env_secrets/db/password")
+        ...     value = lookup.lookup("secret://sops/db/password")
     """
 
     def __init__(self, env_config: EnvironmentConfig, *, allow_env: bool = False) -> None:
@@ -297,7 +301,7 @@ class SecretRefLookup:
         """Return why ``ref`` cannot resolve, checked offline, or ``None`` when it looks fine.
 
         A ``bitwarden`` URI is checked for shape and a configured backend only; the vault is
-        queried at apply time. With ``check_presence`` False an ``env_secrets`` URI is checked
+        queried at apply time. With ``check_presence`` False a ``sops`` URI is checked
         for shape and backend only, not for the path in the decrypted secrets.
         """
         if not is_secret_uri(ref):
@@ -319,7 +323,7 @@ class SecretRefLookup:
             if env_var_name(key) not in os.environ:
                 return f"environment variable '{env_var_name(key)}' is not set"
             return None
-        if backend == "env_secrets":
+        if backend in SOPS_BACKENDS:
             if not check_presence:
                 return None
             node: Any = self._env_config.secrets or {}

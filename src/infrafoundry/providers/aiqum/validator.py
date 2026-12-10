@@ -12,12 +12,11 @@ from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.validation import ValidationReport
 from infrafoundry.providers._netapp.aiqum import AiqumService
 from infrafoundry.providers._netapp.ontap import spec_hint
+from infrafoundry.secrets.resolver import sops_uri_path
 
 from .components.manager import default_service_factory
 from .schema import check_resources
 from .settings import PROVIDER_NAME, AiqumSettings, load_settings, settings_problems, spec_file_for
-
-_SECRET_PREFIX = "secret://env_secrets/"  # nosec B105  # URI scheme, not a password
 
 ServiceFactory = Callable[[AiqumSettings], AiqumService]
 
@@ -66,8 +65,9 @@ class AiqumValidator:
             self.report.add_check("aiqum_settings", False, problem)
         flat = _flatten(self.env_config.secrets or {})
         for key, value in raw.items():
-            if isinstance(value, str) and value.startswith(_SECRET_PREFIX):
-                path = value[len(_SECRET_PREFIX) :].replace("/", ".")
+            secret_path = sops_uri_path(value) if isinstance(value, str) else None
+            if secret_path is not None:
+                path = secret_path.replace("/", ".")
                 if path not in flat:
                     self.report.add_check(
                         f"aiqum_secret_{key}",

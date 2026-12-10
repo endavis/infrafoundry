@@ -231,7 +231,7 @@ Configuration repo management: environments, schemas, diffs, health, blueprints,
 
 ### `config doctor`
 
-Check configuration repository health across every environment: repo structure, environments, state backend, SOPS keys (the key in use and its source), state/filesystem consistency, blueprint validation. It calls no provider API and changes nothing. For live checks of one environment use `infra doctor`; see [Which command when](validation.md#which-command-when).
+Check configuration repository health across every environment: repo structure, environments, state backend, SOPS keys (the key in use and its source), state/filesystem consistency, blueprint validation, and deprecated `secret://env_secrets/` references. It calls no provider API and changes nothing. For live checks of one environment use `infra doctor`; see [Which command when](validation.md#which-command-when).
 
 ```bash
 foundry config doctor                 # basic health check
@@ -240,6 +240,8 @@ foundry config doctor --format json   # JSON output for CI
 ```
 
 **Options:** `--format [text|json]`, `--deep`
+
+A config file that still uses the deprecated `secret://env_secrets/` prefix gets one warning naming the file (relative to the config repo) and the number of references. Rename them to `secret://sops/`; the old prefix keeps working. SOPS-encrypted files are decrypted for the scan, a file that cannot be decrypted is skipped, and no value is ever printed. The warning does not change the exit code.
 
 ### `config envs`
 
@@ -1159,7 +1161,7 @@ existing item in a writable secret backend is set (today `bitwarden`; see
 [Setting one field from the CLI](../configuration/secrets-vaultwarden.md#setting-one-field-from-the-cli)).
 A `KEY_PATH` next to a `secret://` reference is a usage error, as is a missing `KEY_PATH` for a file.
 The value is read as above. The command refuses an unconfigured or read-only backend (`env`,
-`env_secrets`, `file`) before reading a value, writes the one field, reads it back and compares it.
+`sops`, `file`) before reading a value, writes the one field, reads it back and compares it.
 Nothing is committed: the config repository is unchanged and the backend's item history is the
 record. A URI that no plain YAML file of the environment references prints a warning and is still
 written. `--dry-run` reports whether the item and field exist and reads and writes no value.

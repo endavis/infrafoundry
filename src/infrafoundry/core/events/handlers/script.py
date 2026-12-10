@@ -263,10 +263,10 @@ class ScriptHandler(BaseHandler):
         timeout: 60
         env:
           SLACK_CHANNEL: "#infra"
-          DEPLOY_TOKEN: "secret://env_secrets/deploy/token"
+          DEPLOY_TOKEN: "secret://sops/deploy/token"
 
     An ``env`` value that is a whole ``secret://<backend>/<key>`` URI is resolved
-    when the handler runs (``env_secrets`` and, when the environment configures
+    when the handler runs (``sops`` and, when the environment configures
     it, ``bitwarden``; never ``env``). The value only ever goes into the
     script's environment, and is never logged. Package variables that are whole
     URIs are resolved the same way, so ``INFRAFOUNDRY_VAR_<key>``,

@@ -97,6 +97,7 @@ aiqum = "infrafoundry.providers.aiqum:register"
 [project.entry-points."infrafoundry.secrets"]
 env = "infrafoundry.secrets.backends.env:register"
 env_secrets = "infrafoundry.secrets.backends.env_secrets:register"
+sops = "infrafoundry.secrets.backends.sops:register"
 bitwarden = "infrafoundry.secrets.backends.bitwarden:register"
 
 [build-system]

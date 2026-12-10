@@ -5,8 +5,8 @@
     provider_settings:
       omv:
         api_url: http://192.0.2.10               # the NAS web UI; http needs allow_http: true
-        username: secret://env_secrets/omv/username   # a member of openmediavault-admin
-        password: secret://env_secrets/omv/password
+        username: secret://sops/omv/username   # a member of openmediavault-admin
+        password: secret://sops/omv/password
         allow_http: true                         # first install only, then use https://
         verify_ssl: true                         # optional
         timeout: 10                              # optional, seconds per RPC call

@@ -429,7 +429,7 @@ class VirtualIPValidator(SpecializedValidator[OPNsenseValidationContext]):
             passed=False,
             message=(
                 f"virtual_ip '{vip.name}' password is a plaintext string; consider using "
-                f"a 'secret://env_secrets/<path>' URI instead so the secret is sourced "
+                f"a 'secret://sops/<path>' URI instead so the secret is sourced "
                 f"from the encrypted env secrets file"
             ),
             level=ValidationLevel.WARNING,

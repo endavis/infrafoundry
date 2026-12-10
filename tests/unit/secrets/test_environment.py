@@ -142,15 +142,15 @@ class TestResolverHelpers:
 class TestBuildSecretResolver:
     def test_without_block_only_env_secrets(self) -> None:
         env = EnvironmentConfig(name="t", secrets={"a": {"b": "v"}})
-        assert configured_backends(env) == {"env_secrets"}
+        assert configured_backends(env) == {"env_secrets", "sops"}
         with build_secret_resolver(env) as resolver:
             assert resolver.resolve("secret://env_secrets/a/b") == "v"
-            assert sorted(resolver._backend_configs) == ["env_secrets"]
+            assert sorted(resolver._backend_configs) == ["env_secrets", "sops"]
 
     def test_allow_env_adds_env_backend(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("PLACEHOLDER_VAR", "placeholder-value")
         env = EnvironmentConfig(name="t", secrets={"a": {"b": "v"}})
-        assert configured_backends(env, allow_env=True) == {"env_secrets", "env"}
+        assert configured_backends(env, allow_env=True) == {"env_secrets", "sops", "env"}
         with build_secret_resolver(env, allow_env=True) as resolver:
             assert resolver.resolve("secret://env/PLACEHOLDER_VAR") == "placeholder-value"
         with build_secret_resolver(env) as resolver, pytest.raises(SecretResolutionError):
@@ -160,7 +160,7 @@ class TestBuildSecretResolver:
         for name in ("BW_CLIENTID", "BW_CLIENTSECRET", "BW_PASSWORD"):
             monkeypatch.delenv(name)
         env = env_with_vault()
-        assert configured_backends(env) == {"env_secrets", "bitwarden"}
+        assert configured_backends(env) == {"env_secrets", "sops", "bitwarden"}
         with build_secret_resolver(env) as resolver:
             assert resolver.resolve("secret://env_secrets/db/password") == "from-sops"
         assert stub.calls() == []
@@ -293,3 +293,35 @@ class TestSecretRefLookup:
             with pytest.raises(KeyError) as exc:
                 lookup.lookup("secret://bitwarden/Nope/password")
         assert FIXTURE_VALUE not in str(exc.value)
+
+
+class TestSopsName:
+    """``secret://sops/`` works wherever the deprecated ``env_secrets`` name does (#1884)."""
+
+    def test_resolver_resolves_both_names(self) -> None:
+        env = EnvironmentConfig(name="t", secrets={"a": {"b": "v"}})
+        with build_secret_resolver(env) as resolver:
+            assert resolver.resolve("secret://sops/a/b") == "v"
+            assert resolver.resolve("secret://env_secrets/a/b") == "v"
+
+    def test_lookup_problem_for_sops(self) -> None:
+        env = EnvironmentConfig(name="t", secrets={"a": {"b": "v"}})
+        with SecretRefLookup(env) as lookup:
+            assert lookup.problem("secret://sops/a/b") is None
+            assert lookup.problem("secret://sops/a/missing") is not None
+            assert lookup.problem("secret://sops/a") is not None
+            assert lookup.problem("secret://sops/a/missing", check_presence=False) is None
+            assert lookup.lookup("secret://sops/a/b") == "v"
+
+    def test_bitwarden_credential_models_accept_sops(self) -> None:
+        cfg = BitwardenBackendConfig(
+            server="https://vault.example.com",
+            client_id="secret://sops/bw/id",
+            client_secret="secret://sops/bw/secret",
+            master_password="secret://env_secrets/bw/master",
+        )
+        assert cfg.client_id == "secret://sops/bw/id"
+        with pytest.raises(ValidationError, match="secret://sops/"):
+            BitwardenBackendConfig(
+                server="https://vault.example.com", client_id="secret://bitwarden/a/b"
+            )
