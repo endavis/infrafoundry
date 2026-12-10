@@ -133,7 +133,7 @@ Plan-time validation and `infra doctor` stay offline. A `sops` URI is checked ag
 
 ## Package variables
 
-A package variable (in `infrafoundry.yml` or the package's `secrets.yaml`) that is wholly a `secret://<backend>/<key>` URI resolves when a script handler runs. The script gets the resolved value in `INFRAFOUNDRY_VAR_<key>` and in `INFRAFOUNDRY_PACKAGE_VARS`, and a jumphost run gets it in the JSON sent over stdin. Only `env_secrets` and (when configured) `bitwarden` are allowed, never `env`. The vault is queried only when a handler runs with such a variable.
+A package variable (in `infrafoundry.yml` or the package's `secrets.yaml`) that is wholly a `secret://<backend>/<key>` URI resolves when a script handler runs. The script gets the resolved value in `INFRAFOUNDRY_VAR_<key>` and in `INFRAFOUNDRY_PACKAGE_VARS`, and a jumphost run gets it in the JSON sent over stdin. Only `sops` (its deprecated alias `env_secrets` also works) and (when configured) `bitwarden` are allowed, never `env`. The vault is queried only when a handler runs with such a variable.
 
 - Resource templates render the URI unchanged and never the resolved value, so no vault value is written to `generated/`. Use the variable only in fields that accept a whole URI: `terraform_secrets`, a Proxmox VM's `cloud_init_extra`, handler `env:` and component configs.
 - A URI embedded in a longer string, or nested in a list or dict variable, is not resolved. Plan-time validation warns when a URI variable is used inside a larger string of a resource config.

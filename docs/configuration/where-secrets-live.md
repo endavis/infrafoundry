@@ -32,7 +32,7 @@ A secret has one home. Do not copy a value into both stores.
 `secret://env/` is the escape hatch for a value that exists only in the process environment, such as a CI job or an unattended run. It is rejected in the Terraform and Ansible bridges, package variables and config fields.
 
 !!! note "Deprecated alias"
-    `secret://env_secrets/<path>` is the older spelling of `secret://sops/<path>` ([#1884](https://github.com/endavis/infrafoundry/issues/1884)). Until that change lands, `env_secrets` is the spelling the code accepts. Existing configs that use it keep working.
+    `secret://env_secrets/<path>` is the older spelling of `secret://sops/<path>` ([#1884](https://github.com/endavis/infrafoundry/issues/1884)). `env_secrets` is now a deprecated alias of `sops` that still works, and `config doctor` warns where it is still used. Existing configs that use it keep working.
 
 ## Where does this secret go?
 
