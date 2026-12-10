@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796929744747,
+  "lastUpdate": 1796930860908,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -10948,6 +10948,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000010437687743153024",
             "extra": "mean: 79.75645281682154 usec\nrounds: 14041"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1c5647e9425785d40bfbb89cdfc8e84bf4aeb0f1",
+          "message": "fix: skip the literal crt warning for a trust ca without a private key (merges PR #1893, addresses #1892)\n\nA CA with no private key in the config, such as an imported third-party\nroot, holds only public material, so its literal crt no longer raises a\nwarning. The literal-prv error, the PEM check and the crt/csr warning for\na CA with a key and for every certificate are unchanged.\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T19:26:52Z",
+          "tree_id": "f5b4c3e79b8dd8a9c8ab845d1bf79190f42cdbba",
+          "url": "https://github.com/endavis/infrafoundry/commit/1c5647e9425785d40bfbb89cdfc8e84bf4aeb0f1"
+        },
+        "date": 1796930859327,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 65.71546203226623,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00024240764828253338",
+            "extra": "mean: 15.217118910447605 msec\nrounds: 67"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 9969.161416846482,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000008040839066224134",
+            "extra": "mean: 100.30933979162386 usec\nrounds: 11613"
           }
         ]
       }
