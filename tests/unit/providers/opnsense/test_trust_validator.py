@@ -86,6 +86,31 @@ def test_literal_crt_and_csr_are_warnings() -> None:
     assert not report.has_errors() or not _failures(report, "trust_cert_web-cert_crt_pem")
 
 
+def test_public_ca_literal_crt_has_no_warning() -> None:
+    report = _run([_ca("example-root-ca", crt=CRT, prv=None)])
+    assert not _failures(report, "trust_ca_example-root-ca_crt_literal")
+    assert not [c for c in report.results if not c.passed]
+
+
+def test_public_ca_empty_prv_literal_crt_has_no_warning() -> None:
+    report = _run([_ca("example-root-ca", crt=CRT, prv="")])
+    assert not _failures(report, "trust_ca_example-root-ca_crt_literal")
+
+
+def test_ca_with_prv_literal_crt_still_warns() -> None:
+    report = _run([_ca(crt=CRT)])
+    failed = _failures(report, "trust_ca_vpn-ca_crt_literal")
+    assert failed
+    assert failed[0].level == ValidationLevel.WARNING
+
+
+def test_cert_literal_crt_still_warns() -> None:
+    report = _run([_cert(crt=CRT)])
+    failed = _failures(report, "trust_cert_web-cert_crt_literal")
+    assert failed
+    assert failed[0].level == ValidationLevel.WARNING
+
+
 def test_non_pem_literal() -> None:
     report = _run([_ca(crt="not a pem")])
     assert _failures(report, "trust_ca_vpn-ca_crt_pem")

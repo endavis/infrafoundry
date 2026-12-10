@@ -104,8 +104,10 @@ class TrustValidator(SpecializedValidator[OPNsenseValidationContext]):
         crt = config.get("crt")
         if not isinstance(crt, str) or not crt.strip():
             self._fail(f"{label}_{name}_crt_required", f"{label} '{name}' requires 'crt'")
+        prv = config.get("prv")
+        public_ca = is_ca and (prv is None or prv == "")
         for key in ("crt", "prv", "csr"):
-            self._check_secret_field(label, name, config, key)
+            self._check_secret_field(label, name, config, key, public_ca=public_ca)
         if is_ca:
             description = description_of(name, config)
             if is_acme_issued_descr(description):
@@ -118,7 +120,14 @@ class TrustValidator(SpecializedValidator[OPNsenseValidationContext]):
         self._check_type(label, name, config)
         self._check_ca_ref(label, name, config, context)
 
-    def _check_secret_field(self, label: str, name: str, config: dict[str, Any], key: str) -> None:
+    def _check_secret_field(
+        self, label: str, name: str, config: dict[str, Any], key: str, *, public_ca: bool = False
+    ) -> None:
+        """Check one secret-bearing field.
+
+        ``public_ca`` is True for a CA without a private key: its literal ``crt`` is public
+        material, so the literal-``crt`` warning is skipped (#1892).
+        """
         value = config.get(key)
         if value is None or value == "":
             return
@@ -137,7 +146,7 @@ class TrustValidator(SpecializedValidator[OPNsenseValidationContext]):
                 f"{label}_{name}_prv_literal",
                 f"{label} '{name}' has a literal private key; use a secret:// URI",
             )
-        elif key in {"crt", "csr"}:
+        elif key in {"crt", "csr"} and not (public_ca and key == "crt"):
             self._fail(
                 f"{label}_{name}_{key}_literal",
                 f"{label} '{name}' has a literal {key}; consider a secret:// URI",
