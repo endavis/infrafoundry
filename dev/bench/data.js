@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796854286769,
+  "lastUpdate": 1796906616983,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -10644,6 +10644,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000007393335974867939",
             "extra": "mean: 95.4523426667561 usec\nrounds: 11107"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "915b4d281242ef37105815b89d3ca80320cbb76d",
+          "message": "fix: add opt-in cloud-init network config matched by mac for proxmox vms (merges PR #1878, addresses #1876)\n\nProxmox generates the cloud-init network config from ipconfig and\nrenames NIC 0 to eth0. On an image whose initramfs already brought the\nNIC up (Ubuntu 26.04) the rename fails, netplan ignores the config and\nwait-online times out.\n\nA VM with cloud_init_network: true now gets its own NoCloud network\nconfig: NIC 0 matched by MAC, no set-name, DHCP or a static ip=...\naddress, nameservers from cloud_init_dns. It is uploaded next to the\nuser-data snippet and passed as initialization.network_data_file_id,\nwhich is ignored in lifecycle so an existing VM is not replaced. An\nopted-in VM that cannot get the config keeps the Proxmox one and the\nvalidator warns with the reason. VMs without the key render unchanged.\n\nAddresses #1876\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T12:42:51Z",
+          "tree_id": "a7f5feaf33a57ac7f268970b696dc4c3c3d6271f",
+          "url": "https://github.com/endavis/infrafoundry/commit/915b4d281242ef37105815b89d3ca80320cbb76d"
+        },
+        "date": 1796906615458,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 57.00934890611862,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0001873435967598354",
+            "extra": "mean: 17.540982649122544 msec\nrounds: 57"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 8581.338898575075,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000012084535091804812",
+            "extra": "mean: 116.53193188373545 usec\nrounds: 9014"
           }
         ]
       }
