@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796919014351,
+  "lastUpdate": 1796922113287,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -10834,6 +10834,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000015740651693265214",
             "extra": "mean: 162.2952912665879 usec\nrounds: 6561"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8728d78339f83c252eb432d36a4237b846eccfd7",
+          "message": "feat: add secret://sops/ as the name for env_secrets and deprecate the old prefix (merges PR #1888, addresses #1884)\n\n* feat: add secret://sops/ as the name for env_secrets and deprecate the old prefix\n\nRegister a sops secret backend that behaves exactly like env_secrets and\naccept both prefixes wherever env_secrets was accepted (bootstrap\ncredentials, resolver, validators, OPNsense and provider settings).\nURIs InfraFoundry generates or suggests now use secret://sops/. config\ndoctor warns once per file (plain or SOPS-encrypted) that still uses\nsecret://env_secrets/, reporting the path and count only.\n\nAddresses #1884\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\n* test: cover secret://sops/ in every path that accepts env_secrets\n\nSettings resolution, package variables, terraform secret variables and\nthe infra doctor secret sources, and OPNsense secret resolution each get\na test parametrized over secret://sops/ and secret://env_secrets/, so the\nalias and the new name are proven to behave the same.\n\nAddresses #1884\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T17:01:03Z",
+          "tree_id": "4513b19227fc05ae299f856421f91ac19392401f",
+          "url": "https://github.com/endavis/infrafoundry/commit/8728d78339f83c252eb432d36a4237b846eccfd7"
+        },
+        "date": 1796922112343,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 50.896242004912075,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0005900983327859405",
+            "extra": "mean: 19.647816039217364 msec\nrounds: 51"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 7882.505510793411,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000013188071121746323",
+            "extra": "mean: 126.8632160967998 usec\nrounds: 8598"
           }
         ]
       }
