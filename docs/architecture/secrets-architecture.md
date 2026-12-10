@@ -11,7 +11,9 @@ tags:
 
 ## Overview
 
-InfraFoundry uses a pluggable secrets system with `SecretManager` as a facade and provider implementations (SOPS/age by default; Vault/AWS/custom as extensions). Each environment is isolated and providers expose a simple load/save contract.
+For which store a secret belongs in and how `secret://` pointers work, see [Where secrets live](../configuration/where-secrets-live.md). This page covers the internals.
+
+InfraFoundry uses a pluggable secrets system with `SecretManager` as a facade and provider implementations (SOPS/age by default). Each environment is isolated and providers expose a simple load/save contract.
 
 ## Audience and Prerequisites
 
@@ -21,7 +23,7 @@ InfraFoundry uses a pluggable secrets system with `SecretManager` as a facade an
 ## When to Use This
 
 - Storing and retrieving per-environment secrets for Terraform/Ansible.
-- Swapping the default SOPS provider for Vault/AWS Secrets Manager/custom backends.
+- Choosing between SOPS files and the vault: see [Where secrets live](../configuration/where-secrets-live.md).
 - Auditing how secrets flow into generated configs.
 
 ## Quick Start
@@ -39,7 +41,7 @@ manager.save_secret("envs/dev/settings.yaml", data)
 - **SecretManager:** Facade that injects a `SecretProvider`, manages per-environment locations, and exposes load/save.
 - **SecretProvider interface:** `load_secret(location) -> dict`, `save_secret(location, data) -> None`.
 - **Default provider:** `SopsSecretProvider` (file-based, age-encrypted, per-env keys).
-- **Extensibility:** Implement `SecretProvider` for example Vault; inject into `SecretManager`.
+- **Extensibility:** Implement `SecretProvider` for a custom store; inject into `SecretManager`.
 - **Design principles:** Dependency injection, interface segregation, environment isolation, backend agnostic to callers.
 
 ## Validation and Checks
@@ -61,8 +63,8 @@ manager.save_secret("envs/dev/settings.yaml", data)
   ```
 - **Custom provider injection:**
   ```python
-  from infrafoundry.core.secrets.providers.vault import VaultSecretProvider
-  manager = SecretManager(env_name="prod", provider=VaultSecretProvider())
+  from my_package.secrets import CustomSecretProvider
+  manager = SecretManager(env_name="prod", provider=CustomSecretProvider())
   manager.save_secret("secret/data/prod/app", {"token": "value"})
   ```
 - **Rotate encryption keys:**
@@ -192,6 +194,7 @@ keys are not secret and are passed to scripts as `ssh_known_hosts`.
 
 ## Related Documentation
 
+- [Where secrets live](../configuration/where-secrets-live.md)
 - [Age Key Management Best Practices](../guides/age-key-management.md)
 - [Per-Environment Credentials](../configuration/per-environment-credentials.md)
 - [Per-Package Secrets](../configuration/infrastructure-packages.md#per-package-secrets)
@@ -200,7 +203,7 @@ keys are not secret and are passed to scripts as `ssh_known_hosts`.
 
 ## Removed providers
 
-`AWSSecretsManagerProvider` (`infrafoundry.core.secrets.providers.aws`), `AzureKeyVaultProvider` (`infrafoundry.core.secrets.providers.azure`) and the `secret://file` backend (`infrafoundry.secrets.backends.file`) were removed because no configuration could select them. Use SOPS files or `secret://bitwarden/...` instead.
+`AWSSecretsManagerProvider` (`infrafoundry.core.secrets.providers.aws`), `AzureKeyVaultProvider` (`infrafoundry.core.secrets.providers.azure`) and the `secret://file` backend (`infrafoundry.secrets.backends.file`) were removed because no configuration could select them. Use SOPS files or `secret://bitwarden/...` instead; see [Where secrets live](../configuration/where-secrets-live.md).
 
 ## Troubleshooting
 

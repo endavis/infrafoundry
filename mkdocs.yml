@@ -124,6 +124,7 @@ nav:
     - YAML Only Config: configuration/yaml-only-config.md
     - Per-Environment Credentials: configuration/per-environment-credentials.md
     - Secret Providers:
+      - Where Secrets Live: configuration/where-secrets-live.md
       - Bitwarden / Vaultwarden: configuration/secrets-vaultwarden.md
     - Policy Configuration: configuration/policy-configuration.md
     - Separate Config Repo: configuration/separate-config-repo.md
