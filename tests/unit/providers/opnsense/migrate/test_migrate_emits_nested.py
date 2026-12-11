@@ -216,6 +216,44 @@ class TestMigrateInterfaceAssignmentsEmitsNested:
             ("wan", "interfaces.assignments"),
         }
 
+    def test_config_node_exports_typed_static_block(self, tmp_path: Path) -> None:
+        from infrafoundry.providers.opnsense.components.interface_assignment import (
+            InterfaceAssignmentManager,
+        )
+        from infrafoundry.providers.opnsense.services.interface_assignment import (
+            InterfaceAssignmentService,
+        )
+
+        client = MagicMock()
+        client.request.return_value = {
+            "rows": [
+                {
+                    "identifier": "lan",
+                    "device": "igb1",
+                    "description": "LAN",
+                    "ipv4": [{"ipaddr": "198.51.100.1/24"}],
+                    "ipv6": [],
+                    "config": {"ipaddr": "198.51.100.1", "subnet": "24"},
+                    "is_physical": True,
+                },
+            ]
+        }
+        manager = InterfaceAssignmentManager(tmp_path)
+        with patch(self.SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = InterfaceAssignmentService(client)
+            yaml_text = manager.migrate("test-env")
+
+        leaf = _assert_nested_path_present(
+            yaml_text, "interfaces.assignments", expected_shape="list"
+        )
+        assert leaf[0]["config"]["ipv4"] == {
+            "type": "static",
+            "address": "198.51.100.1",
+            "subnet": 24,
+        }
+        parsed = _round_trip(yaml_text, "interface_assignments.yaml")
+        assert [r.name for r in parsed] == ["lan"]
+
 
 # ---------------------------------------------------------------------------
 # 3. firewall.aliases -- AliasManager

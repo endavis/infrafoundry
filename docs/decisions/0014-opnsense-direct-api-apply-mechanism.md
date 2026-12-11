@@ -10,6 +10,7 @@ tags:
 # ADR-0014: OPNsense Direct-API Apply Mechanism
 
 **Date:** 2026-04-30
+**Amended:** 2026-12-11 (#1902) — interface_assignments: addresses read from the interfacesInfo row's config node; an absent/empty ipv4/ipv6 block is unmanaged and sent as `keep`; `setItem` updates the node in place, keeping children it does not model. See ADR-0056.
 **Amended:** 2026-11-19 (#1509) — `config migrate --include-legacy` also exports legacy outbound NAT rules (`<nat><outbound><rule>`) for `firewall.nat`, reusing the read-only configuration backup download from #1497; no write path changes.
 **Amended:** 2026-11-17 (#1450) — the runner dispatches for `opnsense` and `opnsense@<name>` providers, passes `provider_name` to managers for instances only, and labels output `opnsense_direct[<name>]` when `firewalls:` is declared; the HA sync `post_apply_hook` runs once per firewall, see ADR-0024
 **Amended:** 2026-11-17 (#1389) — `hasync.settings` per-component decision recorded (direct-REST against `core/hasync/*`; password as a secret, write-only when the box does not read it back)
@@ -155,10 +156,10 @@ Each new write mechanism that diverges from §1's default (REST via `opnsense_op
 
 **Mechanism:** Server-side-validated REST via the forked `AssignSettingsController.php` controller installed at `/usr/local/opnsense/mvc/app/controllers/OPNsense/Interfaces/Api/`.
 
-- **Read side:** `interfaces/overview/interfacesInfo` (already in production from PR #712, no controller required), merged with `assign_settings/searchItem` when the controller is present so an assignment on an absent device is listed too (#1499).
+- **Read side:** `interfaces/overview/interfacesInfo` (already in production from PR #712, no controller required), merged with `assign_settings/searchItem` when the controller is present so an assignment on an absent device is listed too (#1499). The configured mode and address come from each row's `config` node, since the row's `ipv4`/`ipv6` are runtime CIDR lists (#1902).
 - **Write side:** `assign_settings/{addItem, setItem, getItem, searchItem, delItem}` against the installed controller.
 - **Fork location:** graduated in #720 to `src/infrafoundry/providers/opnsense/extensions/interface_assignments/AssignSettingsController.php`. The spike directory `tools/spikes/interface_assignment_gist_rest/` was deleted in the same PR. Provenance and security-review summary live alongside at `src/infrafoundry/providers/opnsense/extensions/interface_assignments/PROVENANCE.md`.
-- **Patches/extensions over the upstream gist:** `sessionClose()` removed (modern-OPNsense compatibility), IPv6 fields, `setItem` / `getItem` / `searchItem`, optional explicit `name: optN`, validation helpers. ~225 LoC net-new on top of ~345 LoC inherited from szymczag's BSD-2-Clause base.
+- **Patches/extensions over the upstream gist:** `sessionClose()` removed (modern-OPNsense compatibility), IPv6 fields, `setItem` / `getItem` / `searchItem`, optional explicit `name: optN`, validation helpers; `setItem` modifies the node in place and accepts `keep` for an unmanaged address stack (#1902). ~225 LoC net-new on top of ~345 LoC inherited from szymczag's BSD-2-Clause base.
 
 **Rollback strategy:** No transactional rollback (option (c) from the findings doc).
 

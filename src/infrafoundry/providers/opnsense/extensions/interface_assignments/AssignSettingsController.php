@@ -51,6 +51,8 @@ class AssignSettingsController extends ApiControllerBase
     private const CONFIG_KEY_IPADDR = 'ipaddr';
     private const CONFIG_KEY_SUBNET = 'subnet';
     private const CONFIG_KEY_DHCP = 'dhcp';
+    private const CONFIG_KEY_GATEWAY = 'gateway';
+    private const CONFIG_KEY_GATEWAYV6 = 'gatewayv6';
 
     // IPv6-specific config keys
     private const CONFIG_KEY_IPADDRV6 = 'ipaddrv6';
@@ -67,6 +69,9 @@ class AssignSettingsController extends ApiControllerBase
     private const IPV6_TYPE_DHCP = 'dhcp';
     private const IPV6_TYPE_TRACK = 'track-interface';
     private const IPV6_TYPE_NONE = 'none';
+
+    // setItem only: leave the whole address stack (mode, address, children) untouched.
+    private const TYPE_KEEP = 'keep';
 
     private const BACKEND_INTERFACE_RECONFIGURE = 'interface reconfigure all';
 
@@ -194,7 +199,11 @@ class AssignSettingsController extends ApiControllerBase
     /**
      * Update an existing OPT interface in place.
      *
-     * Same payload shape as addItem (under 'assign' key). Used for cutover
+     * Same payload shape as addItem (under 'assign' key), except that
+     * ipv4Type/ipv6Type may also be 'keep' (leave that address stack as it is).
+     * The existing node is modified in place, so children this controller does
+     * not model (gateway, mtu, mss, blockpriv, dhcp client options, ...) survive.
+     * Used for cutover
      * scenarios where a logical interface name (e.g. opt3) needs to be
      * re-bound to a different kernel device without losing its identity.
      *
@@ -239,8 +248,8 @@ class AssignSettingsController extends ApiControllerBase
             $description = $this->validateDescription($data);
             $enable = filter_var($data['enable'] ?? false, FILTER_VALIDATE_BOOLEAN);
             $spoofMac = $this->validateSpoofMac($data);
-            $ipv4 = $this->validateIpv4($data);
-            $ipv6 = $this->validateIpv6($data);
+            $ipv4 = $this->validateIpv4($data, true);
+            $ipv6 = $this->validateIpv6($data, true);
             error_log("{$log_prefix} Payload validation complete.");
 
             // --- Load config and validate uuid exists ---
@@ -269,12 +278,12 @@ class AssignSettingsController extends ApiControllerBase
                 }
             }
 
-            // --- Replace the node's children with fresh values. ---
-            // SimpleXMLElement doesn't support a clean "replace all children"; the safest
-            // way is to remove and re-create the node. This preserves identity (the name
-            // stays the same) but rewrites all assignment-scoped fields.
-            unset($configHandle->{self::CONFIG_KEY_INTERFACES}->{$uuid});
-            $newNode = $configHandle->{self::CONFIG_KEY_INTERFACES}->addChild($uuid);
+            // --- Update the node in place. ---
+            // Removing and re-creating the node would drop every child this controller
+            // does not model (gateway, mtu, mss, blockpriv, dhcp client options, the
+            // track6 prefix id, ...). applyAssignmentToNode only sets or unsets the keys
+            // it owns, so everything else survives.
+            $newNode = $existingNode;
             $this->applyAssignmentToNode($newNode, $kernel_device, $description, $enable, $spoofMac, $ipv4, $ipv6, $log_prefix, $uuid);
 
             // --- Save and Apply ---
@@ -493,15 +502,25 @@ class AssignSettingsController extends ApiControllerBase
     /**
      * @return array{type: string, address: ?string, subnet: ?int}
      */
-    private function validateIpv4(array $data): array
+    private function validateIpv4(array $data, bool $allowKeep = false): array
     {
         $type = isset($data['ipv4Type']) ? trim(strtolower($data['ipv4Type'])) : self::IPV4_TYPE_NONE;
         $allowed = [self::IPV4_TYPE_STATIC, self::IPV4_TYPE_DHCP, self::IPV4_TYPE_NONE];
+        if ($allowKeep) {
+            $allowed[] = self::TYPE_KEEP;
+        }
         if (!in_array($type, $allowed, true)) {
             throw new UserException("Invalid 'ipv4Type'. Allowed: " . implode(', ', $allowed));
         }
         $address = isset($data['ipv4Address']) ? trim($data['ipv4Address']) : null;
         $subnet = $data['ipv4Subnet'] ?? null;
+
+        if ($type === self::TYPE_KEEP) {
+            if (!empty($address) || $subnet !== null) {
+                throw new UserException("'ipv4Address'/'ipv4Subnet' should not be provided when ipv4Type is 'keep'.");
+            }
+            return ['type' => $type, 'address' => null, 'subnet' => null];
+        }
 
         if ($type === self::IPV4_TYPE_STATIC) {
             if (empty($address) || filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
@@ -522,16 +541,26 @@ class AssignSettingsController extends ApiControllerBase
     /**
      * @return array{type: string, address: ?string, subnet: ?int, track: ?string}
      */
-    private function validateIpv6(array $data): array
+    private function validateIpv6(array $data, bool $allowKeep = false): array
     {
         $type = isset($data['ipv6Type']) ? trim(strtolower($data['ipv6Type'])) : self::IPV6_TYPE_NONE;
         $allowed = [self::IPV6_TYPE_STATIC, self::IPV6_TYPE_DHCP, self::IPV6_TYPE_TRACK, self::IPV6_TYPE_NONE];
+        if ($allowKeep) {
+            $allowed[] = self::TYPE_KEEP;
+        }
         if (!in_array($type, $allowed, true)) {
             throw new UserException("Invalid 'ipv6Type'. Allowed: " . implode(', ', $allowed));
         }
         $address = isset($data['ipv6Address']) ? trim($data['ipv6Address']) : null;
         $subnet = $data['ipv6Subnet'] ?? null;
         $track = isset($data['ipv6Track']) ? trim($data['ipv6Track']) : null;
+
+        if ($type === self::TYPE_KEEP) {
+            if (!empty($address) || $subnet !== null || ($track !== null && $track !== '')) {
+                throw new UserException("'ipv6Address'/'ipv6Subnet'/'ipv6Track' should not be provided when ipv6Type is 'keep'.");
+            }
+            return ['type' => $type, 'address' => null, 'subnet' => null, 'track' => null];
+        }
 
         if ($type === self::IPV6_TYPE_STATIC) {
             if (empty($address) || filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) === false) {
@@ -614,6 +643,9 @@ class AssignSettingsController extends ApiControllerBase
     /**
      * Apply the validated assignment payload onto a SimpleXMLElement node.
      *
+     * Safe on an existing node: it sets or unsets only the keys it owns. A stack
+     * of type 'keep' (setItem only) is not touched.
+     *
      * @param array{type: string, address: ?string, subnet: ?int} $ipv4
      * @param array{type: string, address: ?string, subnet: ?int, track: ?string} $ipv6
      */
@@ -622,8 +654,12 @@ class AssignSettingsController extends ApiControllerBase
         $node->{self::CONFIG_KEY_IF} = $kernel_device;
         $node->{self::CONFIG_KEY_DESCR} = $description;
 
+        // The node may be an existing one (setItem updates in place), so set or
+        // unset rather than add a second child.
         if ($enable) {
-            $node->addChild(self::CONFIG_KEY_ENABLE, '1');
+            $node->{self::CONFIG_KEY_ENABLE} = '1';
+        } elseif (isset($node->{self::CONFIG_KEY_ENABLE})) {
+            unset($node->{self::CONFIG_KEY_ENABLE});
         }
         if ($spoofMac !== null) {
             $node->{self::CONFIG_KEY_SPOOFMAC} = $spoofMac;
@@ -631,6 +667,8 @@ class AssignSettingsController extends ApiControllerBase
 
         // --- IPv4 ---
         switch ($ipv4['type']) {
+            case self::TYPE_KEEP:
+                break;
             case self::IPV4_TYPE_STATIC:
                 $node->{self::CONFIG_KEY_IPADDR} = $ipv4['address'];
                 $node->{self::CONFIG_KEY_SUBNET} = $ipv4['subnet'];
@@ -643,7 +681,13 @@ class AssignSettingsController extends ApiControllerBase
                 if (isset($node->{self::CONFIG_KEY_SUBNET})) {
                     unset($node->{self::CONFIG_KEY_SUBNET});
                 }
-                $node->addChild(self::CONFIG_KEY_DHCP, '');
+                if (!isset($node->{self::CONFIG_KEY_DHCP})) {
+                    $node->addChild(self::CONFIG_KEY_DHCP, '');
+                }
+                // The upstream gateway belongs to a static address.
+                if (isset($node->{self::CONFIG_KEY_GATEWAY})) {
+                    unset($node->{self::CONFIG_KEY_GATEWAY});
+                }
                 break;
             case self::IPV4_TYPE_NONE:
             default:
@@ -656,11 +700,16 @@ class AssignSettingsController extends ApiControllerBase
                 if (isset($node->{self::CONFIG_KEY_DHCP})) {
                     unset($node->{self::CONFIG_KEY_DHCP});
                 }
+                if (isset($node->{self::CONFIG_KEY_GATEWAY})) {
+                    unset($node->{self::CONFIG_KEY_GATEWAY});
+                }
                 break;
         }
 
         // --- IPv6 ---
         switch ($ipv6['type']) {
+            case self::TYPE_KEEP:
+                break;
             case self::IPV6_TYPE_STATIC:
                 $node->{self::CONFIG_KEY_IPADDRV6} = $ipv6['address'];
                 $node->{self::CONFIG_KEY_SUBNETV6} = $ipv6['subnet'];
@@ -679,23 +728,34 @@ class AssignSettingsController extends ApiControllerBase
                 if (isset($node->{self::CONFIG_KEY_SUBNETV6})) {
                     unset($node->{self::CONFIG_KEY_SUBNETV6});
                 }
-                $node->addChild(self::CONFIG_KEY_DHCP6, '');
+                if (!isset($node->{self::CONFIG_KEY_DHCP6})) {
+                    $node->addChild(self::CONFIG_KEY_DHCP6, '');
+                }
                 if (isset($node->{self::CONFIG_KEY_TRACK6_INTERFACE})) {
                     unset($node->{self::CONFIG_KEY_TRACK6_INTERFACE});
                 }
                 if (isset($node->{self::CONFIG_KEY_TRACK6_PREFIX_ID})) {
                     unset($node->{self::CONFIG_KEY_TRACK6_PREFIX_ID});
                 }
+                if (isset($node->{self::CONFIG_KEY_GATEWAYV6})) {
+                    unset($node->{self::CONFIG_KEY_GATEWAYV6});
+                }
                 break;
             case self::IPV6_TYPE_TRACK:
                 $node->{self::CONFIG_KEY_IPADDRV6} = 'track6';
                 $node->{self::CONFIG_KEY_TRACK6_INTERFACE} = $ipv6['track'];
-                $node->addChild(self::CONFIG_KEY_TRACK6_PREFIX_ID, '0');
+                // Keep the operator's prefix id; default to 0 only when absent.
+                if (!isset($node->{self::CONFIG_KEY_TRACK6_PREFIX_ID})) {
+                    $node->addChild(self::CONFIG_KEY_TRACK6_PREFIX_ID, '0');
+                }
                 if (isset($node->{self::CONFIG_KEY_SUBNETV6})) {
                     unset($node->{self::CONFIG_KEY_SUBNETV6});
                 }
                 if (isset($node->{self::CONFIG_KEY_DHCP6})) {
                     unset($node->{self::CONFIG_KEY_DHCP6});
+                }
+                if (isset($node->{self::CONFIG_KEY_GATEWAYV6})) {
+                    unset($node->{self::CONFIG_KEY_GATEWAYV6});
                 }
                 break;
             case self::IPV6_TYPE_NONE:
@@ -714,6 +774,9 @@ class AssignSettingsController extends ApiControllerBase
                 }
                 if (isset($node->{self::CONFIG_KEY_TRACK6_PREFIX_ID})) {
                     unset($node->{self::CONFIG_KEY_TRACK6_PREFIX_ID});
+                }
+                if (isset($node->{self::CONFIG_KEY_GATEWAYV6})) {
+                    unset($node->{self::CONFIG_KEY_GATEWAYV6});
                 }
                 break;
         }

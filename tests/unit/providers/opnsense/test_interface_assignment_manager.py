@@ -219,6 +219,70 @@ class TestAbsentDeviceAssignment:
 
 
 # ---------------------------------------------------------------------------
+# unmanaged address stack (#1902): real service over a mock client
+# ---------------------------------------------------------------------------
+
+
+def _static_opt1_client() -> MagicMock:
+    """Client whose ``interfacesInfo`` row carries a static ``config`` node and ``idassoc6``."""
+    client = MagicMock()
+
+    def _request(method: str, path: str, **_: Any) -> dict[str, Any]:
+        if path.endswith("interfacesInfo"):
+            return {
+                "rows": [
+                    {
+                        "identifier": "opt1",
+                        "device": "vtnet1",
+                        "description": "old",
+                        "is_physical": True,
+                        "ipv4": [{"ipaddr": "192.0.2.1/24"}],
+                        "ipv6": [{"ipaddr": "2001:db8::1/64"}],
+                        "config": {
+                            "ipaddr": "192.0.2.1",
+                            "subnet": "24",
+                            "ipaddrv6": "idassoc6",
+                            "subnetv6": "64",
+                            "track6-interface": "wan",
+                        },
+                    }
+                ]
+            }
+        if path.endswith("searchItem"):
+            return {"rows": []}
+        return {"result": "saved"}
+
+    client.request.side_effect = _request
+    return client
+
+
+class TestUnmanagedStack:
+    def test_plan_is_empty_for_ipv4_empty_block(self, tmp_path: Path) -> None:
+        service = InterfaceAssignmentService(_static_opt1_client())
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = service
+            diff = InterfaceAssignmentManager(tmp_path).plan(
+                "test-env", [_resource("opt1", description="old", extra={"ipv4": {}})]
+            )
+        assert diff.is_empty
+
+    def test_apply_after_description_change_sends_keep(self, tmp_path: Path, ssh_env: None) -> None:
+        client = _static_opt1_client()
+        service = InterfaceAssignmentService(client)
+        with patch(SERVICE_PATH) as svc_cls, patch(INSTALLER_PATH):
+            svc_cls.from_environment.return_value = service
+            result = InterfaceAssignmentManager(tmp_path).apply(
+                "test-env", [_resource("opt1", description="new", extra={"ipv4": {}})]
+            )
+        assert result["resources_updated"] == 1
+        set_calls = [c for c in client.request.call_args_list if "setItem" in c.args[1]]
+        assert len(set_calls) == 1
+        assign = set_calls[0].kwargs["data"]["assign"]
+        assert assign["ipv4Type"] == "keep"
+        assert assign["ipv6Type"] == "keep"
+
+
+# ---------------------------------------------------------------------------
 # apply — pre-flight order + happy path
 # ---------------------------------------------------------------------------
 

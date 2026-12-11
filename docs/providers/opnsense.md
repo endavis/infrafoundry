@@ -131,6 +131,33 @@ A field that refers to another resource accepts three forms (`providers/opnsense
 | `<sub>.<name>` | Relative to the current plugin, for example `accounts.my-account` |
 | `<plugin>.<sub>.<name>` | An absolute path across plugins, for example `cron.jobs.my-job` |
 
+### Interface assignment addresses
+
+For `interfaces.assignments` (#1902, [ADR-0056](../decisions/0056-deployed-management-addresses-change-in-place-through-a-connect-address-cutover.md)):
+
+- An absent or empty `ipv4`/`ipv6` block, or one with no value, is not managed. The interface keeps its live mode and address on every update, and an add gives it none.
+- `type: none` clears the stack.
+- A `spoof_mac` left out keeps the live value.
+- An update keeps the fields InfraFoundry does not model (gateway, MTU, DHCP client options, the track6 prefix id), because the controller changes the interface's node in place.
+- Live addresses are read from each interface's `config.xml` node, so a declared static address is compared with the real one.
+- A managed stack whose live mode is not supported (for example `pppoe`, `idassoc6`) fails the plan. An unmanaged one does not.
+
+```yaml
+opnsense:
+  interfaces:
+    assignments:
+      - name: opt1
+        config:
+          device: vtnet1
+          description: lab
+          ipv4: {type: static, address: 192.0.2.1, subnet: 24}
+          ipv6: {type: static, address: "2001:db8::1", subnet: 64}
+      - name: opt2
+        config:
+          device: vtnet2
+          description: keeps its live addresses
+```
+
 ## Resource Type Catalog
 
 These are the types the provider accepts, in the dotted form you use under `opnsense:`. The groups link to the section of [OPNsense Resource Coverage](../development/opnsense-resource-coverage.md) that holds the field detail. The [coverage matrix](../development/opnsense-resource-coverage.md#coverage-matrix) lists every type with its status.
