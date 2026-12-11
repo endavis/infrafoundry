@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796942704088,
+  "lastUpdate": 1797002485291,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -11062,6 +11062,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000007041986404206057",
             "extra": "mean: 96.85494061847493 usec\nrounds: 10963"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "469d7a5025ca67da2c0133781405a82e087fbea6",
+          "message": "fix: move kea reservations with a subnet whose cidr changes (merges PR #1901, addresses #1899)\n\nA managed reservation row resolved its subnet_ref only through the\nYAML-first name map, so after a renumber it pointed at the new CIDR,\nwhich is not live yet. The live reservation on the old subnet then\ncounted as unmanaged, was planned again as an add, and blocked the old\nsubnet's delete.\n\nManaged rows now also resolve through the managed subnet rows (the CIDR\nthey were last applied against). The old managed reservations are\ndeleted, the old subnet is deleted unless unmanaged reservations still\nuse it, and both are added under the new CIDR. Covers DHCPv4 and\nDHCPv6; the DHCPv6 reservation plan also gains the pending-subnet\nhandling DHCPv4 already had. ADR-0018 amended.\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T15:20:40Z",
+          "tree_id": "051c4faeff4e70e2ec151bb700633b1a6d1771aa",
+          "url": "https://github.com/endavis/infrafoundry/commit/469d7a5025ca67da2c0133781405a82e087fbea6"
+        },
+        "date": 1797002484171,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 63.414960356083185,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0007363616023452849",
+            "extra": "mean: 15.769149651515525 msec\nrounds: 66"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10206.532550555106,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000016562103756040308",
+            "extra": "mean: 97.97646703685011 usec\nrounds: 11346"
           }
         ]
       }
