@@ -11,16 +11,18 @@ from __future__ import annotations
 import ipaddress
 import logging
 import socket
+import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from infrafoundry.core.connect_address import poll_until, release_connect_address
 from infrafoundry.core.managed_set import ReleasedResource
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.types import ResourceOutcome
 
-from ..client import RouterOSClient, RouterOSWriter
+from ..client import RouterOSAPIError, RouterOSClient, RouterOSConnectionError, RouterOSWriter
 from ..schema import (
     DEPENDENCY_ORDER,
     SPECS,
@@ -28,14 +30,15 @@ from ..schema import (
     desired_from_resources,
     key_of,
 )
-from ..settings import MikroTikSettings, load_settings, management_host
+from ..settings import PROVIDER_NAME, MikroTikSettings, load_settings, management_host
 from ._managed import managed_index, managed_keys
 from .certificate_bootstrap import check_certificate_changes
 from .diff import CREATE, DELETE, SIGN, UPDATE, Change, TypeDiff, _label, compute_type_diff
-from .executor import execute_steps
+from .executor import ExecutionResult, execute_steps
 from .ordering import (
     PHASE_TITLES,
     IPAddress,
+    ManagementPath,
     Step,
     check_management_path,
     check_service_changes,
@@ -54,6 +57,24 @@ _STRUCTURAL = (
 )
 
 logger = logging.getLogger(__name__)
+
+#: How long ``apply`` waits for the device to answer at its new management address.
+_CUTOVER_TIMEOUT_S = 180
+_CUTOVER_POLL_S = 5.0
+_CUTOVER_POLL_REQUEST_TIMEOUT_S = 10
+
+_CUTOVER_RECOVERY_HINT = (
+    "the device did not answer at {new} within {timeout}s after the management address "
+    "change; it may still be at {old}. Check from the console, or the device at the old "
+    "address. Once it answers at the new address, rerun without --connect-address, or "
+    "with --connect-address mikrotik={old} if it is still at the old one."
+)
+
+_CUTOVER_MISSING_OPTION = (
+    "the plan removes the management address {address} this run connects through; changing "
+    "it cuts the connection. Set api_url to the new address and rerun with "
+    "--connect-address mikrotik={old} (see docs/guides/renumbering.md)."
+)
 
 ClientFactory = Callable[[MikroTikSettings], RouterOSWriter]
 HostResolver = Callable[[str], IPAddress | None]
@@ -84,6 +105,8 @@ class MikroTikPlan:
     """The YAML resources the plan was built from (apply derives the released names)."""
     add_only: bool = False
     managed_resources: Mapping[str, list[ResourceConfig]] | None = None
+    cutover: tuple[str, str] | None = None
+    """``(old, new)`` management address when ``--connect-address`` moves the connection (#1913)."""
 
     @property
     def counts(self) -> dict[str, int]:
@@ -139,6 +162,8 @@ class MikroTikApplyResult:
     outcomes: list[ResourceOutcome] = field(default_factory=list)
     counts: dict[str, int] = field(default_factory=dict)
     released: list[ReleasedResource] = field(default_factory=list)
+    cutover_to: str | None = None
+    """The new management address the device answered at, when the apply moved it (#1913)."""
 
     @property
     def success(self) -> bool:
@@ -201,6 +226,8 @@ class MikroTikManager:
         config_dir: Path,
         client_factory: ClientFactory | None = None,
         host_resolver: HostResolver | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         """Initialize the manager.
 
@@ -208,10 +235,14 @@ class MikroTikManager:
             config_dir: Configuration directory (for the settings).
             client_factory: Builds the REST client from settings; replaced in tests.
             host_resolver: Resolves ``api_url``'s host to an IP; replaced in tests.
+            sleep: Sleep function for the cutover poll; a test seam.
+            monotonic: Clock for the cutover poll; a test seam.
         """
         self.config_dir = config_dir
         self._client_factory: ClientFactory = client_factory or RouterOSClient
         self._resolver: HostResolver = host_resolver or resolve_host
+        self._sleep = sleep
+        self._monotonic = monotonic
 
     def plan(
         self,
@@ -283,12 +314,19 @@ class MikroTikManager:
             return plan
 
         structural = any(not d.is_empty for t, d in plan.diffs.items() if t in _STRUCTURAL)
-        mgmt_ip: IPAddress | None = None
-        if structural:
+        moving = settings.configured_api_url is not None
+        old_ip: IPAddress | None = None
+        new_ip: IPAddress | None = None
+        if structural or moving:
             for type_name in _STRUCTURAL:
                 read(type_name)
-            mgmt_ip = self._resolver(management_host(settings.api_url))
-        path = live_management_path(live, mgmt_ip)
+            # With --connect-address, api_url holds the address the device answers at now and
+            # the configured one is where it is going.
+            old_ip = self._resolver(management_host(settings.api_url))
+            new_ip = self._resolver(management_host(settings.target_api_url)) if moving else old_ip
+            if moving and old_ip is not None and new_ip is not None and old_ip != new_ip:
+                plan.cutover = (str(old_ip), str(new_ip))
+        path = live_management_path(live, old_ip)
         plan.steps = order_changes(plan.diffs, live, path)
 
         service = check_service_changes(
@@ -310,17 +348,69 @@ class MikroTikManager:
             plan.warnings.extend(certs.warnings)
         for diff in plan.diffs.values():
             plan.warnings.extend(diff.warnings)
-        if structural:
-            if mgmt_ip is None:
+        if structural or moving:
+            if old_ip is None or new_ip is None:
+                unresolved = settings.api_url if old_ip is None else settings.target_api_url
                 plan.refusals.append(
-                    f"cannot resolve the management host '{management_host(settings.api_url)}', "
+                    f"cannot resolve the management host '{management_host(unresolved)}', "
                     "so the plan cannot prove it keeps the management connection"
                 )
             else:
-                check = check_management_path(end_state(plan.diffs, live), mgmt_ip)
+                check = check_management_path(end_state(plan.diffs, live), new_ip)
                 plan.refusals.extend(check.refusals)
                 plan.warnings.extend(check.warnings)
+                if not moving:
+                    plan.refusals.extend(_deleted_management_address(plan, path, old_ip))
         return plan
+
+    def _run_steps(
+        self,
+        env_name: str,
+        plan: MikroTikPlan,
+        settings: MikroTikSettings,
+        result: MikroTikApplyResult,
+    ) -> ExecutionResult:
+        """Run the plan's steps; with a cutover, move the connection at its first management step.
+
+        Steps before the first one that touches the management path run at the old address.
+        Then the override is released and a client built from the configured ``api_url`` waits
+        for the new address to show up, and the remaining steps run there.
+        """
+        if plan.cutover is None:
+            return execute_steps(self._client_factory(settings), plan.steps)
+        split = next((i for i, s in enumerate(plan.steps) if s.management), len(plan.steps))
+        first = execute_steps(self._client_factory(settings), plan.steps[:split])
+        if first.failed is not None:
+            return first
+        old, new = plan.cutover
+        release_connect_address(PROVIDER_NAME)
+        new_settings = load_settings(self.config_dir, env_name)
+        poll_client = self._client_factory(
+            replace(new_settings, timeout=_CUTOVER_POLL_REQUEST_TIMEOUT_S)
+        )
+
+        def shows_new_address() -> bool:
+            return any(
+                _address_ip(row.get("address", "")) == new for row in poll_client.get("ip/address")
+            )
+
+        if not poll_until(
+            shows_new_address,
+            timeout=_CUTOVER_TIMEOUT_S,
+            interval=_CUTOVER_POLL_S,
+            retry_on=(RouterOSAPIError, RouterOSConnectionError, OSError),
+            label=PROVIDER_NAME,
+            sleep=self._sleep,
+            monotonic=self._monotonic,
+        ):
+            result.error = _CUTOVER_RECOVERY_HINT.format(
+                new=new, old=old, timeout=_CUTOVER_TIMEOUT_S
+            )
+            return first
+        result.cutover_to = new
+        second = execute_steps(self._client_factory(new_settings), plan.steps[split:])
+        second.completed = first.completed + second.completed
+        return second
 
     def plan_destroy(
         self,
@@ -397,8 +487,8 @@ class MikroTikManager:
         result = MikroTikApplyResult(refusals=list(plan.refusals), warnings=list(plan.warnings))
         if plan.refusals:
             return result
-        client = self._client_factory(load_settings(self.config_dir, env_name))
-        executed = execute_steps(client, plan.steps)
+        settings = load_settings(self.config_dir, env_name)
+        executed = self._run_steps(env_name, plan, settings, result)
         result.completed = executed.completed
 
         names = self._managed_names(plan)
@@ -407,6 +497,8 @@ class MikroTikManager:
             kind: sum(1 for o in result.outcomes if o.action == kind)
             for kind in (CREATE, UPDATE, DELETE)
         }
+        if result.error is not None:
+            return result  # the device never answered at the new address
         if executed.failed is not None:
             result.failed = executed.failed
             result.error = _failure_message(
@@ -496,6 +588,29 @@ class MikroTikManager:
             if row_id:
                 ids[obj.resource_name] = row_id
         return ids
+
+
+def _address_ip(address: str) -> str | None:
+    """Return the IP part of an ``ip/address`` row's ``address`` (``192.0.2.1/24``), or ``None``."""
+    try:
+        return str(ipaddress.ip_interface(address).ip)
+    except ValueError:
+        return None
+
+
+def _deleted_management_address(
+    plan: MikroTikPlan, path: ManagementPath, mgmt_ip: IPAddress
+) -> list[str]:
+    """Refuse a plan that deletes the address this run connects to, when no cutover is set up."""
+    if path.address is None or _address_ip(path.address) != str(mgmt_ip):
+        return []
+    deleted = any(
+        c.kind == DELETE and c.key[0] == path.address
+        for c in plan.diffs.get("ip.address", TypeDiff("ip.address")).changes
+    )
+    if not deleted:
+        return []
+    return [_CUTOVER_MISSING_OPTION.format(address=path.address, old=mgmt_ip)]
 
 
 def _flag(row: dict[str, str], name: str) -> bool:

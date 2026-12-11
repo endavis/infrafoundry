@@ -1,5 +1,6 @@
 """Tests for MikroTik settings loading."""
 
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -8,6 +9,7 @@ import pytest
 
 from infrafoundry.core.certs.models import LETSENCRYPT_PRODUCTION, LETSENCRYPT_STAGING
 from infrafoundry.core.config.models import EnvironmentConfig
+from infrafoundry.core.connect_address import connect_addresses, reset_for_tests
 from infrafoundry.core.exceptions import InfraFoundryError
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.providers.mikrotik.settings import (
@@ -188,3 +190,49 @@ def test_unloadable_resources_keep_verify_ssl_only() -> None:
         manager.return_value.load_environment.return_value = env
         manager.return_value.get_all_resources_all_providers.side_effect = InfraFoundryError("x")
         assert load_settings(Path("."), "test").tls_server_name is None
+
+
+@pytest.fixture(autouse=True)
+def _clean_overrides() -> Iterator[None]:
+    reset_for_tests()
+    yield
+    reset_for_tests()
+
+
+def test_connect_address_override_rewrites_host_and_keeps_configured() -> None:
+    env = _env({"api_url": "https://198.51.100.2:8443", "username": "admin", "password": PASSWORD})
+
+    with connect_addresses({"mikrotik": "192.0.2.2"}):
+        settings = _load(env)
+
+    assert settings.api_url == "https://192.0.2.2:8443"
+    assert settings.configured_api_url == "https://198.51.100.2:8443"
+    assert settings.target_api_url == "https://198.51.100.2:8443"
+
+
+def test_no_override_leaves_api_url_alone() -> None:
+    env = _env({"api_url": "https://198.51.100.2", "username": "admin", "password": PASSWORD})
+
+    settings = _load(env)
+
+    assert settings.api_url == "https://198.51.100.2"
+    assert settings.configured_api_url is None
+    assert settings.target_api_url == "https://198.51.100.2"
+
+
+def test_override_for_another_provider_is_ignored() -> None:
+    env = _env({"api_url": "https://198.51.100.2", "username": "admin", "password": PASSWORD})
+
+    with connect_addresses({"opnsense": "192.0.2.1"}):
+        settings = _load(env)
+
+    assert settings.configured_api_url is None
+
+
+def test_ipv6_override_is_bracketed() -> None:
+    env = _env({"api_url": "https://198.51.100.2", "username": "admin", "password": PASSWORD})
+
+    with connect_addresses({"mikrotik": "2001:db8::2"}):
+        settings = _load(env)
+
+    assert settings.api_url == "https://[2001:db8::2]"

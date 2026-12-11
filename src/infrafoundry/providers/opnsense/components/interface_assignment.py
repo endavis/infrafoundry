@@ -50,7 +50,11 @@ from urllib.parse import urlsplit
 import httpx
 
 from infrafoundry.core.config import ConfigManager
-from infrafoundry.core.connect_address import connect_address_for, release_connect_address
+from infrafoundry.core.connect_address import (
+    connect_address_for,
+    poll_until,
+    release_connect_address,
+)
 from infrafoundry.core.exceptions import APIError
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.types import ResourceOutcome
@@ -585,29 +589,31 @@ class InterfaceAssignmentManager(BaseComponentManager):
             )
         )
         expected = ("static", new_address, new_subnet)
-        deadline = monotonic() + _CUTOVER_TIMEOUT_S
-        while True:
-            try:
-                rows = poll_service.list()
-            except (APIError, httpx.TransportError, OSError) as exc:
-                logger.debug("%s: not answering at the new address yet: %s", provider_name, exc)
-            else:
-                if any(
-                    row.identifier == want.name and _project_live_ipv4(row) == expected
-                    for row in rows
-                ):
-                    break
-            if monotonic() >= deadline:
-                raise RuntimeError(
-                    _CUTOVER_RECOVERY_HINT.format(
-                        name=want.name,
-                        new=new_address,
-                        old=old_address,
-                        timeout=_CUTOVER_TIMEOUT_S,
-                        provider=provider_name,
-                    )
+
+        def answers_at_new_address() -> bool:
+            return any(
+                row.identifier == want.name and _project_live_ipv4(row) == expected
+                for row in poll_service.list()
+            )
+
+        if not poll_until(
+            answers_at_new_address,
+            timeout=_CUTOVER_TIMEOUT_S,
+            interval=_CUTOVER_POLL_S,
+            retry_on=(APIError, httpx.TransportError, OSError),
+            label=provider_name,
+            sleep=sleep,
+            monotonic=monotonic,
+        ):
+            raise RuntimeError(
+                _CUTOVER_RECOVERY_HINT.format(
+                    name=want.name,
+                    new=new_address,
+                    old=old_address,
+                    timeout=_CUTOVER_TIMEOUT_S,
+                    provider=provider_name,
                 )
-            sleep(_CUTOVER_POLL_S)
+            )
 
         return {
             "success": True,

@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 
 from infrafoundry.core.certs.target_lookup import installed_server_name
 from infrafoundry.core.config import ConfigManager
+from infrafoundry.core.connect_address import connect_address_for, replace_url_host
 from infrafoundry.core.exceptions import InfraFoundryError
 from infrafoundry.secrets.environment import resolved_provider_settings
 
@@ -41,6 +42,17 @@ class MikroTikSettings:
     certificate (#1683); the client then checks the CA chain and this name, whatever
     ``verify_ssl`` says. ``None`` keeps ``verify_ssl`` as the only switch.
     """
+    configured_api_url: str | None = None
+    """The ``api_url`` from the configuration, set only while ``--connect-address`` is active.
+
+    ``api_url`` then holds the same URL with its host replaced by the override (the address
+    the device answers at today), and this field holds the address it is moving to (#1913).
+    """
+
+    @property
+    def target_api_url(self) -> str:
+        """The configured ``api_url``, whatever the connect-address override says."""
+        return self.configured_api_url or self.api_url
 
     @property
     def scheme(self) -> str:
@@ -133,6 +145,13 @@ def load_settings(config_dir: Path, env_name: str) -> MikroTikSettings:
         )
     resolved = resolved_provider_settings(env_config, PROVIDER_NAME) or {}
     settings = settings_from_mapping(resolved)
+    override = connect_address_for(PROVIDER_NAME)
+    if override:
+        settings = replace(
+            settings,
+            api_url=replace_url_host(settings.api_url, override),
+            configured_api_url=settings.api_url,
+        )
     try:
         resources = ConfigManager(config_dir).get_all_resources_all_providers(env_name)
     except InfraFoundryError:
