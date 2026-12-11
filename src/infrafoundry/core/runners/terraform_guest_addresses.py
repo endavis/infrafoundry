@@ -116,7 +116,9 @@ def guest_address_warning(provider: str, changes: list[tuple[str, list[str], lis
         for address, deployed, configured in changes
     )
     lines.append(
-        "Re-address each guest as described in docs/guides/renumbering.md "
-        "(cloud-init VMs: not automated yet; appliances: redeploy)."
+        "A cloud-init VM with a static address must be redeployed (destroyed and recreated) "
+        "to take its new address, because lifecycle.ignore_changes on network_data_file_id "
+        "keeps a changed network-data file from reaching an existing VM; appliances are "
+        "redeployed too. See docs/guides/renumbering.md."
     )
     return "\n".join(lines)
