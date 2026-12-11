@@ -359,6 +359,12 @@ class MikroTikRestRunner(BaseRunner):
             result["error"] = outcome.error or "mikrotik apply failed"
             return result
         self.console.print(f"  [dim]mikrotik_rest: applied {len(outcome.completed)} step(s)[/dim]")
+        cutover_to = getattr(outcome, "cutover_to", None)
+        if cutover_to:
+            self.console.print(
+                "  [dim]mikrotik_rest: management address changed; the device answers at "
+                f"{escape(str(cutover_to))}[/dim]"
+            )
         if outcome.released:
             result["released_resources"] = outcome.released
         return result

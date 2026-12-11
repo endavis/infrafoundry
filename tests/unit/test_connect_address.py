@@ -11,6 +11,7 @@ from infrafoundry.core.connect_address import (
     connect_address_for,
     connect_addresses,
     parse_connect_addresses,
+    poll_until,
     release_connect_address,
     replace_url_host,
     reset_for_tests,
@@ -88,3 +89,80 @@ def test_value_is_visible_from_a_worker_thread() -> None:
 )
 def test_replace_url_host(url: str, host: str, expected: str) -> None:
     assert replace_url_host(url, host) == expected
+
+
+def test_parse_accepts_mikrotik() -> None:
+    assert parse_connect_addresses(["mikrotik=192.0.2.2"]) == {"mikrotik": "192.0.2.2"}
+
+
+class _Clock:
+    """A fake clock whose ``sleep`` advances it."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.sleeps: list[float] = []
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+def test_poll_until_true_on_first_probe_never_sleeps() -> None:
+    clock = _Clock()
+    assert poll_until(
+        lambda: True,
+        timeout=30,
+        interval=5,
+        retry_on=(OSError,),
+        label="t",
+        sleep=clock.sleep,
+        monotonic=clock.monotonic,
+    )
+    assert clock.sleeps == []
+
+
+def test_poll_until_retries_then_succeeds() -> None:
+    clock = _Clock()
+    answers: Iterator[object] = iter([OSError("down"), False, True])
+
+    def probe() -> bool:
+        value = next(answers)
+        if isinstance(value, OSError):
+            raise value
+        return bool(value)
+
+    assert poll_until(
+        probe,
+        timeout=30,
+        interval=5,
+        retry_on=(OSError,),
+        label="t",
+        sleep=clock.sleep,
+        monotonic=clock.monotonic,
+    )
+    assert clock.sleeps == [5, 5]
+
+
+def test_poll_until_returns_false_at_the_deadline() -> None:
+    clock = _Clock()
+    assert not poll_until(
+        lambda: False,
+        timeout=12,
+        interval=5,
+        retry_on=(OSError,),
+        label="t",
+        sleep=clock.sleep,
+        monotonic=clock.monotonic,
+    )
+    assert clock.sleeps == [5, 5, 5]
+
+
+def test_poll_until_propagates_other_exceptions() -> None:
+    def probe() -> bool:
+        raise KeyError("x")
+
+    with pytest.raises(KeyError):
+        poll_until(probe, timeout=30, interval=5, retry_on=(OSError,), label="t")

@@ -16,7 +16,8 @@ from __future__ import annotations
 import ipaddress
 import logging
 import threading
-from collections.abc import Iterable, Iterator, Mapping
+import time
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from urllib.parse import urlsplit, urlunsplit
 
@@ -25,7 +26,7 @@ from infrafoundry.core.provider_instances import split_provider_id
 logger = logging.getLogger(__name__)
 
 # Provider bases whose connection code honours the override today (#1900).
-SUPPORTED_BASES: frozenset[str] = frozenset({"opnsense"})
+SUPPORTED_BASES: frozenset[str] = frozenset({"mikrotik", "opnsense"})
 
 _lock = threading.Lock()
 _addresses: dict[str, str] = {}
@@ -120,3 +121,43 @@ def replace_url_host(url: str, host: str) -> str:
     if parts.port is not None:
         netloc = f"{netloc}:{parts.port}"
     return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+
+
+def poll_until(
+    probe: Callable[[], bool],
+    *,
+    timeout: float,
+    interval: float,
+    retry_on: tuple[type[BaseException], ...],
+    label: str,
+    sleep: Callable[[float], None] = time.sleep,
+    monotonic: Callable[[], float] = time.monotonic,
+) -> bool:
+    """Call ``probe`` until it returns true or ``timeout`` seconds pass.
+
+    Used after a management address change, while the device comes up at its new address.
+    The deadline is taken before the first probe; between probes the call sleeps
+    ``interval`` seconds.
+
+    Args:
+        probe: Returns ``True`` once the device shows the new address.
+        timeout: Seconds to wait.
+        interval: Seconds between probes.
+        retry_on: Exceptions that mean "not answering yet"; any other exception propagates.
+        label: Name for the debug log (a provider name).
+        sleep: Sleep function; a test seam.
+        monotonic: Clock; a test seam.
+
+    Returns:
+        ``True`` when the probe succeeded, ``False`` when the deadline passed first.
+    """
+    deadline = monotonic() + timeout
+    while True:
+        try:
+            if probe():
+                return True
+        except retry_on as exc:
+            logger.debug("%s: not answering at the new address yet: %s", label, exc)
+        if monotonic() >= deadline:
+            return False
+        sleep(interval)

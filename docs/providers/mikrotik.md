@@ -162,6 +162,17 @@ Changes that touch the live management path sort last within D and E. The plan p
 
 If the host cannot be resolved and the plan touches bridge, VLAN or address types, the plan refuses.
 
+### Changing the management address
+
+To move a deployed device to a new management address, create the new `ip.address` (and remove the old one) in the configuration, set `api_url` to the **new** address, and run:
+
+```bash
+foundry infra plan  -e <env> --connect-address mikrotik=192.0.2.2
+foundry infra apply -e <env> --connect-address mikrotik=192.0.2.2
+```
+
+Here `192.0.2.2` is the address the device answers at today. With the option the run connects there while `api_url` already holds the new address (for example `198.51.100.2`), and the end-state check proves the **new** address stays reachable. The apply goes in two stages: the steps before the first one that touches the management path run at the old address; then the override is released, a client built from `api_url` waits up to 180 seconds for `ip/address` to show the new address, and the remaining steps run there. Creates sort before deletes, so the new address exists before the old one goes. If the device never answers at the new address the apply stops and says the device may still be at the old one; rerun with `--connect-address` set to the old address once it is. Without the option, a plan that deletes the address the run connects through is refused and names the option. See [Renumbering Deployed Devices](../guides/renumbering.md).
+
 !!! tip "Keep console access"
     The first apply on a device should be done with console or MAC-level access available. The refusals cover the cases the plan can see; they cannot see a firewall rule or a path outside this provider's types.
 
