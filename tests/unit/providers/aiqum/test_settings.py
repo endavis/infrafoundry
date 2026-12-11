@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -182,3 +183,30 @@ def test_an_override_for_another_provider_is_ignored(tmp_path: Path) -> None:
 def test_an_ipv6_override_is_stored_unbracketed(tmp_path: Path) -> None:
     with connect_addresses({"aiqum": "2001:db8::10"}):
         assert _load(tmp_path).host == "2001:db8::10"
+
+
+def test_an_override_keeps_the_configured_host_for_the_certificate_check(tmp_path: Path) -> None:
+    with connect_addresses({"aiqum": "192.0.2.10"}):
+        loaded = _load(tmp_path)
+    assert loaded.configured_host == "aiqum.example.com"
+    # The fixture pins a fingerprint, which does not depend on the host name.
+    assert loaded.fingerprint is not None
+    assert loaded.connection_params().check_host_name is None
+    unpinned = replace(loaded, fingerprint=None, verify_ssl=True)
+    assert unpinned.connection_params().check_host_name == "aiqum.example.com"
+
+
+def test_without_an_override_there_is_no_host_name_check(tmp_path: Path) -> None:
+    loaded = _load(tmp_path)
+    assert loaded.configured_host is None
+    assert loaded.connection_params().check_host_name is None
+
+
+def test_check_host_name_rules() -> None:
+    base = AiqumSettings(host="192.0.2.10", username="u", password="p", configured_host=None)
+    named = replace(base, configured_host="aiqum.example.com")
+    assert named.connection_params().check_host_name == "aiqum.example.com"
+    pinned = replace(named, fingerprint="ab" * 32)
+    assert pinned.connection_params().check_host_name is None
+    for literal in ("192.0.2.5", "2001:db8::5"):
+        assert replace(base, configured_host=literal).connection_params().check_host_name is None
