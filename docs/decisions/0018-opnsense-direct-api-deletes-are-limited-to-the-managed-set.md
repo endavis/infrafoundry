@@ -20,6 +20,8 @@ Accepted
 
 **Amended:** 2026-11-05 (#1269) - every type with a dependency in the dispatch table splits its deletes, and gateways and static routes are dispatched before firewall rules
 
+**Amended:** 2026-12-11 (#1899) - managed kea reservations also resolve through the managed subnet row's CIDR, so a subnet that keeps its name but changes CIDR has its reservations deleted from the old subnet and re-added on the new one
+
 **Amended:** 2026-11-08 (#807) - `trust.cas` and `trust.certs` join the managed-set types; certificates split their deletes ahead of CAs, and objects the box reports in use (or CAs that look AcmeClient-issued) are kept
 
 **Amended:** 2026-11-08 (#808) - `openvpn.instances` (OpenVPN client instances) joins the managed-set types and splits its deletes ahead of `trust.cas`; only client instances are ever matched or deleted, a live server instance is never touched
@@ -99,6 +101,7 @@ Operator-facing behavior is described in [OPNsense resource coverage: how delete
 - [#1260](https://github.com/endavis/infrafoundry/issues/1260): dispatches `opnsense_direct` when an environment's last opnsense resource is removed.
 - [#1264](https://github.com/endavis/infrafoundry/issues/1264): kea deletes reservations before subnets and refuses a subnet delete that would orphan unmanaged reservations.
 - [#1269](https://github.com/endavis/infrafoundry/issues/1269): dispatches gateways and static routes before firewall rules and extends the delete phase to every dependent type.
+- [#1899](https://github.com/endavis/infrafoundry/issues/1899): resolves managed kea reservations through the managed subnet row's CIDR, so a renumbered subnet no longer orphans them.
 - [#1271](https://github.com/endavis/infrafoundry/issues/1271): splits interface assignment deletes so an assignment is deleted before the VLAN it uses.
 - [#1272](https://github.com/endavis/infrafoundry/issues/1272): splits radvd deletes so a radvd record is deleted before its interface assignment, and makes radvd `add_only` suppress deletes only.
 - [#1252](https://github.com/endavis/infrafoundry/issues/1252): documented and pinned the last-list-entry limitation this change removes.

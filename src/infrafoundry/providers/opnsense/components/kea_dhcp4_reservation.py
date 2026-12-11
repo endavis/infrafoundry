@@ -498,6 +498,7 @@ class KeaDHCPv4ReservationManager(BaseComponentManager):
                 managed_resources,
                 {**_build_subnet_name_to_cidr(managed_sibling_resources), **name_to_cidr},
                 cidr_to_uuid,
+                applied_name_to_cidr=_build_subnet_name_to_cidr(managed_sibling_resources),
             )
         if not add_only:
             live_subnet_uuids = set(cidr_to_uuid.values())
@@ -545,6 +546,7 @@ def reservations_kept_on_subnets(
     managed_reservations: list[ResourceConfig] | None,
     name_to_cidr: dict[str, str],
     cidr_to_uuid: dict[str, str],
+    applied_name_to_cidr: dict[str, str] | None = None,
 ) -> dict[str, list[str]]:
     """Find the live reservations on ``subnet_uuids`` that apply will not delete (#1264).
 
@@ -561,6 +563,9 @@ def reservations_kept_on_subnets(
             full reconcile (every reservation missing from YAML is deleted).
         name_to_cidr: Subnet name to CIDR, covering YAML and managed subnets.
         cidr_to_uuid: Live subnet CIDR to UUID.
+        applied_name_to_cidr: Subnet name to CIDR from the managed subnet rows, the
+            CIDR the managed reservations were last applied against. A subnet that
+            keeps its name but changes CIDR is still live under the old one (#1899).
 
     Returns:
         Subnet UUID to ``"<hw_address> <ip>"`` descriptors of the reservations kept.
@@ -577,7 +582,10 @@ def reservations_kept_on_subnets(
     managed_keys: set[tuple[str, str]] | None = None
     if managed_reservations is not None:
         managed_keys, _, _ = _managed_reservation_keys(
-            managed_reservations, name_to_cidr, cidr_to_uuid
+            managed_reservations,
+            name_to_cidr,
+            cidr_to_uuid,
+            applied_name_to_cidr=applied_name_to_cidr,
         )
     kept: dict[str, list[str]] = {}
     for row in live_reservations:
@@ -595,6 +603,8 @@ def _managed_reservation_keys(
     managed: list[ResourceConfig],
     name_to_cidr: dict[str, str],
     cidr_to_uuid: dict[str, str],
+    *,
+    applied_name_to_cidr: dict[str, str] | None = None,
 ) -> tuple[set[tuple[str, str]], dict[str, list[str]], set[str]]:
     """Derive the live keys of the managed reservation rows (ADR-0018).
 
@@ -614,6 +624,9 @@ def _managed_reservation_keys(
         managed: Managed reservation rows from the state database.
         name_to_cidr: Subnet name to CIDR, YAML subnets over managed ones.
         cidr_to_uuid: Live subnet CIDR to UUID.
+        applied_name_to_cidr: Subnet name to CIDR from the managed subnet rows. A row
+            also resolves through it, so the reservations of a subnet renumbered in
+            YAML are still found on the old, live subnet (#1899).
 
     Returns:
         ``(keys, orphan_rows, unresolved)``: resolved ``(hw_address, subnet_uuid)`` keys,
@@ -632,12 +645,16 @@ def _managed_reservation_keys(
             )
             unresolved.add(row.name)
             continue
-        try:
-            subnet_uuid = cidr_to_uuid.get(_resolve_subnet_cidr(row, name_to_cidr), "")
-        except ReferenceValidationError:
-            subnet_uuid = ""
-        if subnet_uuid:
-            keys.add((identifier, subnet_uuid))
+        subnet_uuids: set[str] = set()
+        for mapping in (name_to_cidr, applied_name_to_cidr or {}):
+            try:
+                found = cidr_to_uuid.get(_resolve_subnet_cidr(row, mapping), "")
+            except ReferenceValidationError:
+                found = ""
+            if found:
+                subnet_uuids.add(found)
+        if subnet_uuids:
+            keys.update((identifier, uuid) for uuid in subnet_uuids)
         else:
             orphan_rows.setdefault(identifier, []).append(row.name)
     return keys, orphan_rows, unresolved
