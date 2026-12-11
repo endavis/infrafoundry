@@ -23,9 +23,10 @@ the InfraFoundry contributors (2026).
 | `searchItemAction()`                | Controller-side list                 | Confirms the extended controller is installed and reachable.                         |
 | Explicit `name` field on `addItem`  | Bind a specific `optN` on creation   | Cutover continuity — keeps logical names stable between the legacy and the new box.  |
 | IPv6 support across add/set         | `ipv6Type`, `ipv6Address`, `ipv6Subnet`, `ipv6Track` | Production write path needs dual-stack (no upstream IPv6).            |
+| In-place `setItem` + `keep` stack type | `setItemAction`, `ipv4Type`/`ipv6Type` = `keep` | An update must not destroy config it does not model (gateway, mtu, dhcp client options, track6 prefix id); `keep` leaves an unmanaged address stack alone (#1902). |
 | Removed legacy `sessionClose()` x2  | Two call sites                       | Modern OPNsense rejects the call (Paradoxis comment 2026-02-25 on the gist).         |
 
-LoC delta vs. upstream: ~225 net-new (additions + minor refactor for shared
+LoC delta vs. upstream: ~265 net-new (additions + minor refactor for shared
 validation helpers).
 
 ## Maintenance ownership

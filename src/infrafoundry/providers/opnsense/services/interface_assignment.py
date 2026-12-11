@@ -11,8 +11,10 @@ ship a forked + extended PHP controller and drive it over the standard
 Read path: ``client.request("GET", "interfaces/overview/interfacesInfo")``
 returns ``{"rows": [...]}`` where each row carries ``identifier``
 (logical interface name like ``lan``/``wan``/``opt1``), ``device``
-(physical NIC or VLAN child), ``description``, ``ipv4``/``ipv6`` (raw
-dicts), ``is_physical``, and others. Rows with empty ``identifier``
+(physical NIC or VLAN child), ``description``, ``ipv4``/``ipv6`` (lists of
+runtime CIDR addresses, which the service ignores), ``config`` (the interface's
+``config.xml`` node, the source of the configured mode and address),
+``is_physical``, and others. Rows with empty ``identifier``
 are physical NICs that are not assigned to any logical interface — the
 service skips them. ``interfacesInfo`` omits an assignment whose device does
 not currently exist (a stopped Tailscale/OpenVPN/WireGuard tunnel), so the
@@ -81,9 +83,11 @@ class LiveInterfaceAssignment:
         description: Free-form description from the GUI.
         is_physical: ``True`` if ``device`` is a real NIC (not a VLAN
             child).
-        ipv4: Raw ipv4 config from the API (mode, address, gateway,
-            etc.).
-        ipv6: Raw ipv6 config from the API.
+        ipv4: Subset of the row's ``config.xml`` node that describes the
+            IPv4 stack (``ipaddr``, ``subnet``, ``spoofmac``).
+        ipv6: Subset of the row's ``config.xml`` node that describes the
+            IPv6 stack (``ipaddrv6``, ``subnetv6``, ``track6-interface``,
+            ``track6-prefix-id``).
         macaddr: Effective MAC address.
         mtu: Configured MTU (0 if unset).
     """
@@ -124,12 +128,15 @@ class InterfaceAssignmentConfig:
         spoof_mac: Optional MAC override. Emitted as ``spoofMac`` in
             the controller payload when set.
         ipv4_type: IPv4 configuration mode. One of
-            ``"static" | "dhcp" | "none"``.
+            ``"static" | "dhcp" | "none"``, or ``None`` when the config leaves
+            the stack unmanaged (an absent or empty ``ipv4`` block): an update
+            keeps the live mode and address.
         ipv4_address: Required when ``ipv4_type == "static"``.
         ipv4_subnet: Required when ``ipv4_type == "static"``; CIDR
             prefix length.
         ipv6_type: IPv6 configuration mode. One of
-            ``"static" | "dhcp" | "track-interface" | "none"``.
+            ``"static" | "dhcp" | "track-interface" | "none"``, or ``None``
+            when the config leaves the stack unmanaged.
         ipv6_address: Required when ``ipv6_type == "static"``.
         ipv6_subnet: Required when ``ipv6_type == "static"``; CIDR
             prefix length.
@@ -145,11 +152,11 @@ class InterfaceAssignmentConfig:
     lock: bool = False
     spoof_mac: str | None = None
     # IPv4 fields
-    ipv4_type: str = "none"  # static | dhcp | none
+    ipv4_type: str | None = "none"  # static | dhcp | none | None (unmanaged)
     ipv4_address: str | None = None
     ipv4_subnet: int | None = None
     # IPv6 fields
-    ipv6_type: str = "none"  # static | dhcp | track-interface | none
+    ipv6_type: str | None = "none"  # static | dhcp | track-interface | none | None
     ipv6_address: str | None = None
     ipv6_subnet: int | None = None
     ipv6_track: str | None = None
@@ -159,7 +166,7 @@ class InterfaceAssignmentConfig:
         """Identity on the box: the logical interface name (e.g. 'opt3')."""
         return self.name
 
-    def to_payload(self) -> dict[str, Any]:
+    def to_payload(self, *, for_update: bool = False) -> dict[str, Any]:
         """Serialize to the dict shape the PHP controller expects.
 
         The controller accepts ``{"assign": {<fields>}}`` for both
@@ -167,17 +174,25 @@ class InterfaceAssignmentConfig:
         (the controller's explicit-name extension binds the literal
         rather than auto-numbering).
 
+        An unmanaged stack (type ``None``) is sent as ``"keep"`` on an update,
+        which leaves the interface's live stack alone, and as ``"none"`` on an
+        add, where there is nothing to keep.
+
+        Args:
+            for_update: ``True`` for a ``setItem`` payload.
+
         Returns:
             Dict with a single ``assign`` key whose value carries
             the controller-shape fields.
         """
+        unmanaged = "keep" if for_update else "none"
         assign: dict[str, Any] = {
             "device": self.device,
             "description": self.description,
             "enable": self.enabled,
             "name": self.name,
-            "ipv4Type": self.ipv4_type,
-            "ipv6Type": self.ipv6_type,
+            "ipv4Type": self.ipv4_type or unmanaged,
+            "ipv6Type": self.ipv6_type or unmanaged,
         }
         if self.spoof_mac:
             assign["spoofMac"] = self.spoof_mac
@@ -280,11 +295,9 @@ def interface_assignment_configs_from_resources(
         if spoof_mac_raw is not None and not isinstance(spoof_mac_raw, str):
             raise ValueError(f"interface_assignment '{resource.name}' spoof_mac must be a string")
 
-        ipv4_type, ipv4_address, ipv4_subnet = _parse_ipv4_block(
-            config.get("ipv4", {}), resource.name
-        )
+        ipv4_type, ipv4_address, ipv4_subnet = _parse_ipv4_block(config.get("ipv4"), resource.name)
         ipv6_type, ipv6_address, ipv6_subnet, ipv6_track = _parse_ipv6_block(
-            config.get("ipv6", {}), resource.name
+            config.get("ipv6"), resource.name
         )
 
         configs.append(
@@ -308,12 +321,13 @@ def interface_assignment_configs_from_resources(
     return configs
 
 
-def _parse_ipv4_block(block: Any, name: str) -> tuple[str, str | None, int | None]:
+def _parse_ipv4_block(block: Any, name: str) -> tuple[str | None, str | None, int | None]:
     """Parse the ``ipv4`` sub-block of an interface_assignments config.
 
     Returns:
-        ``(type, address, subnet)``. Defaults to
-        ``("none", None, None)``.
+        ``(type, address, subnet)``. An absent, ``None`` or empty block is
+        unmanaged: ``(None, None, None)``. An explicit ``type: none`` stays
+        ``"none"`` and clears the stack.
 
     Raises:
         ValueError: If the block is non-mapping, the type is
@@ -322,11 +336,11 @@ def _parse_ipv4_block(block: Any, name: str) -> tuple[str, str | None, int | Non
     """
     # YAML "ipv4:" with no value parses as None — accept and normalize.
     if block is None:
-        return ("none", None, None)
+        return (None, None, None)
     if not isinstance(block, dict):
         raise ValueError(f"interface_assignment '{name}' ipv4 must be a mapping")
     if not block:
-        return ("none", None, None)
+        return (None, None, None)
 
     ipv4_type = block.get("type", "none")
     if ipv4_type not in _IPV4_TYPES:
@@ -366,12 +380,15 @@ def _parse_ipv4_block(block: Any, name: str) -> tuple[str, str | None, int | Non
     return (ipv4_type, None, None)
 
 
-def _parse_ipv6_block(block: Any, name: str) -> tuple[str, str | None, int | None, str | None]:
+def _parse_ipv6_block(
+    block: Any, name: str
+) -> tuple[str | None, str | None, int | None, str | None]:
     """Parse the ``ipv6`` sub-block of an interface_assignments config.
 
     Returns:
-        ``(type, address, subnet, track)``. Defaults to
-        ``("none", None, None, None)``.
+        ``(type, address, subnet, track)``. An absent, ``None`` or empty block
+        is unmanaged: ``(None, None, None, None)``. An explicit ``type: none``
+        stays ``"none"`` and clears the stack.
 
     Raises:
         ValueError: If the block is non-mapping, the type is
@@ -381,11 +398,11 @@ def _parse_ipv6_block(block: Any, name: str) -> tuple[str, str | None, int | Non
     """
     # YAML "ipv6:" with no value parses as None — accept and normalize.
     if block is None:
-        return ("none", None, None, None)
+        return (None, None, None, None)
     if not isinstance(block, dict):
         raise ValueError(f"interface_assignment '{name}' ipv6 must be a mapping")
     if not block:
-        return ("none", None, None, None)
+        return (None, None, None, None)
 
     ipv6_type = block.get("type", "none")
     if ipv6_type not in _IPV6_TYPES:
@@ -650,50 +667,41 @@ def _looks_like_mode_keyword(value: str) -> bool:
 def _needs_update(have: LiveInterfaceAssignment, want: InterfaceAssignmentConfig) -> bool:
     """Return ``True`` if a live assignment differs enough from desired to setItem.
 
-    Projects the live row to a typed config (``_parse_live_to_config``)
-    and compares typed-vs-typed equality on the fields the controller
-    can write. This closes the spike's gap (line 686-698 of
-    ``interface_assignment_gist_rest.py``) where only ``device`` and
-    ``description`` were compared.
+    Compares typed-vs-typed values on the fields the controller can write.
+    Device and description are always compared. ``spoof_mac`` is compared only
+    when the config sets it, and a stack only when the config manages it
+    (``ipv4_type``/``ipv6_type`` is not ``None``): an unmanaged stack keeps
+    whatever the box has, so its live mode is never projected and cannot raise.
 
     Args:
         have: Live assignment from ``interfacesInfo``.
         want: Desired-state config from YAML.
 
     Returns:
-        ``True`` if the typed projection of ``have`` differs from
-        ``want`` on any controller-writable field.
+        ``True`` if the live row differs from ``want`` on any controller-writable
+        field the config manages.
 
     Raises:
-        ValueError: If the live row carries an unmapped IPv4/IPv6
-            mode (operator must add support explicitly).
+        ValueError: If a managed stack's live mode is unmapped (operator must
+            add support explicitly).
     """
-    have_typed = _parse_live_to_config(have, lock=want.lock, enabled=want.enabled)
+    if have.device != want.device or have.description != want.description:
+        return True
 
-    # Compare on the fields the controller actually writes.
-    return (
-        have_typed.device,
-        have_typed.description,
-        have_typed.spoof_mac,
-        have_typed.ipv4_type,
-        have_typed.ipv4_address,
-        have_typed.ipv4_subnet,
-        have_typed.ipv6_type,
-        have_typed.ipv6_address,
-        have_typed.ipv6_subnet,
-        have_typed.ipv6_track,
-    ) != (
-        want.device,
-        want.description,
-        want.spoof_mac,
-        want.ipv4_type,
-        want.ipv4_address,
-        want.ipv4_subnet,
-        want.ipv6_type,
-        want.ipv6_address,
-        want.ipv6_subnet,
-        want.ipv6_track,
-    )
+    if want.spoof_mac is not None and _project_live_spoof_mac(have) != want.spoof_mac:
+        return True
+
+    if want.ipv4_type is not None:
+        v4 = _project_live_ipv4(have)
+        if v4 != (want.ipv4_type, want.ipv4_address, want.ipv4_subnet):
+            return True
+
+    if want.ipv6_type is not None:
+        v6 = _project_live_ipv6(have)
+        if v6 != (want.ipv6_type, want.ipv6_address, want.ipv6_subnet, want.ipv6_track):
+            return True
+
+    return False
 
 
 def compute_diff(
@@ -892,7 +900,7 @@ class InterfaceAssignmentService(BaseService):
         return self.client.request(
             endpoints.ASSIGN_SETTINGS.update.method,
             endpoints.ASSIGN_SETTINGS.update.path(uuid=identifier),
-            data=config.to_payload(),
+            data=config.to_payload(for_update=True),
         )
 
     def delete(self, identifier: str) -> dict[str, Any]:
@@ -990,8 +998,10 @@ class InterfaceAssignmentService(BaseService):
         """Export the current interface assignments to InfraFoundry YAML.
 
         Each row's ``identifier`` becomes both ``name`` (operator-facing)
-        and the future-state binding key. ``ipv4``/``ipv6`` are emitted
-        verbatim from the live raw dicts for forward-compat.
+        and the future-state binding key. ``ipv4``/``ipv6`` are emitted as typed
+        blocks projected from the row's ``config`` node. A stack that projects
+        to ``none``, or whose mode is unsupported, is left out: an absent block
+        means unmanaged, so an apply keeps the live value.
 
         Output is the nested ``opnsense:`` schema defined by ADR-0016
         (#793 Phase 4); assignments land at
@@ -1010,8 +1020,7 @@ class InterfaceAssignmentService(BaseService):
                     "device": entry.device,
                     "description": entry.description,
                     "enabled": True,
-                    "ipv4": entry.ipv4,
-                    "ipv6": entry.ipv6,
+                    **_export_stack_blocks(entry),
                 },
             }
             for entry in live
@@ -1123,6 +1132,47 @@ class ApplyDiffResult:
 # ---------------------------------------------------------------------------
 
 
+def _export_stack_blocks(live: LiveInterfaceAssignment) -> dict[str, Any]:
+    """Build the typed ``ipv4``/``ipv6`` YAML blocks for one live assignment.
+
+    A stack that projects to ``none`` or raises ``ValueError`` (unsupported
+    mode) is omitted, which the parser reads as unmanaged.
+    """
+    blocks: dict[str, Any] = {}
+    try:
+        v4_type, v4_addr, v4_subnet = _project_live_ipv4(live)
+    except ValueError as exc:
+        logger.info("Leaving ipv4 out of the export of '%s': %s", live.identifier, exc)
+    else:
+        if v4_type == "static":
+            blocks["ipv4"] = {"type": "static", "address": v4_addr, "subnet": v4_subnet}
+        elif v4_type == "dhcp":
+            blocks["ipv4"] = {"type": "dhcp"}
+    try:
+        v6_type, v6_addr, v6_subnet, v6_track = _project_live_ipv6(live)
+    except ValueError as exc:
+        logger.info("Leaving ipv6 out of the export of '%s': %s", live.identifier, exc)
+    else:
+        if v6_type == "static":
+            blocks["ipv6"] = {"type": "static", "address": v6_addr, "subnet": v6_subnet}
+        elif v6_type == "dhcp":
+            blocks["ipv6"] = {"type": "dhcp"}
+        elif v6_type == "track-interface":
+            blocks["ipv6"] = {"type": "track-interface", "track": v6_track}
+    return blocks
+
+
+#: ``config.xml`` keys of an ``interfacesInfo`` row's ``config`` node that describe
+#: each address stack.
+_IPV4_CONFIG_KEYS: tuple[str, ...] = ("ipaddr", "subnet", "spoofmac")
+_IPV6_CONFIG_KEYS: tuple[str, ...] = (
+    "ipaddrv6",
+    "subnetv6",
+    "track6-interface",
+    "track6-prefix-id",
+)
+
+
 def _row_to_live_assignment(row: dict[str, Any]) -> LiveInterfaceAssignment:
     """Normalize an ``interfacesInfo`` row into a ``LiveInterfaceAssignment``."""
     identifier = str(row.get("identifier", ""))
@@ -1131,11 +1181,20 @@ def _row_to_live_assignment(row: dict[str, Any]) -> LiveInterfaceAssignment:
     is_physical = bool(row.get("is_physical", False))
     macaddr = str(row.get("macaddr", "") or "")
 
-    ipv4_raw = row.get("ipv4", {})
-    ipv4: dict[str, Any] = ipv4_raw if isinstance(ipv4_raw, dict) else {}
-
-    ipv6_raw = row.get("ipv6", {})
-    ipv6: dict[str, Any] = ipv6_raw if isinstance(ipv6_raw, dict) else {}
+    ipv4: dict[str, Any]
+    ipv6: dict[str, Any]
+    config_node = row.get("config")
+    if isinstance(config_node, dict):
+        # The row's ``ipv4``/``ipv6`` are lists of runtime CIDR addresses (CARP
+        # VIPs included) that cannot tell static from DHCP; the ``config.xml``
+        # node can.
+        ipv4 = {k: config_node[k] for k in _IPV4_CONFIG_KEYS if k in config_node}
+        ipv6 = {k: config_node[k] for k in _IPV6_CONFIG_KEYS if k in config_node}
+    else:
+        ipv4_raw = row.get("ipv4", {})
+        ipv4 = ipv4_raw if isinstance(ipv4_raw, dict) else {}
+        ipv6_raw = row.get("ipv6", {})
+        ipv6 = ipv6_raw if isinstance(ipv6_raw, dict) else {}
 
     try:
         mtu = int(row.get("mtu", 0) or 0)

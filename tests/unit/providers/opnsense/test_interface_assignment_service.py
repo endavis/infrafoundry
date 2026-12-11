@@ -104,10 +104,10 @@ def _cfg(
     enabled: bool = True,
     lock: bool = False,
     spoof_mac: str | None = None,
-    ipv4_type: str = "none",
+    ipv4_type: str | None = "none",
     ipv4_address: str | None = None,
     ipv4_subnet: int | None = None,
-    ipv6_type: str = "none",
+    ipv6_type: str | None = "none",
     ipv6_address: str | None = None,
     ipv6_subnet: int | None = None,
     ipv6_track: str | None = None,
@@ -248,8 +248,8 @@ class TestConfigsFromResources:
         assert len(result) == 1
         assert result[0].name == "lan"
         assert result[0].device == "vtnet1"
-        assert result[0].ipv4_type == "none"
-        assert result[0].ipv6_type == "none"
+        assert result[0].ipv4_type is None
+        assert result[0].ipv6_type is None
 
     def test_non_matching_resources_ignored(self) -> None:
         ifa = _resource("lan")
@@ -448,7 +448,7 @@ class TestConfigsFromResources:
             config={"device": "vtnet1", "ipv4": None},
         )
         result = interface_assignment_configs_from_resources([bad])
-        assert result[0].ipv4_type == "none"
+        assert result[0].ipv4_type is None
 
     def test_ipv6_block_must_be_mapping(self) -> None:
         bad = ResourceConfig(
@@ -468,7 +468,7 @@ class TestConfigsFromResources:
             config={"device": "vtnet1", "ipv6": None},
         )
         result = interface_assignment_configs_from_resources([bad])
-        assert result[0].ipv6_type == "none"
+        assert result[0].ipv6_type is None
 
 
 # ---------------------------------------------------------------------------
@@ -1268,3 +1268,241 @@ class TestExportToYaml:
         parsed = yaml.safe_load(service.export_to_yaml())
         assignments = parsed["opnsense"]["interfaces"]["assignments"]
         assert len(assignments) == 1
+
+
+# ---------------------------------------------------------------------------
+# Unmanaged address stacks and config-node reads (#1902)
+# ---------------------------------------------------------------------------
+
+
+def _info_row(
+    identifier: str = "opt1",
+    *,
+    config: dict[str, Any] | None = None,
+    description: str = "x",
+    device: str = "em0",
+) -> dict[str, Any]:
+    """An ``interfacesInfo`` row in the real shape: runtime CIDR lists plus ``config``."""
+    row: dict[str, Any] = {
+        "identifier": identifier,
+        "device": device,
+        "description": description,
+        "is_physical": True,
+        "ipv4": [
+            {"ipaddr": "192.0.2.1/24"},
+            {"ipaddr": "192.0.2.254/24", "vhid": "1", "status": "MASTER", "peer": "192.0.2.2"},
+        ],
+        "ipv6": [{"ipaddr": "2001:db8::1/64"}],
+        "macaddr": "02:00:00:00:00:01",
+        "mtu": "1500",
+    }
+    if config is not None:
+        row["config"] = config
+    return row
+
+
+_STATIC_CONFIG: dict[str, Any] = {"ipaddr": "192.0.2.1", "subnet": "24"}
+
+
+class TestRowReadsConfigNode:
+    def test_list_shaped_ipv4_without_config_is_ignored(self) -> None:
+        live = _row_to_live_assignment(_info_row())
+        assert live.ipv4 == {}
+        assert live.ipv6 == {}
+
+    def test_config_node_subset(self) -> None:
+        config = {
+            "ipaddr": "192.0.2.1",
+            "subnet": "24",
+            "ipaddrv6": "idassoc6",
+            "subnetv6": "64",
+            "track6-interface": "wan",
+            "track6-prefix-id": "0",
+            "gateway": "GW",
+        }
+        live = _row_to_live_assignment(_info_row(config=config))
+        assert live.ipv4 == {"ipaddr": "192.0.2.1", "subnet": "24"}
+        assert live.ipv6 == {
+            "ipaddrv6": "idassoc6",
+            "subnetv6": "64",
+            "track6-interface": "wan",
+            "track6-prefix-id": "0",
+        }
+
+    def test_spoofmac_reaches_ipv4(self) -> None:
+        live = _row_to_live_assignment(
+            _info_row(config={**_STATIC_CONFIG, "spoofmac": "02:00:00:00:00:09"})
+        )
+        assert live.ipv4["spoofmac"] == "02:00:00:00:00:09"
+
+    def test_non_dict_config_falls_back_to_dict_only_path(self) -> None:
+        row = _row(ipv4={"ipaddr": "dhcp"})
+        row["config"] = "oops"
+        assert _row_to_live_assignment(row).ipv4 == {"ipaddr": "dhcp"}
+
+    def test_list_projects_static_from_config(self) -> None:
+        client = MagicMock()
+        client.request.return_value = {"rows": [_info_row(config=_STATIC_CONFIG)]}
+        live = InterfaceAssignmentService(client).list()[0]
+        cfg = _parse_live_to_config(live)
+        assert (cfg.ipv4_type, cfg.ipv4_address, cfg.ipv4_subnet) == ("static", "192.0.2.1", 24)
+
+    def test_list_projects_dhcp_and_static_v6(self) -> None:
+        dhcp = _row_to_live_assignment(_info_row(config={"ipaddr": "dhcp"}))
+        assert _parse_live_to_config(dhcp).ipv4_type == "dhcp"
+        v6 = _row_to_live_assignment(
+            _info_row(config={"ipaddrv6": "2001:db8::1", "subnetv6": "64"})
+        )
+        cfg = _parse_live_to_config(v6)
+        assert (cfg.ipv6_type, cfg.ipv6_address, cfg.ipv6_subnet) == (
+            "static",
+            "2001:db8::1",
+            64,
+        )
+
+
+class TestParserUnmanaged:
+    @pytest.mark.parametrize("block", [None, {}])
+    def test_absent_none_or_empty_is_unmanaged(self, block: Any) -> None:
+        resource = _resource("opt1")
+        resource.config["ipv4"] = block
+        resource.config["ipv6"] = block
+        cfg = interface_assignment_configs_from_resources([resource])[0]
+        assert cfg.ipv4_type is None
+        assert cfg.ipv6_type is None
+
+    def test_explicit_none_stays_none(self) -> None:
+        cfg = interface_assignment_configs_from_resources(
+            [_resource("opt1", ipv4={"type": "none"}, ipv6={"type": "none"})]
+        )[0]
+        assert cfg.ipv4_type == "none"
+        assert cfg.ipv6_type == "none"
+
+
+class TestNeedsUpdateUnmanaged:
+    def test_unmanaged_ipv4_ignores_live_static(self) -> None:
+        live = _row_to_live_assignment(_info_row(config=_STATIC_CONFIG))
+        want = _cfg("opt1", ipv4_type=None, ipv6_type=None)
+        assert _needs_update(live, want) is False
+
+    def test_unmanaged_stacks_never_project_unsupported_modes(self) -> None:
+        live = _row_to_live_assignment(
+            _info_row(config={"ipaddr": "pppoe", "ipaddrv6": "idassoc6", "subnetv6": "64"})
+        )
+        assert _needs_update(live, _cfg("opt1", ipv4_type=None, ipv6_type=None)) is False
+        changed = _cfg("opt1", description="y", ipv4_type=None, ipv6_type=None)
+        assert _needs_update(live, changed) is True
+
+    def test_managed_unsupported_ipv6_stays_loud(self) -> None:
+        live = _row_to_live_assignment(
+            _info_row(config={"ipaddrv6": "idassoc6", "track6-interface": "wan"})
+        )
+        want = _cfg("opt1", ipv4_type=None, ipv6_type="track-interface", ipv6_track="wan")
+        with pytest.raises(ValueError, match="unsupported IPv6 mode"):
+            _needs_update(live, want)
+
+    def test_explicit_none_clears_live_static(self) -> None:
+        live = _row_to_live_assignment(_info_row(config=_STATIC_CONFIG))
+        assert _needs_update(live, _cfg("opt1", ipv4_type="none", ipv6_type=None)) is True
+
+    def test_unset_spoof_mac_is_not_compared(self) -> None:
+        live = _row_to_live_assignment(
+            _info_row(config={**_STATIC_CONFIG, "spoofmac": "02:00:00:00:00:09"})
+        )
+        want = _cfg("opt1", ipv4_type=None, ipv6_type=None, spoof_mac=None)
+        assert _needs_update(live, want) is False
+        differing = _cfg("opt1", ipv4_type=None, ipv6_type=None, spoof_mac="02:00:00:00:00:0a")
+        assert _needs_update(live, differing) is True
+
+
+class TestPayloadUnmanaged:
+    def test_unmanaged_add_sends_none(self) -> None:
+        assign = _cfg("opt1", ipv4_type=None, ipv6_type=None).to_payload()["assign"]
+        assert assign["ipv4Type"] == "none"
+        assert assign["ipv6Type"] == "none"
+
+    def test_unmanaged_update_sends_keep_without_address_keys(self) -> None:
+        assign = _cfg("opt1", ipv4_type=None, ipv6_type=None).to_payload(for_update=True)["assign"]
+        assert assign["ipv4Type"] == "keep"
+        assert assign["ipv6Type"] == "keep"
+        for key in ("ipv4Address", "ipv4Subnet", "ipv6Address", "ipv6Subnet", "ipv6Track"):
+            assert key not in assign
+
+    def test_explicit_none_survives_update(self) -> None:
+        assign = _cfg("opt1").to_payload(for_update=True)["assign"]
+        assert assign["ipv4Type"] == "none"
+        assert assign["ipv6Type"] == "none"
+
+    def test_static_unchanged_on_update(self) -> None:
+        cfg = _cfg("opt1", ipv4_type="static", ipv4_address="192.0.2.1", ipv4_subnet=24)
+        assign = cfg.to_payload(for_update=True)["assign"]
+        assert assign["ipv4Type"] == "static"
+        assert assign["ipv4Address"] == "192.0.2.1"
+
+
+class TestWipeRegression:
+    """The issue's reproduction: ``ipv4: {}`` plus a description change."""
+
+    def _live(self) -> list[LiveInterfaceAssignment]:
+        return [_row_to_live_assignment(_info_row(config=_STATIC_CONFIG, description="old"))]
+
+    def test_description_change_sends_keep_never_none(self) -> None:
+        want = interface_assignment_configs_from_resources(
+            [_resource("opt1", device="em0", description="new")]
+        )
+        diff = compute_diff(want, self._live())
+        assert len(diff.updates) == 1
+        client = MagicMock()
+        client.request.return_value = {"result": "saved"}
+        InterfaceAssignmentService(client).apply_diff(diff)
+        call = client.request.call_args
+        assert call.args[1] == "interfaces/assign_settings/setItem/opt1"
+        assign = call.kwargs["data"]["assign"]
+        assert assign["ipv4Type"] == "keep"
+        assert assign["ipv6Type"] == "keep"
+
+    def test_unchanged_description_plans_nothing(self) -> None:
+        want = interface_assignment_configs_from_resources(
+            [_resource("opt1", device="em0", description="old")]
+        )
+        assert compute_diff(want, self._live()).is_empty
+
+
+class TestExportTypedBlocks:
+    def _export(self, config: dict[str, Any]) -> dict[str, Any]:
+        client = MagicMock()
+        client.request.return_value = {"rows": [_info_row(config=config)]}
+        parsed = yaml.safe_load(InterfaceAssignmentService(client).export_to_yaml())
+        entry: dict[str, Any] = parsed["opnsense"]["interfaces"]["assignments"][0]
+        config_out: dict[str, Any] = entry["config"]
+        return config_out
+
+    def test_static_dhcp_and_track(self) -> None:
+        cfg = self._export({"ipaddr": "192.0.2.1", "subnet": "24", "ipaddrv6": "dhcp6"})
+        assert cfg["ipv4"] == {"type": "static", "address": "192.0.2.1", "subnet": 24}
+        assert cfg["ipv6"] == {"type": "dhcp"}
+        cfg = self._export({"ipaddr": "dhcp", "ipaddrv6": "track6", "track6-interface": "wan"})
+        assert cfg["ipv4"] == {"type": "dhcp"}
+        assert cfg["ipv6"] == {"type": "track-interface", "track": "wan"}
+
+    def test_none_and_unsupported_are_left_out(self) -> None:
+        cfg = self._export({"ipaddr": "pppoe", "ipaddrv6": "idassoc6", "subnetv6": "64"})
+        assert "ipv4" not in cfg
+        assert "ipv6" not in cfg
+        assert "ipv4" not in self._export({})
+
+    def test_export_round_trips_to_no_update(self) -> None:
+        config = {"ipaddr": "192.0.2.1", "subnet": "24", "ipaddrv6": "dhcp6"}
+        client = MagicMock()
+        client.request.return_value = {"rows": [_info_row(config=config)]}
+        service = InterfaceAssignmentService(client)
+        parsed = yaml.safe_load(service.export_to_yaml())
+        entry = parsed["opnsense"]["interfaces"]["assignments"][0]
+        resource = ResourceConfig(
+            name=entry["name"],
+            type="interfaces.assignments",
+            provider="opnsense",
+            config=entry["config"],
+        )
+        want = interface_assignment_configs_from_resources([resource])[0]
+        assert _needs_update(service.list()[0], want) is False
