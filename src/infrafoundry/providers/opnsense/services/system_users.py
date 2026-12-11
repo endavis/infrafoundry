@@ -37,6 +37,8 @@ A live user with ``uid == "0"`` (the live uid) is never deleted by the diff,
 
 from __future__ import annotations
 
+import base64
+import binascii
 import logging
 import re
 from dataclasses import dataclass, field
@@ -183,6 +185,9 @@ def changed_fields(have: LiveUser, want: UserConfig) -> list[str]:
         live_value = _normalize(have.raw.get(key))
         if key == "priv":
             if _priv_set(value) != _priv_set(live_value):
+                changed.append(key)
+        elif key == "authorizedkeys":
+            if _normalize_keys(value) != _normalize_keys(_decode_authorizedkeys(live_value)):
                 changed.append(key)
         elif value != live_value:
             changed.append(key)
@@ -354,6 +359,22 @@ def _normalize(value: Any) -> str:
                 return str(option_key)
         return ""
     return str(value)
+
+
+def _decode_authorizedkeys(value: str) -> str:
+    """Base64-decode a live ``authorizedkeys`` value (``search`` rows return it encoded).
+
+    Falls back to the raw value when it is not valid base64 or not valid UTF-8.
+    """
+    try:
+        return base64.b64decode(value, validate=True).decode("utf-8")
+    except (binascii.Error, ValueError):
+        return value
+
+
+def _normalize_keys(value: str) -> str:
+    """Strip trailing whitespace from the list and from each line, for comparison."""
+    return "\n".join(line.rstrip() for line in value.strip().splitlines())
 
 
 def _priv_set(value: str) -> frozenset[str]:
