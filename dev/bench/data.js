@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797005315549,
+  "lastUpdate": 1797006987134,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -11138,6 +11138,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00000625174149619322",
             "extra": "mean: 93.21076695728577 usec\nrounds: 11470"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2266e8d04b9e2c8fb988535e95d5de6fce1af6d2",
+          "message": "fix: keep interface addresses and settings on opnsense assignment updates (merges PR #1906, addresses #1902)\n\nAn interfaces.assignments entry with ipv4: {} (or ipv6: {}, or no block)\nparsed as type \"none\", so any update of that optN interface sent\nipv4Type none, and the controller's setItem rebuilt the node from the\npayload: the address was lost, along with every field InfraFoundry does\nnot model (gateway, MTU, MSS, DHCP client options, track6 prefix id).\nPlans never showed it because the live address was read from a list\nthe parser dropped.\n\n- Live ipv4/ipv6 are read from the interfacesInfo row's config node.\n- An absent or empty ipv4/ipv6 block is unmanaged: not compared, never\n  projected (an unsupported live mode no longer matters), and sent as\n  \"keep\" on update; type: none still clears. An unset spoof_mac keeps\n  the live one.\n- setItem updates the node in place, so unmodelled children survive;\n  addItem rejects \"keep\".\n- export_to_yaml emits typed blocks.\n\nAddresses #1902.\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T16:35:38Z",
+          "tree_id": "45ca9e4fcc6e6fd759cf924a8aa90a898b74e1c9",
+          "url": "https://github.com/endavis/infrafoundry/commit/2266e8d04b9e2c8fb988535e95d5de6fce1af6d2"
+        },
+        "date": 1797006985717,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 46.02899720957456,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0001798715267301794",
+            "extra": "mean: 21.72543528260895 msec\nrounds: 46"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6244.91111626922,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000010911003354764586",
+            "extra": "mean: 160.1303815829826 usec\nrounds: 6646"
           }
         ]
       }
