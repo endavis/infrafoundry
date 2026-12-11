@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from typing import Any
 
 import pytest
@@ -138,6 +139,42 @@ class TestDiff:
         with caplog.at_level("WARNING"):
             compute_diff([], [root], managed_keys={"root"})
         assert "uid 0" in caplog.text
+
+
+_KEY_A = "ssh-ed25519 AAAAFAKEKEY example@example.com"
+_KEY_B = "ssh-ed25519 AAAAOTHERFAKEKEY other@example.com"
+
+
+def _b64(text: str) -> str:
+    return base64.b64encode(text.encode()).decode()
+
+
+class TestAuthorizedKeys:
+    def test_encoded_live_equals_plaintext_desired(self) -> None:
+        want = _cfg("example-user", authorizedkeys=f"{_KEY_A}\n{_KEY_B}")
+        have = _live("example-user", "1000", authorizedkeys=_b64(f"{_KEY_A}\n{_KEY_B}\n"))
+        assert changed_fields(have, want) == []
+
+    def test_real_difference_is_changed(self) -> None:
+        want = _cfg("example-user", authorizedkeys=_KEY_A)
+        have = _live("example-user", "1000", authorizedkeys=_b64(_KEY_B))
+        assert changed_fields(have, want) == ["authorizedkeys"]
+
+    def test_trailing_newline_normalized_on_both_sides(self) -> None:
+        want = _cfg("example-user", authorizedkeys=f"{_KEY_A}\n\n")
+        have = _live("example-user", "1000", authorizedkeys=_b64(f"{_KEY_A}  \r\n"))
+        assert changed_fields(have, want) == []
+
+    def test_undecodable_live_falls_back_to_raw(self) -> None:
+        want = _cfg("example-user", authorizedkeys=_KEY_A)
+        same = _live("example-user", "1000", authorizedkeys=_KEY_A)
+        assert changed_fields(same, want) == []
+        non_utf8 = _live("example-user", "1000", authorizedkeys=_b64("x").replace("eA==", "/w=="))
+        assert changed_fields(non_utf8, want) == ["authorizedkeys"]
+
+    def test_empty_desired_and_missing_live(self) -> None:
+        want = _cfg("example-user", authorizedkeys="")
+        assert changed_fields(_live("example-user", "1000"), want) == []
 
 
 class TestService:
