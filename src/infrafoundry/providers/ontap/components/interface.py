@@ -2,7 +2,7 @@
 
 Only declared fields are compared, after normalization, so a converged cluster plans
 clean. Only ``scope == "svm"`` rows are considered: cluster and node management LIFs are
-never touched. An undeclared LIF is deleted only when InfraFoundry applied it before
+handled by ``management.py``. An undeclared LIF is deleted only when InfraFoundry applied it before
 (ADR-0018) and the run is not add-only; otherwise it is reported as kept.
 """
 

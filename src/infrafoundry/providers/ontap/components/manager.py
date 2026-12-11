@@ -1,10 +1,16 @@
-"""Planner, applier and destroyer for the data LIFs of one ONTAP cluster.
+"""Planner, applier and destroyer for the LIFs of one ONTAP cluster.
 
 ``OntapManager.plan`` reads the interfaces of the SVMs the YAML (and the managed set)
 mention once, diffs the declared LIFs against them and turns the changes into ordered
 write steps. ``apply`` runs the steps and stops at the first error; ``destroy`` deletes
 the declared LIFs that exist. Create is read-first: the plan, built from the live read of
 the same run, decides, because a POST is not idempotent.
+
+The management LIFs (``network.ip.management_interface``, update only) run after the data
+LIF steps: node LIFs first, the cluster LIF last. When ``--connect-address ontap=<old>``
+carries the run, the cluster LIF update is the cutover: the run sends it, treats a lost
+connection as possibly applied, releases the override and waits for the cluster to show the
+new address at the configured host (#1915).
 """
 
 from __future__ import annotations
@@ -12,18 +18,34 @@ from __future__ import annotations
 import ipaddress
 import logging
 import socket
+import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from infrafoundry.core.connect_address import poll_until, release_connect_address
 from infrafoundry.core.managed_set import ReleasedResource
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.types import ResourceOutcome
-from infrafoundry.providers._netapp.ontap import OntapError, OntapService, connect_ontap
+from infrafoundry.providers._netapp.ontap import (
+    OntapAPIError,
+    OntapConnectionError,
+    OntapError,
+    OntapService,
+    connect_ontap,
+)
 
-from ..schema import SLUG, TYPE_NAME, DesiredInterface, desired_from_resources, to_api_kwargs
-from ..settings import OntapSettings, load_settings
+from .. import management_schema
+from ..schema import (
+    SLUG,
+    TYPE_NAME,
+    DesiredInterface,
+    desired_from_resources,
+    live_view,
+    to_api_kwargs,
+)
+from ..settings import PROVIDER_NAME, OntapSettings, load_settings
 from ._managed import managed_index
 from .interface import (
     CREATE,
@@ -35,6 +57,7 @@ from .interface import (
     label,
     lockout_refusals,
 )
+from .management import ManagementChange, ManagementDiff, compute_management_diff
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +67,18 @@ HostResolver = Callable[[str], str | None]
 _ACTION_RANK = {CREATE: 0, DELETE: 1, UPDATE: 2}
 _KIND_ORDER = {DELETE: 0, UPDATE: 1, CREATE: 2}
 """Deletes first (they free addresses), then updates, then creates."""
+
+#: How long ``apply`` waits for the cluster to answer at its new management address.
+_CUTOVER_TIMEOUT_S = 180
+_CUTOVER_POLL_S = 5.0
+_CUTOVER_POLL_REQUEST_TIMEOUT_S = 10
+
+_CUTOVER_RECOVERY_HINT = (
+    "the cluster did not show {name} at {new} within {timeout}s after the management address "
+    "change; it may still be at {old}. Check from the console. Once it answers at the new "
+    "address, rerun without --connect-address, or with --connect-address ontap={old} if it is "
+    "still at the old one."
+)
 
 
 def default_service_factory(settings: OntapSettings) -> OntapService:
@@ -75,6 +110,10 @@ class Step:
     uuid: str | None = None
     fields: dict[str, Any] = field(default_factory=dict)
     """Flat dotted REST field names for the write."""
+    management: bool = False
+    """True for a management LIF update (``key`` is ``(role, name)``)."""
+    cutover: bool = False
+    """True for the cluster LIF update that moves the management connection."""
 
 
 @dataclass
@@ -91,16 +130,21 @@ class OntapPlan:
     managed_resources: Mapping[str, list[ResourceConfig]] | None = None
     names: dict[tuple[str, str], str] = field(default_factory=dict)
     """Managed row names by identity key, for the outcomes of deletes."""
+    management: ManagementDiff = field(default_factory=ManagementDiff)
+    cutover: tuple[str, str] | None = None
+    """``(old, new)`` addresses when ``--connect-address`` moves the cluster LIF."""
 
     @property
     def counts(self) -> dict[str, int]:
         """Number of creates, updates and deletes."""
-        return {kind: self.diff.count(kind) for kind in (CREATE, UPDATE, DELETE)}
+        counts = {kind: self.diff.count(kind) for kind in (CREATE, UPDATE, DELETE)}
+        counts[UPDATE] += len(self.management.changes)
+        return counts
 
     @property
     def has_changes(self) -> bool:
         """True when there is a change."""
-        return not self.diff.is_empty
+        return not self.diff.is_empty or not self.management.is_empty
 
     @property
     def unmanaged(self) -> dict[str, list[str]]:
@@ -109,15 +153,18 @@ class OntapPlan:
 
     def summary_lines(self) -> list[str]:
         """One line with the counts and the kept LIFs; empty when there is nothing to say."""
-        if self.diff.is_empty and not self.diff.unmanaged:
-            return []
-        text = (
-            f"{TYPE_NAME}: {self.diff.count(CREATE)} to create, {self.diff.count(UPDATE)} to "
-            f"update, {self.diff.count(DELETE)} to delete"
-        )
-        if self.diff.unmanaged:
-            text += f", {len(self.diff.unmanaged)} unmanaged (kept)"
-        return [text]
+        lines: list[str] = []
+        if not self.diff.is_empty or self.diff.unmanaged:
+            text = (
+                f"{TYPE_NAME}: {self.diff.count(CREATE)} to create, {self.diff.count(UPDATE)} "
+                f"to update, {self.diff.count(DELETE)} to delete"
+            )
+            if self.diff.unmanaged:
+                text += f", {len(self.diff.unmanaged)} unmanaged (kept)"
+            lines.append(text)
+        if not self.management.is_empty:
+            lines.append(f"{management_schema.TYPE_NAME}: {len(self.management.changes)} to update")
+        return lines
 
 
 @dataclass
@@ -132,6 +179,8 @@ class OntapApplyResult:
     outcomes: list[ResourceOutcome] = field(default_factory=list)
     counts: dict[str, int] = field(default_factory=dict)
     released: list[ReleasedResource] = field(default_factory=list)
+    cutover_to: str | None = None
+    """The address the cluster answers at after a ``--connect-address`` cutover."""
 
     @property
     def success(self) -> bool:
@@ -155,6 +204,36 @@ def build_steps(changes: list[Change]) -> list[Step]:
             steps.append(Step(CREATE, change.resource_name, change.key, "interface", None, fields))
         else:
             steps.extend(_update_steps(change))
+    return steps
+
+
+def build_management_steps(changes: list[ManagementChange], cutover: str | None) -> list[Step]:
+    """Turn management updates into steps: node LIFs first, the cluster LIF last.
+
+    Args:
+        changes: The planned management LIF updates.
+        cutover: Name of the cluster LIF whose update moves the connection, if any.
+    """
+    steps: list[Step] = []
+    for change in sorted(changes, key=lambda c: c.role == management_schema.CLUSTER):
+        fields = management_schema.to_api_kwargs(
+            {
+                "address": change.after.get("address", change.before["address"]),
+                "netmask": change.after.get("netmask", change.before["netmask"]),
+            }
+        )
+        steps.append(
+            Step(
+                UPDATE,
+                change.resource_name,
+                (change.role, change.name),
+                "address",
+                change.uuid,
+                fields,
+                management=True,
+                cutover=change.name == cutover,
+            )
+        )
     return steps
 
 
@@ -186,13 +265,18 @@ def _update_steps(change: Change) -> list[Step]:
 
 def _failure_message(steps: list[Step], completed: list[Step], failed: Step, error: str) -> str:
     """Name the failed step, ONTAP's message and the steps that already ran."""
+    type_name = management_schema.TYPE_NAME if failed.management else TYPE_NAME
     lines = [
         f"ontap apply failed at step {len(completed) + 1} of {len(steps)} "
-        f"({failed.kind} {TYPE_NAME} '{label(failed.key)}', {failed.part}): {error}"
+        f"({failed.kind} {type_name} '{label(failed.key)}', {failed.part}): {error}"
     ]
     if completed:
         lines.append(f"{len(completed)} step(s) completed before it:")
-        lines.extend(f"- {s.kind} {TYPE_NAME} '{label(s.key)}' ({s.part})" for s in completed)
+        lines.extend(
+            f"- {s.kind} {management_schema.TYPE_NAME if s.management else TYPE_NAME} "
+            f"'{label(s.key)}' ({s.part})"
+            for s in completed
+        )
     else:
         lines.append("No step completed before it.")
     return "\n".join(lines)
@@ -200,18 +284,19 @@ def _failure_message(steps: list[Step], completed: list[Step], failed: Step, err
 
 def _outcomes(steps: list[Step], names: dict[tuple[str, str], str]) -> list[ResourceOutcome]:
     """One outcome per LIF: create beats delete beats update."""
-    best: dict[tuple[str, str], Step] = {}
+    best: dict[tuple[bool, tuple[str, str]], Step] = {}
     for step in steps:
-        current = best.get(step.key)
+        current = best.get((step.management, step.key))
         if current is None or _ACTION_RANK[step.kind] < _ACTION_RANK[current.kind]:
-            best[step.key] = step
+            best[(step.management, step.key)] = step
     outcomes: list[ResourceOutcome] = []
-    for key, step in best.items():
+    for (management, key), step in best.items():
         name = step.resource_name
         if step.kind == DELETE and name == label(key):
             name = names.get(key, name)
+        slug = management_schema.SLUG if management else SLUG
         outcomes.append(
-            ResourceOutcome(address=f"ontap_{SLUG}.{name}", action=step.kind, resource_name=name)
+            ResourceOutcome(address=f"ontap_{slug}.{name}", action=step.kind, resource_name=name)
         )
     return outcomes
 
@@ -224,6 +309,8 @@ class OntapManager:
         config_dir: Path,
         service_factory: ServiceFactory | None = None,
         host_resolver: HostResolver | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         """Initialize the manager.
 
@@ -231,7 +318,11 @@ class OntapManager:
             config_dir: Configuration directory (for the settings).
             service_factory: Builds the service from settings; replaced in tests.
             host_resolver: Resolves the ``host`` setting to an IP; replaced in tests.
+            sleep: Sleep function for the cutover poll; a test seam.
+            monotonic: Clock for the cutover poll; a test seam.
         """
+        self._sleep = sleep
+        self._monotonic = monotonic
         self.config_dir = config_dir
         self._factory: ServiceFactory = service_factory or default_service_factory
         self._resolver: HostResolver = host_resolver or resolve_host
@@ -282,26 +373,65 @@ class OntapManager:
         )
         report_svms = {d.svm for d in desired}
         svms = sorted(report_svms | ({k[0] for k in index.names} if managed else set()))
-        if not svms:
-            return plan
-        settings, service = self._service(env_name)
-        plan.diff = compute_interface_diff(
-            desired,
-            service.list_interfaces(svms),
-            add_only=add_only,
-            managed_keys=set(index.names) if managed_resources is not None else None,
-            report_svms=report_svms,
-            host=settings.host,
-            resolve_management=lambda: self._resolver(settings.host),
-        )
+        if svms:
+            settings, service = self._service(env_name)
+            plan.diff = compute_interface_diff(
+                desired,
+                service.list_interfaces(svms),
+                add_only=add_only,
+                managed_keys=set(index.names) if managed_resources is not None else None,
+                report_svms=report_svms,
+                host=settings.host,
+                resolve_management=lambda: self._resolver(settings.host),
+            )
+        self._plan_management(env_name, resources, plan, target_resources)
         return self._finish(plan)
+
+    def _plan_management(
+        self,
+        env_name: str,
+        resources: list[ResourceConfig],
+        plan: OntapPlan,
+        target_resources: list[str] | None,
+    ) -> None:
+        """Diff the declared management LIFs; plan the cutover when the run needs one."""
+        wanted = set(target_resources) if target_resources else None
+        desired = [
+            d
+            for d in management_schema.desired_from_resources(resources)
+            if wanted is None or d.resource_name in wanted
+        ]
+        if not desired:
+            return
+        settings, service = self._service(env_name)
+        connection_ip = self._resolver(settings.host)
+        target_ip = self._resolver(settings.target_host)
+        plan.management = compute_management_diff(
+            desired,
+            service.list_management_interfaces(),
+            connection_ip=connection_ip,
+            target_ip=target_ip,
+            host=settings.target_host,
+        )
+        cutover = plan.management.cutover
+        if cutover is not None and connection_ip and target_ip:
+            plan.cutover = (connection_ip, target_ip)
+            plan.warnings.append(
+                f"management LIF '{cutover.label}' moves from {connection_ip} to {target_ip}; "
+                "it is applied last, then the run reconnects at the configured host"
+            )
 
     @staticmethod
     def _finish(plan: OntapPlan) -> OntapPlan:
-        """Order the changes into steps and carry the diff's warnings and refusals."""
-        plan.steps = build_steps(plan.diff.changes)
+        """Order the changes into steps and carry the diffs' warnings and refusals."""
+        cutover = plan.management.cutover
+        plan.steps = build_steps(plan.diff.changes) + build_management_steps(
+            plan.management.changes, cutover.name if cutover else None
+        )
         plan.warnings.extend(plan.diff.warnings)
+        plan.warnings.extend(plan.management.warnings)
         plan.refusals.extend(plan.diff.refusals)
+        plan.refusals.extend(plan.management.refusals)
         return plan
 
     def plan_destroy(
@@ -360,35 +490,111 @@ class OntapManager:
             return result
         if plan.steps:
             _, service = self._service(env_name)
-            self._run(service, plan.steps, result)
+            if plan.cutover is None:
+                self._run(service, plan.steps, result)
+            else:
+                self._run_cutover(env_name, service, plan, result)
         result.outcomes = _outcomes(result.completed, plan.names)
         result.counts = {
             kind: sum(1 for o in result.outcomes if o.action == kind)
             for kind in (CREATE, UPDATE, DELETE)
         }
-        if result.failed is None:
+        if result.failed is None and result.error is None:
             result.released = self._released(plan)
         return result
 
     @staticmethod
-    def _run(service: OntapService, steps: list[Step], result: OntapApplyResult) -> None:
-        """Send each step; record the first failure and stop."""
-        for step in steps:
+    def _send(service: OntapService, step: Step) -> None:
+        """Send one step to the cluster."""
+        if step.kind == CREATE:
+            service.create_interface(**step.fields)
+        elif step.uuid is None:
+            raise OntapError(f"{step.kind} step has no interface uuid")
+        elif step.kind == UPDATE:
+            service.update_interface(step.uuid, **step.fields)
+        else:
+            service.delete_interface(step.uuid)
+
+    @staticmethod
+    def _fail(steps: list[Step], step: Step, exc: OntapError, result: OntapApplyResult) -> None:
+        result.failed = step
+        result.error = _failure_message(steps, result.completed, step, str(exc))
+        logger.error("ontap apply failed at '%s' (%s)", label(step.key), step.part)
+
+    @classmethod
+    def _run(
+        cls,
+        service: OntapService,
+        steps: list[Step],
+        result: OntapApplyResult,
+        upto: int | None = None,
+    ) -> None:
+        """Send each step (the first ``upto`` of them); record the first failure and stop."""
+        for step in steps[:upto]:
             try:
-                if step.kind == CREATE:
-                    service.create_interface(**step.fields)
-                elif step.uuid is None:
-                    raise OntapError(f"{step.kind} step has no interface uuid")
-                elif step.kind == UPDATE:
-                    service.update_interface(step.uuid, **step.fields)
-                else:
-                    service.delete_interface(step.uuid)
+                cls._send(service, step)
             except OntapError as exc:
-                result.failed = step
-                result.error = _failure_message(steps, result.completed, step, str(exc))
-                logger.error("ontap apply failed at '%s' (%s)", label(step.key), step.part)
+                cls._fail(steps, step, exc, result)
                 return
             result.completed.append(step)
+
+    def _run_cutover(
+        self,
+        env_name: str,
+        service: OntapService,
+        plan: OntapPlan,
+        result: OntapApplyResult,
+    ) -> None:
+        """Run every step, the cluster LIF update last, then move to the new address.
+
+        The cutover step is always the last one. A lost connection on it is taken as possibly
+        applied; the run then releases the override and waits for the cluster to show the
+        new address at the configured host.
+        """
+        if plan.cutover is None:
+            return
+        steps = plan.steps
+        split = next(i for i, s in enumerate(steps) if s.cutover)
+        self._run(service, steps, result, split)
+        if result.failed is not None:
+            return
+        step = steps[split]
+        try:
+            self._send(service, step)
+        except OntapConnectionError as exc:
+            logger.debug("ontap: no answer to the management LIF update, going on: %s", exc)
+        except OntapError as exc:
+            self._fail(steps, step, exc, result)
+            return
+        old, new = plan.cutover
+        release_connect_address(PROVIDER_NAME)
+        new_settings = load_settings(self.config_dir, env_name)
+        poll_service = self._factory(replace(new_settings, timeout=_CUTOVER_POLL_REQUEST_TIMEOUT_S))
+
+        def shows_new_address() -> bool:
+            for row in poll_service.list_management_interfaces():
+                view = live_view(row)
+                if view["name"] == step.key[1] and view["address"] == new:
+                    return True
+            return False
+
+        if not poll_until(
+            shows_new_address,
+            timeout=_CUTOVER_TIMEOUT_S,
+            interval=_CUTOVER_POLL_S,
+            retry_on=(OntapConnectionError, OntapAPIError, OSError),
+            label=PROVIDER_NAME,
+            sleep=self._sleep,
+            monotonic=self._monotonic,
+        ):
+            result.error = _CUTOVER_RECOVERY_HINT.format(
+                name=step.key[1], new=new, old=old, timeout=_CUTOVER_TIMEOUT_S
+            )
+            return
+        result.completed.append(step)
+        result.cutover_to = new
+        self._settings[env_name] = new_settings
+        self._services.pop(env_name, None)
 
     @staticmethod
     def _released(plan: OntapPlan) -> list[ReleasedResource]:
@@ -405,6 +611,14 @@ class OntapManager:
                 continue
             seen.add(row.name)
             released.append({"resource_type": TYPE_NAME, "name": row.name})
+        # Management LIFs are never deleted; a row that left the YAML is only released.
+        mgmt_rows = plan.managed_resources.get(management_schema.TYPE_NAME, [])
+        mgmt_names = {r.name for r in plan.resources if r.type == management_schema.TYPE_NAME}
+        for row in mgmt_rows:
+            if row.name in mgmt_names or row.name in seen:
+                continue
+            seen.add(row.name)
+            released.append({"resource_type": management_schema.TYPE_NAME, "name": row.name})
         return released
 
     def destroy(
@@ -436,21 +650,34 @@ class OntapManager:
             d for d in desired_from_resources(resources) if not d.absent
         ]
         svms = sorted({d.svm for d in desired})
-        if not svms:
+        mgmt = management_schema.desired_from_resources(resources)
+        if not svms and not mgmt:
             return {}
         _, service = self._service(env_name)
-        live = _live_by_key(service.list_interfaces(svms))
-        return {
-            d.resource_name: str(live[d.key]["uuid"])
-            for d in desired
-            if d.key in live and live[d.key]["uuid"]
-        }
+        ids: dict[str, str] = {}
+        if svms:
+            live = _live_by_key(service.list_interfaces(svms))
+            ids.update(
+                {
+                    d.resource_name: str(live[d.key]["uuid"])
+                    for d in desired
+                    if d.key in live and live[d.key]["uuid"]
+                }
+            )
+        if mgmt:
+            views = {v["name"]: v for v in map(live_view, service.list_management_interfaces())}
+            ids.update(
+                {
+                    d.resource_name: str(views[d.name]["uuid"])
+                    for d in mgmt
+                    if d.name in views and views[d.name]["uuid"]
+                }
+            )
+        return ids
 
 
 def _live_by_key(rows: list[dict[str, Any]]) -> dict[tuple[str, str], dict[str, Any]]:
     """Index the SVM-scoped live records by identity, as comparison views."""
-    from ..schema import live_view
-
     views: dict[tuple[str, str], dict[str, Any]] = {}
     for record in rows:
         view = live_view(record)

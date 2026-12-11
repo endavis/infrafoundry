@@ -25,6 +25,10 @@ def _clean() -> Iterator[None]:
     reset_for_tests()
 
 
+def test_parse_accepts_ontap() -> None:
+    assert parse_connect_addresses(["ontap=192.0.2.1"]) == {"ontap": "192.0.2.1"}
+
+
 def test_parse_accepts_primary_and_instance_and_normalises() -> None:
     parsed = parse_connect_addresses(["opnsense=192.0.2.1", "opnsense@fw-b=2001:DB8:0::1"])
     assert parsed == {"opnsense": "192.0.2.1", "opnsense@fw-b": "2001:db8::1"}
@@ -37,7 +41,7 @@ def test_parse_accepts_primary_and_instance_and_normalises() -> None:
         ("opnsense=fw.example.com", "not an IP address"),
         ("opnsense=300.0.0.1", "not an IP address"),
         ("=192.0.2.1", "expected <provider-id>=<ip>"),
-        ("ontap=192.0.2.1", "#1900"),
+        ("proxmox=192.0.2.1", "#1900"),
     ],
 )
 def test_parse_rejects_bad_values(value: str, message: str) -> None:

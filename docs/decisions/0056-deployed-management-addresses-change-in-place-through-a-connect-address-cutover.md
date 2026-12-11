@@ -39,14 +39,15 @@ A command-line option cannot leak into later runs or other controllers, and unat
 
 ## Consequences
 
-- OPNsense releases the override mid-run and cuts over ([#1903](https://github.com/endavis/infrafoundry/issues/1903), see [OPNsense provider](../providers/opnsense.md#changing-the-management-address)). Until #1904 lands, the other providers connect at the current address but nothing releases it mid-run, and changing the address their connection goes through stays a manual step.
+- OPNsense releases the override mid-run and cuts over ([#1903](https://github.com/endavis/infrafoundry/issues/1903), see [OPNsense provider](../providers/opnsense.md#changing-the-management-address)). Cloud-init guests connect at the current address but nothing releases it mid-run, and changing the address their connection goes through stays a manual step.
 - MikroTik splits the apply at the first step that touches the management path: steps before it run at the old address, then the override is released and the rest run at the configured `api_url` once `ip/address` shows the new address ([#1913](https://github.com/endavis/infrafoundry/issues/1913), see [MikroTik provider](../providers/mikrotik.md#changing-the-management-address)). Running every step at the old address would lose the connection on the delete of the old address.
+- ONTAP sends the cluster management LIF update as the last step and tolerates a lost response, since the address moves under the connection. The run then releases the override and polls the cluster-scope LIF listing at the configured `host` ([#1915](https://github.com/endavis/infrafoundry/issues/1915), see [ONTAP provider](../providers/ontap.md#changing-the-management-address)). While connecting by IP, the certificate is checked against the configured host name.
 - A new core module and an option on two commands are public surface; the option is additive.
 - The Proxmox warning does not appear with `ip_tags: false`.
 - AIQUM connects at the override for the whole run. It has no cutover because its REST API cannot change the appliance's own address; re-addressing is a redeploy, and the plan says so ([#1914](https://github.com/endavis/infrafoundry/issues/1914), see [AIQUM provider](../providers/aiqum.md#changing-the-address)).
 
 ## Related
 
-- Issues #1900, #1902, #1903, #1904, #1913, #1914
+- Issues #1900, #1902, #1903, #1904, #1913, #1914, #1915
 - ADR-0014 (OPNsense direct API apply), ADR-0018, ADR-0024 (provider instances), ADR-0046
 - Documentation: [Renumbering Deployed Devices](../guides/renumbering.md), [Proxmox Provider](../providers/proxmox.md), [CLI Reference](../usage/cli-reference.md)

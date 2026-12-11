@@ -69,7 +69,7 @@ Credentials and the pin are held in memory for the run. pynetappfoundry's own co
 
 ## Resources
 
-One resource type: `network.ip.interface`, a data LIF in an SVM.
+Two resource types: `network.ip.interface`, a data LIF in an SVM, and `network.ip.management_interface`, a cluster or node management LIF (update only, see [Changing the management address](#changing-the-management-address)).
 
 ```yaml
 resources:
@@ -108,9 +108,32 @@ resources:
 
 Only the fields you declare are compared. A field you leave out keeps whatever the cluster has.
 
+A management LIF:
+
+```yaml
+resources:
+  - name: cluster_mgmt
+    type: network.ip.management_interface
+    provider: ontap
+    config:
+      role: cluster                # cluster or node; ONTAP REST has no field for it
+      address: 192.0.2.1
+      netmask: 24
+
+  - name: cluster1-01_mgmt1
+    type: network.ip.management_interface
+    provider: ontap
+    config:
+      role: node
+      address: 192.0.2.11
+      netmask: 24
+```
+
+`name` (default: the resource name) must match the LIF on the cluster. `role`, `address` and `netmask` are required, and at most one LIF has `role: cluster`.
+
 ## Identity and deletes
 
-A LIF is matched by (`svm`, `name`). Only SVM-scoped LIFs are considered, so the cluster and node management LIFs are never touched, and moving a LIF to another SVM is a delete plus a create.
+A LIF is matched by (`svm`, `name`). Only SVM-scoped LIFs are considered for data LIFs, and moving a LIF to another SVM is a delete plus a create.
 
 Undeclared LIFs are kept and listed in the plan as `unmanaged (kept)`, but only for SVMs your YAML mentions. InfraFoundry deletes a LIF it did not find in the YAML only when it applied that LIF before and the YAML no longer declares it (the managed set, [ADR-0018](../decisions/0018-opnsense-direct-api-deletes-are-limited-to-the-managed-set.md)), or when you set `absent: true`. A filtered run (`--resource`) and a drift run only add and update, never delete.
 
@@ -119,11 +142,30 @@ Create is read-first: a LIF is created only when the plan, built from a read of 
 ## Refusals and warnings
 
 - **Management LIF.** Updating or deleting the LIF whose live address is the `host` setting is refused before any write, because the change could cut the connection InfraFoundry runs over. If `host` cannot be resolved, a plan with an update or delete is refused too.
+- **Management LIF, no `--connect-address`.** Changing the management LIF whose live address is the `host` setting is refused, and the message names `--connect-address ontap=<old>`.
+- **Management LIF cutover.** With `--connect-address ontap=<old>` the only change allowed on the connection LIF is moving the cluster management LIF (`role: cluster`) to the address `host` resolves to. A node LIF carrying the connection, a cluster LIF moving anywhere else, or an override that moves nothing is refused.
+- **Missing management LIF.** A declared management LIF that is not on the cluster is refused: InfraFoundry never creates them. Undeclared ones are ignored.
+- **New subnet.** A management LIF moving outside its current subnet gets a warning: routes are not managed, so check the admin SVM's default route reaches the new subnet.
 - **Off the home port.** A declared LIF that is not on its home port gets a warning. ONTAP keeps it where it is until it is reverted.
 
 ## What is not managed yet
 
-Only data LIFs. Cluster and node management LIFs, routes, broadcast domains, SVMs, volumes and the other ONTAP objects are not managed by this provider yet. Creating the cluster from the console stays with Ansible.
+Data LIFs, and the address of the management LIFs. Routes, broadcast domains, SVMs, volumes and the other ONTAP objects are not managed by this provider yet. Creating the cluster from the console stays with Ansible.
+
+## Changing the management address
+
+Declare the management LIFs with their new addresses, set `provider_settings.ontap.host` to the new cluster management address, and run with the old address:
+
+```bash
+foundry infra plan -e <env> --connect-address ontap=192.0.2.1
+foundry infra apply -e <env> --connect-address ontap=192.0.2.1
+```
+
+The run connects at the old address and applies the data LIF steps, then the node management LIFs, then the cluster management LIF last. ONTAP may drop the connection while the cluster LIF moves; the run treats that as possibly applied. It then releases the override and waits (up to three minutes) until the cluster lists the LIF at the new address, reached through the configured `host`. If it does not appear, the error says how to rerun.
+
+While connecting by IP, a certificate installed by InfraFoundry or a `tls_fingerprint` pin works as usual. With `verify_ssl: true` or `ca_bundle` and a DNS `host`, the certificate is checked against that host name instead of the IP.
+
+Routes are not managed. When the cluster moves to another subnet, the admin SVM may need a new default route, which you set outside InfraFoundry. See [Renumbering Deployed Devices](../guides/renumbering.md).
 
 ## Install target for certificates
 

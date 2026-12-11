@@ -68,6 +68,35 @@ def record(
     }
 
 
+def mgmt_record(
+    name: str = "cluster_mgmt",
+    *,
+    address: str = "192.0.2.1",
+    netmask: str = "24",
+    uuid: str | None = None,
+) -> dict[str, Any]:
+    """Build a cluster-scope ``network/ip/interfaces`` record (no SVM)."""
+    return {
+        "uuid": uuid or f"uuid-{name}",
+        "name": name,
+        "scope": "cluster",
+        "ip": {"address": address, "netmask": netmask},
+        "service_policy": {"name": "default-management"},
+    }
+
+
+def mgmt_lif(resource_name: str = "cluster_mgmt", /, **config: Any) -> ResourceConfig:
+    """Build a ``network.ip.management_interface`` resource; defaults match ``mgmt_record()``."""
+    values: dict[str, Any] = {"role": "cluster", "address": "192.0.2.1", "netmask": 24}
+    values.update(config)
+    return ResourceConfig(
+        name=resource_name,
+        type="network.ip.management_interface",
+        provider="ontap",
+        config={k: v for k, v in values.items() if v is not None},
+    )
+
+
 def lif(resource_name: str = "lif1", /, **config: Any) -> ResourceConfig:
     """Build a ``network.ip.interface`` resource; defaults match ``record()``."""
     values: dict[str, Any] = {
@@ -117,6 +146,7 @@ class FakeOntapService:
         self.rows: list[dict[str, Any]] = list(rows or [])
         self.calls: list[tuple[str, str | None, dict[str, Any]]] = []
         self.reads: list[list[str]] = []
+        self.mgmt_reads = 0
         self.fail_on = fail_on
         self.version = "NetApp Release 9.18.1"
         self.names: dict[str, set[str]] = {
@@ -131,7 +161,11 @@ class FakeOntapService:
 
     def list_interfaces(self, svms: Sequence[str]) -> list[dict[str, Any]]:
         self.reads.append(list(svms))
-        return [copy.deepcopy(r) for r in self.rows if r["svm"]["name"] in svms]
+        return [copy.deepcopy(r) for r in self.rows if r.get("svm", {}).get("name") in svms]
+
+    def list_management_interfaces(self) -> list[dict[str, Any]]:
+        self.mgmt_reads += 1
+        return [copy.deepcopy(r) for r in self.rows if r.get("scope") == "cluster"]
 
     def create_interface(self, **fields: Any) -> None:
         self._maybe_fail("create", fields)

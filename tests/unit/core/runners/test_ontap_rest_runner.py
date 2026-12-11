@@ -271,3 +271,11 @@ def test_the_registry_registers_the_runner(tmp_path: Path) -> None:
     )
     registered = [c.args[0] for c in registry.register.call_args_list]
     assert OntapRestRunner in registered
+
+
+def test_a_cutover_apply_prints_the_new_address(tmp_path: Path) -> None:
+    runner, out = _runner()
+    with patch.object(OntapProvider, "rest_apply", return_value=_applied(cutover_to="192.0.2.50")):
+        result = _run(runner, "apply", _provider(tmp_path))
+    assert result["success"]
+    assert "management address changed; the cluster answers at 192.0.2.50" in out.getvalue()

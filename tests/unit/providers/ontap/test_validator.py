@@ -136,3 +136,22 @@ def test_sops_secret_uri_is_checked_against_the_secrets(spec_dir: Path) -> None:
         [lif()]
     )
     assert "ontap_secret_password" in _names(report)
+
+
+def test_management_schema_findings_are_reported_offline(spec_dir: Path) -> None:
+    from .conftest import mgmt_lif
+
+    report = ValidationReport()
+    OntapValidator(make_env(_settings(spec_dir), SECRETS), report).validate_offline(
+        [mgmt_lif(role="svm")]
+    )
+    assert "ontap_schema_cluster_mgmt" in _names(report)
+
+
+def test_a_missing_management_lif_is_a_reference_finding() -> None:
+    from .conftest import mgmt_lif, mgmt_record
+
+    assert _names(_connect(FakeOntapService([mgmt_record()]), [mgmt_lif()], refs=True)) == []
+    report = _connect(FakeOntapService(), [mgmt_lif()], refs=True)
+    [check] = [c for c in report.results if not c.passed and "reference" in c.check_name]
+    assert "management LIF 'cluster_mgmt'" in check.message
