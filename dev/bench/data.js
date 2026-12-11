@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797018441420,
+  "lastUpdate": 1797020434355,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -11366,6 +11366,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000005384431569990499",
             "extra": "mean: 76.80277517582276 usec\nrounds: 13922"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a982c6b0b3553854c34864e04c46de4b28631ba6",
+          "message": "feat: manage ontap cluster and node management lifs with a connect-address cutover (merges PR #1919, addresses #1915)\n\nAdd network.ip.management_interface, an update-only resource type for\nthe cluster and node management LIFs (identity: name; role: cluster or\nnode). InfraFoundry changes their address and netmask but never creates\nor deletes them. Live rows come from a cluster-scope listing in the\nshared service layer.\n\nSteps run data LIFs first, then node management LIFs, then the cluster\nmanagement LIF last. With --connect-address ontap=<old>, the run\nconnects at the old address, sends the cluster LIF update last\n(tolerating a lost response), releases the override and polls the\ncluster-scope listing at the configured host. Without the option, an\nupdate of the LIF carrying the connection is refused. When the run\nconnects by IP, the certificate is still checked against the configured\nhost name (ConnectionParams.check_host_name). A new address outside the\nlive subnet warns that routes stay unmanaged.\n\nADR-0042, ADR-0056, the ONTAP provider page, the renumbering guide and\nthe CLI reference are updated.\n\nAddresses #1915\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T20:19:48Z",
+          "tree_id": "cc962b57ee3219be7f5f631e1c2c77552fd1f7e5",
+          "url": "https://github.com/endavis/infrafoundry/commit/a982c6b0b3553854c34864e04c46de4b28631ba6"
+        },
+        "date": 1797020433345,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 47.06524542015831,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0004394884085739954",
+            "extra": "mean: 21.247100510639093 msec\nrounds: 47"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 5711.335145229437,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00003736815156249578",
+            "extra": "mean: 175.09040785940917 usec\nrounds: 6718"
           }
         ]
       }
