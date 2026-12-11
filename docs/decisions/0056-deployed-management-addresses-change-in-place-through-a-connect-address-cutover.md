@@ -31,7 +31,7 @@ Changing the management address of a deployed device does not work end to end (#
 4. **The plan reports a guest-address change** instead of hiding it in a tag change: the Terraform runner compares the IPv4 tags declared in the `.tf` files with those in state and prints a warning.
 5. **OPNsense specifics:** a narrow `setAddress` controller action changes only `ipaddr` and `subnet` of a static IPv4 node (including `lan` and `wan`); an absent or empty `ipv4`/`ipv6` means not managed (keep live), while `type: none` still clears; on an HA pair the backup is renumbered first.
 
-Delivered in stages: the connect-address plumbing, the OPNsense connection and the Proxmox warning with the renumbering guide (#1900); the unmanaged-address fix (#1902); OPNsense in-place addressing and the cutover (#1903); MikroTik, whose cutover point is the first plan step that touches the management path, not the end of the run (#1913); ONTAP, AIQUM and cloud-init (#1904).
+Delivered in stages: the connect-address plumbing, the OPNsense connection and the Proxmox warning with the renumbering guide (#1900); the unmanaged-address fix (#1902); OPNsense in-place addressing and the cutover (#1903); MikroTik, whose cutover point is the first plan step that touches the management path, not the end of the run (#1913); AIQUM, connect only, where re-addressing is a redeploy (#1914); ONTAP and cloud-init (#1904).
 
 ## Rationale
 
@@ -43,9 +43,10 @@ A command-line option cannot leak into later runs or other controllers, and unat
 - MikroTik splits the apply at the first step that touches the management path: steps before it run at the old address, then the override is released and the rest run at the configured `api_url` once `ip/address` shows the new address ([#1913](https://github.com/endavis/infrafoundry/issues/1913), see [MikroTik provider](../providers/mikrotik.md#changing-the-management-address)). Running every step at the old address would lose the connection on the delete of the old address.
 - A new core module and an option on two commands are public surface; the option is additive.
 - The Proxmox warning does not appear with `ip_tags: false`.
+- AIQUM connects at the override for the whole run. It has no cutover because its REST API cannot change the appliance's own address; re-addressing is a redeploy, and the plan says so ([#1914](https://github.com/endavis/infrafoundry/issues/1914), see [AIQUM provider](../providers/aiqum.md#changing-the-address)).
 
 ## Related
 
-- Issues #1900, #1902, #1903, #1904, #1913
+- Issues #1900, #1902, #1903, #1904, #1913, #1914
 - ADR-0014 (OPNsense direct API apply), ADR-0018, ADR-0024 (provider instances), ADR-0046
 - Documentation: [Renumbering Deployed Devices](../guides/renumbering.md), [Proxmox Provider](../providers/proxmox.md), [CLI Reference](../usage/cli-reference.md)

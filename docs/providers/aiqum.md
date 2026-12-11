@@ -157,6 +157,14 @@ Keep `aiqum_cluster_user` if you set it.
 
 `infra doctor` checks the settings, the secrets, the spec file and that AIQUM answers (it reports how many cluster data sources it lists). `infra plan` runs the schema and settings checks offline.
 
+## Changing the address
+
+`foundry infra plan|apply -e <env> --connect-address aiqum=192.0.2.10` connects to AIQUM at its current address while `provider_settings.aiqum.host` holds another one. The override covers every call of the run, and the plan prints a note while it is active.
+
+AIQUM's REST API has no endpoint for the appliance's own network settings, so the address cannot be changed through InfraFoundry. Re-addressing AIQUM is a redeploy at the new address; then set `provider_settings.aiqum.host`.
+
+With `ca_bundle` or `verify_ssl: true`, the certificate chain and the host name are checked, so an IP address only validates if the certificate carries that IP as a subject alternative name. A `tls_fingerprint` pin does not depend on the host. See [Renumbering Deployed Devices](../guides/renumbering.md).
+
 ## What is not managed yet
 
 Only cluster data sources. Other AIQUM objects (users, alerts, notification settings, the initial setup wizard) are not managed by this provider; the `aiqum` blueprint's setup script still does the initial setup.

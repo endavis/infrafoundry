@@ -20,11 +20,12 @@ the unsafe opt-out ``verify_ssl: false`` with no pin. Messages name keys, never 
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from infrafoundry.core.config import ConfigManager
+from infrafoundry.core.connect_address import connect_address_for
 from infrafoundry.core.exceptions import InfraFoundryError
 from infrafoundry.core.tls_pin import normalize_fingerprint
 from infrafoundry.providers._netapp.ontap import ConnectionParams
@@ -154,6 +155,10 @@ def load_settings(config_dir: Path, env_name: str) -> AiqumSettings:
         config_dir: Configuration directory.
         env_name: Environment name.
 
+    Returns:
+        The settings. ``host`` is the ``--connect-address`` override when one is set for
+        ``aiqum`` (#1914), otherwise the configured host.
+
     Raises:
         AiqumSettingsError: If the settings are absent or invalid.
         SecretResolutionError: If a ``secret://`` reference cannot be resolved.
@@ -166,4 +171,6 @@ def load_settings(config_dir: Path, env_name: str) -> AiqumSettings:
     if problems:
         raise AiqumSettingsError("; ".join(problems))
     resolved = resolved_provider_settings(env_config, PROVIDER_NAME) or {}
-    return settings_from_mapping(resolved, config_dir=config_dir)
+    settings = settings_from_mapping(resolved, config_dir=config_dir)
+    override = connect_address_for(PROVIDER_NAME)
+    return replace(settings, host=override) if override else settings

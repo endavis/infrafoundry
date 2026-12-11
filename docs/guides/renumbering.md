@@ -25,12 +25,13 @@ The value is `<provider-id>=<ip>`: `opnsense` for the primary, `opnsense@<name>`
 - **OPNsense:** the API connection and the SSH connection of the interface-assignment installer go to the address you pass, instead of the host in `api_url` or `ssh_host`.
 - **OPNsense management address cutover (#1903):** a change to the static IPv4 address the run connects through is applied last. The run releases the override, then waits until the firewall answers at the configured `api_url`. Set `api_url` to the new address first. Static IPv6 is not supported yet ([#1908](https://github.com/endavis/infrafoundry/issues/1908)); see [Changing the management address](../providers/opnsense.md#changing-the-management-address).
 - **MikroTik (#1913):** the REST connection goes to the address you pass. The run releases the override at the first step that touches the management path, waits for the device to answer at the configured `api_url`, and runs the remaining steps there. Set `api_url` to the new address first; see [Changing the management address](../providers/mikrotik.md#changing-the-management-address).
+- **AIQUM (#1914):** the connection goes to the address you pass, for every call of the run. AIQUM's REST API has no endpoint for the appliance's own network settings, so re-addressing AIQUM is a redeploy at the new address; then set `provider_settings.aiqum.host`. The plan prints a note while the override is active; see [Changing the address](../providers/aiqum.md#changing-the-address).
 - Any other provider id is refused with an error that names this feature; nothing is ignored silently.
 
 What `--connect-address` does today: it connects to the device at its current address while the configuration holds the new one. Use it to apply firewall, DHCP and DNS changes to a device before its interface moves to the new address.
 
 !!! warning "Not supported yet"
-    For ONTAP management LIFs, AIQUM and cloud-init guests, changing the address the connection goes through is tracked in [#1904](https://github.com/endavis/infrafoundry/issues/1904). Until then, change that address on the device (console or its own UI), then update the configuration. For those providers nothing in the run releases the override part-way, so it applies to every call of the run. OPNsense and MikroTik are supported, see above.
+    For ONTAP management LIFs and cloud-init guests, changing the address the connection goes through is tracked in [#1904](https://github.com/endavis/infrafoundry/issues/1904). Until then, change that address on the device (console or its own UI), then update the configuration. For those providers nothing in the run releases the override part-way, so it applies to every call of the run. OPNsense and MikroTik are supported, and AIQUM is supported for connecting only, see above.
 
 ## Before you start
 
@@ -49,7 +50,7 @@ With `ip_tags` (the default), a VM's IPv4 addresses are rendered into its Proxmo
 | Guest | What to do |
 | :--- | :--- |
 | Cloud-init VM | Not automated yet ([#1904](https://github.com/endavis/infrafoundry/issues/1904)). Re-address it from inside the guest, or recreate it. |
-| API-managed device (for example a firewall) | For OPNsense and MikroTik, change the address in the configuration and use `--connect-address`. For other providers, once supported. |
+| API-managed device (for example a firewall) | For OPNsense and MikroTik, change the address in the configuration and use `--connect-address`. For AIQUM, use `--connect-address` to connect; re-addressing it is a redeploy. For other providers, once supported. |
 | Appliance without an API path | Redeploy it at the new address. |
 
 ## Finish
