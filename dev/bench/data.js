@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797020434355,
+  "lastUpdate": 1797025125474,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -11404,6 +11404,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00003736815156249578",
             "extra": "mean: 175.09040785940917 usec\nrounds: 6718"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "220a0c46a7c627e741cbeceff880c43e97967dff",
+          "message": "feat: check the aiqum certificate against the configured host name when connecting by ip (merges PR #1921, addresses #1920)\n\nWith --connect-address aiqum=<ip>, AiqumSettings keeps the configured\nhost as configured_host. connection_params() passes check_host_name when\nthat host is a DNS name and no tls_fingerprint is pinned, and\nconnect_aiqum mounts ServerNameAdapter on the client's base URL, keeping\nverify and ca_bundle as configured. This mirrors the ONTAP change in\n#1915. The TLS caveat is dropped from the AIQUM provider page and the\nrenumbering guide.\n\nAddresses #1920\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T21:38:03Z",
+          "tree_id": "3ef9c15cdb42e7df41c2696df2503affee958fcd",
+          "url": "https://github.com/endavis/infrafoundry/commit/220a0c46a7c627e741cbeceff880c43e97967dff"
+        },
+        "date": 1797025124825,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 45.55879110643526,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0016758040012323297",
+            "extra": "mean: 21.9496605531912 msec\nrounds: 47"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6132.72435568828,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000024366638669698074",
+            "extra": "mean: 163.05966842818736 usec\nrounds: 6623"
           }
         ]
       }
