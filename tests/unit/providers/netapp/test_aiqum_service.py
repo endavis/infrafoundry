@@ -238,3 +238,33 @@ def test_missing_spec_names_the_path_and_the_download_url(tmp_path: Path) -> Non
     assert str(missing) in text and "AIQUM OpenAPI spec" in text
     assert text.count("https://raw.githubusercontent.com/") == 1
     assert text.endswith("docs/example-config/apis/aiqum/all.json to that path")
+
+
+def test_check_host_name_mounts_the_adapter_and_keeps_the_trust_settings(
+    spec_file: Path, tmp_path: Path
+) -> None:
+    from infrafoundry.core.tls_server_name import ServerNameAdapter
+
+    bundle = tmp_path / "ca.pem"
+    bundle.write_text("-----BEGIN CERTIFICATE-----\n")
+    service = connect_aiqum(
+        _params(
+            spec_file,
+            fingerprint=None,
+            ca_bundle=bundle,
+            verify_ssl=True,
+            check_host_name="aiqum.example.com",
+        )
+    )
+    client = service._client  # type: ignore[attr-defined]
+    adapter = client.session.get_adapter("https://192.0.2.5/api/admin")
+    assert isinstance(adapter, ServerNameAdapter)
+    assert adapter.poolmanager.connection_pool_kw["assert_hostname"] == "aiqum.example.com"
+
+
+def test_a_pin_ignores_check_host_name(spec_file: Path) -> None:
+    from infrafoundry.core.tls_server_name import ServerNameAdapter
+
+    service = connect_aiqum(_params(spec_file, check_host_name="aiqum.example.com"))
+    client = service._client  # type: ignore[attr-defined]
+    assert not isinstance(client.session.get_adapter("https://192.0.2.5/api"), ServerNameAdapter)

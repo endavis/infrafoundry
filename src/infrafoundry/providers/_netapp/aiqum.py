@@ -18,6 +18,7 @@ import urllib.parse
 from typing import TYPE_CHECKING, Any, Protocol
 
 from infrafoundry.core.exceptions import InfraFoundryError
+from infrafoundry.core.tls_server_name import ServerNameAdapter
 from infrafoundry.providers._netapp import require_pynetappfoundry
 from infrafoundry.providers._netapp.ontap import ConnectionParams, spec_hint
 
@@ -213,4 +214,8 @@ def connect_aiqum(params: ConnectionParams, *, session: Session | None = None) -
     )
     extra: dict[str, Any] = {} if session is None else {"session": session}
     client = AIQUMAPIClient(params.host, config, **extra)
+    if params.check_host_name and params.fingerprint is None:
+        # The host is an IP address (a ``--connect-address`` run, #1920): add SNI and the
+        # host name check for the configured name, keeping ``verify`` and ``ca_bundle``.
+        client.session.mount(client.base_url, ServerNameAdapter(params.check_host_name))
     return PynetappAiqumService(client, params.host)

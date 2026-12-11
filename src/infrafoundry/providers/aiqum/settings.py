@@ -20,6 +20,7 @@ the unsafe opt-out ``verify_ssl: false`` with no pin. Messages name keys, never 
 
 from __future__ import annotations
 
+import ipaddress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -59,6 +60,9 @@ class AiqumSettings:
     verify_ssl: bool | None = None
     timeout: int = DEFAULT_TIMEOUT
     api_spec_dir: Path = field(default_factory=lambda: Path(DEFAULT_SPEC_DIR).expanduser())
+    configured_host: str | None = None
+    """The configured ``host`` while ``--connect-address`` points ``host`` at the current
+    address (#1920); ``None`` otherwise."""
 
     @property
     def unverified(self) -> bool:
@@ -69,6 +73,17 @@ class AiqumSettings:
     def spec_file(self) -> Path:
         """Where the OpenAPI spec of the AIQUM REST API is read from."""
         return self.api_spec_dir / SPEC_API / SPEC_FILE
+
+    def _check_host_name(self) -> str | None:
+        """The DNS name to check the certificate against while connecting by IP, if any."""
+        name = self.configured_host
+        if not name or self.fingerprint is not None:
+            return None
+        try:
+            ipaddress.ip_address(name)
+        except ValueError:
+            return name
+        return None
 
     def connection_params(self) -> ConnectionParams:
         """Return what the shared service layer needs to connect."""
@@ -81,6 +96,7 @@ class AiqumSettings:
             verify_ssl=self.verify_ssl,
             timeout=self.timeout,
             spec_file=self.spec_file,
+            check_host_name=self._check_host_name(),
         )
 
 
@@ -173,4 +189,6 @@ def load_settings(config_dir: Path, env_name: str) -> AiqumSettings:
     resolved = resolved_provider_settings(env_config, PROVIDER_NAME) or {}
     settings = settings_from_mapping(resolved, config_dir=config_dir)
     override = connect_address_for(PROVIDER_NAME)
-    return replace(settings, host=override) if override else settings
+    if not override:
+        return settings
+    return replace(settings, host=override, configured_host=settings.host)
