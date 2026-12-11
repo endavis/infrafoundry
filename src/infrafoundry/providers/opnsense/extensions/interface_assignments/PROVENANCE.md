@@ -24,6 +24,7 @@ the InfraFoundry contributors (2026).
 | Explicit `name` field on `addItem`  | Bind a specific `optN` on creation   | Cutover continuity — keeps logical names stable between the legacy and the new box.  |
 | IPv6 support across add/set         | `ipv6Type`, `ipv6Address`, `ipv6Subnet`, `ipv6Track` | Production write path needs dual-stack (no upstream IPv6).            |
 | In-place `setItem` + `keep` stack type | `setItemAction`, `ipv4Type`/`ipv6Type` = `keep` | An update must not destroy config it does not model (gateway, mtu, dhcp client options, track6 prefix id); `keep` leaves an unmanaged address stack alone (#1902). |
+| `setAddressAction($identifier)`     | Change only `ipaddr`/`subnet`, any interface, optional detached reconfigure | Management-address cutover: `setItem` refuses `lan`/`wan` and rebuilds the node (#1903). |
 | Removed legacy `sessionClose()` x2  | Two call sites                       | Modern OPNsense rejects the call (Paradoxis comment 2026-02-25 on the gist).         |
 
 LoC delta vs. upstream: ~265 net-new (additions + minor refactor for shared
@@ -94,6 +95,11 @@ write-up.
   `Backend::configdRun('interface reconfigure all')` which is the
   documented OPNsense IPC path; the command is a constant string,
   not built from user input.
+- **setAddress (#1903):** writes only `ipaddr` and `subnet` on a node whose
+  current address is static IPv4, and validates input with the same
+  `validateIpv4` as `setItem`. The only new argument to `configdRun` is a
+  boolean `detach` parsed with `FILTER_VALIDATE_BOOLEAN`; the command string
+  stays constant. No new shell or filesystem surface.
 - **Privilege escalation surface:** None added. The configd call
   inherits the existing OPNsense privilege model; the action runs
   under the same uid/gid as every other GUI-driven interface

@@ -23,12 +23,13 @@ The value is `<provider-id>=<ip>`: `opnsense` for the primary, `opnsense@<name>`
 ## What works today
 
 - **OPNsense:** the API connection and the SSH connection of the interface-assignment installer go to the address you pass, instead of the host in `api_url` or `ssh_host`.
+- **OPNsense management address cutover (#1903):** a change to the static IPv4 address the run connects through is applied last. The run releases the override, then waits until the firewall answers at the configured `api_url`. Set `api_url` to the new address first. Static IPv6 is not supported yet ([#1908](https://github.com/endavis/infrafoundry/issues/1908)); see [Changing the management address](../providers/opnsense.md#changing-the-management-address).
 - Any other provider id is refused with an error that names this feature; nothing is ignored silently.
 
 What `--connect-address` does today: it connects to the device at its current address while the configuration holds the new one. Use it to apply firewall, DHCP and DNS changes to a device before its interface moves to the new address.
 
 !!! warning "Not supported yet"
-    Changing the address of the interface or LIF the connection itself goes through is not supported yet. For OPNsense that is tracked in [#1903](https://github.com/endavis/infrafoundry/issues/1903); for ONTAP management LIFs, MikroTik, AIQUM and cloud-init guests it is tracked in [#1904](https://github.com/endavis/infrafoundry/issues/1904). Until then, change that address on the device (console or its own UI), then update the configuration. Nothing in this run releases the override part-way, so it applies to every call of the run.
+    For ONTAP management LIFs, MikroTik, AIQUM and cloud-init guests, changing the address the connection goes through is tracked in [#1904](https://github.com/endavis/infrafoundry/issues/1904). Until then, change that address on the device (console or its own UI), then update the configuration. For those providers nothing in the run releases the override part-way, so it applies to every call of the run. OPNsense is supported, see above.
 
 ## Before you start
 
@@ -47,7 +48,7 @@ With `ip_tags` (the default), a VM's IPv4 addresses are rendered into its Proxmo
 | Guest | What to do |
 | :--- | :--- |
 | Cloud-init VM | Not automated yet ([#1904](https://github.com/endavis/infrafoundry/issues/1904)). Re-address it from inside the guest, or recreate it. |
-| API-managed device (for example a firewall) | Use that provider's own address change and `--connect-address`, once supported. |
+| API-managed device (for example a firewall) | For OPNsense, change the interface address in the configuration and use `--connect-address`. For other providers, once supported. |
 | Appliance without an API path | Redeploy it at the new address. |
 
 ## Finish

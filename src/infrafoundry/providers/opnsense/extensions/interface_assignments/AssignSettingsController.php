@@ -5,7 +5,7 @@
  * @package     OPNsense\Interfaces\Api
  * @author      Maciej Szymczak <maciej@szymczak.at> (original)
  * @author      InfraFoundry contributors (fork: IPv6, setItem, getItem,
- *              searchItem, explicit-name-on-add, sessionClose patch)
+ *              searchItem, setAddress, explicit-name-on-add, sessionClose patch)
  * @copyright   (c) 2025 Maciej Szymczak (BSD-2-Clause original)
  * @copyright   (c) 2026 InfraFoundry (fork)
  * @license     BSD-2-Clause
@@ -74,6 +74,11 @@ class AssignSettingsController extends ApiControllerBase
     private const TYPE_KEEP = 'keep';
 
     private const BACKEND_INTERFACE_RECONFIGURE = 'interface reconfigure all';
+
+    // configd 'interface reconfigure' runs rc.configure_interface <ifname>; it needs a real
+    // interface name ('all' is not one and changes nothing), as the core
+    // Interfaces/OverviewController does (#1903).
+    private const BACKEND_INTERFACE_RECONFIGURE_ONE = 'interface reconfigure';
 
     /**
      * Add and configure a new OPT interface.
@@ -172,9 +177,9 @@ class AssignSettingsController extends ApiControllerBase
             $config->save();
             error_log("{$log_prefix} Configuration saved for '{$ifname}'.");
 
-            // Trigger backend reconfigure
+            // Trigger backend reconfigure of the new interface
             $backend = new Backend();
-            $backend_result = $backend->configdRun(self::BACKEND_INTERFACE_RECONFIGURE);
+            $backend_result = $backend->configdpRun(self::BACKEND_INTERFACE_RECONFIGURE_ONE, [$ifname]);
             error_log("{$log_prefix} Backend reconfigure finished. Result: " . trim($backend_result));
 
             $result['result'] = 'saved';
@@ -292,7 +297,7 @@ class AssignSettingsController extends ApiControllerBase
             error_log("{$log_prefix} Configuration saved for '{$uuid}'.");
 
             $backend = new Backend();
-            $backend_result = $backend->configdRun(self::BACKEND_INTERFACE_RECONFIGURE);
+            $backend_result = $backend->configdpRun(self::BACKEND_INTERFACE_RECONFIGURE_ONE, [$uuid]);
             error_log("{$log_prefix} Backend reconfigure finished. Result: " . trim($backend_result));
 
             $result['result'] = 'saved';
@@ -306,6 +311,85 @@ class AssignSettingsController extends ApiControllerBase
             $error_details = $e->getMessage() . " (File: " . $e->getFile() . ", Line: " . $e->getLine() . ")";
             error_log("{$log_prefix} CRITICAL EXCEPTION during setItemAction: " . $error_details);
             error_log("{$log_prefix} Trace: " . $e->getTraceAsString());
+            $this->response->setStatusCode(500, "Internal Server Error");
+            $result = ["result" => "failed", "errorMessage" => "An unexpected server error occurred. Please check logs."];
+        }
+
+        error_log("{$log_prefix} --- Request Finished for '{$uuid}' ---");
+        return $result;
+    }
+
+    /**
+     * Change only the IPv4 address and prefix of an existing static interface.
+     *
+     * Works on every logical interface, 'lan' and 'wan' included, because it
+     * writes nothing but ipaddr and subnet. Payload (under 'assign'):
+     * ipv4Address, ipv4Subnet and an optional boolean detach. With detach true
+     * the interface reconfigure runs in the background, so the HTTP reply goes
+     * out before the address moves (the management-address cutover, #1903).
+     *
+     * @param string $uuid The logical interface name (e.g., 'lan', 'opt1').
+     * @return array ['result' => 'saved', 'ifname' => $uuid] on success.
+     * @throws UserException on invalid input, unknown uuid or a non-static address.
+     */
+    public function setAddressAction($uuid)
+    {
+        $result = ["result" => "failed"];
+        $log_prefix = "[AssignSettingsController::setAddressAction]";
+        error_log("{$log_prefix} --- Request Received to change the address of '{$uuid}' ---");
+
+        try {
+            if (empty($uuid)) {
+                throw new UserException("Required parameter 'uuid' (logical interface name) is missing.");
+            }
+            if (!preg_match('/^[a-zA-Z0-9_]+$/', $uuid)) {
+                throw new UserException("Invalid format for parameter 'uuid'.");
+            }
+
+            $request_body = $this->request->getJsonRawBody(true);
+            $data = $request_body['assign'] ?? null;
+            if (empty($data) || !is_array($data)) {
+                throw new UserException("Invalid payload structure. Expected 'assign' object.");
+            }
+
+            $ipv4 = $this->validateIpv4([
+                'ipv4Type' => self::IPV4_TYPE_STATIC,
+                'ipv4Address' => $data['ipv4Address'] ?? null,
+                'ipv4Subnet' => $data['ipv4Subnet'] ?? null,
+            ]);
+            $detach = filter_var($data['detach'] ?? false, FILTER_VALIDATE_BOOLEAN);
+
+            $config = Config::getInstance();
+            $configHandle = $config->object();
+
+            if (!isset($configHandle->{self::CONFIG_KEY_INTERFACES}->{$uuid})) {
+                throw new UserException("Interface '{$uuid}' does not exist.");
+            }
+            $node = $configHandle->{self::CONFIG_KEY_INTERFACES}->{$uuid};
+            $current = isset($node->{self::CONFIG_KEY_IPADDR}) ? (string)$node->{self::CONFIG_KEY_IPADDR} : '';
+            if (filter_var($current, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
+                throw new UserException("Interface '{$uuid}' has no static IPv4 address; setAddress changes a static address only.");
+            }
+
+            // Only these two keys are written; every other child survives.
+            $node->{self::CONFIG_KEY_IPADDR} = $ipv4['address'];
+            $node->{self::CONFIG_KEY_SUBNET} = (string)$ipv4['subnet'];
+
+            $config->save();
+            error_log("{$log_prefix} Configuration saved for '{$uuid}' (detach=" . ($detach ? 'true' : 'false') . ").");
+
+            $backend = new Backend();
+            $backend->configdpRun(self::BACKEND_INTERFACE_RECONFIGURE_ONE, [$uuid], $detach);
+
+            $result['result'] = 'saved';
+            $result['ifname'] = $uuid;
+        } catch (UserException $e) {
+            error_log("{$log_prefix} UserException: " . $e->getMessage());
+            $this->response->setStatusCode(400, "Bad Request");
+            $result = ["result" => "failed", "errorMessage" => $e->getMessage()];
+        } catch (\Exception $e) {
+            $error_details = $e->getMessage() . " (File: " . $e->getFile() . ", Line: " . $e->getLine() . ")";
+            error_log("{$log_prefix} CRITICAL EXCEPTION during setAddressAction: " . $error_details);
             $this->response->setStatusCode(500, "Internal Server Error");
             $result = ["result" => "failed", "errorMessage" => "An unexpected server error occurred. Please check logs."];
         }

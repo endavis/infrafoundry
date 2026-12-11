@@ -39,7 +39,7 @@ A command-line option cannot leak into later runs or other controllers, and unat
 
 ## Consequences
 
-- Until #1903 and #1904 land, `--connect-address` connects at the current address but nothing releases it mid-run, and changing the address the connection goes through stays a manual step.
+- OPNsense releases the override mid-run and cuts over ([#1903](https://github.com/endavis/infrafoundry/issues/1903), see [OPNsense provider](../providers/opnsense.md#changing-the-management-address)). Until #1904 lands, the other providers connect at the current address but nothing releases it mid-run, and changing the address their connection goes through stays a manual step.
 - A new core module and an option on two commands are public surface; the option is additive.
 - The Proxmox warning does not appear with `ip_tags: false`.
 
