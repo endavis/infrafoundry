@@ -22,13 +22,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from infrafoundry.core.connect_address import connect_address_for
 from infrafoundry.core.managed_set import ReleasedResource
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.types import ResourceOutcome
 from infrafoundry.providers._netapp.aiqum import AiqumError, AiqumService, connect_aiqum
 
 from ..schema import SLUG, TYPE_NAME, DesiredSource, desired_from_resources
-from ..settings import AiqumSettings, load_settings
+from ..settings import PROVIDER_NAME, AiqumSettings, load_settings
 from ._managed import managed_index
 from .datasource import (
     CREATE,
@@ -71,6 +72,15 @@ def tcp_probe(address: str, port: int) -> bool:
             return True
     except OSError:
         return False
+
+
+def _readdress_note(address: str) -> str:
+    """Return the plan note shown while ``--connect-address`` overrides the AIQUM host."""
+    return (
+        f"AIQUM: connecting at {address} instead of provider_settings.aiqum.host for this run. "
+        "AIQUM's REST API cannot change the appliance's own network settings; re-addressing "
+        "AIQUM is a redeploy (see docs/guides/renumbering.md)."
+    )
 
 
 @dataclass(frozen=True)
@@ -263,6 +273,9 @@ class AiqumManager:
             managed_resources=managed_resources,
             names=index.names,
         )
+        override = connect_address_for(PROVIDER_NAME)
+        if override:
+            plan.warnings.append(_readdress_note(override))
         if not desired and not (managed and index.names):
             return plan
         live = self._service(env_name).list_cluster_sources()

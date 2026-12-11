@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from infrafoundry.core.connect_address import connect_addresses, reset_for_tests
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.providers.aiqum.components.manager import AiqumManager
 
@@ -332,3 +334,44 @@ def test_resource_ids_map_declared_sources_to_their_keys(
     resources: list[ResourceConfig] = [source(), source("gone", address="192.0.2.5", name="gone")]
     assert manager.resource_ids("test", resources) == {"cluster1-aiqum": "key-cluster1"}
     assert manager.resource_ids("test", []) == {}
+
+
+@pytest.fixture(autouse=True)
+def _clean_overrides() -> Iterator[None]:
+    reset_for_tests()
+    yield
+    reset_for_tests()
+
+
+def _redeploy_notes(warnings: list[str]) -> list[str]:
+    return [w for w in warnings if "redeploy" in w]
+
+
+def test_plan_notes_the_redeploy_while_the_connect_address_is_set(
+    fake: FakeAiqumService, tmp_path: Path
+) -> None:
+    manager = manager_for(fake, tmp_path)
+    with connect_addresses({"aiqum": "192.0.2.10"}):
+        plan = manager.plan("test", [source()])
+    notes = _redeploy_notes(plan.warnings)
+    assert len(notes) == 1 and "192.0.2.10" in notes[0]
+    assert not plan.has_changes
+
+
+def test_the_note_shows_when_nothing_is_declared_or_managed(tmp_path: Path) -> None:
+    manager = manager_for(FakeAiqumService(), tmp_path)
+    with connect_addresses({"aiqum": "192.0.2.10"}):
+        plan = manager.plan("test", [])
+    assert len(_redeploy_notes(plan.warnings)) == 1
+
+
+def test_no_note_without_a_connect_address(fake: FakeAiqumService, tmp_path: Path) -> None:
+    plan = manager_for(fake, tmp_path).plan("test", [source()])
+    assert _redeploy_notes(plan.warnings) == []
+
+
+def test_apply_carries_the_note_into_the_result(fake: FakeAiqumService, tmp_path: Path) -> None:
+    manager = manager_for(fake, tmp_path)
+    with connect_addresses({"aiqum": "192.0.2.10"}):
+        plan = manager.plan("test", [source()])
+    assert len(_redeploy_notes(manager.apply("test", plan).warnings)) == 1

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from infrafoundry.core.connect_address import connect_addresses, reset_for_tests
 from infrafoundry.providers.aiqum import settings as aiqum_settings
 from infrafoundry.providers.aiqum.settings import (
     DEFAULT_SPEC_DIR,
@@ -140,3 +142,43 @@ def test_load_with_plaintext_secret_raises_before_resolving(tmp_path: Path) -> N
         with pytest.raises(AiqumSettingsError, match="secret://"):
             load_settings(tmp_path, "test")
     resolve.assert_not_called()
+
+
+@pytest.fixture(autouse=True)
+def _clean_overrides() -> Iterator[None]:
+    reset_for_tests()
+    yield
+    reset_for_tests()
+
+
+def _load(tmp_path: Path) -> AiqumSettings:
+    with (
+        patch.object(aiqum_settings, "ConfigManager") as manager,
+        patch.object(aiqum_settings, "resolved_provider_settings", return_value=dict(RESOLVED)),
+    ):
+        manager.return_value.load_environment.return_value = _env(dict(RAW_SETTINGS))
+        return load_settings(tmp_path, "test")
+
+
+def test_connect_address_override_replaces_only_the_host(tmp_path: Path) -> None:
+    with connect_addresses({"aiqum": "192.0.2.10"}):
+        loaded = _load(tmp_path)
+    assert loaded.host == "192.0.2.10"
+    assert loaded.connection_params().host == "192.0.2.10"
+    assert (loaded.username, loaded.password) == ("user-example", "pw-example")
+    assert loaded.fingerprint == _load(tmp_path).fingerprint
+    assert loaded.timeout == _load(tmp_path).timeout
+
+
+def test_without_an_override_the_configured_host_is_kept(tmp_path: Path) -> None:
+    assert _load(tmp_path).host == "aiqum.example.com"
+
+
+def test_an_override_for_another_provider_is_ignored(tmp_path: Path) -> None:
+    with connect_addresses({"opnsense": "192.0.2.1"}):
+        assert _load(tmp_path).host == "aiqum.example.com"
+
+
+def test_an_ipv6_override_is_stored_unbracketed(tmp_path: Path) -> None:
+    with connect_addresses({"aiqum": "2001:db8::10"}):
+        assert _load(tmp_path).host == "2001:db8::10"
