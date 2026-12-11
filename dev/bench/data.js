@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797017626540,
+  "lastUpdate": 1797018441420,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -11328,6 +11328,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000008390134972432307",
             "extra": "mean: 158.3479074436866 usec\nrounds: 6623"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "983fd27016f337185e5a0123b5a74b058898c685",
+          "message": "feat: connect to aiqum at its current address and document re-addressing as a redeploy (merges PR #1918, addresses #1914)\n\n--connect-address now accepts aiqum: load_settings takes the host from\nthe override for every call of the run. AIQUM's REST API cannot change\nthe appliance's own network settings, so there is no cutover; while the\noverride is set the plan (and the apply result) carries a note that\nre-addressing AIQUM is a redeploy. The renumbering guide, the AIQUM\nprovider page, the CLI reference and ADR-0056 say so, including the TLS\ncaveat for an IP connection with host-name verification.\n\nAddresses #1914\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T19:46:25Z",
+          "tree_id": "39100d13c5b98e289272444536402866c875a878",
+          "url": "https://github.com/endavis/infrafoundry/commit/983fd27016f337185e5a0123b5a74b058898c685"
+        },
+        "date": 1797018440226,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 76.21394137426252,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0014303466337777769",
+            "extra": "mean: 13.12095899999866 msec\nrounds: 84"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 13020.362841195829,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000005384431569990499",
+            "extra": "mean: 76.80277517582276 usec\nrounds: 13922"
           }
         ]
       }
