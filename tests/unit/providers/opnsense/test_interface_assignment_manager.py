@@ -21,6 +21,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from infrafoundry.core.connect_address import connect_addresses, reset_for_tests
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.providers.opnsense.components.interface_assignment import (
     InterfaceAssignmentManager,
@@ -379,6 +380,22 @@ class TestApply:
         target = inst.ensure_installed.call_args.args[0]
         assert target.host == "198.51.100.250"
         assert target.user == "admin"
+
+    def test_apply_ssh_target_uses_connect_address_over_ssh_host(
+        self, tmp_path: Path, provider_settings: dict[str, Any]
+    ) -> None:
+        provider_settings.update({"api_url": "https://198.51.100.1", "ssh_host": "198.51.100.250"})
+        manager = InterfaceAssignmentManager(tmp_path)
+        service_mock = _make_service_mock(diff=Diff(adds=[_cfg("opt5")]))
+        reset_for_tests()
+        with (
+            patch(SERVICE_PATH) as svc_cls,
+            patch(INSTALLER_PATH) as inst,
+            connect_addresses({"opnsense": "192.0.2.1"}),
+        ):
+            svc_cls.from_environment.return_value = service_mock
+            manager.apply("test-env", [_resource("opt5")])
+        assert inst.ensure_installed.call_args.args[0].host == "192.0.2.1"
 
     def test_apply_ignores_ungated_env_ssh_host(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

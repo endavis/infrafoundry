@@ -1,14 +1,18 @@
 """Base service class for OPNsense operations."""
 
+import logging
 from abc import ABC
 from pathlib import Path
 from typing import Any, Self
 
+from infrafoundry.core.connect_address import connect_address_for, replace_url_host
 from infrafoundry.core.exceptions import APIError
 
 from ..api_client import OPNsenseClient
 from ..firewalls import allows_env_override, firewall_settings
 from ._credentials import resolve_credentials
+
+logger = logging.getLogger(__name__)
 
 
 class BaseService(ABC):  # noqa: B024  # ABC marks the base; no abstract methods by design
@@ -69,6 +73,10 @@ class BaseService(ABC):  # noqa: B024  # ABC marks the base; no abstract methods
         api_url, api_key, api_secret, verify_ssl, proxy = resolve_credentials(
             provider_settings, allow_env_override=allows_env_override(provider_name)
         )
+        override = connect_address_for(provider_name)
+        if override:
+            api_url = replace_url_host(api_url, override)
+            logger.info("%s: connecting at %s (--connect-address)", provider_name, override)
         extra: dict[str, Any] = {} if timeout is None else {"timeout": timeout}
         client = OPNsenseClient(
             api_key=api_key,

@@ -1,0 +1,55 @@
+---
+title: "Renumbering Deployed Devices"
+description: "Change the management address of a deployed device with --connect-address, what works today, and what each kind of guest needs"
+audience:
+  - users
+tags:
+  - guides
+---
+
+# Renumbering Deployed Devices
+
+## Overview
+
+Changing the address of a deployed device takes two steps that point at different addresses: the configuration holds the **new** address, but the device answers only at the **old** one until the change lands. `--connect-address` on `infra plan` and `infra apply` bridges that gap: it tells InfraFoundry where to connect for one provider instance, for one run.
+
+```bash
+foundry infra plan -e <env> --firewall fw-b --connect-address opnsense@fw-b=192.0.2.1
+foundry infra apply -e <env> --firewall fw-b --connect-address opnsense@fw-b=192.0.2.1
+```
+
+The value is `<provider-id>=<ip>`: `opnsense` for the primary, `opnsense@<name>` for an instance. It must be an IP address, and an instance must be declared in the environment. The option can be repeated. It is a command-line option, not a configuration field, so it cannot be committed by accident, is not picked up by other controllers or scheduled jobs, and leaves nothing to remove afterwards. See [ADR-0056](../decisions/0056-deployed-management-addresses-change-in-place-through-a-connect-address-cutover.md).
+
+## What works today
+
+- **OPNsense:** the API connection and the SSH connection of the interface-assignment installer go to the address you pass, instead of the host in `api_url` or `ssh_host`.
+- Any other provider id is refused with an error that names this feature; nothing is ignored silently.
+
+What `--connect-address` does today: it connects to the device at its current address while the configuration holds the new one. Use it to apply firewall, DHCP and DNS changes to a device before its interface moves to the new address.
+
+!!! warning "Not supported yet"
+    Changing the address of the interface or LIF the connection itself goes through is not supported yet. For OPNsense that is tracked in [#1903](https://github.com/endavis/infrafoundry/issues/1903); for ONTAP management LIFs, MikroTik, AIQUM and cloud-init guests it is tracked in [#1904](https://github.com/endavis/infrafoundry/issues/1904). Until then, change that address on the device (console or its own UI), then update the configuration. Nothing in this run releases the override part-way, so it applies to every call of the run.
+
+## Before you start
+
+1. Make sure the controller can route to the new subnet, or that you can reach the device at both addresses.
+2. Update the configuration to the new addresses, including `api_url` in `provider_settings`.
+3. Run `infra plan` with `--connect-address` and read the plan before applying.
+
+## High-availability pairs
+
+On an HA pair, renumber the backup first (`--firewall <backup>`), then the primary. The post-apply HA sync contacts the peer's configured address, so the peer must already be there.
+
+## Guests on Proxmox
+
+With `ip_tags` (the default), a VM's IPv4 addresses are rendered into its Proxmox tags. Changing the configured address therefore plans as a tag edit while the guest keeps its old address. The plan prints a warning naming each VM whose configured address differs from the deployed one. What to do depends on the kind of guest:
+
+| Guest | What to do |
+| :--- | :--- |
+| Cloud-init VM | Not automated yet ([#1904](https://github.com/endavis/infrafoundry/issues/1904)). Re-address it from inside the guest, or recreate it. |
+| API-managed device (for example a firewall) | Use that provider's own address change and `--connect-address`, once supported. |
+| Appliance without an API path | Redeploy it at the new address. |
+
+## Finish
+
+Run the next `plan` and `apply` **without** `--connect-address`. A clean plan confirms the configuration, the tags and the device agree.

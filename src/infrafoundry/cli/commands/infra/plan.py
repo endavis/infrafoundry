@@ -2,12 +2,20 @@
 
 import click
 
+from infrafoundry.core.connect_address import connect_addresses
 from infrafoundry.core.orchestrator import Orchestrator
 
 from ...decorators import with_orchestrator
 from ...progress import OperationTimer
 from ...utils import console
-from ._firewall import CLUSTER_HELP, DEVICE_HELP, FIREWALL_HELP, expand_provider_filter
+from ._firewall import (
+    CLUSTER_HELP,
+    CONNECT_ADDRESS_HELP,
+    DEVICE_HELP,
+    FIREWALL_HELP,
+    expand_provider_filter,
+    resolve_connect_addresses,
+)
 
 
 @click.command()
@@ -56,6 +64,12 @@ from ._firewall import CLUSTER_HELP, DEVICE_HELP, FIREWALL_HELP, expand_provider
     help=DEVICE_HELP,
 )
 @click.option(
+    "--connect-address",
+    "connect_address",
+    multiple=True,
+    help=CONNECT_ADDRESS_HELP,
+)
+@click.option(
     "--enforce-policies",
     is_flag=True,
     help="Enforce policy checks (block on violations)",
@@ -94,6 +108,7 @@ def plan(
     firewall: tuple[str, ...],
     cluster: tuple[str, ...],
     device: tuple[str, ...],
+    connect_address: tuple[str, ...],
     enforce_policies: bool,
     add_only: bool,
     verbose: bool,
@@ -115,8 +130,9 @@ def plan(
     provider_filter = expand_provider_filter(
         orchestrator, env, provider, firewall, clusters=cluster, devices=device
     )
+    overrides = resolve_connect_addresses(orchestrator, env, connect_address)
 
-    with OperationTimer() as timer:
+    with OperationTimer() as timer, connect_addresses(overrides):
         orchestrator.plan(
             env,
             dry_run=dry_run,

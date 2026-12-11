@@ -1,0 +1,50 @@
+---
+title: "ADR-0056: Deployed management addresses change in place through a connect-address cutover"
+description: A per-invocation --connect-address option and a fixed cutover order let a deployed device change its management address, with the Proxmox guest-address change reported in the plan
+date: 2026-12-11
+audience:
+  - contributors
+tags:
+  - adr
+---
+
+# ADR-0056: Deployed management addresses change in place through a connect-address cutover
+
+## Status
+
+Accepted
+
+## Context
+
+Changing the management address of a deployed device does not work end to end (#1900). Four gaps show up:
+
+- The configuration holds the new address while the device answers only at the old one, so every call of the run fails to connect. There is no way to say where to connect for one run.
+- A Proxmox VM's configured address is rendered into its tags, so a changed address plans as a tag edit and the guest keeps its address. Nothing says so.
+- Changing the address of the interface or LIF the connection goes through cuts the connection the apply is using.
+- An empty `ipv4: {}` on an OPNsense interface assignment is read as "no address", and live addresses are not read in a form that detects a changed static address (#1902).
+
+## Decision
+
+1. **`--connect-address <provider-id>=<ip>`** on `infra plan` and `infra apply` (repeatable). It is a per-invocation, process-level registry (`core/connect_address.py`), set before any worker thread starts and read by leaf connection code. It is not a configuration field: a field committed to the config repository would be read by every controller and scheduled job and would have to be removed afterwards. The existing `INFRAFOUNDRY_ALLOW_ENV_OVERRIDE` redirect is not a fit either: it is primary-only, replaces the whole URL and a forgotten shell entry silently retargets later runs. Values must be IP literals. A provider id whose connection code does not honour the option is an error that names the follow-up, never ignored. OPNsense is the first supported provider.
+2. **Ordering rule for a cutover:** writes at the old address with the management-address change last, then release the override, reconnect at the configured address, verify by polling, then finish address-bound objects (virtual IPs), finalization hooks and the HA sync at the new address.
+3. **Guests by kind:** cloud-init VMs are regenerated and re-run (follow-up); API-managed devices use their provider and this cutover (OPNsense first, the others as follow-ups); appliances with no API path are a documented redeploy.
+4. **The plan reports a guest-address change** instead of hiding it in a tag change: the Terraform runner compares the IPv4 tags declared in the `.tf` files with those in state and prints a warning.
+5. **OPNsense specifics:** a narrow `setAddress` controller action changes only `ipaddr` and `subnet` of a static IPv4 node (including `lan` and `wan`); an absent or empty `ipv4`/`ipv6` means not managed (keep live), while `type: none` still clears; on an HA pair the backup is renumbered first.
+
+Delivered in stages: the connect-address plumbing, the OPNsense connection and the Proxmox warning with the renumbering guide (#1900); the unmanaged-address fix (#1902); OPNsense in-place addressing and the cutover (#1903); ONTAP, MikroTik, AIQUM and cloud-init (#1904).
+
+## Rationale
+
+A command-line option cannot leak into later runs or other controllers, and unattended runs never need it because a renumber is an operator action. A registry avoids threading a parameter through the orchestrator, executor, runner, manager and service signatures, which are plugin contracts that may only change additively. Reporting the guest-address change costs one read-only `terraform show` and removes a silent failure mode.
+
+## Consequences
+
+- Until #1903 and #1904 land, `--connect-address` connects at the current address but nothing releases it mid-run, and changing the address the connection goes through stays a manual step.
+- A new core module and an option on two commands are public surface; the option is additive.
+- The Proxmox warning does not appear with `ip_tags: false`.
+
+## Related
+
+- Issues #1900, #1902, #1903, #1904
+- ADR-0014 (OPNsense direct API apply), ADR-0018, ADR-0024 (provider instances), ADR-0046
+- Documentation: [Renumbering Deployed Devices](../guides/renumbering.md), [Proxmox Provider](../providers/proxmox.md), [CLI Reference](../usage/cli-reference.md)
