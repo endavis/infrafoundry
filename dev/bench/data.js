@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797025125474,
+  "lastUpdate": 1797026624710,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -11442,6 +11442,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000024366638669698074",
             "extra": "mean: 163.05966842818736 usec\nrounds: 6623"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d330feaa7747048d0e5327aee6205fd73b1964f5",
+          "message": "docs: document static-address cloud-init vms as a redeploy when renumbering (merges PR #1922, addresses #1916)\n\nA changed network-data file never reaches an existing cloud-init VM\n(lifecycle.ignore_changes on network_data_file_id, #1876), so a VM with\na static guest address is redeployed to take a new one. The plan's guest\naddress warning now says so, and the renumbering guide and ADR-0056\nrecord the decision, including why a Proxmox-API reboot was not chosen.\n\nAddresses #1916\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T22:02:56Z",
+          "tree_id": "1af4d501f524378f7abc9944ce7c3249bdd8bee0",
+          "url": "https://github.com/endavis/infrafoundry/commit/d330feaa7747048d0e5327aee6205fd73b1964f5"
+        },
+        "date": 1797026623606,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 46.74253147931558,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0002277560360900404",
+            "extra": "mean: 21.393792085106007 msec\nrounds: 47"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6326.010891381079,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00001054975272294121",
+            "extra": "mean: 158.07750210522994 usec\nrounds: 6650"
           }
         ]
       }
