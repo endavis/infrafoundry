@@ -31,8 +31,8 @@ The value is `<provider-id>=<ip>`: `opnsense` for the primary, `opnsense@<name>`
 
 What `--connect-address` does today: it connects to the device at its current address while the configuration holds the new one. Use it to apply firewall, DHCP and DNS changes to a device before its interface moves to the new address.
 
-!!! warning "Not supported yet"
-    For cloud-init guests, changing the address the connection goes through is tracked in [#1904](https://github.com/endavis/infrafoundry/issues/1904). Until then, change that address on the device (console or its own UI), then update the configuration. For those guests nothing in the run releases the override part-way, so it applies to every call of the run. OPNsense, MikroTik and ONTAP are supported, and AIQUM is supported for connecting only, see above.
+!!! note "Cloud-init guests are a redeploy"
+    A cloud-init VM with a static address is re-addressed by redeploying it (destroying and recreating it), not by `--connect-address` ([#1916](https://github.com/endavis/infrafoundry/issues/1916)). The VM resource carries `lifecycle.ignore_changes` on `network_data_file_id` ([#1876](https://github.com/endavis/infrafoundry/issues/1876)), so a changed network-data file never reaches an existing VM. The plan warns about each such VM, see [Guests on Proxmox](#guests-on-proxmox). OPNsense, MikroTik and ONTAP are supported, and AIQUM is supported for connecting only, see above.
 
 ## Before you start
 
@@ -50,7 +50,7 @@ With `ip_tags` (the default), a VM's IPv4 addresses are rendered into its Proxmo
 
 | Guest | What to do |
 | :--- | :--- |
-| Cloud-init VM | Not automated yet ([#1904](https://github.com/endavis/infrafoundry/issues/1904)). Re-address it from inside the guest, or recreate it. |
+| Cloud-init VM with a static address | Redeploy it (destroy and recreate) at the new address. `lifecycle.ignore_changes` on `network_data_file_id` ([#1876](https://github.com/endavis/infrafoundry/issues/1876)) keeps a changed network-data file from reaching an existing VM. |
 | API-managed device (for example a firewall) | For OPNsense and MikroTik, change the address in the configuration and use `--connect-address`. For AIQUM, use `--connect-address` to connect; re-addressing it is a redeploy. For other providers, once supported. |
 | Appliance without an API path | Redeploy it at the new address. |
 

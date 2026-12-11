@@ -86,6 +86,9 @@ def test_warning_names_both_addresses_and_guide() -> None:
     assert "198.51.100.10" in text
     assert "192.0.2.10" in text
     assert "docs/guides/renumbering.md" in text
+    assert "redeployed (destroyed and recreated)" in text
+    assert "network_data_file_id" in text
+    assert "not automated yet" not in text
 
 
 @pytest.fixture
