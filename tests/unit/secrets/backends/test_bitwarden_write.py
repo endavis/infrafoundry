@@ -214,13 +214,70 @@ def test_update_field_refuses_login_fields_on_an_item_without_a_login(stub: Stub
     assert "edit" not in stub.subcommands()
 
 
-@pytest.mark.parametrize("field", ["uri", "totp", "private_key", "public_key", "fingerprint"])
+@pytest.mark.parametrize("field", ["totp", "private_key", "public_key", "fingerprint"])
 def test_unsettable_fields_are_refused(stub: StubBw, field: str) -> None:
     backend = make()
     with pytest.raises(SecretBackendError, match="cannot be set"):
         backend.update_field(f"Router Admin/{field}", SENTINEL)
     with pytest.raises(SecretBackendError, match="cannot be set"):
         backend.describe_field(f"Router Admin/{field}")
+    assert "edit" not in stub.subcommands()
+
+
+def _set_login(stub: StubBw, name: str, login: dict[str, Any] | None) -> None:
+    items = json.loads(stub.fixture.read_text(encoding="utf-8"))
+    for item in items["items"]:
+        if item["name"] == name:
+            if login is None:
+                item.pop("login", None)
+            else:
+                item["login"] = login
+    stub.fixture.write_text(json.dumps(items), encoding="utf-8")
+
+
+def test_update_field_replaces_the_first_uri_keeping_the_rest(stub: StubBw) -> None:
+    _set_login(
+        stub,
+        "Router Admin",
+        {
+            "username": "admin",
+            "password": "p",
+            "uris": [
+                {"uri": "https://old.example.com", "match": 3},
+                {"uri": "https://second.example.com"},
+            ],
+        },
+    )
+    backend = make()
+    backend.update_field("Router Admin/uri", "https://192.0.2.10")
+    login = stored(stub, "Router Admin")["login"]
+    assert login["uris"] == [
+        {"uri": "https://192.0.2.10", "match": 3},
+        {"uri": "https://second.example.com"},
+    ]
+    assert (login["username"], login["password"]) == ("admin", "p")
+    assert backend.get_secret("Router Admin/uri") == "https://192.0.2.10"
+    assert tuple(backend.describe_field("Router Admin/uri")) == (True, True)
+
+
+@pytest.mark.parametrize("login", [{"username": "b"}, {"username": "b", "uris": []}])
+def test_update_field_adds_a_uri_when_the_list_is_empty(
+    stub: StubBw, login: dict[str, Any]
+) -> None:
+    _set_login(stub, "Router Admin Backup", login)
+    backend = make()
+    assert tuple(backend.describe_field("Router Admin Backup/uri")) == (True, False)
+    backend.update_field("Router Admin Backup/uri", "https://192.0.2.11")
+    uris = stored(stub, "Router Admin Backup")["login"]["uris"]
+    assert uris == [{"uri": "https://192.0.2.11", "match": None}]
+    assert backend.get_secret("Router Admin Backup/uri") == "https://192.0.2.11"
+
+
+def test_update_field_refuses_a_uri_on_an_item_without_a_login(stub: StubBw) -> None:
+    backend = make()
+    backend.write_item("cfg/note", {"a": "1"})
+    with pytest.raises(SecretBackendError, match="no login"):
+        backend.update_field("cfg/note/uri", "https://192.0.2.12")
     assert "edit" not in stub.subcommands()
 
 

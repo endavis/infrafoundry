@@ -97,8 +97,8 @@ _SSH_KEY_FIELDS = {
     "public_key": "publicKey",
     "fingerprint": "keyFingerprint",
 }
-# Fields ``update_field`` refuses: structured (``uri``, ``totp``) or SSH-key material.
-_UNSETTABLE_FIELDS = frozenset({"uri", "totp", *_SSH_KEY_FIELDS})
+# Fields ``update_field`` refuses: structured (``totp``) or SSH-key material.
+_UNSETTABLE_FIELDS = frozenset({"totp", *_SSH_KEY_FIELDS})
 # Custom field types ``update_field`` may overwrite: text (0) and hidden (1). Linked and boolean
 # fields are refused.
 _SETTABLE_FIELD_TYPES = (0, 1)
@@ -908,8 +908,10 @@ class BitwardenSecretBackend:
         """Set one field of an existing item, ``<item>/<field>``; never create an item.
 
         ``username`` and ``password`` need a login; ``notes`` is the item notes; any other name is
-        a custom field (kept as text or hidden if it exists, added hidden otherwise). ``uri``,
-        ``totp`` and the SSH-key fields are refused. The value travels only on stdin.
+        a custom field (kept as text or hidden if it exists, added hidden otherwise). ``uri``
+        needs a login and replaces the first login URI (keeping its match setting), or adds one
+        when there is none. ``totp`` and the SSH-key fields are refused. The value travels only
+        on stdin.
 
         Raises:
             SecretNotFoundError: The item does not exist.
@@ -937,13 +939,23 @@ class BitwardenSecretBackend:
 
     @staticmethod
     def _apply_field(current: dict[str, Any], name: str, field: str, value: str) -> None:
-        if field in ("username", "password"):
+        if field in ("username", "password", "uri"):
             login = current.get("login")
             if not isinstance(login, dict):
                 raise SecretBackendError(
                     f"Bitwarden item '{name}' has no login; '{field}' cannot be set"
                 )
-            login[field] = value
+            if field == "uri":
+                uris = login.get("uris")
+                if isinstance(uris, list) and uris and isinstance(uris[0], dict):
+                    uris[0]["uri"] = value
+                else:
+                    login["uris"] = [
+                        {"uri": value, "match": None},
+                        *(uris[1:] if isinstance(uris, list) else []),
+                    ]
+            else:
+                login[field] = value
             return
         if field == "notes":
             current["notes"] = value
@@ -989,6 +1001,11 @@ class BitwardenSecretBackend:
         if field in ("username", "password"):
             login = item.get("login")
             exists = isinstance(login, dict) and login.get(field) is not None
+        elif field == "uri":
+            login = item.get("login")
+            uris = login.get("uris") if isinstance(login, dict) else None
+            first = uris[0] if isinstance(uris, list) and uris else None
+            exists = isinstance(first, dict) and first.get("uri") is not None
         elif field == "notes":
             exists = bool(item.get("notes"))
         else:

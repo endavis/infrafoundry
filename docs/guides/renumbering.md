@@ -34,7 +34,7 @@ What `--connect-address` does today: it connects to the device at its current ad
 ## Before you start
 
 1. Make sure the controller can route to the new subnet, or that you can reach the device at both addresses.
-2. Update the configuration to the new addresses, including `api_url` in `provider_settings`.
+2. Update the configuration to the new addresses, including `api_url` in `provider_settings`. When `api_url` is held in the vault as a Bitwarden login URI, update it with `foundry secrets set --env <env> secret://bitwarden/<item>/uri` before the cutover apply.
 3. Run `infra plan` with `--connect-address` and read the plan before applying.
 
 ## High-availability pairs
