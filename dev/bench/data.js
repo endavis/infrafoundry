@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797014542888,
+  "lastUpdate": 1797015802157,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -11214,6 +11214,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000005078305843295304",
             "extra": "mean: 78.20531155614398 usec\nrounds: 13837"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f45c9ac73b642686b0fb4818a7c0fa378ce4b6cb",
+          "message": "feat: let the bitwarden backend set a login item's uri (merges PR #1911, addresses #1910)\n\nupdate_field now writes uri on an existing login item: it replaces the\nfirst login URI and keeps its match setting, or adds one when the item\nhas none, leaving the other URIs untouched. An item without a login is\nrefused. totp and the SSH key fields stay refused. describe_field\nreports whether the first URI exists so --dry-run is accurate.\n\nThe vault-held api_url of a renumbered device can now be moved with\nsecrets set; the renumbering guide says so.\n\nAddresses #1910\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T19:02:38Z",
+          "tree_id": "90ede88f82235e24f240e0cc77ae5ccc4c70eef2",
+          "url": "https://github.com/endavis/infrafoundry/commit/f45c9ac73b642686b0fb4818a7c0fa378ce4b6cb"
+        },
+        "date": 1797015801243,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 66.43837534918967,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00014601875995091595",
+            "extra": "mean: 15.051542045454259 msec\nrounds: 66"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10715.149684357248,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000006166205770957506",
+            "extra": "mean: 93.32580780088145 usec\nrounds: 11332"
           }
         ]
       }
