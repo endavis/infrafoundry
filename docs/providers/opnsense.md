@@ -178,7 +178,7 @@ Limits:
 
 - Only a static-to-static IPv4 change is supported. A change of the management interface to DHCP or none fails with an error.
 - A static IPv6 management address is not supported yet; it fails with an error naming [#1908](https://github.com/endavis/infrafoundry/issues/1908).
-- A run that also updates the firmware must be split into two applies.
+- `system.firmware` is left out of a run that carries a cutover, with a printed note; a firmware update can reboot the box mid-run. It runs on the next apply.
 - On an HA pair, renumber the backup first, then the primary (see [Renumbering](../guides/renumbering.md)).
 
 ```yaml

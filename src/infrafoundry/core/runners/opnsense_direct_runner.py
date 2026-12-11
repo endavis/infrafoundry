@@ -904,22 +904,6 @@ class OPNsenseDirectRunner(BaseRunner):
         totals = _ApplyTotals()
         any_dispatched = bool(selected)
 
-        # A firmware update in the run lets a type the box cannot serve yet wait: it is
-        # applied after every other type, so after system.firmware, and fails with its
-        # normal error only if the box still cannot serve it (#1458).
-        update_run = self._firmware_update_requested(selected)
-        deferred: dict[str, tuple[type[Any], list[ResourceConfig]]] = {}
-        if update_run:
-            in_scope = [type_name for type_name, _, _ in selected]
-            if self._check_endpoint_support(provider, env_name, in_scope, print_warnings=False):
-                unsupported = self._unsupported_by_type(provider, env_name, in_scope)
-                if _FIRMWARE_TYPE in unsupported:
-                    return ApplyResult(success=False, error="\n".join(unsupported[_FIRMWARE_TYPE]))
-                for type_name, manager_cls, typed_resources in selected:
-                    if type_name in unsupported:
-                        deferred[type_name] = (manager_cls, typed_resources)
-                        self._note_deferred(type_name, self._label(provider), [])
-
         # A change to the address this run connects through is checked before any write,
         # then applied after the forward pass (#1903).
         pending_cutover: list[tuple[str, type[Any], list[ResourceConfig]]] = []
@@ -939,14 +923,31 @@ class OPNsenseDirectRunner(BaseRunner):
                 return ApplyResult(success=False, error=str(exc))
             if found is not None:
                 pending_cutover.append((type_name, manager_cls, typed_resources))
-        if pending_cutover and update_run:
-            return ApplyResult(
-                success=False,
-                error=(
-                    "a management address change cannot run in the same apply as a firmware "
-                    "update; apply the firmware update first, then the address change"
-                ),
+        if pending_cutover and self._firmware_update_requested(selected):
+            # A firmware update can reboot the box mid-run; keep it out of a cutover run.
+            # It runs on the next apply, which no longer carries the address change.
+            selected = [entry for entry in selected if entry[0] != _FIRMWARE_TYPE]
+            self.console.print(
+                f"  [yellow]{self._label(provider)}: system.firmware skipped in this run "
+                "because of the management address cutover; it runs on the next apply"
+                "[/yellow]"
             )
+        # A firmware update in the run lets a type the box cannot serve yet wait: it is
+        # applied after every other type, so after system.firmware, and fails with its
+        # normal error only if the box still cannot serve it (#1458).
+        update_run = self._firmware_update_requested(selected)
+        deferred: dict[str, tuple[type[Any], list[ResourceConfig]]] = {}
+        if update_run:
+            in_scope = [type_name for type_name, _, _ in selected]
+            if self._check_endpoint_support(provider, env_name, in_scope, print_warnings=False):
+                unsupported = self._unsupported_by_type(provider, env_name, in_scope)
+                if _FIRMWARE_TYPE in unsupported:
+                    return ApplyResult(success=False, error="\n".join(unsupported[_FIRMWARE_TYPE]))
+                for type_name, manager_cls, typed_resources in selected:
+                    if type_name in unsupported:
+                        deferred[type_name] = (manager_cls, typed_resources)
+                        self._note_deferred(type_name, self._label(provider), [])
+
         after_cutover: list[tuple[str, type[Any], list[ResourceConfig]]] = []
 
         # Deletes of types that split them run first, in reverse table order, so a

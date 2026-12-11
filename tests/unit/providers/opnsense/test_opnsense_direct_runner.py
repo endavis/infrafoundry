@@ -2785,7 +2785,7 @@ class TestAddressCutoverOrder:
 
 
 class TestAddressCutoverWithFirmwareUpdate:
-    def test_fails_before_any_write(self, provider_with_env: MagicMock) -> None:
+    def test_firmware_is_skipped_and_cutover_runs(self, provider_with_env: MagicMock) -> None:
         log: list[str] = []
         ifa_cls, _ = _cutover_manager(log, "ifa", cutover=True)
         fw_cls, _ = _cutover_manager(log, "fw")
@@ -2802,9 +2802,11 @@ class TestAddressCutoverWithFirmwareUpdate:
         ]
         with patch.object(OPNsenseDirectRunner, "_load_provider_resources", return_value=resources):
             result = OPNsenseDirectRunner().apply(provider_with_env, managed_resources={})
-        assert result["success"] is False
-        assert "firmware" in result["error"]
-        assert log == ["ifa.find_cutover"]
+        # update: true is a standing setting, so refusing would block every cutover; the
+        # firmware type is left out of this run instead and runs on the next apply.
+        assert result["success"] is True
+        assert not any(entry.startswith("fw.") for entry in log)
+        assert "ifa.apply_cutover" in log
 
 
 def test_plan_summary_appends_cutover_note() -> None:

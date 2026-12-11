@@ -133,8 +133,9 @@ def _host_addresses(host: str) -> set[str]:
         pass
     try:
         infos = socket.getaddrinfo(host, None)
-    except OSError as exc:
-        logger.debug("could not resolve %s: %s", host, exc)
+    except OSError:
+        # The host comes from the resolved credentials, so it is not logged.
+        logger.debug("could not resolve the api_url host; no management address detected")
         return set()
     found: set[str] = set()
     for info in infos:
