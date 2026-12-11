@@ -13,8 +13,9 @@ from infrafoundry.core.validation import ValidationReport
 from infrafoundry.providers._netapp.ontap import OntapService, spec_hint
 from infrafoundry.secrets.resolver import sops_uri_path
 
+from . import management_schema
 from .components.manager import default_service_factory
-from .schema import TYPE_NAME, check_resources, desired_from_resources
+from .schema import TYPE_NAME, check_resources, desired_from_resources, live_view
 from .settings import PROVIDER_NAME, OntapSettings, load_settings, settings_problems, spec_file_for
 
 ServiceFactory = Callable[[OntapSettings], OntapService]
@@ -49,7 +50,7 @@ class OntapValidator:
         Args:
             resources: Resources to validate; only ONTAP types are checked.
         """
-        for finding in check_resources(resources):
+        for finding in [*check_resources(resources), *management_schema.check_resources(resources)]:
             self.report.add_check(
                 check_name=f"ontap_schema_{finding.resource}",
                 passed=False,
@@ -102,16 +103,22 @@ class OntapValidator:
             reference_resources: Unused; LIFs reference cluster objects, not each other.
         """
         self.validate_offline(resources)
-        if check_resources(resources):
+        if check_resources(resources) or management_schema.check_resources(resources):
             return
         desired = [d for d in desired_from_resources(resources) if not d.absent]
-        if not desired:
+        mgmt = management_schema.desired_from_resources(resources)
+        if not desired and not mgmt:
             return
         try:
             _settings, service = self._connect()
             svms = service.list_names("svms")
             nodes = service.list_names("nodes")
             ports = service.list_names("ports")
+            live_mgmt = (
+                {live_view(r)["name"] for r in service.list_management_interfaces()}
+                if mgmt
+                else set()
+            )
         except InfraFoundryError as exc:
             self.report.add_check("ontap_references", False, str(exc))
             return
@@ -130,6 +137,15 @@ class OntapValidator:
                     False,
                     f"{TYPE_NAME} '{obj.resource_name}' references {problem}, which is not on "
                     "the cluster",
+                )
+
+        for item in mgmt:
+            if item.name not in live_mgmt:
+                self.report.add_check(
+                    f"ontap_reference_{item.resource_name}",
+                    False,
+                    f"{management_schema.TYPE_NAME} '{item.resource_name}' references "
+                    f"management LIF '{item.name}', which is not on the cluster",
                 )
 
     def _connect(self) -> tuple[OntapSettings, OntapService]:

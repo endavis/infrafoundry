@@ -26,7 +26,7 @@ from infrafoundry.core.provider_instances import split_provider_id
 logger = logging.getLogger(__name__)
 
 # Provider bases whose connection code honours the override today (#1900).
-SUPPORTED_BASES: frozenset[str] = frozenset({"aiqum", "mikrotik", "opnsense"})
+SUPPORTED_BASES: frozenset[str] = frozenset({"aiqum", "mikrotik", "ontap", "opnsense"})
 
 _lock = threading.Lock()
 _addresses: dict[str, str] = {}

@@ -326,6 +326,12 @@ class OntapRestRunner(BaseRunner):
             result["error"] = outcome.error or "ontap apply failed"
             return result
         self.console.print(f"  [dim]ontap_rest: applied {len(outcome.completed)} step(s)[/dim]")
+        cutover_to = getattr(outcome, "cutover_to", None)
+        if cutover_to:
+            self.console.print(
+                "  [dim]ontap_rest: management address changed; the cluster answers at "
+                f"{escape(str(cutover_to))}[/dim]"
+            )
         if outcome.released:
             result["released_resources"] = outcome.released
         return result

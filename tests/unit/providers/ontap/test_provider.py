@@ -28,17 +28,24 @@ def _provider(tmp_path: Path) -> OntapProvider:
 def test_register_metadata() -> None:
     meta = register()
     assert meta.name == "ontap"
-    assert meta.resource_types == ["network.ip.interface"]
+    assert meta.resource_types == ["network.ip.interface", "network.ip.management_interface"]
     assert meta.provider_class is OntapProvider
     assert meta.cli_registration is None
 
 
 def test_resource_types_dependencies_and_terraform_types(tmp_path: Path) -> None:
     provider = _provider(tmp_path)
-    assert provider.get_resource_types() == ["network.ip.interface"]
-    assert provider.get_dependencies() == {"network.ip.interface": []}
+    assert provider.get_resource_types() == [
+        "network.ip.interface",
+        "network.ip.management_interface",
+    ]
+    assert provider.get_dependencies() == {
+        "network.ip.interface": [],
+        "network.ip.management_interface": [],
+    }
     assert provider.get_terraform_resource_types() == {
-        "network.ip.interface": ["ontap_network_ip_interface"]
+        "network.ip.interface": ["ontap_network_ip_interface"],
+        "network.ip.management_interface": ["ontap_network_ip_management_interface"],
     }
     assert provider.deletable_types() == {"network.ip.interface"}
     assert provider.validate_config({}) and not provider.validate_config([])  # type: ignore[arg-type]

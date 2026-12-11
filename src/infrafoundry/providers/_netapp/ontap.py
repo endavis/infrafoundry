@@ -63,6 +63,10 @@ class ConnectionParams:
     tls_server_name: str | None = None
     """Validate the CA chain and this host name instead of the pin (an installed production
     certificate, #1684); overrides ``fingerprint``, ``ca_bundle`` and ``verify_ssl``."""
+    check_host_name: str | None = None
+    """Check the certificate against this host name while ``host`` is an IP address (a
+    ``--connect-address`` run, #1915). Unlike ``tls_server_name`` it keeps ``ca_bundle`` and
+    ``verify_ssl`` as they are."""
 
 
 class OntapService(Protocol):
@@ -70,6 +74,10 @@ class OntapService(Protocol):
 
     def list_interfaces(self, svms: Sequence[str]) -> list[dict[str, Any]]:
         """Return the IP interfaces of the SVMs as nested REST records."""
+        ...
+
+    def list_management_interfaces(self) -> list[dict[str, Any]]:
+        """Return the cluster-scope (cluster and node management) IP interfaces."""
         ...
 
     def create_interface(self, **fields: Any) -> None:
@@ -241,6 +249,17 @@ class PynetappOntapService:
             except Exception as exc:
                 raise self._translate(exc) from None
         return rows
+
+    def list_management_interfaces(self) -> list[dict[str, Any]]:
+        """Return the cluster-scope (cluster and node management) IP interfaces."""
+        from pynetappfoundry.models.ontap.network.ip.interfaces.model import OntapIpInterface
+        from pynetappfoundry.query.queryset import QuerySet
+
+        try:
+            query = QuerySet(OntapIpInterface, self._client, config=self._config)
+            return [m.model_dump() for m in query.filter(scope="cluster").all()]
+        except Exception as exc:
+            raise self._translate(exc) from None
 
     def create_interface(self, **fields: Any) -> None:
         """Create an IP interface from flat dotted field names (one POST)."""
@@ -504,8 +523,11 @@ def connect_ontap(params: ConnectionParams, *, session: Session | None = None) -
     )
     extra: dict[str, Any] = {} if session is None else {"session": session}
     client = ONTAPAPIClient(ClusterConfig(name=params.host, ip=params.host), config, **extra)
-    if params.tls_server_name:
+    server_name = params.tls_server_name or (
+        params.check_host_name if params.fingerprint is None else None
+    )
+    if server_name:
         # The pinning adapter pins nothing when ``verify`` is not False; this one adds SNI
         # and the host name check for the certificate's DNS name (the longest prefix wins).
-        client.session.mount(client.base_url, ServerNameAdapter(params.tls_server_name))
+        client.session.mount(client.base_url, ServerNameAdapter(server_name))
     return PynetappOntapService(client, config, params.host, validated=validated)

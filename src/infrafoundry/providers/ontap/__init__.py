@@ -2,7 +2,9 @@
 
 InfraFoundry reads the cluster through pynetappfoundry (the optional
 ``infrafoundry[netapp]`` extra), diffs the declared ``network.ip.interface`` resources
-against it and creates, updates or deletes LIFs, stopping at the first error. Terraform
+against it and creates, updates or deletes LIFs, stopping at the first error. The
+``network.ip.management_interface`` type changes the address of the cluster and node
+management LIFs (update only, with a ``--connect-address`` cutover, #1915). Terraform
 has nothing to do here; ``OntapRestRunner`` plans, applies and destroys, as for MikroTik
 (ADR-0026). Product siblings (``aiqum``, ``dii``, ``console``) share the service layer in
 ``providers/_netapp`` (ADR-0042).
@@ -29,6 +31,7 @@ from infrafoundry.core.provider_mixins import (
 )
 from infrafoundry.core.validation import ValidationReport
 
+from . import management_schema
 from .components.certificate import OntapCertificateInstaller
 from .components.manager import OntapApplyResult, OntapManager, OntapPlan
 from .schema import SLUG, TYPE_NAME
@@ -83,17 +86,20 @@ class OntapProvider(
     @override
     def get_resource_types(self) -> list[str]:
         """Get supported resource types."""
-        return [TYPE_NAME]
+        return [TYPE_NAME, management_schema.TYPE_NAME]
 
     @override
     def get_dependencies(self) -> dict[str, list[str]]:
         """Get resource dependencies."""
-        return {TYPE_NAME: []}
+        return {TYPE_NAME: [], management_schema.TYPE_NAME: []}
 
     @override
     def get_terraform_resource_types(self) -> dict[str, list[str]]:
         """Map each type to the pseudo prefix of the runner's outcome addresses."""
-        return {TYPE_NAME: [f"ontap_{SLUG}"]}
+        return {
+            TYPE_NAME: [f"ontap_{SLUG}"],
+            management_schema.TYPE_NAME: [f"ontap_{management_schema.SLUG}"],
+        }
 
     @override
     def validate_connectivity(
@@ -248,5 +254,5 @@ def register() -> Any:
         version="0.1.0",
         description="NetApp ONTAP provider",
         provider_class=OntapProvider,
-        resource_types=[TYPE_NAME],
+        resource_types=[TYPE_NAME, management_schema.TYPE_NAME],
     )

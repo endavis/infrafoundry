@@ -14,18 +14,22 @@
         api_spec_dir: ~/.infrafoundry/netapp/apis   # optional, holds ontap/all.json
 
 One cluster per environment. ``username`` and ``password`` must be ``secret://`` references.
+Under ``--connect-address ontap=<ip>`` (#1915) ``host`` is replaced by the address and the
+configured one is kept in ``configured_host``.
 Exactly one way to trust the cluster: ``tls_fingerprint``, ``ca_bundle``, ``verify_ssl: true``,
 or the unsafe opt-out ``verify_ssl: false`` with no pin. Messages name keys, never values.
 """
 
 from __future__ import annotations
 
+import ipaddress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from infrafoundry.core.certs.target_lookup import installed_server_name
 from infrafoundry.core.config import ConfigManager
+from infrafoundry.core.connect_address import connect_address_for
 from infrafoundry.core.exceptions import InfraFoundryError
 from infrafoundry.core.tls_pin import normalize_fingerprint
 from infrafoundry.providers._netapp.ontap import ConnectionParams
@@ -75,6 +79,14 @@ class OntapSettings:
     certificate (#1684); the client then checks the CA chain and this name, whatever the pin,
     ``ca_bundle`` and ``verify_ssl`` say. ``None`` keeps those settings in charge.
     """
+    configured_host: str | None = None
+    """The configured ``host`` while ``--connect-address`` points ``host`` at the current
+    address (#1915); ``None`` otherwise."""
+
+    @property
+    def target_host(self) -> str:
+        """The host the cluster answers at once the run is done: the configured one."""
+        return self.configured_host or self.host
 
     @property
     def unverified(self) -> bool:
@@ -91,6 +103,17 @@ class OntapSettings:
         """Where the OpenAPI spec of the ONTAP REST API is read from."""
         return self.api_spec_dir / SPEC_API / SPEC_FILE
 
+    def _check_host_name(self) -> str | None:
+        """The DNS name to check the certificate against while connecting by IP, if any."""
+        name = self.configured_host
+        if not name or self.tls_server_name is not None or self.fingerprint is not None:
+            return None
+        try:
+            ipaddress.ip_address(name)
+        except ValueError:
+            return name
+        return None
+
     def connection_params(self) -> ConnectionParams:
         """Return what the shared service layer needs to connect."""
         return ConnectionParams(
@@ -103,6 +126,7 @@ class OntapSettings:
             timeout=self.timeout,
             spec_file=self.spec_file,
             tls_server_name=self.tls_server_name,
+            check_host_name=self._check_host_name(),
         )
 
 
@@ -189,6 +213,9 @@ def load_settings(config_dir: Path, env_name: str) -> OntapSettings:
         raise OntapSettingsError("; ".join(problems))
     resolved = resolved_provider_settings(env_config, PROVIDER_NAME) or {}
     settings = settings_from_mapping(resolved, config_dir=config_dir)
+    override = connect_address_for(PROVIDER_NAME)
+    if override:
+        settings = replace(settings, host=override, configured_host=settings.host)
     try:
         resources = ConfigManager(config_dir).get_all_resources_all_providers(env_name)
     except InfraFoundryError:

@@ -542,3 +542,43 @@ def test_a_validated_tls_failure_names_the_console_recovery(
     pinned = _certs(_params(spec_file), session=session)
     with pytest.raises(OntapConnectionError, match="check tls_fingerprint"):
         pinned.cluster_info()
+
+
+def test_check_host_name_mounts_the_adapter_and_keeps_the_trust_settings(
+    spec_file: Path, tmp_path: Path
+) -> None:
+    from infrafoundry.core.tls_server_name import ServerNameAdapter
+
+    bundle = tmp_path / "ca.pem"
+    bundle.write_text("-----BEGIN CERTIFICATE-----\n")
+    service = connect_ontap(
+        _params(
+            spec_file,
+            fingerprint=None,
+            ca_bundle=bundle,
+            verify_ssl=True,
+            check_host_name="cluster1.example.com",
+        )
+    )
+    client = service._client  # type: ignore[attr-defined]
+    adapter = client.session.get_adapter("https://192.0.2.1/api/cluster")
+    assert isinstance(adapter, ServerNameAdapter)
+    assert adapter.poolmanager.connection_pool_kw["assert_hostname"] == "cluster1.example.com"
+    assert not service._validated  # type: ignore[attr-defined]
+
+
+def test_a_pin_ignores_check_host_name(spec_file: Path) -> None:
+    from infrafoundry.core.tls_server_name import ServerNameAdapter
+
+    service = connect_ontap(_params(spec_file, check_host_name="cluster1.example.com"))
+    client = service._client  # type: ignore[attr-defined]
+    assert not isinstance(client.session.get_adapter("https://192.0.2.1/api"), ServerNameAdapter)
+
+
+def test_management_listing_filters_on_the_cluster_scope(
+    spec_file: Path, session: FakeSession
+) -> None:
+    service = connect_ontap(_params(spec_file), session=session)
+    service.list_management_interfaces()
+    [(method, url, _body)] = session.calls
+    assert method == "GET" and "scope=cluster" in url
