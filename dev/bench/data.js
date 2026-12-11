@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797015802157,
+  "lastUpdate": 1797017031436,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -11252,6 +11252,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000006166205770957506",
             "extra": "mean: 93.32580780088145 usec\nrounds: 11332"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cf0fd1c164c10ec997cc7a831ad26be3cee9d3b1",
+          "message": "fix: decode live authorizedkeys before comparing opnsense system users (merges PR #1912, addresses #1907)\n\nThe auth/user search rows return authorizedkeys base64-encoded, so the\ncomparison against the plaintext desired value never matched and every\nplan reported an update. Decode the live value (falling back to the raw\nvalue when it is not valid base64/UTF-8) and normalise trailing\nwhitespace on both sides.\n\nAddresses #1907\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T19:23:11Z",
+          "tree_id": "3333d3c08a12c941b8cebe3fe4598e3b624357c0",
+          "url": "https://github.com/endavis/infrafoundry/commit/cf0fd1c164c10ec997cc7a831ad26be3cee9d3b1"
+        },
+        "date": 1797017030725,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 46.552724449416516,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0003430072356665099",
+            "extra": "mean: 21.481019893617283 msec\nrounds: 47"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6252.8131616843175,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000009443209590160774",
+            "extra": "mean: 159.92801546154473 usec\nrounds: 6597"
           }
         ]
       }
