@@ -412,3 +412,11 @@ def test_filter_network_select_options_is_a_doctor_read() -> None:
     assert ep.method == "GET"
     assert ep in endpoints.DOCTOR_ENDPOINTS
     assert ep in endpoints.registered_endpoints()
+
+
+def test_assign_set_address_is_an_extension_under_assign_settings() -> None:
+    ep = endpoints.ASSIGN_SET_ADDRESS
+    assert ep.kind is EndpointKind.EXTENSION
+    assert ep.template.startswith("interfaces/assign_settings/")
+    assert ep.path(uuid="lan") == "interfaces/assign_settings/setAddress/lan"
+    assert ep in endpoints.RESOURCE_TYPE_ENDPOINTS["interfaces.assignments"]

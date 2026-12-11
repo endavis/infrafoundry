@@ -2644,3 +2644,179 @@ class TestForwardOrderWithFirmwareUpdate:
         with patch.object(OPNsenseDirectRunner, "_splits_deletes", return_value=True):
             assert self._apply(provider_with_env, resources)["success"] is True
         assert deletes == list(reversed(_TABLE_ORDER))
+
+
+# ---------------------------------------------------------------------------
+# Management address cutover (#1903)
+# ---------------------------------------------------------------------------
+
+
+def _cutover_manager(
+    log: list[str],
+    label: str,
+    *,
+    cutover: bool = False,
+    after: bool = False,
+    pending: bool = True,
+    cutover_error: str | None = None,
+    check_error: str | None = None,
+    hook_key: str | None = None,
+) -> tuple[Any, MagicMock]:
+    """Manager class recording every call; ``cutover`` adds find/apply_cutover."""
+    instance = MagicMock()
+
+    def _apply(env: str, resources: list[Any], **kwargs: Any) -> dict[str, Any]:
+        log.append(f"{label}.apply({'deletes_only' if kwargs.get('deletes_only') else 'fwd'})")
+        return {"resources_created": 0, "resources_updated": 1, "resources_deleted": 0}
+
+    def _find(env: str, resources: list[Any], **kwargs: Any) -> Any:
+        log.append(f"{label}.find_cutover")
+        if check_error is not None:
+            raise RuntimeError(check_error)
+        return object() if pending else None
+
+    def _apply_cutover(env: str, resources: list[Any], **kwargs: Any) -> dict[str, Any]:
+        log.append(f"{label}.apply_cutover")
+        if cutover_error is not None:
+            raise RuntimeError(cutover_error)
+        return {"resources_created": 0, "resources_updated": 1, "resources_deleted": 0}
+
+    instance.apply.side_effect = _apply
+    instance.find_cutover.side_effect = _find
+    instance.apply_cutover.side_effect = _apply_cutover
+    cls = MagicMock(return_value=instance)
+    cls.DELETE_SCOPE = "managed_set"
+    cls.SPLIT_DELETE_PHASE = True
+    if cutover:
+        cls.CUTOVER = True
+    if after:
+        cls.AFTER_ADDRESS_CUTOVER = True
+    if hook_key:
+        cls.FINALIZATION_HOOK = hook_key
+    return cls, instance
+
+
+class TestAddressCutoverOrder:
+    def _run(
+        self,
+        provider: MagicMock,
+        log: list[str],
+        *,
+        assignments: dict[str, Any] | None = None,
+        extra_resources: list[ResourceConfig] | None = None,
+        vips_after: bool = True,
+    ) -> Any:
+        ifa_cls, _ = _cutover_manager(log, "ifa", cutover=True, **(assignments or {}))
+        vip_cls, _ = _cutover_manager(log, "vip", after=vips_after, hook_key="vip_hook")
+        provider.get_direct_api_resource_types.return_value = {
+            "interfaces.assignments": ifa_cls,
+            "interfaces.virtual_ips": vip_cls,
+        }
+        provider.get_finalization_hooks.return_value = {
+            "vip_hook": lambda _env: log.append("finalization")
+        }
+
+        def _post(_env: str, _changed: bool) -> str:
+            log.append("post")
+            return "x"
+
+        provider.post_apply_hook.side_effect = _post
+        provider.check_endpoint_support.return_value = {"errors": [], "warnings": []}
+        resources = [
+            _yaml("interfaces.assignments", "lan"),
+            _yaml("interfaces.virtual_ips", "vip1"),
+            *(extra_resources or []),
+        ]
+        with patch.object(OPNsenseDirectRunner, "_load_provider_resources", return_value=resources):
+            return OPNsenseDirectRunner().apply(provider, managed_resources={})
+
+    def test_order_with_pending_cutover(self, provider_with_env: MagicMock) -> None:
+        log: list[str] = []
+        result = self._run(provider_with_env, log)
+        assert result["success"] is True
+        assert log == [
+            "ifa.find_cutover",
+            "vip.apply(deletes_only)",
+            "ifa.apply(deletes_only)",
+            "ifa.apply(fwd)",
+            "ifa.apply_cutover",
+            "vip.apply(fwd)",
+            "finalization",
+            "post",
+        ]
+
+    def test_without_pending_cutover_vips_keep_table_position(
+        self, provider_with_env: MagicMock
+    ) -> None:
+        log: list[str] = []
+        result = self._run(provider_with_env, log, assignments={"pending": False})
+        assert result["success"] is True
+        assert log == [
+            "ifa.find_cutover",
+            "vip.apply(deletes_only)",
+            "ifa.apply(deletes_only)",
+            "ifa.apply(fwd)",
+            "vip.apply(fwd)",
+            "finalization",
+            "post",
+        ]
+
+    def test_find_cutover_error_fails_before_any_write(self, provider_with_env: MagicMock) -> None:
+        log: list[str] = []
+        result = self._run(provider_with_env, log, assignments={"check_error": "use the option"})
+        assert result["success"] is False
+        assert "use the option" in result["error"]
+        assert log == ["ifa.find_cutover"]
+
+    def test_cutover_failure_skips_vips_and_post_apply(self, provider_with_env: MagicMock) -> None:
+        log: list[str] = []
+        result = self._run(provider_with_env, log, assignments={"cutover_error": "no answer"})
+        assert result["success"] is False
+        assert "no answer" in result["error"]
+        assert "vip.apply(fwd)" not in log
+        assert "post" not in log
+        provider_with_env.post_apply_hook.assert_not_called()
+
+    def test_cutover_result_is_counted(self, provider_with_env: MagicMock) -> None:
+        log: list[str] = []
+        result = self._run(provider_with_env, log)
+        # ifa forward + ifa cutover + vip forward each report one update (deletes report one too)
+        assert result["resources_updated"] >= 3
+
+
+class TestAddressCutoverWithFirmwareUpdate:
+    def test_fails_before_any_write(self, provider_with_env: MagicMock) -> None:
+        log: list[str] = []
+        ifa_cls, _ = _cutover_manager(log, "ifa", cutover=True)
+        fw_cls, _ = _cutover_manager(log, "fw")
+        provider_with_env.get_direct_api_resource_types.return_value = {
+            "interfaces.assignments": ifa_cls,
+            "system.firmware": fw_cls,
+        }
+        provider_with_env.check_endpoint_support.return_value = {"errors": [], "warnings": []}
+        resources = [
+            _yaml("interfaces.assignments", "lan"),
+            ResourceConfig(
+                name="fw", type="system.firmware", provider="opnsense", config={"update": True}
+            ),
+        ]
+        with patch.object(OPNsenseDirectRunner, "_load_provider_resources", return_value=resources):
+            result = OPNsenseDirectRunner().apply(provider_with_env, managed_resources={})
+        assert result["success"] is False
+        assert "firmware" in result["error"]
+        assert log == ["ifa.find_cutover"]
+
+
+def test_plan_summary_appends_cutover_note() -> None:
+    diff = SimpleNamespace(
+        adds=[],
+        updates=[object()],
+        deletes=[],
+        locked=[],
+        cutover_note="lan: 192.0.2.1/24 -> 198.51.100.1/24 last (management address cutover)",
+    )
+    summary = OPNsenseDirectRunner._format_plan_summary(
+        "interfaces.assignments", diff, add_only=False
+    )
+    assert summary.endswith("(management address cutover)")
+    assert "1 to update" in summary

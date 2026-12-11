@@ -158,6 +158,44 @@ opnsense:
           description: keeps its live addresses
 ```
 
+### Changing the management address
+
+An update that changes only the static IPv4 address or prefix of an interface goes through the controller's `setAddress` action (#1903). It works on `lan`, `wan` and `optN`, writes only `ipaddr` and `subnet`, and keeps every other field. Any other update still uses `setItem`.
+
+When the interface carries the address the run connects through, that change is a cutover, because the API stops answering at the old address. It needs `--connect-address <provider-id>=<old address>` and `api_url` set to the new address. Without the option, `plan` and `apply` fail before any write and name the option. If `api_url` still points elsewhere, the run fails with `api_url still points at ...`.
+
+With the option, `apply` runs in this order:
+
+1. The deletes and every other change, at the old address. Other changes to the management interface itself are sent with `ipv4: keep`.
+2. The controller is installed over SSH, still at the old address, and `setAddress` is sent with a detached reconfigure so the reply goes out before the address moves. A lost reply is expected and logged.
+3. The override is released, so every later call uses `api_url`.
+4. The run polls the configured address for up to 180 seconds until the interface shows the new address.
+5. Virtual IPs, the finalization hooks and the HA sync run last, at the new address.
+
+If the new address does not answer in time, the run fails and says so, naming both addresses. Check from the console (option 2, "Set interface IP address") or the GUI at the old address; once the firewall answers at the new address, rerun without `--connect-address`, or with it set to the old address if the firewall never moved.
+
+Limits:
+
+- Only a static-to-static IPv4 change is supported. A change of the management interface to DHCP or none fails with an error.
+- A static IPv6 management address is not supported yet; it fails with an error naming [#1908](https://github.com/endavis/infrafoundry/issues/1908).
+- A run that also updates the firmware must be split into two applies.
+- On an HA pair, renumber the backup first, then the primary (see [Renumbering](../guides/renumbering.md)).
+
+```yaml
+opnsense:
+  interfaces:
+    assignments:
+      - name: lan
+        config:
+          device: vtnet1
+          description: management
+          ipv4: {type: static, address: 198.51.100.1, subnet: 24}  # was 192.0.2.1
+```
+
+```bash
+foundry infra apply -e <env> --firewall fw-b --connect-address opnsense@fw-b=192.0.2.1
+```
+
 ## Resource Type Catalog
 
 These are the types the provider accepts, in the dotted form you use under `opnsense:`. The groups link to the section of [OPNsense Resource Coverage](../development/opnsense-resource-coverage.md) that holds the field detail. The [coverage matrix](../development/opnsense-resource-coverage.md#coverage-matrix) lists every type with its status.

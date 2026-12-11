@@ -15,13 +15,20 @@ Coverage:
 
 from __future__ import annotations
 
+import socket
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 
-from infrafoundry.core.connect_address import connect_addresses, reset_for_tests
+from infrafoundry.core.connect_address import (
+    connect_address_for,
+    connect_addresses,
+    reset_for_tests,
+)
+from infrafoundry.core.exceptions import APIError
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.providers.opnsense.components.interface_assignment import (
     InterfaceAssignmentManager,
@@ -121,6 +128,14 @@ def provider_settings(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         "_load_provider_settings",
         lambda self, env_name, provider_name: settings,
     )
+
+    # Keep the cutover check's api_url hostname lookup offline: an unresolvable
+    # name means "no management address detected". Tests that need a resolution
+    # patch socket.getaddrinfo themselves.
+    def _no_dns(*_args: Any, **_kwargs: Any) -> Any:
+        raise socket.gaierror("name resolution disabled in tests")
+
+    monkeypatch.setattr(socket, "getaddrinfo", _no_dns)
     return settings
 
 
@@ -768,3 +783,302 @@ class TestMigrate:
             yaml_str = manager.migrate("test-env")
         assert yaml_str == "resources: []\n"
         service_mock.export_to_yaml.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# management address cutover (#1903)
+# ---------------------------------------------------------------------------
+
+OLD = "192.0.2.1"
+NEW = "198.51.100.1"
+
+
+def _mgmt_live(name: str = "lan", address: str = OLD) -> LiveInterfaceAssignment:
+    return LiveInterfaceAssignment(
+        identifier=name,
+        device="em0",
+        description="x",
+        is_physical=True,
+        ipv4={"ipaddr": address, "subnet": "24"},
+        ipv6={},
+        macaddr="",
+        mtu=1500,
+    )
+
+
+def _mgmt_cfg(
+    name: str = "lan", address: str = NEW, description: str = "x"
+) -> InterfaceAssignmentConfig:
+    return InterfaceAssignmentConfig(
+        name=name,
+        device="em0",
+        description=description,
+        ipv4_type="static",
+        ipv4_address=address,
+        ipv4_subnet=24,
+        ipv6_type=None,
+    )
+
+
+def _mgmt_diff() -> Diff:
+    return Diff(updates=[(_mgmt_live(), _mgmt_cfg())])
+
+
+@pytest.fixture(autouse=True)
+def _clean_overrides() -> Any:
+    reset_for_tests()
+    yield
+    reset_for_tests()
+
+
+class TestCutoverPlan:
+    def test_plan_without_override_names_the_option(self, tmp_path: Path) -> None:
+        # api_url still at the old address, no override: the connect address is the old one.
+        provider_settings_url = "https://" + OLD
+        service_mock = _make_service_mock(diff=_mgmt_diff())
+        with (
+            patch(SERVICE_PATH) as svc_cls,
+            patch.object(
+                InterfaceAssignmentManager,
+                "_load_provider_settings",
+                lambda *_a: {"api_url": provider_settings_url},
+            ),
+        ):
+            svc_cls.from_environment.return_value = service_mock
+            with pytest.raises(RuntimeError, match="--connect-address"):
+                InterfaceAssignmentManager(tmp_path).plan("test-env", [_resource("lan")])
+
+    def test_plan_with_override_sets_cutover(
+        self, tmp_path: Path, provider_settings: dict[str, Any]
+    ) -> None:
+        provider_settings["api_url"] = f"https://{NEW}"
+        service_mock = _make_service_mock(diff=_mgmt_diff())
+        with patch(SERVICE_PATH) as svc_cls, connect_addresses({"opnsense": OLD}):
+            svc_cls.from_environment.return_value = service_mock
+            diff = InterfaceAssignmentManager(tmp_path).plan("test-env", [_resource("lan")])
+        assert diff.cutover is not None
+        assert diff.cutover_note is not None
+        assert f"{OLD}/24 -> {NEW}/24" in diff.cutover_note
+
+    def test_plan_with_override_and_stale_api_url_errors(
+        self, tmp_path: Path, provider_settings: dict[str, Any]
+    ) -> None:
+        provider_settings["api_url"] = f"https://{OLD}"
+        service_mock = _make_service_mock(diff=_mgmt_diff())
+        with patch(SERVICE_PATH) as svc_cls, connect_addresses({"opnsense": OLD}):
+            svc_cls.from_environment.return_value = service_mock
+            with pytest.raises(RuntimeError, match="api_url still points at"):
+                InterfaceAssignmentManager(tmp_path).plan("test-env", [_resource("lan")])
+
+    def test_hostname_api_url_is_resolved(
+        self,
+        tmp_path: Path,
+        provider_settings: dict[str, Any],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        provider_settings["api_url"] = "https://fw-a.example.net"
+        monkeypatch.setattr(
+            socket,
+            "getaddrinfo",
+            lambda host, port, *a, **k: [(socket.AF_INET, 0, 0, "", (OLD, 0))],
+        )
+        service_mock = _make_service_mock(diff=_mgmt_diff())
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = service_mock
+            with pytest.raises(RuntimeError, match="--connect-address"):
+                InterfaceAssignmentManager(tmp_path).plan("test-env", [_resource("lan")])
+
+    def test_unresolvable_hostname_gives_no_detection(
+        self,
+        tmp_path: Path,
+        provider_settings: dict[str, Any],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        provider_settings["api_url"] = "https://fw-a.example.net"
+
+        def _fail(*_a: Any, **_k: Any) -> Any:
+            raise socket.gaierror("no such host")
+
+        monkeypatch.setattr(socket, "getaddrinfo", _fail)
+        service_mock = _make_service_mock(diff=_mgmt_diff())
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = service_mock
+            diff = InterfaceAssignmentManager(tmp_path).plan("test-env", [_resource("lan")])
+        assert diff.cutover is None
+
+
+class TestCutoverApply:
+    def test_apply_holds_back_the_management_address(
+        self, tmp_path: Path, provider_settings: dict[str, Any]
+    ) -> None:
+        provider_settings["api_url"] = f"https://{NEW}"
+        service_mock = _make_service_mock(diff=_mgmt_diff())
+        with (
+            patch(SERVICE_PATH) as svc_cls,
+            patch(INSTALLER_PATH),
+            connect_addresses({"opnsense": OLD}),
+        ):
+            svc_cls.from_environment.return_value = service_mock
+            result = InterfaceAssignmentManager(tmp_path).apply("test-env", [_resource("lan")])
+        sent = service_mock.apply_diff.call_args.args[0]
+        assert sent.updates == []
+        assert result["cutover_pending"] is True
+
+    def test_other_changes_on_the_management_interface_send_keep(
+        self, tmp_path: Path, provider_settings: dict[str, Any]
+    ) -> None:
+        provider_settings["api_url"] = f"https://{NEW}"
+        diff = Diff(updates=[(_mgmt_live(), _mgmt_cfg(description="new"))])
+        service_mock = _make_service_mock(diff=diff)
+        with (
+            patch(SERVICE_PATH) as svc_cls,
+            patch(INSTALLER_PATH),
+            connect_addresses({"opnsense": OLD}),
+        ):
+            svc_cls.from_environment.return_value = service_mock
+            InterfaceAssignmentManager(tmp_path).apply("test-env", [_resource("lan")])
+        sent = service_mock.apply_diff.call_args.args[0]
+        assert len(sent.updates) == 1
+        payload = sent.updates[0][1].to_payload(for_update=True)["assign"]
+        assert payload["ipv4Type"] == "keep"
+        assert payload["description"] == "new"
+
+    def test_apply_without_override_raises_before_any_write(self, tmp_path: Path) -> None:
+        service_mock = _make_service_mock(diff=_mgmt_diff())
+        with (
+            patch(SERVICE_PATH) as svc_cls,
+            patch(INSTALLER_PATH) as inst,
+            patch.object(
+                InterfaceAssignmentManager,
+                "_load_provider_settings",
+                lambda *_a: {"api_url": f"https://{OLD}"},
+            ),
+        ):
+            svc_cls.from_environment.return_value = service_mock
+            with pytest.raises(RuntimeError, match="--connect-address"):
+                InterfaceAssignmentManager(tmp_path).apply("test-env", [_resource("lan")])
+        service_mock.apply_diff.assert_not_called()
+        inst.ensure_installed.assert_not_called()
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def _cutover_setup(
+    provider_settings: dict[str, Any], *, live_after: list[Any] | None = None
+) -> tuple[MagicMock, MagicMock]:
+    """Return ``(service_mock, poll_service)``; the poll's ``list`` follows ``live_after``."""
+    provider_settings["api_url"] = f"https://{NEW}"
+    service_mock = _make_service_mock(diff=_mgmt_diff())
+    service_mock.set_address.return_value = {"result": "saved"}
+    poll = MagicMock()
+    poll.list.side_effect = live_after or [[_mgmt_live(address=NEW)]]
+    return service_mock, poll
+
+
+class TestApplyCutover:
+    def test_happy_path(self, tmp_path: Path, provider_settings: dict[str, Any]) -> None:
+        service_mock, poll = _cutover_setup(
+            provider_settings,
+            live_after=[httpx.ConnectError("refused"), [_mgmt_live(address=NEW)]],
+        )
+        clock = _Clock()
+        seen_during_ssh: list[str | None] = []
+        with patch(SERVICE_PATH) as svc_cls, patch(INSTALLER_PATH) as inst:
+            svc_cls.from_environment.return_value = service_mock
+            svc_cls.return_value = poll
+            inst.ensure_installed.side_effect = lambda target: seen_during_ssh.append(target.host)
+            with connect_addresses({"opnsense": OLD}):
+                result = InterfaceAssignmentManager(tmp_path).apply_cutover(
+                    "test-env",
+                    [_resource("lan")],
+                    sleep=clock.sleep,
+                    monotonic=clock.monotonic,
+                )
+                released = connect_address_for("opnsense")
+        assert seen_during_ssh == [OLD]
+        service_mock.set_address.assert_called_once_with("lan", NEW, 24, detach=True)
+        assert released is None
+        assert svc_cls.client_from_environment.call_args.kwargs["timeout"] == 10
+        assert result["resources_updated"] == 1
+        assert result["resource_outcomes"][0].action == "update"
+        assert result["resource_outcomes"][0].resource_name == "lan"
+
+    def test_lost_reply_still_polls(
+        self, tmp_path: Path, provider_settings: dict[str, Any]
+    ) -> None:
+        service_mock, poll = _cutover_setup(provider_settings)
+        service_mock.set_address.side_effect = httpx.ReadTimeout("no reply")
+        clock = _Clock()
+        with (
+            patch(SERVICE_PATH) as svc_cls,
+            patch(INSTALLER_PATH),
+            connect_addresses({"opnsense": OLD}),
+        ):
+            svc_cls.from_environment.return_value = service_mock
+            svc_cls.return_value = poll
+            result = InterfaceAssignmentManager(tmp_path).apply_cutover(
+                "test-env", [_resource("lan")], sleep=clock.sleep, monotonic=clock.monotonic
+            )
+        assert result["resources_updated"] == 1
+
+    @pytest.mark.parametrize("failure", ["result", "api_error"])
+    def test_failed_set_address_raises_and_keeps_override(
+        self, tmp_path: Path, provider_settings: dict[str, Any], failure: str
+    ) -> None:
+        service_mock, poll = _cutover_setup(provider_settings)
+        if failure == "result":
+            service_mock.set_address.return_value = {"result": "failed", "errorMessage": "bad"}
+        else:
+            service_mock.set_address.side_effect = APIError("boom")
+        with (
+            patch(SERVICE_PATH) as svc_cls,
+            patch(INSTALLER_PATH),
+            connect_addresses({"opnsense": OLD}),
+        ):
+            svc_cls.from_environment.return_value = service_mock
+            svc_cls.return_value = poll
+            with pytest.raises(RuntimeError, match="did not change"):
+                InterfaceAssignmentManager(tmp_path).apply_cutover("test-env", [_resource("lan")])
+            assert connect_address_for("opnsense") == OLD
+
+    def test_timeout_names_both_addresses_and_console(
+        self, tmp_path: Path, provider_settings: dict[str, Any]
+    ) -> None:
+        service_mock, poll = _cutover_setup(provider_settings)
+        poll.list.side_effect = httpx.ConnectError("refused")
+        clock = _Clock()
+        with (
+            patch(SERVICE_PATH) as svc_cls,
+            patch(INSTALLER_PATH),
+            connect_addresses({"opnsense": OLD}),
+        ):
+            svc_cls.from_environment.return_value = service_mock
+            svc_cls.return_value = poll
+            with pytest.raises(RuntimeError) as excinfo:
+                InterfaceAssignmentManager(tmp_path).apply_cutover(
+                    "test-env", [_resource("lan")], sleep=clock.sleep, monotonic=clock.monotonic
+                )
+        message = str(excinfo.value)
+        assert OLD in message
+        assert NEW in message
+        assert "console" in message
+
+    def test_no_pending_cutover_returns_zero_counts(self, tmp_path: Path) -> None:
+        service_mock = _make_service_mock(diff=Diff())
+        with patch(SERVICE_PATH) as svc_cls, patch(INSTALLER_PATH) as inst:
+            svc_cls.from_environment.return_value = service_mock
+            result = InterfaceAssignmentManager(tmp_path).apply_cutover(
+                "test-env", [_resource("lan")]
+            )
+        assert result["resources_updated"] == 0
+        service_mock.set_address.assert_not_called()
+        inst.ensure_installed.assert_not_called()

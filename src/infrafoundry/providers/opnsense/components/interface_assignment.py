@@ -26,29 +26,50 @@ Apply flow:
    there is no end-of-batch reconfigure step (differs from VLAN's
    pattern).
 
+Management address cutover (#1903, ADR-0056): an update that changes the static IPv4
+address the run connects through is held back from the forward writes.
+``find_cutover`` checks it before any write, ``apply_cutover`` runs it after the forward
+pass (install the controller, ``setAddress`` detached, release ``--connect-address``,
+poll at the configured ``api_url`` until the new address answers).
+
 Destroy flow honors ``lock: true`` per-resource — locked entries are
 skipped and reported under ``locked_skipped``.
 """
 
 from __future__ import annotations
 
+import dataclasses
+import ipaddress
 import logging
+import socket
+import time
+from collections.abc import Callable
 from typing import Any, ClassVar
+from urllib.parse import urlsplit
+
+import httpx
 
 from infrafoundry.core.config import ConfigManager
-from infrafoundry.core.connect_address import connect_address_for
+from infrafoundry.core.connect_address import connect_address_for, release_connect_address
+from infrafoundry.core.exceptions import APIError
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.types import ResourceOutcome
 
 from ..extensions.interface_assignments import SshTarget, build_ssh_target, installer
 from ..firewalls import allows_env_override, firewall_settings
-from ..services._credentials import resolve_ssh_settings
+from ..services._credentials import resolve_credentials, resolve_ssh_settings
 from ..services.interface_assignment import (
     Diff,
+    InterfaceAssignmentConfig,
     InterfaceAssignmentService,
     LiveInterfaceAssignment,
+    _describe_failure,
+    _is_success,
+    _needs_update,
+    _project_live_ipv4,
     find_lockout_conflicts,
     interface_assignment_configs_from_resources,
+    management_update,
 )
 from ._managed import managed_keys as derive_managed_keys
 from .base import BaseComponentManager
@@ -69,6 +90,61 @@ _SSH_PREFLIGHT_MESSAGE = (
     "See src/infrafoundry/providers/opnsense/extensions/interface_assignments/PROVENANCE.md."
 )
 
+#: Issue that tracks the static IPv6 management address cutover (not supported yet).
+_IPV6_CUTOVER_ISSUE = "#1908"
+
+#: How long ``apply_cutover`` waits for the firewall to answer at the new address.
+_CUTOVER_TIMEOUT_S = 180
+_CUTOVER_POLL_S = 5.0
+_CUTOVER_POLL_REQUEST_TIMEOUT_S = 10
+
+_CUTOVER_RECOVERY_HINT = (
+    "interface '{name}': the firewall did not answer at {new} within {timeout}s after "
+    "the address change; it may still be at {old}. Check from the console (OPNsense "
+    "console option 2, 'Set interface IP address') or the GUI at the old address. Once "
+    "it answers at the new address, rerun without --connect-address, or with "
+    "--connect-address {provider}={old} if it is still at the old one."
+)
+
+_CUTOVER_MISSING_OPTION = (
+    "interfaces.assignments: '{name}' carries the address this run connects through "
+    "({old}); changing it cuts the connection. Set api_url to the new address and rerun "
+    "with --connect-address {provider}={old} (see docs/guides/renumbering.md)."
+)
+
+_CUTOVER_API_URL_MISMATCH = (
+    "interfaces.assignments: api_url still points at {current}; set it to the new "
+    "address {new} before changing the management address of '{name}'."
+)
+
+
+def _host_addresses(host: str) -> set[str]:
+    """Return the IP addresses ``host`` is, or resolves to (best effort).
+
+    Args:
+        host: An IP literal or a hostname.
+
+    Returns:
+        Normalised addresses; empty when a hostname does not resolve.
+    """
+    try:
+        return {str(ipaddress.ip_address(host))}
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError as exc:
+        logger.debug("could not resolve %s: %s", host, exc)
+        return set()
+    found: set[str] = set()
+    for info in infos:
+        raw = str(info[4][0]).split("%", 1)[0]
+        try:
+            found.add(str(ipaddress.ip_address(raw)))
+        except ValueError:
+            continue
+    return found
+
 
 class InterfaceAssignmentManager(BaseComponentManager):
     """Manager for OPNsense interface-assignment operations (full CRUD).
@@ -84,6 +160,10 @@ class InterfaceAssignmentManager(BaseComponentManager):
     #: and before the VLAN delete, since OPNsense refuses to delete an assigned
     #: VLAN (#1271).
     SPLIT_DELETE_PHASE: ClassVar[bool] = True
+
+    #: The runner calls ``find_cutover`` before any write and ``apply_cutover`` after the
+    #: forward pass, so a change to the management address goes last (#1903).
+    CUTOVER: ClassVar[bool] = True
 
     # ------------------------------------------------------------------
     # Plan / apply / destroy
@@ -121,7 +201,7 @@ class InterfaceAssignmentManager(BaseComponentManager):
         )
         desired = interface_assignment_configs_from_resources(resources)
         live = service.list()
-        return service.compute_diff(
+        diff = service.compute_diff(
             desired,
             live,
             add_only=add_only,
@@ -131,6 +211,45 @@ class InterfaceAssignmentManager(BaseComponentManager):
                 type_name="interfaces.assignments",
             ),
         )
+        diff.cutover = self._check_cutover(diff, env_name, provider_name)
+        return diff
+
+    def find_cutover(
+        self,
+        env_name: str,
+        resources: list[ResourceConfig],
+        *,
+        add_only: bool = False,
+        managed_resources: list[ResourceConfig] | None = None,
+        provider_name: str = "opnsense",
+    ) -> tuple[LiveInterfaceAssignment, InterfaceAssignmentConfig] | None:
+        """Find the update that changes the address this run connects through.
+
+        The runner calls this before any write, so a wrong invocation (no
+        ``--connect-address``, ``api_url`` not at the new address, an unsupported
+        shape) fails with nothing changed.
+
+        Args:
+            env_name: Active environment name.
+            resources: ``interface_assignments`` ``ResourceConfig`` entries.
+            add_only: If ``True``, suppress deletes.
+            managed_resources: Rows InfraFoundry applied before (ADR-0018).
+            provider_name: Provider identifier (defaults to ``opnsense``).
+
+        Returns:
+            The ``(live, want)`` pair of the management update, or ``None``.
+
+        Raises:
+            RuntimeError: If the management address change is not supported or not
+                set up correctly.
+        """
+        return self.plan(
+            env_name,
+            resources,
+            add_only=add_only,
+            managed_resources=managed_resources,
+            provider_name=provider_name,
+        ).cutover
 
     def apply(
         self,
@@ -211,6 +330,14 @@ class InterfaceAssignmentManager(BaseComponentManager):
             diff.adds = []
             diff.updates = []
 
+        # The management address change waits for apply_cutover; without
+        # --connect-address _check_cutover raises before anything is written.
+        cutover_pending = False
+        pair = self._check_cutover(diff, env_name, provider_name)
+        if pair is not None:
+            cutover_pending = True
+            diff.updates = self._without_management_address(diff.updates, pair)
+
         # Pre-flight 1: lockout check before mutating.
         conflicts = find_lockout_conflicts(diff, live)
         if conflicts:
@@ -235,6 +362,8 @@ class InterfaceAssignmentManager(BaseComponentManager):
             "resource_outcomes": outcomes,
             "unresolved_managed": sorted(unresolved_managed),
         }
+        if cutover_pending:
+            result["cutover_pending"] = True
         if apply_result.failure_message is not None:
             # Surface partial-success counts in the operator-facing
             # message so manual continuation is possible.
@@ -365,6 +494,216 @@ class InterfaceAssignmentManager(BaseComponentManager):
     # Internal helpers (defined before ``list`` so list[...] annotations
     # below resolve to the builtin)
     # ------------------------------------------------------------------
+
+    def apply_cutover(
+        self,
+        env_name: str,
+        resources: list[ResourceConfig],
+        *,
+        add_only: bool = False,
+        managed_resources: list[ResourceConfig] | None = None,
+        provider_name: str = "opnsense",
+        sleep: Callable[[float], None] = time.sleep,
+        monotonic: Callable[[], float] = time.monotonic,
+    ) -> dict[str, Any]:
+        """Change the management address, release the override and wait for the new one.
+
+        Order: install the controller at the connect address, ``setAddress`` detached
+        at the old address (a lost reply is expected), release ``--connect-address``,
+        then poll through a fresh client at the configured ``api_url`` until the
+        interface shows the new address.
+
+        Args:
+            env_name: Active environment name.
+            resources: ``interface_assignments`` ``ResourceConfig`` entries.
+            add_only: If ``True``, suppress deletes (as in the plan).
+            managed_resources: Rows InfraFoundry applied before (ADR-0018).
+            provider_name: Provider identifier (defaults to ``opnsense``).
+            sleep: Sleep function; a test seam.
+            monotonic: Clock; a test seam.
+
+        Returns:
+            The apply result dict; zero counts when no cutover is pending.
+
+        Raises:
+            RuntimeError: If ``setAddress`` fails (the address did not change and the
+                override stays), or the new address does not answer in time.
+        """
+        pair = self.find_cutover(
+            env_name,
+            resources,
+            add_only=add_only,
+            managed_resources=managed_resources,
+            provider_name=provider_name,
+        )
+        if pair is None:
+            return {
+                "success": True,
+                "resources_created": 0,
+                "resources_updated": 0,
+                "resources_deleted": 0,
+                "resource_outcomes": [],
+            }
+        live, want = pair
+        new_address, new_subnet = want.ipv4_address, want.ipv4_subnet
+        if new_address is None or new_subnet is None:
+            raise RuntimeError(f"interface '{want.name}': no static IPv4 address to change to")
+        old_address = _project_live_ipv4(live)[1] or ""
+
+        installer.ensure_installed(self._resolve_ssh_target(env_name, provider_name))
+        service = InterfaceAssignmentService.from_environment(
+            env_name, provider_name, self.config_dir
+        )
+        try:
+            response = service.set_address(live.identifier, new_address, new_subnet, detach=True)
+        except httpx.TransportError as exc:
+            logger.warning(
+                "%s: no reply to setAddress for '%s' (%s); the address may already have moved",
+                provider_name,
+                want.name,
+                exc,
+            )
+        except APIError as exc:
+            raise RuntimeError(
+                f"setAddress {want.name}: {exc}; the address did not change"
+            ) from exc
+        else:
+            if not _is_success(response):
+                raise RuntimeError(
+                    f"{_describe_failure(response, f'setAddress {want.name}')}; "
+                    "the address did not change"
+                )
+
+        release_connect_address(provider_name)
+        poll_service = InterfaceAssignmentService(
+            InterfaceAssignmentService.client_from_environment(
+                env_name,
+                provider_name,
+                self.config_dir,
+                timeout=_CUTOVER_POLL_REQUEST_TIMEOUT_S,
+            )
+        )
+        expected = ("static", new_address, new_subnet)
+        deadline = monotonic() + _CUTOVER_TIMEOUT_S
+        while True:
+            try:
+                rows = poll_service.list()
+            except (APIError, httpx.TransportError, OSError) as exc:
+                logger.debug("%s: not answering at the new address yet: %s", provider_name, exc)
+            else:
+                if any(
+                    row.identifier == want.name and _project_live_ipv4(row) == expected
+                    for row in rows
+                ):
+                    break
+            if monotonic() >= deadline:
+                raise RuntimeError(
+                    _CUTOVER_RECOVERY_HINT.format(
+                        name=want.name,
+                        new=new_address,
+                        old=old_address,
+                        timeout=_CUTOVER_TIMEOUT_S,
+                        provider=provider_name,
+                    )
+                )
+            sleep(_CUTOVER_POLL_S)
+
+        return {
+            "success": True,
+            "resources_created": 0,
+            "resources_updated": 1,
+            "resources_deleted": 0,
+            "resource_outcomes": [
+                ResourceOutcome(
+                    address=f"opnsense_interface_assignment.{want.name}",
+                    action="update",
+                    resource_name=want.name,
+                )
+            ],
+        }
+
+    def _connect_addresses(self, env_name: str, provider_name: str) -> set[str]:
+        """Return the addresses this run reaches the firewall at.
+
+        With ``--connect-address`` that is the override; otherwise the ``api_url`` host
+        (an IP literal, or a hostname resolved best effort).
+        """
+        override = connect_address_for(provider_name)
+        if override:
+            return {override}
+        return self._api_url_addresses(env_name, provider_name)
+
+    def _api_url_addresses(self, env_name: str, provider_name: str) -> set[str]:
+        """Return the addresses the configured ``api_url`` host is, or resolves to."""
+        settings = self._load_provider_settings(env_name, provider_name)
+        if not settings:
+            return set()
+        api_url = resolve_credentials(
+            settings, allow_env_override=allows_env_override(provider_name)
+        )[0]
+        host = urlsplit(api_url).hostname
+        return _host_addresses(host) if host else set()
+
+    def _check_cutover(
+        self, diff: Diff, env_name: str, provider_name: str
+    ) -> tuple[LiveInterfaceAssignment, InterfaceAssignmentConfig] | None:
+        """Find the management update and check the run is set up for it.
+
+        Returns:
+            The ``(live, want)`` pair when the cutover is supported and ready, or
+            ``None`` when no update touches the address this run connects through.
+
+        Raises:
+            RuntimeError: If the update is unsupported, ``--connect-address`` is
+                missing, or ``api_url`` does not point at the new address.
+        """
+        if not diff.updates:
+            return None
+        try:
+            pair = management_update(
+                diff,
+                self._connect_addresses(env_name, provider_name),
+                ipv6_issue=_IPV6_CUTOVER_ISSUE,
+            )
+        except ValueError as exc:
+            raise RuntimeError(f"interfaces.assignments: {exc}") from exc
+        if pair is None:
+            return None
+        live, want = pair
+        old_address = _project_live_ipv4(live)[1] or ""
+        if connect_address_for(provider_name) is None:
+            raise RuntimeError(
+                _CUTOVER_MISSING_OPTION.format(
+                    name=want.name, old=old_address, provider=provider_name
+                )
+            )
+        targets = self._api_url_addresses(env_name, provider_name)
+        if want.ipv4_address not in targets:
+            raise RuntimeError(
+                _CUTOVER_API_URL_MISMATCH.format(
+                    current=", ".join(sorted(targets)) or "an address that does not resolve",
+                    new=want.ipv4_address,
+                    name=want.name,
+                )
+            )
+        return pair
+
+    @staticmethod
+    def _without_management_address(
+        updates: list[tuple[LiveInterfaceAssignment, InterfaceAssignmentConfig]],
+        pair: tuple[LiveInterfaceAssignment, InterfaceAssignmentConfig],
+    ) -> list[tuple[LiveInterfaceAssignment, InterfaceAssignmentConfig]]:
+        """Drop the management address from the forward writes.
+
+        The interface keeps its other changes, sent with ``ipv4: keep``; when nothing
+        else differs its update is dropped.
+        """
+        live, want = pair
+        kept = dataclasses.replace(want, ipv4_type=None, ipv4_address=None, ipv4_subnet=None)
+        result = [item for item in updates if item[1] is not want]
+        if _needs_update(live, kept):
+            result.append((live, kept))
+        return result
 
     def _load_provider_settings(self, env_name: str, provider_name: str) -> dict[str, Any]:
         """Load the env's ``provider_settings`` entry for ``provider_name``.

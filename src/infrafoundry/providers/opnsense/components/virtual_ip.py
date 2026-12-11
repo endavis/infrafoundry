@@ -61,6 +61,10 @@ class VirtualIPManager(BaseComponentManager):
     #: so a row is deleted while the objects it depends on are still live (#1269).
     SPLIT_DELETE_PHASE: ClassVar[bool] = True
 
+    #: A virtual IP in the new subnet is applied after the management interface has moved
+    #: (the runner's address cutover, ADR-0056, #1903).
+    AFTER_ADDRESS_CUTOVER: ClassVar[bool] = True
+
     # ------------------------------------------------------------------
     # Plan / apply / destroy
     # ------------------------------------------------------------------

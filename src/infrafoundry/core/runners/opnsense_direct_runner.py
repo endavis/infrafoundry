@@ -34,6 +34,14 @@ adds, in reverse table order, so a child type such as reservations is deleted wh
 parent subnet is still live (#1264, #1269). Interface assignments delete before their
 VLAN (#1271). The forward pass then adds and updates only. ``destroy`` uses the same order.
 
+A manager that declares ``CUTOVER`` (interface assignments) may change the address the run
+connects through. ``apply`` asks it first (``find_cutover``, before any write, so a wrong
+invocation fails with nothing changed), runs the delete phase and the forward pass without
+that change, then ``apply_cutover`` (change the address, release ``--connect-address``, wait
+for the configured address), then the types that declare ``AFTER_ADDRESS_CUTOVER`` (virtual
+IPs, whose CARP address may sit in the new subnet), the finalization hooks and the
+post-apply hook. A run that also updates the firmware must be split into two applies (#1903).
+
 Drift detection (``DriftDetectable``) is intentionally not implemented in this
 PR; ``infra plan`` provides equivalent UX via the diff engine, and a full
 ``DriftDetectable`` implementation is tracked as a follow-up issue.
@@ -325,6 +333,20 @@ class OPNsenseDirectRunner(BaseRunner):
             manager_cls: The manager class registered in the dispatch table.
         """
         return bool(getattr(manager_cls, "SPLIT_DELETE_PHASE", None) is True)
+
+    @staticmethod
+    def _has_cutover(manager_cls: type[Any]) -> bool:
+        """Return True if a manager can change the address the run connects through (#1903).
+
+        Uses ``is True`` because a plain ``MagicMock`` class returns a truthy mock for
+        any attribute.
+        """
+        return bool(getattr(manager_cls, "CUTOVER", None) is True)
+
+    @staticmethod
+    def _after_cutover(manager_cls: type[Any]) -> bool:
+        """Return True if a manager's type is applied after the address cutover (#1903)."""
+        return bool(getattr(manager_cls, "AFTER_ADDRESS_CUTOVER", None) is True)
 
     def _dependent_kwargs(
         self,
@@ -827,6 +849,9 @@ class OPNsenseDirectRunner(BaseRunner):
             summary = summary[:-1] + f", {len(blocked)} blocked (kept)."
         if add_only:
             summary += " (add-only mode)"
+        cutover_note = getattr(diff, "cutover_note", None)
+        if isinstance(cutover_note, str):
+            summary += f" {cutover_note}"
         return summary
 
     def apply(
@@ -894,6 +919,35 @@ class OPNsenseDirectRunner(BaseRunner):
                     if type_name in unsupported:
                         deferred[type_name] = (manager_cls, typed_resources)
                         self._note_deferred(type_name, self._label(provider), [])
+
+        # A change to the address this run connects through is checked before any write,
+        # then applied after the forward pass (#1903).
+        pending_cutover: list[tuple[str, type[Any], list[ResourceConfig]]] = []
+        for type_name, manager_cls, typed_resources in selected:
+            if not (self._has_cutover(manager_cls) and typed_resources):
+                continue
+            try:
+                found = manager_cls(provider.config_dir).find_cutover(
+                    env_name,
+                    typed_resources,
+                    add_only=add_only,
+                    **self._managed_kwargs(type_name, manager_cls, managed),
+                    **self._manager_kwargs(provider),
+                )
+            except Exception as exc:
+                logger.exception("opnsense_direct %s cutover check failed", type_name)
+                return ApplyResult(success=False, error=str(exc))
+            if found is not None:
+                pending_cutover.append((type_name, manager_cls, typed_resources))
+        if pending_cutover and update_run:
+            return ApplyResult(
+                success=False,
+                error=(
+                    "a management address change cannot run in the same apply as a firmware "
+                    "update; apply the firmware update first, then the address change"
+                ),
+            )
+        after_cutover: list[tuple[str, type[Any], list[ResourceConfig]]] = []
 
         # Deletes of types that split them run first, in reverse table order, so a
         # child (reservations) is deleted while its parent (subnets) is still live;
@@ -965,10 +1019,32 @@ class OPNsenseDirectRunner(BaseRunner):
         for type_name, manager_cls, typed_resources in self._forward_order(selected, update_run):
             if type_name in deferred:
                 continue
+            if pending_cutover and self._after_cutover(manager_cls):
+                after_cutover.append((type_name, manager_cls, typed_resources))
+                continue
             outcome = run_forward(type_name, manager_cls, typed_resources)
             if isinstance(outcome, _Deferred):
                 deferred[type_name] = (manager_cls, typed_resources)
             elif outcome is not None:
+                return ApplyResult(success=False, error=outcome)
+
+        for type_name, manager_cls, typed_resources in pending_cutover:
+            cutover_error = self._run_cutover(
+                provider,
+                env_name,
+                type_name,
+                manager_cls,
+                typed_resources,
+                resources,
+                managed,
+                totals,
+                add_only=add_only,
+            )
+            if cutover_error is not None:
+                return ApplyResult(success=False, error=cutover_error)
+        for type_name, manager_cls, typed_resources in after_cutover:
+            outcome = run_forward(type_name, manager_cls, typed_resources)
+            if isinstance(outcome, str):
                 return ApplyResult(success=False, error=outcome)
 
         if deferred:
@@ -1085,6 +1161,33 @@ class OPNsenseDirectRunner(BaseRunner):
             logger.exception("opnsense_direct %s apply failed", type_name)
             return str(exc)
 
+        self._fold_result(
+            provider,
+            type_name,
+            manager_cls,
+            result,
+            resources,
+            managed,
+            totals,
+            release=release,
+            deletes_only=deletes_only,
+        )
+        return None
+
+    def _fold_result(
+        self,
+        provider: ProviderBase,
+        type_name: str,
+        manager_cls: type[Any],
+        result: dict[str, Any],
+        resources: list[ResourceConfig],
+        managed: ManagedResources | None,
+        totals: _ApplyTotals,
+        *,
+        release: bool,
+        deletes_only: bool,
+    ) -> None:
+        """Fold one manager call's result into ``totals`` and report its progress."""
         created = int(result.get("resources_created", 0))
         updated = int(result.get("resources_updated", 0))
         deleted = int(result.get("resources_deleted", 0))
@@ -1111,6 +1214,51 @@ class OPNsenseDirectRunner(BaseRunner):
             type_name, result, created, updated, deleted, label, deletes_only=deletes_only
         )
         self._print_warnings(result.get("warnings"), label)
+
+    def _run_cutover(
+        self,
+        provider: ProviderBase,
+        env_name: str,
+        type_name: str,
+        manager_cls: type[Any],
+        typed_resources: list[ResourceConfig],
+        resources: list[ResourceConfig],
+        managed: ManagedResources | None,
+        totals: _ApplyTotals,
+        *,
+        add_only: bool,
+    ) -> str | None:
+        """Run one manager's address cutover and fold its result into ``totals`` (#1903).
+
+        Returns:
+            ``None`` on success, otherwise the error message.
+        """
+        try:
+            result = manager_cls(provider.config_dir).apply_cutover(
+                env_name,
+                typed_resources,
+                add_only=add_only,
+                **self._managed_kwargs(type_name, manager_cls, managed),
+                **self._manager_kwargs(provider),
+            )
+        except Exception as exc:
+            logger.exception("opnsense_direct %s cutover failed", type_name)
+            return str(exc)
+        self._fold_result(
+            provider,
+            type_name,
+            manager_cls,
+            result,
+            resources,
+            managed,
+            totals,
+            release=False,
+            deletes_only=False,
+        )
+        self.console.print(
+            f"  [dim]{self._label(provider)}: management address cutover done; "
+            "now connected at the configured address[/dim]"
+        )
         return None
 
     def _print_warnings(self, warnings: Any, label: str = "opnsense_direct") -> None:

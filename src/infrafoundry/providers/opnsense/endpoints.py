@@ -446,6 +446,10 @@ ASSIGN_SETTINGS = _crud(
     delete="delItem",
     kind=EndpointKind.EXTENSION,
 )
+# Change only ipaddr/subnet of an existing static interface, lan/wan included (#1903).
+ASSIGN_SET_ADDRESS = Endpoint(
+    "POST", "interfaces/assign_settings/setAddress/{uuid}", EndpointKind.EXTENSION
+)
 
 # --- hostdiscovery (#792) -------------------------------------------------------------
 HOSTDISCOVERY_SETTINGS_GET = Endpoint("GET", "hostdiscovery/settings/get")
@@ -619,7 +623,7 @@ RESOURCE_TYPE_ENDPOINTS: dict[str, tuple[Endpoint, ...]] = {
     # #1389
     "hasync.settings": (HASYNC_GET, HASYNC_SET, HASYNC_RECONFIGURE),
     "interfaces.vlans": VLAN.all(),
-    "interfaces.assignments": (*ASSIGN_SETTINGS.all(), INTERFACES_INFO),
+    "interfaces.assignments": (*ASSIGN_SETTINGS.all(), ASSIGN_SET_ADDRESS, INTERFACES_INFO),
     "interfaces.virtual_ips": VIP.all(),
     "firewall.aliases": ALIAS.all(),
     # #1333

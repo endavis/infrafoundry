@@ -23,7 +23,8 @@ every ``lan``/``wan``/``optN`` assignment missing from ``interfacesInfo``
 (#1499). Without the controller it falls back to ``interfacesInfo`` alone.
 
 Write path: the controller exposes ``addItem``, ``setItem`` (in-place
-update), ``delItem``, ``getItem``, and ``searchItem``. Each call
+update), ``setAddress`` (address-only, ``lan``/``wan`` included, #1903),
+``delItem``, ``getItem``, and ``searchItem``. Each call
 triggers ``interface reconfigure all`` on the box server-side via
 configd, so there is **no end-of-batch reconfigure step** (differs
 from VLAN's pattern).
@@ -37,6 +38,7 @@ but never adds, updates, or deletes it.
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import re
 from dataclasses import dataclass, field
@@ -221,6 +223,9 @@ class Diff:
             counterpart (or ``None`` if declared-but-missing).
             Always reported in the plan output, never acted on by
             apply.
+        cutover: The ``(live, want)`` update that changes the address the run
+            connects through (#1903); it stays in ``updates`` and is set by the
+            manager's ``plan`` when ``--connect-address`` is given.
     """
 
     adds: list[InterfaceAssignmentConfig] = field(default_factory=list)
@@ -233,10 +238,24 @@ class Diff:
         default_factory=list
     )
 
+    cutover: tuple[LiveInterfaceAssignment, InterfaceAssignmentConfig] | None = None
+
     @property
     def is_empty(self) -> bool:
         """Return ``True`` if there are no add/update/delete operations to apply."""
         return not (self.adds or self.updates or self.deletes)
+
+    @property
+    def cutover_note(self) -> str | None:
+        """Plan-summary text for the management address cutover, or ``None``."""
+        if self.cutover is None:
+            return None
+        live, want = self.cutover
+        _, old_address, old_subnet = _project_live_ipv4(live)
+        return (
+            f"{want.name}: {old_address}/{old_subnet} -> "
+            f"{want.ipv4_address}/{want.ipv4_subnet} last (management address cutover)"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -704,6 +723,97 @@ def _needs_update(have: LiveInterfaceAssignment, want: InterfaceAssignmentConfig
     return False
 
 
+def is_address_only_change(live: LiveInterfaceAssignment, want: InterfaceAssignmentConfig) -> bool:
+    """Return ``True`` if the update changes a static IPv4 address or prefix only.
+
+    Such an update goes through the controller's ``setAddress``, which works on
+    ``lan`` and ``wan`` too and leaves every other field alone.
+
+    Args:
+        live: Live assignment.
+        want: Desired-state config.
+
+    Returns:
+        ``True`` when device, description, a set spoof MAC and a managed IPv6
+        stack all match, the live IPv4 stack is static, the desired one is
+        static, and the address or prefix differs.
+
+    Raises:
+        ValueError: If a live stack the comparison reads has an unmapped mode.
+    """
+    if live.device != want.device or live.description != want.description:
+        return False
+    if want.spoof_mac is not None and _project_live_spoof_mac(live) != want.spoof_mac:
+        return False
+    if want.ipv6_type is not None:
+        v6 = _project_live_ipv6(live)
+        if v6 != (want.ipv6_type, want.ipv6_address, want.ipv6_subnet, want.ipv6_track):
+            return False
+    if want.ipv4_type != "static":
+        return False
+    v4 = _project_live_ipv4(live)
+    if v4[0] != "static":
+        return False
+    return v4 != ("static", want.ipv4_address, want.ipv4_subnet)
+
+
+def _same_ip(left: str | None, right: str | None) -> bool:
+    """Compare two IP address strings after normalisation; unparsable never match."""
+    if not left or not right:
+        return False
+    try:
+        return ipaddress.ip_address(left) == ipaddress.ip_address(right)
+    except ValueError:
+        return False
+
+
+def management_update(
+    diff: Diff, connect_addresses: set[str], *, ipv6_issue: str = "#1908"
+) -> tuple[LiveInterfaceAssignment, InterfaceAssignmentConfig] | None:
+    """Find the update that changes the address the run connects through.
+
+    Args:
+        diff: Diff from ``compute_diff``.
+        connect_addresses: Addresses this run reaches the firewall at.
+        ipv6_issue: Issue that tracks the static IPv6 cutover, named in the error.
+
+    Returns:
+        The ``(live, want)`` pair whose live static IPv4 address is a connect
+        address and whose desired IPv4 differs from it, or ``None``.
+
+    Raises:
+        ValueError: If that update is not a static-to-static IPv4 change, or a
+            connect address is the live static IPv6 address of an interface whose
+            IPv6 changes (not supported yet).
+    """
+    for live, want in diff.updates:
+        if want.ipv4_type is not None:
+            v4 = _project_live_ipv4(live)
+            carries = v4[0] == "static" and any(_same_ip(v4[1], a) for a in connect_addresses)
+            if carries and v4 != (want.ipv4_type, want.ipv4_address, want.ipv4_subnet):
+                if want.ipv4_type != "static":
+                    raise ValueError(
+                        f"interface_assignment '{want.name}' carries the connect address; "
+                        "only a static-to-static IPv4 management address change is supported"
+                    )
+                return (live, want)
+        if want.ipv6_type is not None:
+            v6 = _project_live_ipv6(live)
+            carries6 = v6[0] == "static" and any(_same_ip(v6[1], a) for a in connect_addresses)
+            if carries6 and v6 != (
+                want.ipv6_type,
+                want.ipv6_address,
+                want.ipv6_subnet,
+                want.ipv6_track,
+            ):
+                raise ValueError(
+                    f"interface_assignment '{want.name}' carries the connect address on its "
+                    "static IPv6 address; a static IPv6 management address cutover is not "
+                    f"supported yet (see {ipv6_issue})"
+                )
+    return None
+
+
 def compute_diff(
     desired: list[InterfaceAssignmentConfig],
     current: list[LiveInterfaceAssignment],
@@ -903,6 +1013,28 @@ class InterfaceAssignmentService(BaseService):
             data=config.to_payload(for_update=True),
         )
 
+    def set_address(
+        self, identifier: str, address: str, subnet: int, *, detach: bool = False
+    ) -> dict[str, Any]:
+        """Change only the static IPv4 address of an interface via ``setAddress``.
+
+        Args:
+            identifier: Logical interface name (``lan``, ``wan`` or ``optN``).
+            address: New IPv4 address.
+            subnet: New prefix length.
+            detach: ``True`` to reconfigure in the background so the reply goes
+                out before the address moves (the management cutover).
+
+        Returns:
+            API response dict.
+        """
+        ep = endpoints.ASSIGN_SET_ADDRESS
+        return self.client.request(
+            ep.method,
+            ep.path(uuid=identifier),
+            data={"assign": {"ipv4Address": address, "ipv4Subnet": subnet, "detach": detach}},
+        )
+
     def delete(self, identifier: str) -> dict[str, Any]:
         """Delete an assignment via the controller's ``delItem`` endpoint.
 
@@ -948,7 +1080,8 @@ class InterfaceAssignmentService(BaseService):
 
         Each ``add``/``update``/``delete`` call triggers ``interface
         reconfigure all`` server-side via configd; there is **no
-        end-of-batch reconfigure step**.
+        end-of-batch reconfigure step**. An address-only update goes through
+        ``setAddress`` (a fourth write action), everything else through ``setItem``.
 
         Per ADR-0014 §6 (option-c rollback semantics), the first
         controller failure (HTTP 400 with ``"result": "failed"``)
@@ -975,9 +1108,18 @@ class InterfaceAssignmentService(BaseService):
             result.created += 1
 
         for live, want in diff.updates:
-            response = self.update(live.identifier, want)
+            if (
+                want.ipv4_address is not None
+                and want.ipv4_subnet is not None
+                and is_address_only_change(live, want)
+            ):
+                response = self.set_address(live.identifier, want.ipv4_address, want.ipv4_subnet)
+                label = f"setAddress {want.name}"
+            else:
+                response = self.update(live.identifier, want)
+                label = f"setItem {want.name}"
             if not _is_success(response):
-                result.failure_message = _describe_failure(response, f"setItem {want.name}")
+                result.failure_message = _describe_failure(response, label)
                 return result
             result.updated += 1
 
