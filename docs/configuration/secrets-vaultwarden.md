@@ -91,10 +91,10 @@ The three SSH key names read the item's `sshKey`. On an SSH Key item a custom fi
 
 `foundry secrets set --env <env> secret://bitwarden/<item>/<field>` writes one field of an existing item. The value comes from a hidden prompt or stdin, never an argument. The item must exist: nothing is created. `secret://` resolution itself stays read-only.
 
-- `username` and `password` need a login on the item.
+- `username`, `password` and `uri` need a login on the item. `uri` replaces the first login URI and keeps its match setting, or adds one when the item has none; its other URIs are left alone.
 - `notes` sets the item notes.
 - Any other name is a custom field. An existing text or hidden field keeps its type; a new one is added hidden. A boolean or linked field, a name used twice and an ambiguous item are refused.
-- `uri`, `totp` and the SSH key fields (`private_key`, `public_key`, `fingerprint`) are refused.
+- `totp` and the SSH key fields (`private_key`, `public_key`, `fingerprint`) are refused.
 
 The item is read back and compared after the write. Nothing is committed; use `--dry-run` to see whether the item and field exist.
 
