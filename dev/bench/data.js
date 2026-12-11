@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797017031436,
+  "lastUpdate": 1797017626540,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -11290,6 +11290,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000009443209590160774",
             "extra": "mean: 159.92801546154473 usec\nrounds: 6597"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "920f5fb77a4e477fb8d58cefea3b59bb5a1ffe49",
+          "message": "feat: support the connect-address cutover for mikrotik (merges PR #1917, addresses #1913)\n\nExtend --connect-address to MikroTik REST. Steps before the first one that\ntouches the management path run at the old address; the override is then\nreleased, the device is polled at the configured api_url, and the rest run\nthere. Without the option, a plan that removes the live management address\nis refused before any write. The OPNsense poll loop moves to a shared\npoll_until helper in core/connect_address.py.\n\nAddresses #1913\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T19:33:03Z",
+          "tree_id": "21212d5353eab839bb8c4b2614ea2396fdf65164",
+          "url": "https://github.com/endavis/infrafoundry/commit/920f5fb77a4e477fb8d58cefea3b59bb5a1ffe49"
+        },
+        "date": 1797017625344,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 45.923098363275976,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00021751423741107466",
+            "extra": "mean: 21.77553422222237 msec\nrounds: 45"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6315.208177636518,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000008390134972432307",
+            "extra": "mean: 158.3479074436866 usec\nrounds: 6623"
           }
         ]
       }
