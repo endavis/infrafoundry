@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797002485291,
+  "lastUpdate": 1797005315549,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -11100,6 +11100,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000016562103756040308",
             "extra": "mean: 97.97646703685011 usec\nrounds: 11346"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "70bc69db01f6e369816571884fc27f4d6996958e",
+          "message": "feat: add --connect-address and report changed guest addresses (merges PR #1905, addresses #1900)\n\nPart A of #1900, the in-place re-addressing design (ADR-0056):\n\n- `infra plan` and `infra apply` take a repeatable\n  `--connect-address <provider-id>=<ip>`, so a device being renumbered is\n  reached at its current address while config already holds the new one.\n  Supported for OPNsense (API and SSH install target); other bases are\n  rejected with a pointer to the follow-up.\n- The Terraform runner warns when a Proxmox VM's configured static guest\n  address differs from the deployed one, instead of showing only a tag\n  change.\n- ADR-0056 covers the whole design, including the OPNsense cutover, the\n  interface ipv4 handling fix and the other providers, which follow in\n  separate issues. New renumbering guide.\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T16:07:50Z",
+          "tree_id": "435c32374e41eb8eb501bbbe8ebb05d8b72a8a66",
+          "url": "https://github.com/endavis/infrafoundry/commit/70bc69db01f6e369816571884fc27f4d6996958e"
+        },
+        "date": 1797005314460,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 66.45814095778444,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0001838163684077822",
+            "extra": "mean: 15.047065499999773 msec\nrounds: 66"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10728.374335319591,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00000625174149619322",
+            "extra": "mean: 93.21076695728577 usec\nrounds: 11470"
           }
         ]
       }
