@@ -484,6 +484,7 @@ class KeaDHCPv6SubnetManager(BaseComponentManager):
                         **_build_subnet_name_to_cidr(resources),
                     },
                     cidr_to_uuid={c: u for c, u in existing_by_subnet.items() if c and u},
+                    applied_name_to_cidr=_build_subnet_name_to_cidr(managed_subnets),
                 )
             deletes, blocked, warnings = split_blocked_deletes(deletes, kept, "kea.dhcp6.subnets")
 

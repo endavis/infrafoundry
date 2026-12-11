@@ -345,3 +345,116 @@ class TestSubnetDestroy:
         assert result["blocked_skipped"] == 1
         assert fam.cidr in result["warnings"][0]
         getattr(service, f"delete_dhcpv{fam.v}_subnet").assert_called_once_with("u-free")
+
+
+class TestSubnetRenumber:
+    """A subnet keeps its name but changes CIDR (#1899)."""
+
+    @staticmethod
+    def _res_kwargs(fam: Family) -> dict[str, Any]:
+        return {
+            "managed_resources": [fam.reservation("res", fam.ident_a)],
+            "sibling_resources": [fam.subnet("sub", fam.other_cidr)],
+            "managed_sibling_resources": [fam.subnet("sub", fam.cidr)],
+        }
+
+    @FAMILIES
+    def test_reservation_plan_replaces_the_old_reservation(
+        self, fam: Family, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        service = fam.service(_live_subnets_old(fam), [fam.live_res("r-old", "u-old", fam.ident_a)])
+        with fam.patched(fam.res_module, service):
+            diff = fam.res_mgr(tmp_path).plan(
+                "dev", [fam.reservation("res", fam.ident_a)], **self._res_kwargs(fam)
+            )
+        assert len(diff.adds) == 1
+        assert diff.deletes == [("r-old", fam.ident_a)]
+        assert diff.unmanaged == []
+        assert diff.unresolved_managed == set()
+        assert "no orphan match" not in caplog.text
+
+    @FAMILIES
+    def test_reservation_plan_keeps_unmanaged_reservation(
+        self, fam: Family, tmp_path: Path
+    ) -> None:
+        live = [
+            fam.live_res("r-old", "u-old", fam.ident_a),
+            fam.live_res("r-hand", "u-old", "hand"),
+        ]
+        with fam.patched(fam.res_module, fam.service(_live_subnets_old(fam), live)):
+            diff = fam.res_mgr(tmp_path).plan(
+                "dev", [fam.reservation("res", fam.ident_a)], **self._res_kwargs(fam)
+            )
+        assert diff.deletes == [("r-old", fam.ident_a)]
+        assert [ident for _, ident in diff.unmanaged] == ["hand"]
+
+    def _subnet_plan(self, fam: Family, tmp_path: Path, live: list[dict[str, Any]]) -> Any:
+        service = fam.service(_live_subnets_old(fam), live)
+        with fam.patched(fam.subnet_module, service):
+            return fam.subnet_mgr(tmp_path).plan(
+                "dev",
+                [fam.subnet("sub", fam.other_cidr)],
+                managed_resources=[fam.subnet("sub", fam.cidr)],
+                dependent_resources=[fam.reservation("res", fam.ident_a)],
+                managed_dependent_resources=[fam.reservation("res", fam.ident_a)],
+            )
+
+    @FAMILIES
+    def test_subnet_plan_deletes_the_old_subnet(self, fam: Family, tmp_path: Path) -> None:
+        diff = self._subnet_plan(fam, tmp_path, [fam.live_res("r-old", "u-old", fam.ident_a)])
+        assert len(diff.adds) == 1
+        assert diff.deletes == [("u-old", fam.cidr)]
+        assert diff.blocked == []
+        assert diff.warnings == []
+
+    @FAMILIES
+    def test_subnet_plan_blocked_by_unmanaged_reservation(
+        self, fam: Family, tmp_path: Path
+    ) -> None:
+        diff = self._subnet_plan(
+            fam,
+            tmp_path,
+            [
+                fam.live_res("r-old", "u-old", fam.ident_a),
+                fam.live_res("r-hand", "u-old", "hand"),
+            ],
+        )
+        assert diff.deletes == []
+        assert diff.blocked == [("u-old", fam.cidr, ["hand 192.0.2.5"])]
+
+    @FAMILIES
+    def test_reservation_deletes_only_apply(self, fam: Family, tmp_path: Path) -> None:
+        service = fam.service(_live_subnets_old(fam), [fam.live_res("r-old", "u-old", fam.ident_a)])
+        with fam.patched(fam.res_module, service):
+            result = fam.res_mgr(tmp_path).apply(
+                "dev",
+                [fam.reservation("res", fam.ident_a)],
+                deletes_only=True,
+                **self._res_kwargs(fam),
+            )
+        assert result["resources_deleted"] == 1
+        getattr(service, f"delete_dhcpv{fam.v}_reservation").assert_called_once_with("r-old")
+        getattr(service, f"add_dhcpv{fam.v}_reservation").assert_not_called()
+
+    @FAMILIES
+    def test_kept_on_subnets_uses_the_applied_cidr(self, fam: Family) -> None:
+        live = [
+            fam.live_res("r-old", "u-old", fam.ident_a),
+            fam.live_res("r-hand", "u-old", "hand"),
+        ]
+        common: dict[str, Any] = {
+            "yaml_reservations": [],
+            "managed_reservations": [fam.reservation("res", fam.ident_a)],
+            "name_to_cidr": {"sub": fam.other_cidr},
+            "cidr_to_uuid": {fam.cidr: "u-old"},
+        }
+        kept = fam.res_module.reservations_kept_on_subnets(
+            live, {"u-old"}, applied_name_to_cidr={"sub": fam.cidr}, **common
+        )
+        assert kept == {"u-old": ["hand 192.0.2.5"]}
+        default = fam.res_module.reservations_kept_on_subnets(live, {"u-old"}, **common)
+        assert len(default["u-old"]) == 2
+
+
+def _live_subnets_old(fam: Family) -> list[dict[str, Any]]:
+    return [{"subnet": fam.cidr, "uuid": "u-old"}]
