@@ -2,13 +2,21 @@
 
 import click
 
+from infrafoundry.core.connect_address import connect_addresses
 from infrafoundry.core.deployment_executor import default_max_workers
 from infrafoundry.core.orchestrator import Orchestrator
 
 from ...decorators import with_orchestrator
 from ...progress import OperationTimer
 from ...utils import console
-from ._firewall import CLUSTER_HELP, DEVICE_HELP, FIREWALL_HELP, expand_provider_filter
+from ._firewall import (
+    CLUSTER_HELP,
+    CONNECT_ADDRESS_HELP,
+    DEVICE_HELP,
+    FIREWALL_HELP,
+    expand_provider_filter,
+    resolve_connect_addresses,
+)
 
 
 @click.command()
@@ -102,6 +110,12 @@ from ._firewall import CLUSTER_HELP, DEVICE_HELP, FIREWALL_HELP, expand_provider
     is_flag=True,
     help="Fail instead of skipping a transient instance that is unreachable.",
 )
+@click.option(
+    "--connect-address",
+    "connect_address",
+    multiple=True,
+    help=CONNECT_ADDRESS_HELP,
+)
 @with_orchestrator("Apply failed")
 def apply(
     _ctx: click.Context,
@@ -114,6 +128,7 @@ def apply(
     firewall: tuple[str, ...],
     cluster: tuple[str, ...],
     device: tuple[str, ...],
+    connect_address: tuple[str, ...],
     parallel: bool,
     max_workers: int,
     lock_timeout: int,
@@ -137,6 +152,7 @@ def apply(
     provider_filter = expand_provider_filter(
         orchestrator, env, provider, firewall, clusters=cluster, devices=device
     )
+    overrides = resolve_connect_addresses(orchestrator, env, connect_address)
 
     # If not auto-approve, ask for confirmation at InfraFoundry level
     if not auto_approve:
@@ -158,7 +174,7 @@ def apply(
         # User confirmed, so pass auto_approve=True to Terraform
         auto_approve = True
 
-    with OperationTimer() as timer:
+    with OperationTimer() as timer, connect_addresses(overrides):
         orchestrator.apply(
             env,
             auto_approve=auto_approve,

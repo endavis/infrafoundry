@@ -204,6 +204,7 @@ nav:
     - "ADR-0053 Config and secrets edits go through one validated, committed write path": decisions/0053-config-and-secrets-edits-go-through-one-validated-committed-write-path.md
     - ADR-0054 Health notifications fire on transitions derived from recorded results: decisions/0054-health-notifications-fire-on-transitions-derived-from-recorded-results.md
     - ADR-0055 Orchestration events notify through health.notify notifiers: decisions/0055-orchestration-events-notify-through-healthnotify-notifiers.md
+    - ADR-0056 Deployed management addresses change in place through a connect-address cutover: decisions/0056-deployed-management-addresses-change-in-place-through-a-connect-address-cutover.md
     - ADR-9001 uv: decisions/9001-use-uv-for-package-management.md
     - ADR-9002 doit: decisions/9002-use-doit-for-task-automation.md
     - ADR-9003 ruff: decisions/9003-use-ruff-for-linting-and-formatting.md
@@ -269,6 +270,7 @@ nav:
     - Drift Remediation: guides/drift-remediation.md
     - CI/CD with Separate Config Repo: guides/ci-cd-with-separate-config-repo.md
     - Multiple Controllers: guides/multiple-controllers.md
+    - Renumbering Deployed Devices: guides/renumbering.md
     - Troubleshooting: guides/troubleshooting.md
 
   - Development:

@@ -146,6 +146,8 @@ foundry infra deployed -e <env>
 
 `-P`, `-p` and `-r` are mutually exclusive in these commands, so use one of them per run.
 
+`infra plan` and `infra apply` also take `--connect-address <provider-id>=<ip>` (repeatable), for example `--connect-address opnsense@fw-b=192.0.2.1`. It connects to a device being renumbered at its current address while the configuration already holds the new one, for this run only. Only OPNsense honours it today. See [Renumbering Deployed Devices](../guides/renumbering.md).
+
 ### Drift
 
 ```bash

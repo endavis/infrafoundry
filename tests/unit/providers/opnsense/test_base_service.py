@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from infrafoundry.core.connect_address import connect_addresses, reset_for_tests
 from infrafoundry.providers.opnsense.services._credentials import (
     API_KEY_ENV_VAR,
     API_SECRET_ENV_VAR,
@@ -151,3 +152,21 @@ class TestClientFromEnvironment:
         _write_settings(tmp_path, "prod")
         with pytest.raises(ValueError, match="No other provider settings"):
             VlanService.client_from_environment("prod", "other", tmp_path / "envs")
+
+
+class TestConnectAddressOverride:
+    @pytest.fixture(autouse=True)
+    def _reset(self) -> None:
+        reset_for_tests()
+
+    def test_override_replaces_the_host_keeping_port_and_path(self, tmp_path: Path) -> None:
+        _write_settings(tmp_path, "prod", api_url="https://198.51.100.1:8443/api")
+        with connect_addresses({"opnsense": "192.0.2.1"}):
+            client = VlanService.client_from_environment("prod", "opnsense", tmp_path / "envs")
+        assert client.base_url.startswith("https://192.0.2.1:8443")
+
+    def test_override_for_another_id_is_ignored(self, tmp_path: Path) -> None:
+        _write_settings(tmp_path, "prod", api_url="https://prod.example")
+        with connect_addresses({"opnsense@fw-b": "192.0.2.1"}):
+            client = VlanService.client_from_environment("prod", "opnsense", tmp_path / "envs")
+        assert client.base_url == "https://prod.example"

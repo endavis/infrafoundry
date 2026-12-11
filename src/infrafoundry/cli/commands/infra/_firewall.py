@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import click
 
+from infrafoundry.core.connect_address import parse_connect_addresses
 from infrafoundry.core.orchestrator import Orchestrator
 from infrafoundry.core.provider_instances import (
     INSTANCE_SPECS,
     declared_instances,
     instance_provider_id,
     qualified_provider_id,
+    split_provider_id,
 )
 
 BASE = "opnsense"
@@ -46,6 +48,48 @@ DRIFT_DEVICE_HELP = (
     "Limit drift detection to the named device(s) of provider openwrt (can be used "
     "multiple times). Combines with --provider openwrt."
 )
+
+CONNECT_ADDRESS_HELP = (
+    "Connect to a device being renumbered at its current address: <provider-id>=<ip>, for "
+    "example opnsense@fw-b=192.0.2.1 (can be used multiple times). The configuration holds "
+    "the new address; this option overrides only where the connection goes, for this run. "
+    "See docs/guides/renumbering.md."
+)
+
+
+def resolve_connect_addresses(
+    orchestrator: Orchestrator, env: str, values: tuple[str, ...]
+) -> dict[str, str]:
+    """Parse ``--connect-address`` values and check each provider id is declared.
+
+    Args:
+        orchestrator: Orchestrator whose config manager reads the environment.
+        env: Environment name.
+        values: Raw ``<provider-id>=<ip>`` values.
+
+    Returns:
+        Provider id to normalised IP literal; empty when no value is given.
+
+    Raises:
+        click.UsageError: On a malformed value or an undeclared instance.
+    """
+    if not values:
+        return {}
+    try:
+        mapping = parse_connect_addresses(values)
+    except ValueError as exc:
+        raise click.UsageError(f"--connect-address: {exc}") from exc
+    try:
+        settings = orchestrator.config_manager.load_environment(env).provider_settings
+    except (AttributeError, FileNotFoundError):
+        settings = {}
+    for provider_id in mapping:
+        base, instance = split_provider_id(provider_id)
+        if instance is not None and instance not in declared_instances(base, settings):
+            raise click.UsageError(
+                f"--connect-address: '{provider_id}' is not declared in environment '{env}'"
+            )
+    return mapping
 
 
 def expand_provider_filter(

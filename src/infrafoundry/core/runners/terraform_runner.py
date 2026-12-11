@@ -26,7 +26,7 @@ from infrafoundry.core.result_types import (
     DriftInfo,
     PlanResult,
 )
-from infrafoundry.core.runners import terraform_orphans
+from infrafoundry.core.runners import terraform_guest_addresses, terraform_orphans
 from infrafoundry.core.runners.base_runner import SKIPPED_PLAN_SUMMARY, BaseRunner
 from infrafoundry.core.ssh_options import host_key_hint
 from infrafoundry.core.terraform_outputs import resolve_output_refs
@@ -581,6 +581,9 @@ class TerraformRunner(BaseRunner):
             for target in targets:
                 cmd.extend(["-target", target])
 
+        if command in {"plan", "apply"} and in_state:
+            self._report_guest_address_changes(provider, tf_dir, env)
+
         if report_orphans and command in {"plan", "apply"} and not target_resources:
             self._check_orphans(
                 provider.name,
@@ -1077,6 +1080,37 @@ class TerraformRunner(BaseRunner):
             raise OrphanedResourceConflictError(
                 terraform_orphans.collision_message(provider_name, env_name, collisions)
             )
+
+    def _report_guest_address_changes(
+        self, provider: ProviderBase, tf_dir: Path, env_vars: dict[str, str] | None
+    ) -> None:
+        """Warn when a VM's configured IPv4 tag differs from the deployed one (#1900).
+
+        Read only and best effort: it never fails the run, and the ``terraform show -json``
+        output, which can hold secrets, is never logged.
+        """
+        try:
+            declared = terraform_guest_addresses.declared_vm_ip_tags(tf_dir)
+            if not declared:
+                return
+            result = subprocess.run(  # tool_path binary, runner-built list argv, no shell
+                [self.tool_path, "show", "-json"],
+                cwd=tf_dir,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                check=True,
+                env=env_vars,
+            )
+            changes = terraform_guest_addresses.guest_address_changes(
+                declared, terraform_guest_addresses.state_vm_ip_tags(json.loads(result.stdout))
+            )
+        except (OSError, subprocess.CalledProcessError, json.JSONDecodeError, AttributeError):
+            logger.debug("Could not compare guest addresses in %s", tf_dir)
+            return
+        if changes:
+            message = terraform_guest_addresses.guest_address_warning(provider.name, changes)
+            self.console.print("[yellow]" + escape(message) + "[/yellow]")
 
     def _state_vm_ids(self, tf_dir: Path, env_vars: dict[str, str] | None) -> dict[str, str]:
         """Return the VM id of each managed resource in state, ``{}`` if unreadable.

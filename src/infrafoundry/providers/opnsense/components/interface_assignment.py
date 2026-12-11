@@ -36,6 +36,7 @@ import logging
 from typing import Any, ClassVar
 
 from infrafoundry.core.config import ConfigManager
+from infrafoundry.core.connect_address import connect_address_for
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.types import ResourceOutcome
 
@@ -404,9 +405,11 @@ class InterfaceAssignmentManager(BaseComponentManager):
             self._load_provider_settings(env_name, provider_name),
             allow_env_override=allows_env_override(provider_name),
         )
-        if not ssh.host:
+        # During a renumbering the device is only reachable at its current address (#1900).
+        host = connect_address_for(provider_name) or ssh.host
+        if not host:
             raise RuntimeError(_SSH_PREFLIGHT_MESSAGE)
-        return build_ssh_target(ssh.host, user=ssh.user, port=ssh.port, key=ssh.key)
+        return build_ssh_target(host, user=ssh.user, port=ssh.port, key=ssh.key)
 
     @staticmethod
     def _build_outcomes(diff: Diff) -> list[ResourceOutcome]:
