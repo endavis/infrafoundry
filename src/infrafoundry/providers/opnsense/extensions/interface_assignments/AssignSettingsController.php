@@ -75,6 +75,11 @@ class AssignSettingsController extends ApiControllerBase
 
     private const BACKEND_INTERFACE_RECONFIGURE = 'interface reconfigure all';
 
+    // configd 'interface reconfigure' runs rc.configure_interface <ifname>; it needs a real
+    // interface name ('all' is not one and changes nothing), as the core
+    // Interfaces/OverviewController does (#1903).
+    private const BACKEND_INTERFACE_RECONFIGURE_ONE = 'interface reconfigure';
+
     /**
      * Add and configure a new OPT interface.
      *
@@ -172,9 +177,9 @@ class AssignSettingsController extends ApiControllerBase
             $config->save();
             error_log("{$log_prefix} Configuration saved for '{$ifname}'.");
 
-            // Trigger backend reconfigure
+            // Trigger backend reconfigure of the new interface
             $backend = new Backend();
-            $backend_result = $backend->configdRun(self::BACKEND_INTERFACE_RECONFIGURE);
+            $backend_result = $backend->configdpRun(self::BACKEND_INTERFACE_RECONFIGURE_ONE, [$ifname]);
             error_log("{$log_prefix} Backend reconfigure finished. Result: " . trim($backend_result));
 
             $result['result'] = 'saved';
@@ -292,7 +297,7 @@ class AssignSettingsController extends ApiControllerBase
             error_log("{$log_prefix} Configuration saved for '{$uuid}'.");
 
             $backend = new Backend();
-            $backend_result = $backend->configdRun(self::BACKEND_INTERFACE_RECONFIGURE);
+            $backend_result = $backend->configdpRun(self::BACKEND_INTERFACE_RECONFIGURE_ONE, [$uuid]);
             error_log("{$log_prefix} Backend reconfigure finished. Result: " . trim($backend_result));
 
             $result['result'] = 'saved';
@@ -374,7 +379,7 @@ class AssignSettingsController extends ApiControllerBase
             error_log("{$log_prefix} Configuration saved for '{$uuid}' (detach=" . ($detach ? 'true' : 'false') . ").");
 
             $backend = new Backend();
-            $backend->configdRun(self::BACKEND_INTERFACE_RECONFIGURE, $detach);
+            $backend->configdpRun(self::BACKEND_INTERFACE_RECONFIGURE_ONE, [$uuid], $detach);
 
             $result['result'] = 'saved';
             $result['ifname'] = $uuid;

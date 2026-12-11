@@ -66,7 +66,20 @@ def test_set_address_allows_lan_and_wan(php_source: str) -> None:
 
 def test_set_address_passes_detach_to_configd(php_source: str) -> None:
     body = _action_body(php_source, "setAddressAction")
-    assert "configdRun(self::BACKEND_INTERFACE_RECONFIGURE, $detach)" in body
+    assert "configdpRun(self::BACKEND_INTERFACE_RECONFIGURE_ONE, [$uuid], $detach)" in body
+
+
+@pytest.mark.parametrize(
+    ("action", "ifname"),
+    [("addItemAction", "$ifname"), ("setItemAction", "$uuid"), ("setAddressAction", "$uuid")],
+)
+def test_writes_reconfigure_the_named_interface(php_source: str, action: str, ifname: str) -> None:
+    # configd's 'interface reconfigure' runs rc.configure_interface <ifname>; with 'all'
+    # it changes nothing, which left a saved address unapplied on a live box (#1903).
+    body = _action_body(php_source, action)
+    assert f"configdpRun(self::BACKEND_INTERFACE_RECONFIGURE_ONE, [{ifname}]" in body
+    assert "configdRun(self::BACKEND_INTERFACE_RECONFIGURE" not in body
+    assert "'interface reconfigure'" in php_source
 
 
 def test_set_address_never_unsets_or_readds_the_node(php_source: str) -> None:
