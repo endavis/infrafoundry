@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797006987134,
+  "lastUpdate": 1797014542888,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -11176,6 +11176,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000010911003354764586",
             "extra": "mean: 160.1303815829826 usec\nrounds: 6646"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9e10bfe792b9a7adbf9a668416863e98bbf9e91e",
+          "message": "feat: change an opnsense interface address in place with a cutover (merges PR #1909, addresses #1903)\n\n* feat: change an opnsense interface address in place with a cutover\n\nAddresses #1903 (Part B of the ADR-0056 design).\n\n- Controller: new setAddress action for lan, wan and optN that changes\n  only ipaddr/subnet on a static-IPv4 interface, with an optional\n  detached reconfigure so the reply is sent before the address moves.\n- Address-only updates go through setAddress; other updates keep setItem.\n- Management cutover: when an update changes the address the API connects\n  through, the run needs --connect-address <id>=<current> and an api_url\n  at the new address, or it fails before any write. With them, the runner\n  applies deletes and every other change at the current address, then\n  moves the management address last, releases the override, polls until\n  the firewall answers at the new address, and only then applies virtual\n  IPs, finalization hooks and the post-apply (HA sync) hook. A cutover in\n  a run that also updates firmware is refused.\n- Static IPv4 only; static IPv6 is a follow-up (#1908).\n- Docs: opnsense provider page, renumbering guide, ADR-0014 and ADR-0056.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\n* fix: skip firmware in a cutover run and stop logging the api_url host\n\nPart of #1903.\n\n- system.firmware with update: true is a standing setting, so refusing a\n  cutover in a firmware-update run blocked every cutover on such boxes.\n  The runner now leaves system.firmware out of a run that carries a\n  management address cutover, with a printed note; it runs on the next\n  apply.\n- The api_url hostname lookup no longer logs the host, which comes from\n  the resolved credentials (CodeQL py/clear-text-logging-sensitive-data).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\n* fix: reconfigure the named interface after an assignment write\n\nPart of #1903.\n\nThe controller ran configd 'interface reconfigure all', but that action\nruns rc.configure_interface with its argument as the interface name, so\n'all' changed nothing. A live cutover saved the new address to\nconfig.xml while the interface kept the old one, and the poll timed out.\naddItem, setItem and setAddress now call\nconfigdpRun('interface reconfigure', [<ifname>]) like the core\nInterfaces OverviewController; setAddress keeps its detach flag.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T18:41:26Z",
+          "tree_id": "90f62929307c5a5765c61377ede37d5a7f1462ae",
+          "url": "https://github.com/endavis/infrafoundry/commit/9e10bfe792b9a7adbf9a668416863e98bbf9e91e"
+        },
+        "date": 1797014541284,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 81.58626488703281,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0008276947428770077",
+            "extra": "mean: 12.256965083334 msec\nrounds: 84"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12786.85526726781,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000005078305843295304",
+            "extra": "mean: 78.20531155614398 usec\nrounds: 13837"
           }
         ]
       }
