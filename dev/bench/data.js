@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797026624710,
+  "lastUpdate": 1797080958570,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -11480,6 +11480,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00001054975272294121",
             "extra": "mean: 158.07750210522994 usec\nrounds: 6650"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "57de6f9d311a5bca72218a2a009b5aafaa6ad89d",
+          "message": "feat: manage ontap network routes and move them with a management cutover (merges PR #1925, addresses #1923)\n\nAdd network.ip.route to the ONTAP provider: routes are matched by scope\n(cluster or SVM), destination and gateway, and are created or deleted,\nnever updated, so a gateway change is a create plus a delete. Deletes\nfollow the managed-set rules (ADR-0018); deleting the only cluster-scope\nroute to a destination is refused unless the plan creates a replacement.\n\nStep order: data LIFs, node management LIFs, route creates, the cluster\nmanagement LIF, then route deletes. In a --connect-address cutover the\nroute deletes run after the poll, at the new address. The management\nLIF \"outside its current subnet\" warning now fires only when no declared\ncluster-scope route has a gateway in the new subnet.\n\nThe pynetappfoundry service layer gains list_routes, create_route and\ndelete_route. The ONTAP provider page, the renumbering guide, ADR-0042\nand ADR-0056 are updated.\n\nAddresses #1923\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-12T13:08:25Z",
+          "tree_id": "16be4b100ac5aa4a50a1a2dd3dbdef2897e9a241",
+          "url": "https://github.com/endavis/infrafoundry/commit/57de6f9d311a5bca72218a2a009b5aafaa6ad89d"
+        },
+        "date": 1797080957125,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 64.31711377536364,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0008367171530769597",
+            "extra": "mean: 15.547961363637018 msec\nrounds: 66"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10570.155418865328,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000007049809618113624",
+            "extra": "mean: 94.60598831075151 usec\nrounds: 11378"
           }
         ]
       }
