@@ -99,6 +99,7 @@ class MikroTikProvider(
             "interface.vlan": ["interface.bridge"],
             "ip.address": ["interface.vlan"],
             "ip.dhcp-client": ["interface.vlan"],
+            "ip.route": ["ip.address"],
             "certificate": [],
             "ip.service": [],
             UPDATE_TYPE: [],

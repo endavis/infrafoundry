@@ -11,6 +11,7 @@ plans clean.
 
 from __future__ import annotations
 
+import ipaddress
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
@@ -48,6 +49,8 @@ class ResourceSpec:
     deletable: bool = True
     updatable: tuple[str, ...] | None = None
     """Fields that may change on an existing row; ``None`` means every field."""
+    key_defaults: dict[str, str] = field(default_factory=dict)
+    """Key fields RouterOS fills in when omitted, with the value it uses (``routing-table``)."""
 
     @property
     def path(self) -> str:
@@ -135,6 +138,19 @@ SPECS: dict[str, ResourceSpec] = {
         },
         required=("interface",),
     ),
+    "ip.route": ResourceSpec(
+        "ip.route",
+        ("dst-address", "gateway", "routing-table"),
+        {
+            "dst-address": KIND_STR,
+            "gateway": KIND_STR,
+            "routing-table": KIND_STR,
+            "distance": KIND_INT,
+            **_COMMON,
+        },
+        required=("dst-address", "gateway"),
+        key_defaults={"routing-table": "main"},
+    ),
     "certificate": ResourceSpec(
         "certificate",
         ("name",),
@@ -173,6 +189,7 @@ DEPENDENCY_ORDER: tuple[str, ...] = (
     "interface.bridge.port",
     "ip.address",
     "ip.dhcp-client",
+    "ip.route",
     "certificate",
     "ip.service",
 )
@@ -282,6 +299,8 @@ def key_of(spec: ResourceSpec, row: dict[str, Any]) -> tuple[Any, ...] | None:
     for name in spec.key_fields:
         raw = row.get(name)
         if raw is None or raw == "":
+            raw = spec.key_defaults.get(name)
+        if raw is None:
             return None
         try:
             parts.append(normalize_value(spec.fields[name], raw, name))
@@ -323,6 +342,37 @@ def desired_from_resources(resources: list[ResourceConfig]) -> list[DesiredObjec
     return desired
 
 
+ROUTE_DISTANCE_MAX = 255
+
+
+def _looks_like_address(text: str) -> bool:
+    """True when a route gateway reads as an IP address rather than an interface name."""
+    return text.replace(".", "").replace(":", "").isalnum() and (
+        ":" in text or all(part.isdigit() for part in text.split("."))
+    )
+
+
+def check_route_fields(config: dict[str, Any]) -> list[str]:
+    """Return the problems with a declared ``ip.route`` config (the values that are set)."""
+    problems: list[str] = []
+    dst = str(config.get("dst-address") or "")
+    if dst:
+        try:
+            network = ipaddress.ip_network(dst, strict=True)
+            if network.version != 4:
+                problems.append(f"'dst-address' must be an IPv4 network, got '{dst}'")
+        except ValueError:
+            problems.append(f"'dst-address' must be an IPv4 network in CIDR form, got '{dst}'")
+    gateway = str(config.get("gateway") or "")
+    if gateway and _looks_like_address(gateway):
+        try:
+            if ipaddress.ip_address(gateway).version != 4:
+                problems.append(f"'gateway' must be an IPv4 address, got '{gateway}'")
+        except ValueError:
+            problems.append(f"'gateway' is not a valid IPv4 address: '{gateway}'")
+    return problems
+
+
 def _range_ok(value: int) -> bool:
     return VLAN_MIN <= value <= VLAN_MAX
 
@@ -360,7 +410,9 @@ def check_resources(resources: list[ResourceConfig]) -> list[SchemaFinding]:
         unknown = sorted(set(config) - set(spec.fields))
         if unknown:
             error(resource, "unknown field(s): " + ", ".join(unknown))
-        needed = spec.key_fields if absent else spec.required
+        needed = tuple(n for n in spec.key_fields if n not in spec.key_defaults)
+        if not absent:
+            needed = spec.required
         missing = [name for name in needed if config.get(name) in (None, "")]
         if missing:
             error(resource, "missing required field(s): " + ", ".join(missing))
@@ -385,6 +437,8 @@ def check_resources(resources: list[ResourceConfig]) -> list[SchemaFinding]:
                 error(resource, f"'{name}' must be within {VLAN_MIN}-{VLAN_MAX}")
             elif name == "port" and not 1 <= normalized <= 65535:
                 error(resource, "'port' must be within 1-65535")
+            elif name == "distance" and not 1 <= normalized <= ROUTE_DISTANCE_MAX:
+                error(resource, f"'distance' must be within 1-{ROUTE_DISTANCE_MAX}")
             elif name == "days-valid" and not 1 <= normalized <= DAYS_VALID_MAX:
                 error(resource, f"'days-valid' must be within 1-{DAYS_VALID_MAX}")
             elif (
@@ -397,6 +451,10 @@ def check_resources(resources: list[ResourceConfig]) -> list[SchemaFinding]:
                     "'key-usage' must include 'key-cert-sign': RouterOS cannot self-sign "
                     "the certificate without it ('CA not found')",
                 )
+        if resource.type == "ip.route" and not absent:
+            for problem in check_route_fields(config):
+                error(resource, problem)
+                bad = True
         if not missing and not bad:
             key = key_of(spec, config)
             if key is not None:

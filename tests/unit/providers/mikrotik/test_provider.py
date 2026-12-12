@@ -32,6 +32,7 @@ def test_resource_types(tmp_path: Path) -> None:
         "interface.vlan",
         "ip.address",
         "ip.dhcp-client",
+        "ip.route",
         "certificate",
         "ip.service",
         "system.package.update",

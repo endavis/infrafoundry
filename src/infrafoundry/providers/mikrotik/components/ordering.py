@@ -53,6 +53,9 @@ _BVLAN = "interface.bridge.vlan"
 _VLAN = "interface.vlan"
 _ADDR = "ip.address"
 _SERVICE = "ip.service"
+_ROUTE = "ip.route"
+_DHCP = "ip.dhcp-client"
+_DEFAULT_DST = "0.0.0.0/0"
 _CERTIFICATE = "certificate"
 _MEMBER_FIELDS = ("tagged", "untagged")
 
@@ -161,7 +164,19 @@ def _touches(change: Change, path: ManagementPath, live: LiveState) -> bool:
             return first == path.bridge and path.vlan_id in change.key[1]
         case "interface.bridge.port":
             return _port_bridge(change, live) == path.bridge
+        case "ip.route":
+            return change.kind in (DELETE, UPDATE) and _gateway_on_path(change, path)
     return False
+
+
+def _gateway_on_path(change: Change, path: ManagementPath) -> bool:
+    """True when a route's live gateway lies in the subnet of the live management address."""
+    gateway = change.before.get("gateway", "")
+    try:
+        network = ipaddress.ip_interface(path.address or "").network
+        return ipaddress.ip_address(gateway) in network
+    except ValueError:
+        return False
 
 
 def _port_bridge(change: Change, live: LiveState) -> str | None:
@@ -440,4 +455,104 @@ def check_service_changes(diff: TypeDiff | None, scheme: str, api_port: int) -> 
             check.warnings.append(
                 f"ip.service '{service}' address list changes; make sure it still allows this host"
             )
+    return check
+
+
+def _route_enabled(row: Mapping[str, str]) -> bool:
+    return not _bool(row, "disabled")
+
+
+def _is_default(row: Mapping[str, str]) -> bool:
+    return row.get("dst-address") == _DEFAULT_DST
+
+
+def _table(row: Mapping[str, str]) -> str:
+    return row.get("routing-table") or "main"
+
+
+def _live_default_tables(live: LiveState) -> set[str]:
+    """Tables that hold an enabled default route now, DHCP-learned ones included."""
+    return {_table(r) for r in live.get(_ROUTE, []) if _is_default(r) and _route_enabled(r)}
+
+
+def check_route_changes(
+    diff: TypeDiff | None, live: LiveState, end: Mapping[str, list[dict[str, str]]]
+) -> PathCheck:
+    """Refuse a plan that leaves a routing table without its default route.
+
+    Deleting or disabling the last enabled ``0.0.0.0/0`` route of a table is refused unless
+    the end state still has one there. A default route a DHCP client adds counts (it shows up
+    as a dynamic row).
+
+    Args:
+        diff: The ``ip.route`` diff, or ``None``.
+        live: Live rows per type.
+        end: The end state from :func:`end_state`.
+    """
+    check = PathCheck()
+    if diff is None:
+        return check
+    remaining = {_table(r) for r in end.get(_ROUTE, []) if _is_default(r) and _route_enabled(r)}
+    dhcp = any(
+        _bool(c, "add-default-route", True) and _route_enabled(c) for c in end.get(_DHCP, [])
+    )
+    had = _live_default_tables(live)
+    for change in diff.changes:
+        row = change.before
+        if change.kind == CREATE or not row or not _is_default(row) or not _route_enabled(row):
+            continue
+        if change.kind == UPDATE and not (
+            "disabled" in change.changed and _bool(change.after, "disabled")
+        ):
+            continue
+        table = _table(row)
+        if table in had and table not in remaining and not (table == "main" and dhcp):
+            check.refusals.append(
+                f"ip.route '{change.resource_name}' is the last enabled default route in "
+                f"routing table '{table}'; removing or disabling it leaves no way off the "
+                "device's own subnets (declare its replacement first)"
+            )
+    return check
+
+
+def check_cutover_route(end: Mapping[str, list[dict[str, str]]], new_ip: IPAddress) -> PathCheck:
+    """Warn when the end state has no enabled default route via the new management subnet.
+
+    Args:
+        end: The end state from :func:`end_state`.
+        new_ip: The new management address.
+    """
+    check = PathCheck()
+    network = None
+    interface = None
+    for row in end.get(_ADDR, []):
+        try:
+            candidate = ipaddress.ip_interface(row.get("address", ""))
+        except ValueError:
+            continue
+        if new_ip in candidate.network and not _bool(row, "disabled"):
+            network, interface = candidate.network, row.get("interface")
+            break
+    if network is None:
+        return check
+    for row in end.get(_ROUTE, []):
+        if not _is_default(row) or not _route_enabled(row):
+            continue
+        try:
+            if ipaddress.ip_address(row.get("gateway", "")) in network:
+                return check
+        except ValueError:
+            continue
+    if any(
+        c.get("interface") == interface
+        and _route_enabled(c)
+        and _bool(c, "add-default-route", True)
+        for c in end.get(_DHCP, [])
+    ):
+        return check
+    check.warnings.append(
+        f"after the management address change no enabled default route points into "
+        f"{network}; the device keeps its old gateway and replies to hosts off-subnet may "
+        "not return (declare an ip.route with the new gateway)"
+    )
     return check

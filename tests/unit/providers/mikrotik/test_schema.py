@@ -28,6 +28,7 @@ VALID: list[ResourceConfig] = [
     resource("interface.vlan", "vlan99", interface="bridge", **{"vlan-id": 99}),
     resource("ip.address", "mgmt", address="192.0.2.2/24", interface="vlan99"),
     resource("ip.dhcp-client", "wan", interface="ether1"),
+    resource("ip.route", "default", **{"dst-address": "0.0.0.0/0", "gateway": "192.0.2.1"}),
     resource("certificate", "bootstrap-https", **{"common-name": "router.example.com"}),
     resource("ip.service", "www-ssl", port=443),
 ]
@@ -37,7 +38,7 @@ def _messages(resources: list[ResourceConfig]) -> str:
     return "\n".join(f.message for f in check_resources(resources))
 
 
-def test_all_seven_types_have_a_spec() -> None:
+def test_every_type_has_a_spec() -> None:
     assert set(SPECS) == {r.type for r in VALID}
 
 

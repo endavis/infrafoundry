@@ -59,6 +59,7 @@ The resource type with `.` replaced by `/` is the REST path. YAML field names ar
 | `interface.vlan` | `/rest/interface/vlan` | `name` |
 | `ip.address` | `/rest/ip/address` | `address` (CIDR); moving it to another interface is an update |
 | `ip.dhcp-client` | `/rest/ip/dhcp-client` | `interface` |
+| `ip.route` | `/rest/ip/route` | `dst-address`, `gateway` and `routing-table` (default `main`); `distance`, `comment` and `disabled` update in place, a gateway change is a create and a delete |
 | `certificate` | `/rest/certificate` | `name`; created and signed (self-signed), only `comment` changes in place, see [From `www` to HTTPS](#from-www-to-https-and-a-lets-encrypt-certificate) |
 | `ip.service` | `/rest/ip/service` | `name`; update only, never created or deleted |
 | `system.package.update` | `/rest/system/package/update` | one per environment; never applied, see [RouterOS and RouterBOARD Updates](#routeros-and-routerboard-updates) |
@@ -104,6 +105,14 @@ resources:
     config:
       address: 192.0.2.2/24
       interface: vlan99
+
+  - name: default-route
+    provider: mikrotik
+    type: ip.route
+    config:
+      dst-address: 0.0.0.0/0
+      gateway: 192.0.2.1       # an IPv4 address, or an interface name
+      distance: 1              # optional, 1-255
 
   - name: factory
     provider: mikrotik
@@ -153,6 +162,7 @@ Changes that touch the live management path sort last within D and E. The plan p
 - the management interface as a bridge port;
 - a management VLAN interface whose bridge filters, but whose bridge VLAN entry does not hold the bridge in `tagged`, or has no member port (tagged, untagged, or `pvid` equal to the VLAN);
 - a management bridge that filters with no port whose `pvid` matches the bridge's;
+- the last enabled `0.0.0.0/0` route of a routing table deleted or disabled, unless the plan creates another enabled default route in that table. A default route a DHCP client adds (a dynamic row) counts as one, and so does an enabled `ip.dhcp-client` with `add-default-route` for the `main` table;
 - the `ip.service` the provider connects through (`www` for http, `www-ssl` for https) disabled, or moved off the `api_url` port. A change to its `address` list only warns.
 
 - an `ip.service` naming a `certificate` that will not exist signed after the plan;
@@ -160,7 +170,7 @@ Changes that touch the live management path sort last within D and E. The plan p
 - `www-ssl` moved to a certificate the plan creates while `api_url` is `https` with `verify_ssl` on (a self-signed certificate cannot validate);
 - `www-ssl` or `api-ssl` moved off an installed `infrafoundry-<target>-<sha prefix>` certificate while the client validates the CA chain (the name changes on every renewal, and a self-signed certificate would lock InfraFoundry out); remove `certificate:` from the service.
 
-If the host cannot be resolved and the plan touches bridge, VLAN or address types, the plan refuses.
+If the host cannot be resolved and the plan touches bridge, VLAN, address or route types, the plan refuses.
 
 ### Changing the management address
 
@@ -171,7 +181,9 @@ foundry infra plan  -e <env> --connect-address mikrotik=192.0.2.2
 foundry infra apply -e <env> --connect-address mikrotik=192.0.2.2
 ```
 
-Here `192.0.2.2` is the address the device answers at today. With the option the run connects there while `api_url` already holds the new address (for example `198.51.100.2`), and the end-state check proves the **new** address stays reachable. The apply goes in two stages: the steps before the first one that touches the management path run at the old address; then the override is released, a client built from `api_url` waits up to 180 seconds for `ip/address` to show the new address, and the remaining steps run there. Creates sort before deletes, so the new address exists before the old one goes. If the device never answers at the new address the apply stops and says the device may still be at the old one; rerun with `--connect-address` set to the old address once it is. Without the option, a plan that deletes the address the run connects through is refused and names the option. See [Renumbering Deployed Devices](../guides/renumbering.md).
+Here `192.0.2.2` is the address the device answers at today. With the option the run connects there while `api_url` already holds the new address (for example `198.51.100.2`), and the end-state check proves the **new** address stays reachable. The apply goes in two stages: the steps before the first one that touches the management path run at the old address; then the override is released, a client built from `api_url` waits up to 180 seconds for `ip/address` to show the new address, and the remaining steps run there. Creates sort before deletes, so the new address exists before the old one goes. If the device never answers at the new address the apply stops and says the device may still be at the old one; rerun with `--connect-address` set to the old address once it is. Without the option, a plan that deletes the address the run connects through is refused and names the option.
+
+**Routes.** The gateway of the default route usually moves with the address. Declare the new `ip.route` through the new subnet and mark the old one `absent: true`, for example a default route through `198.51.100.1` replacing one through `192.0.2.1`. A route whose gateway lies in the subnet of the current management address and that is deleted or updated counts as a step that touches the management path. The order is: create the new address, create the new route (both at the old address), then the run moves to the new address, deletes the old route and the old address there. A route is created after the address that makes its gateway reachable and deleted before that address. If the upstream filters asymmetric return traffic, give the new route a lower `distance` than the old one, so it wins once both exist. The plan warns when the end state has no enabled default route through the new management subnet and no enabled `ip.dhcp-client` on that interface. A route is not deleted unless it is declared `absent: true` or was applied by InfraFoundry before. Whether RouterOS accepts a route whose gateway is not yet reachable is unverified; the order above works either way. See [Renumbering Deployed Devices](../guides/renumbering.md).
 
 !!! tip "Keep console access"
     The first apply on a device should be done with console or MAC-level access available. The refusals cover the cases the plan can see; they cannot see a firewall rule or a path outside this provider's types.

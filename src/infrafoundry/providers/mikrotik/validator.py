@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -145,9 +146,11 @@ class MikroTikValidator:
         try:
             _settings, client = self._connect()
             known = {str(r.get("name")) for r in client.get("interface")}
+            live_addresses = [str(r.get("address", "")) for r in client.get("ip/address")]
         except InfraFoundryError as exc:
             self.report.add_check("mikrotik_references", False, str(exc))
             return
+        self._check_route_gateways(resources, others, known | declared, live_addresses)
         for obj in _safe_desired(resources):
             for name in _REFERENCES.get(obj.type_name, ()):
                 target = str(obj.fields.get(name, ""))
@@ -159,11 +162,65 @@ class MikroTikValidator:
                         "is neither on the device nor declared",
                     )
 
+    def _check_route_gateways(
+        self,
+        resources: list[ResourceConfig],
+        others: list[ResourceConfig],
+        interfaces: set[str],
+        live_addresses: list[str],
+    ) -> None:
+        """Check each ``ip.route`` gateway: an interface must exist, an IP should be on-link."""
+        networks = [
+            net
+            for text in [
+                *live_addresses,
+                *(
+                    str(o.fields.get("address", ""))
+                    for o in _safe_desired([*others, *resources])
+                    if o.type_name == "ip.address" and not o.absent
+                ),
+            ]
+            if (net := _network_of(text)) is not None
+        ]
+        for obj in _safe_desired(resources):
+            if obj.type_name != "ip.route" or obj.absent:
+                continue
+            gateway = str(obj.fields.get("gateway", ""))
+            check = f"mikrotik_reference_{obj.resource_name}"
+            try:
+                ip = ipaddress.IPv4Address(gateway)
+            except ValueError:
+                if gateway not in interfaces:
+                    self.report.add_check(
+                        check,
+                        False,
+                        f"ip.route '{obj.resource_name}' gateway '{gateway}' is neither an "
+                        "IPv4 address nor an interface on the device or declared",
+                    )
+                continue
+            if not any(ip in net for net in networks):
+                self.report.add_check(
+                    check,
+                    False,
+                    f"ip.route '{obj.resource_name}' gateway {ip} is in no live or declared "
+                    "ip.address network, so RouterOS may not resolve it",
+                    level=ValidationLevel.WARNING,
+                )
+
     def _connect(self) -> tuple[MikroTikSettings, RouterOSReader]:
         if self.config_dir is None:
             raise InfraFoundryError("mikrotik: no config directory to load settings from")
         settings = load_settings(self.config_dir, self.env_config.name)
         return settings, self._client_factory(settings)
+
+
+def _network_of(text: str) -> ipaddress.IPv4Network | None:
+    """Return the IPv4 network of an ``address/prefix`` text, or ``None``."""
+    try:
+        interface = ipaddress.ip_interface(text)
+    except ValueError:
+        return None
+    return interface.network if isinstance(interface.network, ipaddress.IPv4Network) else None
 
 
 def _flatten(tree: dict[str, Any], prefix: str = "") -> set[str]:
