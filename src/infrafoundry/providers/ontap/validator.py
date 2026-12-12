@@ -13,7 +13,7 @@ from infrafoundry.core.validation import ValidationReport
 from infrafoundry.providers._netapp.ontap import OntapService, spec_hint
 from infrafoundry.secrets.resolver import sops_uri_path
 
-from . import management_schema, ntp_schema, route_schema
+from . import export_rule_schema, management_schema, ntp_schema, route_schema
 from .components.manager import default_service_factory
 from .schema import TYPE_NAME, check_resources, desired_from_resources, live_view
 from .settings import PROVIDER_NAME, OntapSettings, load_settings, settings_problems, spec_file_for
@@ -55,6 +55,7 @@ class OntapValidator:
             *management_schema.check_resources(resources),
             *route_schema.check_resources(resources),
             *ntp_schema.check_resources(resources),
+            *export_rule_schema.check_resources(resources),
         ]:
             self.report.add_check(
                 check_name=f"ontap_schema_{finding.resource}",
@@ -113,12 +114,14 @@ class OntapValidator:
             or management_schema.check_resources(resources)
             or route_schema.check_resources(resources)
             or ntp_schema.check_resources(resources)
+            or export_rule_schema.check_resources(resources)
         ):
             return
         desired = [d for d in desired_from_resources(resources) if not d.absent]
         mgmt = management_schema.desired_from_resources(resources)
         routes = [r for r in route_schema.desired_from_resources(resources) if r.svm]
-        if not desired and not mgmt and not routes:
+        rules = [r for r in export_rule_schema.desired_from_resources(resources) if not r.absent]
+        if not desired and not mgmt and not routes and not rules:
             return
         try:
             _settings, service = self._connect()
@@ -128,6 +131,14 @@ class OntapValidator:
             live_mgmt = (
                 {live_view(r)["name"] for r in service.list_management_interfaces()}
                 if mgmt
+                else set()
+            )
+            policies = (
+                {
+                    ((p.get("svm") or {}).get("name"), p.get("name"))
+                    for p in service.list_export_policies()
+                }
+                if rules
                 else set()
             )
         except InfraFoundryError as exc:
@@ -157,6 +168,15 @@ class OntapValidator:
                     False,
                     f"{route_schema.TYPE_NAME} '{route.resource_name}' references "
                     f"svm '{route.svm}', which is not on the cluster",
+                )
+
+        for rule in rules:
+            if (rule.svm, rule.policy) not in policies:
+                self.report.add_check(
+                    f"ontap_reference_{rule.resource_name}",
+                    False,
+                    f"{export_rule_schema.TYPE_NAME} '{rule.resource_name}' references export "
+                    f"policy '{rule.policy}' on svm '{rule.svm}', which is not on the cluster",
                 )
 
         for item in mgmt:

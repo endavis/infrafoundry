@@ -201,3 +201,42 @@ def test_an_ntp_schema_error_stops_reference_checks_before_any_connection() -> N
 
     report = _connect(Boom(), [ntp("n1", version="4")], refs=True)
     assert "ontap_schema_n1" in _names(report)
+
+
+def test_export_rule_schema_findings_are_reported_offline(spec_dir: Path) -> None:
+    from .conftest import export_rule
+
+    report = ValidationReport()
+    OntapValidator(make_env(_settings(spec_dir), SECRETS), report).validate_offline(
+        [export_rule("r1", clients="192.0.2.5/24")]
+    )
+    assert "ontap_schema_r1" in _names(report)
+
+
+def test_an_export_rule_schema_error_stops_reference_checks_before_any_connection() -> None:
+    from .conftest import export_rule
+
+    class Boom(FakeOntapService):
+        def list_export_policies(self) -> list[dict[str, Any]]:
+            raise AssertionError("no network call expected")
+
+    report = _connect(Boom(), [export_rule("r1", bogus="x")], refs=True)
+    assert "ontap_schema_r1" in _names(report)
+
+
+def test_an_export_rule_in_a_missing_policy_is_a_reference_finding() -> None:
+    from .conftest import export_policy_record, export_rule
+
+    fake = FakeOntapService()
+    fake.export_policies = [export_policy_record("policy2")]
+    report = _connect(fake, [export_rule("r1")], refs=True)
+    [check] = [c for c in report.results if not c.passed and "reference" in c.check_name]
+    assert "export policy 'policy1' on svm 'svm1'" in check.message
+
+
+def test_an_export_rule_in_an_existing_policy_passes() -> None:
+    from .conftest import export_policy_record, export_rule
+
+    fake = FakeOntapService()
+    fake.export_policies = [export_policy_record()]
+    assert _names(_connect(fake, [export_rule("r1")], refs=True)) == []

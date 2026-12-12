@@ -56,6 +56,13 @@ SPEC["paths"].update(
         "/cluster": {"get": {}},
         "/cluster/ntp/servers": {"get": {}, "post": {}},
         "/cluster/ntp/servers/{server}": {"get": {}, "patch": {}, "delete": {}},
+        "/protocols/nfs/export-policies": {"get": {}},
+        "/protocols/nfs/export-policies/{policy.id}/rules": {"get": {}, "post": {}},
+        "/protocols/nfs/export-policies/{policy.id}/rules/{index}": {
+            "get": {},
+            "patch": {},
+            "delete": {},
+        },
     }
 )
 ROW = {
@@ -660,4 +667,37 @@ def test_an_ntp_write_waits_for_its_job(spec_file: Path, session: FakeSession) -
         (200, {"uuid": JOB, "state": "success"}),
     ]
     service.delete_ntp_server("ntp.example.com")
+    assert [m for m, _u, _b in session.calls] == ["DELETE", "GET"]
+
+
+def test_export_rule_reads_and_writes_send_the_expected_requests(
+    spec_file: Path, session: FakeSession
+) -> None:
+    service = connect_ontap(_params(spec_file), session=session)
+    session.responses = [(200, {"records": [{"id": 12, "name": "policy1", "rules": []}]})]
+    policies = service.list_export_policies()
+    body = {"clients": [{"match": "192.0.2.0/24"}], "ro_rule": ["sys"], "rw_rule": ["sys"]}
+    session.responses = [(201, {})]
+    service.create_export_rule(12, body)
+    session.responses = [(200, {})]
+    service.update_export_rule(12, 3, {"ro_rule": ["krb5"]})
+    session.responses = [(200, {})]
+    service.delete_export_rule(12, 3)
+
+    (m1, u1, _), (m2, u2, b2), (m3, u3, b3), (m4, u4, b4) = session.calls
+    base = "https://192.0.2.1/api/protocols/nfs/export-policies"
+    assert [p["id"] for p in policies] == [12]
+    assert m1 == "GET" and u1.startswith(base) and "fields=id%2Cname%2Csvm.name%2Crules" in u1
+    assert (m2, u2, b2) == ("POST", f"{base}/12/rules", body)
+    assert (m3, u3, b3) == ("PATCH", f"{base}/12/rules/3", {"ro_rule": ["krb5"]})
+    assert (m4, u4, b4) == ("DELETE", f"{base}/12/rules/3", None)
+
+
+def test_an_export_rule_write_waits_for_its_job(spec_file: Path, session: FakeSession) -> None:
+    service = connect_ontap(_params(spec_file), session=session)
+    session.responses = [
+        (202, {"job": {"uuid": JOB, "_links": {"self": {"href": f"/api/cluster/jobs/{JOB}"}}}}),
+        (200, {"uuid": JOB, "state": "success"}),
+    ]
+    service.delete_export_rule(12, 3)
     assert [m for m, _u, _b in session.calls] == ["DELETE", "GET"]

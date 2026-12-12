@@ -6,7 +6,8 @@ against it and creates, updates or deletes LIFs, stopping at the first error. Th
 ``network.ip.management_interface`` type changes the address of the cluster and node
 management LIFs (update only, with a ``--connect-address`` cutover, #1915), and
 ``network.ip.route`` creates and deletes routes (#1923), and ``cluster.ntp.server`` creates
-and deletes NTP servers (#1927). Terraform
+and deletes NTP servers (#1927), and ``protocols.nfs.export_policy.rule`` creates, updates
+and deletes NFS export-policy rules (#1931). Terraform
 has nothing to do here; ``OntapRestRunner`` plans, applies and destroys, as for MikroTik
 (ADR-0026). Product siblings (``aiqum``, ``dii``, ``console``) share the service layer in
 ``providers/_netapp`` (ADR-0042).
@@ -33,7 +34,7 @@ from infrafoundry.core.provider_mixins import (
 )
 from infrafoundry.core.validation import ValidationReport
 
-from . import management_schema, ntp_schema, route_schema
+from . import export_rule_schema, management_schema, ntp_schema, route_schema
 from .components.certificate import OntapCertificateInstaller
 from .components.manager import OntapApplyResult, OntapManager, OntapPlan
 from .schema import SLUG, TYPE_NAME
@@ -93,6 +94,7 @@ class OntapProvider(
             management_schema.TYPE_NAME,
             route_schema.TYPE_NAME,
             ntp_schema.TYPE_NAME,
+            export_rule_schema.TYPE_NAME,
         ]
 
     @override
@@ -103,6 +105,7 @@ class OntapProvider(
             management_schema.TYPE_NAME: [],
             route_schema.TYPE_NAME: [],
             ntp_schema.TYPE_NAME: [],
+            export_rule_schema.TYPE_NAME: [],
         }
 
     @override
@@ -113,6 +116,7 @@ class OntapProvider(
             management_schema.TYPE_NAME: [f"ontap_{management_schema.SLUG}"],
             route_schema.TYPE_NAME: [f"ontap_{route_schema.SLUG}"],
             ntp_schema.TYPE_NAME: [f"ontap_{ntp_schema.SLUG}"],
+            export_rule_schema.TYPE_NAME: [f"ontap_{export_rule_schema.SLUG}"],
         }
 
     @override
@@ -252,7 +256,12 @@ class OntapProvider(
     @staticmethod
     def deletable_types() -> set[str]:
         """Return the resource types the provider can delete."""
-        return {TYPE_NAME, route_schema.TYPE_NAME, ntp_schema.TYPE_NAME}
+        return {
+            TYPE_NAME,
+            route_schema.TYPE_NAME,
+            ntp_schema.TYPE_NAME,
+            export_rule_schema.TYPE_NAME,
+        }
 
 
 def register() -> Any:
@@ -273,5 +282,6 @@ def register() -> Any:
             management_schema.TYPE_NAME,
             route_schema.TYPE_NAME,
             ntp_schema.TYPE_NAME,
+            export_rule_schema.TYPE_NAME,
         ],
     )

@@ -9,15 +9,18 @@ the same run, decides, because a POST is not idempotent.
 The management LIFs (``network.ip.management_interface``, update only) run after the data
 LIF steps: node LIFs first, the cluster LIF last. Routes (``network.ip.route``, #1923) fit
 around them: route creates run after the node LIFs and before the cluster LIF, route deletes
-run after the cluster LIF. NTP servers (``cluster.ntp.server``, #1927) run after everything
-else, because the cluster validates a new server when it is created and must already sit on
-its new subnet with its new routes. So the order is data LIFs, node LIFs, route creates,
-cluster LIF, route deletes, NTP creates, NTP deletes.
+run after the cluster LIF. NTP servers (``cluster.ntp.server``, #1927) run after that,
+because the cluster validates a new server when it is created and must already sit on its
+new subnet with its new routes. NFS export-policy rules (``protocols.nfs.export_policy.rule``,
+#1931) run last: updates, creates, then deletes from the highest index down (ONTAP renumbers
+the indexes above a deleted rule, so the lower ones stay valid). So the order is data LIFs,
+node LIFs, route creates, cluster LIF, route deletes, NTP creates, NTP deletes, export
+updates, export creates, export deletes.
 When ``--connect-address ontap=<old>`` carries the run, the cluster LIF update is the
 cutover: the run sends it, treats a lost connection as possibly applied, releases the
 override and waits for the cluster to show the new address at the configured host (#1915).
-The steps after it (the route deletes and the NTP steps) run on a fresh service at the new
-address.
+The steps after it (the route deletes, the NTP and the export-rule steps) run on a fresh
+service at the new address.
 """
 
 from __future__ import annotations
@@ -43,7 +46,7 @@ from infrafoundry.providers._netapp.ontap import (
     connect_ontap,
 )
 
-from .. import management_schema, ntp_schema, route_schema
+from .. import export_rule_schema, management_schema, ntp_schema, route_schema
 from ..schema import (
     SLUG,
     TYPE_NAME,
@@ -54,6 +57,7 @@ from ..schema import (
 )
 from ..settings import PROVIDER_NAME, OntapSettings, load_settings
 from ._managed import ManagedIndex, managed_index
+from .export_rule import ExportRuleChange, ExportRuleDiff, compute_export_rule_diff
 from .interface import (
     CREATE,
     DELETE,
@@ -132,6 +136,12 @@ class Step:
     """True for a route create or delete (``key`` is ``(svm or "", destination, gateway)``)."""
     ntp: bool = False
     """True for an NTP server create or delete (``key`` is ``(server,)``)."""
+    export_rule: bool = False
+    """True for an export-rule create, update or delete (``key`` is ``(svm, policy, clients)``)."""
+    policy_id: int | None = None
+    """The export policy id of an export-rule step."""
+    index: int | None = None
+    """The live rule index of an export-rule update or delete."""
 
 
 @dataclass
@@ -157,6 +167,9 @@ class OntapPlan:
     ntp: NtpDiff = field(default_factory=NtpDiff)
     ntp_names: dict[ntp_schema.NtpKey, str] = field(default_factory=dict)
     """Managed NTP server row names by identity key, for the outcomes of deletes."""
+    export_rules: ExportRuleDiff = field(default_factory=ExportRuleDiff)
+    export_rule_names: dict[export_rule_schema.ExportRuleKey, str] = field(default_factory=dict)
+    """Managed export-rule row names by identity key, for the outcomes of deletes."""
 
     @property
     def counts(self) -> dict[str, int]:
@@ -167,6 +180,9 @@ class OntapPlan:
         counts[DELETE] += self.routes.count(DELETE)
         counts[CREATE] += self.ntp.count(CREATE)
         counts[DELETE] += self.ntp.count(DELETE)
+        counts[CREATE] += self.export_rules.count(CREATE)
+        counts[UPDATE] += self.export_rules.count(UPDATE)
+        counts[DELETE] += self.export_rules.count(DELETE)
         return counts
 
     @property
@@ -177,6 +193,7 @@ class OntapPlan:
             or not self.management.is_empty
             or not self.routes.is_empty
             or not self.ntp.is_empty
+            or not self.export_rules.is_empty
         )
 
     @property
@@ -189,6 +206,8 @@ class OntapPlan:
             kept[route_schema.TYPE_NAME] = self.routes.unmanaged
         if self.ntp.unmanaged:
             kept[ntp_schema.TYPE_NAME] = self.ntp.unmanaged
+        if self.export_rules.unmanaged:
+            kept[export_rule_schema.TYPE_NAME] = self.export_rules.unmanaged
         return kept
 
     def summary_lines(self) -> list[str]:
@@ -219,6 +238,15 @@ class OntapPlan:
             )
             if self.ntp.unmanaged:
                 text += f", {len(self.ntp.unmanaged)} unmanaged (kept)"
+            lines.append(text)
+        if not self.export_rules.is_empty or self.export_rules.unmanaged:
+            text = (
+                f"{export_rule_schema.TYPE_NAME}: {self.export_rules.count(CREATE)} to create, "
+                f"{self.export_rules.count(UPDATE)} to update, "
+                f"{self.export_rules.count(DELETE)} to delete"
+            )
+            if self.export_rules.unmanaged:
+                text += f", {len(self.export_rules.unmanaged)} unmanaged (kept)"
             lines.append(text)
         return lines
 
@@ -334,6 +362,42 @@ def build_ntp_steps(changes: list[NtpChange]) -> list[Step]:
     return creates + deletes
 
 
+def build_export_rule_steps(changes: list[ExportRuleChange]) -> list[Step]:
+    """Turn export-rule changes into steps: updates, creates, then deletes by highest index."""
+    updates: list[Step] = []
+    creates: list[Step] = []
+    deletes: list[ExportRuleChange] = []
+    for change in changes:
+        if change.kind == DELETE:
+            deletes.append(change)
+        elif change.kind == UPDATE:
+            updates.append(_export_step(change, "update"))
+        else:
+            creates.append(_export_step(change, "create"))
+    deletes.sort(key=lambda c: (c.policy_id or 0, -(c.index or 0)))
+    return updates + creates + [_export_step(c, "delete") for c in deletes]
+
+
+def _export_step(change: ExportRuleChange, part: str) -> Step:
+    return Step(
+        change.kind,
+        change.resource_name,
+        change.key,
+        part,
+        None,
+        change.fields,
+        export_rule=True,
+        policy_id=change.policy_id,
+        index=change.index,
+    )
+
+
+def _export_key(key: tuple[str, ...]) -> export_rule_schema.ExportRuleKey:
+    """Narrow an export-rule step's key to ``(svm, policy, clients)``."""
+    svm, policy, clients = key
+    return (svm, policy, clients)
+
+
 def _route_key(key: tuple[str, ...]) -> route_schema.RouteKey:
     """Narrow a route step's key to ``(svm, destination, gateway)``."""
     svm, destination, gateway = key
@@ -342,6 +406,12 @@ def _route_key(key: tuple[str, ...]) -> route_schema.RouteKey:
 
 def _step_meta(step: Step) -> tuple[str, str, str]:
     """Return ``(type name, slug, label)`` for a step."""
+    if step.export_rule:
+        return (
+            export_rule_schema.TYPE_NAME,
+            export_rule_schema.SLUG,
+            export_rule_schema.export_rule_label(_export_key(step.key)),
+        )
     if step.ntp:
         return ntp_schema.TYPE_NAME, ntp_schema.SLUG, step.key[0]
     if step.route:
@@ -403,8 +473,9 @@ def _outcomes(
     names: dict[tuple[str, str], str],
     route_names: dict[route_schema.RouteKey, str] | None = None,
     ntp_names: dict[ntp_schema.NtpKey, str] | None = None,
+    export_rule_names: dict[export_rule_schema.ExportRuleKey, str] | None = None,
 ) -> list[ResourceOutcome]:
-    """One outcome per LIF, route or NTP server: create beats delete beats update."""
+    """One outcome per LIF, route, NTP server or export rule: create beats delete beats update."""
     best: dict[tuple[str, tuple[str, ...]], Step] = {}
     for step in steps:
         ident = (_step_meta(step)[0], step.key)
@@ -414,7 +485,10 @@ def _outcomes(
     outcomes: list[ResourceOutcome] = []
     for (_, key), step in best.items():
         name = step.resource_name
-        if step.kind == DELETE and step.ntp:
+        if step.kind == DELETE and step.export_rule:
+            if name == _step_meta(step)[2]:
+                name = (export_rule_names or {}).get(_export_key(key), name)
+        elif step.kind == DELETE and step.ntp:
             if name == _step_meta(step)[2]:
                 name = (ntp_names or {}).get((key[0],), name)
         elif step.kind == DELETE and step.route:
@@ -532,6 +606,12 @@ class OntapManager:
             if route_wanted is None or n.resource_name in route_wanted
         ]
         self._plan_ntp(env_name, ntp_servers, plan, add_only, managed_resources)
+        export_rules = [
+            x
+            for x in export_rule_schema.desired_from_resources(resources)
+            if route_wanted is None or x.resource_name in route_wanted
+        ]
+        self._plan_export_rules(env_name, export_rules, plan, add_only, managed_resources)
         return self._finish(plan)
 
     def _plan_routes(
@@ -592,6 +672,35 @@ class OntapManager:
             report_unmanaged=bool(desired),
         )
 
+    def _plan_export_rules(
+        self,
+        env_name: str,
+        desired: list[export_rule_schema.DesiredExportRule],
+        plan: OntapPlan,
+        add_only: bool,
+        managed_resources: Mapping[str, list[ResourceConfig]] | None,
+    ) -> None:
+        """Diff the declared export rules; the cluster is read only when one is in play."""
+        managed = (
+            managed_resources.get(export_rule_schema.TYPE_NAME, [])
+            if managed_resources is not None
+            else None
+        )
+        index: ManagedIndex[export_rule_schema.ExportRuleKey] = managed_index(
+            managed, parse=export_rule_schema.desired_from_resources
+        )
+        if not desired and not index.names:
+            return
+        plan.export_rule_names = index.names
+        _, service = self._service(env_name)
+        plan.export_rules = compute_export_rule_diff(
+            desired,
+            service.list_export_policies(),
+            add_only=add_only,
+            managed_keys=set(index.names) if managed_resources is not None else None,
+            report_scopes={(d.svm, d.policy) for d in desired},
+        )
+
     def _plan_management(
         self,
         env_name: str,
@@ -645,15 +754,18 @@ class OntapManager:
             + cluster_steps
             + route_deletes
             + build_ntp_steps(plan.ntp.changes)
+            + build_export_rule_steps(plan.export_rules.changes)
         )
         plan.warnings.extend(plan.diff.warnings)
         plan.warnings.extend(plan.management.warnings)
         plan.warnings.extend(plan.routes.warnings)
         plan.warnings.extend(plan.ntp.warnings)
+        plan.warnings.extend(plan.export_rules.warnings)
         plan.refusals.extend(plan.diff.refusals)
         plan.refusals.extend(plan.management.refusals)
         plan.refusals.extend(plan.routes.refusals)
         plan.refusals.extend(plan.ntp.refusals)
+        plan.refusals.extend(plan.export_rules.refusals)
         return plan
 
     def plan_destroy(
@@ -683,9 +795,14 @@ class OntapManager:
         ntp_servers = [n for n in ntp_schema.desired_from_resources(resources) if not n.absent]
         if target_resources:
             ntp_servers = [n for n in ntp_servers if n.resource_name in set(target_resources)]
+        export_rules = [
+            x for x in export_rule_schema.desired_from_resources(resources) if not x.absent
+        ]
+        if target_resources:
+            export_rules = [x for x in export_rules if x.resource_name in set(target_resources)]
         plan = OntapPlan(resources=list(resources), add_only=True)
         svms = sorted({d.svm for d in desired})
-        if not svms and not routes and not ntp_servers:
+        if not svms and not routes and not ntp_servers and not export_rules:
             return plan
         settings, service = self._service(env_name)
         if svms:
@@ -721,6 +838,22 @@ class OntapManager:
                     plan.ntp.changes.append(
                         NtpChange(DELETE, server.key, server.resource_name, found_ntp)
                     )
+        if export_rules:
+            live_rules = _live_export_rules(service.list_export_policies())
+            for rule in export_rules:
+                found_rule = live_rules.get(rule.key)
+                if found_rule is not None:
+                    plan.export_rules.changes.append(
+                        ExportRuleChange(
+                            DELETE,
+                            rule.key,
+                            rule.resource_name,
+                            found_rule["policy_id"],
+                            found_rule["index"],
+                            {},
+                            found_rule,
+                        )
+                    )
         return self._finish(plan)
 
     def apply(self, env_name: str, plan: OntapPlan) -> OntapApplyResult:
@@ -744,7 +877,13 @@ class OntapManager:
                 self._run(service, plan.steps, result)
             else:
                 self._run_cutover(env_name, service, plan, result)
-        result.outcomes = _outcomes(result.completed, plan.names, plan.route_names, plan.ntp_names)
+        result.outcomes = _outcomes(
+            result.completed,
+            plan.names,
+            plan.route_names,
+            plan.ntp_names,
+            plan.export_rule_names,
+        )
         result.counts = {
             kind: sum(1 for o in result.outcomes if o.action == kind)
             for kind in (CREATE, UPDATE, DELETE)
@@ -756,7 +895,18 @@ class OntapManager:
     @staticmethod
     def _send(service: OntapService, step: Step) -> None:
         """Send one step to the cluster."""
-        if step.ntp:
+        if step.export_rule:
+            if step.policy_id is None:
+                raise OntapError(f"{step.kind} step has no export policy id")
+            if step.kind == CREATE:
+                service.create_export_rule(step.policy_id, step.fields)
+            elif step.index is None:
+                raise OntapError(f"{step.kind} step has no export rule index")
+            elif step.kind == UPDATE:
+                service.update_export_rule(step.policy_id, step.index, step.fields)
+            else:
+                service.delete_export_rule(step.policy_id, step.index)
+        elif step.ntp:
             if step.kind == CREATE:
                 service.create_ntp_server(step.fields["server"])
             else:
@@ -812,8 +962,8 @@ class OntapManager:
 
         A lost connection on the cutover step is taken as possibly applied; the run then
         releases the override and waits for the cluster to show the new address at the
-        configured host. The steps after it (the route deletes and the NTP steps) run on a
-        fresh service at that address.
+        configured host. The steps after it (the route deletes, the NTP and the export-rule
+        steps) run on a fresh service at that address.
         """
         if plan.cutover is None:
             return
@@ -887,6 +1037,11 @@ class OntapManager:
         released.extend(
             OntapManager._released_of(plan, ntp_schema.TYPE_NAME, ntp_schema.desired_from_resources)
         )
+        released.extend(
+            OntapManager._released_of(
+                plan, export_rule_schema.TYPE_NAME, export_rule_schema.desired_from_resources
+            )
+        )
         # Management LIFs are never deleted; a row that left the YAML is only released.
         mgmt_rows = plan.managed_resources.get(management_schema.TYPE_NAME, [])
         mgmt_names = {r.name for r in plan.resources if r.type == management_schema.TYPE_NAME}
@@ -948,7 +1103,10 @@ class OntapManager:
         mgmt = management_schema.desired_from_resources(resources)
         routes = [r for r in route_schema.desired_from_resources(resources) if not r.absent]
         ntp_servers = [n for n in ntp_schema.desired_from_resources(resources) if not n.absent]
-        if not svms and not mgmt and not routes and not ntp_servers:
+        export_rules = [
+            x for x in export_rule_schema.desired_from_resources(resources) if not x.absent
+        ]
+        if not svms and not mgmt and not routes and not ntp_servers and not export_rules:
             return {}
         _, service = self._service(env_name)
         ids: dict[str, str] = {}
@@ -982,7 +1140,26 @@ class OntapManager:
         if ntp_servers:
             live_ntp = _live_ntp(service.list_ntp_servers())
             ids.update({n.resource_name: n.server for n in ntp_servers if n.key in live_ntp})
+        if export_rules:
+            live_rules = _live_export_rules(service.list_export_policies())
+            ids.update(
+                {
+                    x.resource_name: export_rule_schema.export_rule_label(x.key)
+                    for x in export_rules
+                    if x.key in live_rules
+                }
+            )
         return ids
+
+
+def _live_export_rules(
+    policies: list[dict[str, Any]],
+) -> dict[export_rule_schema.ExportRuleKey, dict[str, Any]]:
+    """Index the live export rules by identity (the lowest index wins), as views."""
+    views: dict[export_rule_schema.ExportRuleKey, dict[str, Any]] = {}
+    for view in sorted(export_rule_schema.live_rules(policies), key=lambda v: v["index"] or 0):
+        views.setdefault((view["svm"], view["policy"], ",".join(view["clients"])), view)
+    return views
 
 
 def _live_ntp(rows: list[dict[str, Any]]) -> dict[ntp_schema.NtpKey, dict[str, Any]]:

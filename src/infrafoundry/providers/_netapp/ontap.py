@@ -116,6 +116,22 @@ class OntapService(Protocol):
         """Remove an external NTP server."""
         ...
 
+    def list_export_policies(self) -> list[dict[str, Any]]:
+        """Return the NFS export policies (``id``, ``name``, ``svm.name``) with their rules."""
+        ...
+
+    def create_export_rule(self, policy_id: int, body: dict[str, Any]) -> None:
+        """Append a rule to an export policy (``clients`` as ``[{"match": ...}]`` plus fields)."""
+        ...
+
+    def update_export_rule(self, policy_id: int, index: int, body: dict[str, Any]) -> None:
+        """Change fields of the rule at ``index`` in an export policy."""
+        ...
+
+    def delete_export_rule(self, policy_id: int, index: int) -> None:
+        """Delete the rule at ``index`` from an export policy."""
+        ...
+
     def cluster_info(self) -> dict[str, Any]:
         """Return the cluster ``name`` and ``version`` record."""
         ...
@@ -385,6 +401,50 @@ class PynetappOntapService:
                 JobTracker.from_response(response, self._client).wait()
         except Exception as exc:
             raise self._translate(exc) from None
+
+    _EXPORT_POLICIES = "/protocols/nfs/export-policies"
+    _EXPORT_RULES = "/protocols/nfs/export-policies/{policy.id}/rules"
+
+    def list_export_policies(self) -> list[dict[str, Any]]:
+        """Return the NFS export policies (``id``, ``name``, ``svm.name``) with their rules."""
+        try:
+            response = self._client.get_all_records(
+                self._EXPORT_POLICIES, query_params={"fields": "id,name,svm.name,rules"}
+            )
+        except Exception as exc:
+            raise self._translate(exc) from None
+        return [r for r in response.get("records", []) if isinstance(r, dict)]
+
+    def _export_rule_call(
+        self,
+        path: str,
+        method: str,
+        path_params: dict[str, Any],
+        body: dict[str, Any] | None = None,
+    ) -> None:
+        try:
+            response = self._client.call_endpoint(
+                path, method=method, path_params=path_params, body=body
+            )
+            self._wait_if_job(response)
+        except Exception as exc:
+            raise self._translate(exc) from None
+
+    def create_export_rule(self, policy_id: int, body: dict[str, Any]) -> None:
+        """Append a rule to an export policy (one POST)."""
+        self._export_rule_call(self._EXPORT_RULES, "POST", {"policy.id": policy_id}, body)
+
+    def update_export_rule(self, policy_id: int, index: int, body: dict[str, Any]) -> None:
+        """Change fields of the rule at ``index`` (one PATCH)."""
+        self._export_rule_call(
+            self._EXPORT_RULES + "/{index}", "PATCH", {"policy.id": policy_id, "index": index}, body
+        )
+
+    def delete_export_rule(self, policy_id: int, index: int) -> None:
+        """Delete the rule at ``index`` (one DELETE)."""
+        self._export_rule_call(
+            self._EXPORT_RULES + "/{index}", "DELETE", {"policy.id": policy_id, "index": index}
+        )
 
     def cluster_info(self) -> dict[str, Any]:
         """Return the cluster ``name`` and ``version`` record."""
