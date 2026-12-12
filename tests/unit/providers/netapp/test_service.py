@@ -54,6 +54,8 @@ SPEC["paths"].update(
         "/svm/svms": {"get": {}},
         "/cluster/jobs/{uuid}": {"get": {}},
         "/cluster": {"get": {}},
+        "/cluster/ntp/servers": {"get": {}, "post": {}},
+        "/cluster/ntp/servers/{server}": {"get": {}, "patch": {}, "delete": {}},
     }
 )
 ROW = {
@@ -626,4 +628,36 @@ def test_a_route_write_waits_for_its_job(spec_file: Path, session: FakeSession) 
         (200, {"uuid": JOB, "state": "success"}),
     ]
     service.delete_route("r1")
+    assert [m for m, _u, _b in session.calls] == ["DELETE", "GET"]
+
+
+def test_ntp_reads_and_writes_send_the_expected_requests(
+    spec_file: Path, session: FakeSession
+) -> None:
+    service = connect_ontap(_params(spec_file), session=session)
+    session.responses = [(200, {"records": [{"server": "192.0.2.123", "version": "auto"}]})]
+    rows = service.list_ntp_servers()
+    session.responses = [(201, {})]
+    service.create_ntp_server("192.0.2.123")
+    session.responses = [(200, {})]
+    service.delete_ntp_server("192.0.2.123")
+
+    (m1, u1, _), (m2, u2, b2), (m3, u3, b3) = session.calls
+    assert [r["server"] for r in rows] == ["192.0.2.123"]
+    assert (m1, u1) == ("GET", "https://192.0.2.1/api/cluster/ntp/servers?fields=*")
+    assert (m2, u2, b2) == (
+        "POST",
+        "https://192.0.2.1/api/cluster/ntp/servers",
+        {"server": "192.0.2.123"},
+    )
+    assert (m3, u3, b3) == ("DELETE", "https://192.0.2.1/api/cluster/ntp/servers/192.0.2.123", None)
+
+
+def test_an_ntp_write_waits_for_its_job(spec_file: Path, session: FakeSession) -> None:
+    service = connect_ontap(_params(spec_file), session=session)
+    session.responses = [
+        (202, {"job": {"uuid": JOB, "_links": {"self": {"href": f"/api/cluster/jobs/{JOB}"}}}}),
+        (200, {"uuid": JOB, "state": "success"}),
+    ]
+    service.delete_ntp_server("ntp.example.com")
     assert [m for m, _u, _b in session.calls] == ["DELETE", "GET"]

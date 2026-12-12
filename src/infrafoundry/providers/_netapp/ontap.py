@@ -104,6 +104,18 @@ class OntapService(Protocol):
         """Delete an IP route."""
         ...
 
+    def list_ntp_servers(self) -> list[dict[str, Any]]:
+        """Return the cluster's external NTP servers as REST records."""
+        ...
+
+    def create_ntp_server(self, server: str) -> None:
+        """Add an external NTP server (one POST; the cluster validates it)."""
+        ...
+
+    def delete_ntp_server(self, server: str) -> None:
+        """Remove an external NTP server."""
+        ...
+
     def cluster_info(self) -> dict[str, Any]:
         """Return the cluster ``name`` and ``version`` record."""
         ...
@@ -335,6 +347,40 @@ class PynetappOntapService:
 
         try:
             response = Mutation(OntapNetworkRoute, self._client).delete(uuid)
+            if isinstance(response, dict) and "job" in response:
+                JobTracker.from_response(response, self._client).wait()
+        except Exception as exc:
+            raise self._translate(exc) from None
+
+    def list_ntp_servers(self) -> list[dict[str, Any]]:
+        """Return the cluster's external NTP servers as REST records."""
+        from pynetappfoundry.models.ontap.cluster.ntp.servers.model import OntapNtpServer
+        from pynetappfoundry.query.queryset import QuerySet
+
+        try:
+            query = QuerySet(OntapNtpServer, self._client, config=self._config)
+            return [m.model_dump() for m in query.all()]
+        except Exception as exc:
+            raise self._translate(exc) from None
+
+    def create_ntp_server(self, server: str) -> None:
+        """Add an external NTP server (one POST)."""
+        from pynetappfoundry.models.ontap.cluster.ntp.servers.model import OntapNtpServer
+        from pynetappfoundry.query.mutation import Mutation
+
+        try:
+            Mutation(OntapNtpServer, self._client).create(poll=True, server=server)
+        except Exception as exc:
+            raise self._translate(exc) from None
+
+    def delete_ntp_server(self, server: str) -> None:
+        """Remove an external NTP server, waiting for the job when the cluster starts one."""
+        from pynetappfoundry.models.ontap.cluster.ntp.servers.model import OntapNtpServer
+        from pynetappfoundry.query.job import JobTracker
+        from pynetappfoundry.query.mutation import Mutation
+
+        try:
+            response = Mutation(OntapNtpServer, self._client).delete(server)
             if isinstance(response, dict) and "job" in response:
                 JobTracker.from_response(response, self._client).wait()
         except Exception as exc:

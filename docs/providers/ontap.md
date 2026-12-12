@@ -69,7 +69,7 @@ Credentials and the pin are held in memory for the run. pynetappfoundry's own co
 
 ## Resources
 
-Three resource types: `network.ip.interface`, a data LIF in an SVM, `network.ip.management_interface`, a cluster or node management LIF (update only, see [Changing the management address](#changing-the-management-address)), and `network.ip.route`, a static route (create and delete only).
+Four resource types: `network.ip.interface`, a data LIF in an SVM, `network.ip.management_interface`, a cluster or node management LIF (update only, see [Changing the management address](#changing-the-management-address)), `network.ip.route`, a static route (create and delete only), and `cluster.ntp.server`, an external NTP server (create and delete only).
 
 ```yaml
 resources:
@@ -166,11 +166,42 @@ resources:
 | `gateway` | Required. An address of the same family as `destination`. Part of the identity. |
 | `absent` | `true` deletes the route. It carries only `svm`, `destination` and `gateway`. |
 
+An NTP server:
+
+```yaml
+resources:
+  - name: ntp-primary
+    type: cluster.ntp.server
+    provider: ontap
+    config:
+      server: 198.51.100.123
+
+  - name: ntp-secondary
+    type: cluster.ntp.server
+    provider: ontap
+    config:
+      server: ntp.example.com
+
+  - name: ntp-retired
+    type: cluster.ntp.server
+    provider: ontap
+    config:
+      server: 192.0.2.123
+      absent: true                 # delete it
+```
+
+| Field | Meaning |
+| :-- | :-- |
+| `server` | Required. An IP address or a host name. An IP address is made canonical, a host name is lowercased and loses a trailing dot. This is the identity. |
+| `absent` | `true` deletes the server. It carries only `server`. |
+
 ## Identity and deletes
 
 A LIF is matched by (`svm`, `name`). Only SVM-scoped LIFs are considered for data LIFs, and moving a LIF to another SVM is a delete plus a create.
 
 A route is matched by (scope, `destination`, `gateway`), where the scope is the `svm` or the cluster. Routes are created and deleted, never updated, so changing the gateway of a route is a create of the new route plus a delete of the old one. The managed-set and `absent: true` rules below apply to routes too.
+
+An NTP server is matched by its normalized `server`. NTP servers are created and deleted, never updated, so changing a server address is a create of the new server plus a delete of the old one. The managed-set and `absent: true` rules below apply to them too. Undeclared servers are listed as `unmanaged (kept)` only when the YAML declares at least one NTP server.
 
 Undeclared LIFs are kept and listed in the plan as `unmanaged (kept)`, but only for SVMs your YAML mentions. InfraFoundry deletes a LIF it did not find in the YAML only when it applied that LIF before and the YAML no longer declares it (the managed set, [ADR-0018](../decisions/0018-opnsense-direct-api-deletes-are-limited-to-the-managed-set.md)), or when you set `absent: true`. A filtered run (`--resource`) and a drift run only add and update, never delete.
 
@@ -188,7 +219,7 @@ Create is read-first: a LIF is created only when the plan, built from a read of 
 
 ## What is not managed yet
 
-Data LIFs, the address of the management LIFs and static routes. Broadcast domains, SVMs, volumes and the other ONTAP objects are not managed by this provider yet. Creating the cluster from the console stays with Ansible.
+Data LIFs, the address of the management LIFs, static routes and NTP server addresses. The NTP version and authentication keys are not managed. Broadcast domains, SVMs, volumes and the other ONTAP objects are not managed by this provider yet. Creating the cluster from the console stays with Ansible.
 
 ## Changing the management address
 
@@ -199,11 +230,11 @@ foundry infra plan -e <env> --connect-address ontap=192.0.2.1
 foundry infra apply -e <env> --connect-address ontap=192.0.2.1
 ```
 
-The run connects at the old address and applies the data LIF steps, then the node management LIFs, then the route creates, then the cluster management LIF, and the route deletes last. ONTAP may drop the connection while the cluster LIF moves; the run treats that as possibly applied. It then releases the override and waits (up to three minutes) until the cluster lists the LIF at the new address, reached through the configured `host`. If it does not appear, the error says how to rerun.
+The run connects at the old address and applies the data LIF steps, then the node management LIFs, then the route creates, then the cluster management LIF, then the route deletes, and the NTP servers last (creates, then deletes). ONTAP may drop the connection while the cluster LIF moves; the run treats that as possibly applied. It then releases the override and waits (up to three minutes) until the cluster lists the LIF at the new address, reached through the configured `host`. If it does not appear, the error says how to rerun.
 
 While connecting by IP, a certificate installed by InfraFoundry or a `tls_fingerprint` pin works as usual. With `verify_ssl: true` or `ca_bundle` and a DNS `host`, the certificate is checked against that host name instead of the IP.
 
-When the cluster moves to another subnet, declare the new routes (for example the cluster-scope default route through the new gateway) and the old ones with `absent: true`, or change the gateway of a route InfraFoundry applied. The route creates run after the node LIFs and before the cluster LIF, so the new default route exists when the controller is reached at the new address. The old routes are deleted only after the run reaches the cluster at the new address. Move a node management LIF into the new subnet in the same run, so the gateway of the cluster-scope route is already reachable. See [Renumbering Deployed Devices](../guides/renumbering.md).
+When the cluster moves to another subnet, declare the new routes (for example the cluster-scope default route through the new gateway) and the old ones with `absent: true`, or change the gateway of a route InfraFoundry applied. The route creates run after the node LIFs and before the cluster LIF, so the new default route exists when the controller is reached at the new address. The old routes are deleted only after the run reaches the cluster at the new address. Move a node management LIF into the new subnet in the same run, so the gateway of the cluster-scope route is already reachable. NTP servers (`cluster.ntp.server`) run after the route deletes, at the new address: the cluster checks that a new server is reachable when it creates it, so it must already sit on the new subnet with its new routes. See [Renumbering Deployed Devices](../guides/renumbering.md).
 
 ## Install target for certificates
 
