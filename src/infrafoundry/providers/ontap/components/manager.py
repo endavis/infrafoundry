@@ -7,10 +7,13 @@ the declared LIFs that exist. Create is read-first: the plan, built from the liv
 the same run, decides, because a POST is not idempotent.
 
 The management LIFs (``network.ip.management_interface``, update only) run after the data
-LIF steps: node LIFs first, the cluster LIF last. When ``--connect-address ontap=<old>``
-carries the run, the cluster LIF update is the cutover: the run sends it, treats a lost
-connection as possibly applied, releases the override and waits for the cluster to show the
-new address at the configured host (#1915).
+LIF steps: node LIFs first, the cluster LIF last. Routes (``network.ip.route``, #1923) fit
+around them: route creates run after the node LIFs and before the cluster LIF, route deletes
+run last. So the order is data LIFs, node LIFs, route creates, cluster LIF, route deletes.
+When ``--connect-address ontap=<old>`` carries the run, the cluster LIF update is the
+cutover: the run sends it, treats a lost connection as possibly applied, releases the
+override and waits for the cluster to show the new address at the configured host (#1915).
+The steps after it (the route deletes) run on a fresh service at the new address.
 """
 
 from __future__ import annotations
@@ -19,7 +22,7 @@ import ipaddress
 import logging
 import socket
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -36,7 +39,7 @@ from infrafoundry.providers._netapp.ontap import (
     connect_ontap,
 )
 
-from .. import management_schema
+from .. import management_schema, route_schema
 from ..schema import (
     SLUG,
     TYPE_NAME,
@@ -46,7 +49,7 @@ from ..schema import (
     to_api_kwargs,
 )
 from ..settings import PROVIDER_NAME, OntapSettings, load_settings
-from ._managed import managed_index
+from ._managed import ManagedIndex, managed_index
 from .interface import (
     CREATE,
     DELETE,
@@ -58,6 +61,12 @@ from .interface import (
     lockout_refusals,
 )
 from .management import ManagementChange, ManagementDiff, compute_management_diff
+from .route import (
+    RouteChange,
+    RouteDiff,
+    compute_route_diff,
+    route_lockout_refusals,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -104,7 +113,7 @@ class Step:
 
     kind: str
     resource_name: str
-    key: tuple[str, str]
+    key: tuple[str, ...]
     part: str
     """What changes: ``interface`` (create, delete), ``settings``, ``address`` or ``home``."""
     uuid: str | None = None
@@ -114,6 +123,8 @@ class Step:
     """True for a management LIF update (``key`` is ``(role, name)``)."""
     cutover: bool = False
     """True for the cluster LIF update that moves the management connection."""
+    route: bool = False
+    """True for a route create or delete (``key`` is ``(svm or "", destination, gateway)``)."""
 
 
 @dataclass
@@ -133,23 +144,33 @@ class OntapPlan:
     management: ManagementDiff = field(default_factory=ManagementDiff)
     cutover: tuple[str, str] | None = None
     """``(old, new)`` addresses when ``--connect-address`` moves the cluster LIF."""
+    routes: RouteDiff = field(default_factory=RouteDiff)
+    route_names: dict[route_schema.RouteKey, str] = field(default_factory=dict)
+    """Managed route row names by identity key, for the outcomes of deletes."""
 
     @property
     def counts(self) -> dict[str, int]:
         """Number of creates, updates and deletes."""
         counts = {kind: self.diff.count(kind) for kind in (CREATE, UPDATE, DELETE)}
         counts[UPDATE] += len(self.management.changes)
+        counts[CREATE] += self.routes.count(CREATE)
+        counts[DELETE] += self.routes.count(DELETE)
         return counts
 
     @property
     def has_changes(self) -> bool:
         """True when there is a change."""
-        return not self.diff.is_empty or not self.management.is_empty
+        return not self.diff.is_empty or not self.management.is_empty or not self.routes.is_empty
 
     @property
     def unmanaged(self) -> dict[str, list[str]]:
-        """Undeclared live LIFs that stay."""
-        return {TYPE_NAME: self.diff.unmanaged} if self.diff.unmanaged else {}
+        """Undeclared live LIFs and routes that stay."""
+        kept: dict[str, list[str]] = {}
+        if self.diff.unmanaged:
+            kept[TYPE_NAME] = self.diff.unmanaged
+        if self.routes.unmanaged:
+            kept[route_schema.TYPE_NAME] = self.routes.unmanaged
+        return kept
 
     def summary_lines(self) -> list[str]:
         """One line with the counts and the kept LIFs; empty when there is nothing to say."""
@@ -164,6 +185,14 @@ class OntapPlan:
             lines.append(text)
         if not self.management.is_empty:
             lines.append(f"{management_schema.TYPE_NAME}: {len(self.management.changes)} to update")
+        if not self.routes.is_empty or self.routes.unmanaged:
+            text = (
+                f"{route_schema.TYPE_NAME}: {self.routes.count(CREATE)} to create, "
+                f"{self.routes.count(DELETE)} to delete"
+            )
+            if self.routes.unmanaged:
+                text += f", {len(self.routes.unmanaged)} unmanaged (kept)"
+            lines.append(text)
         return lines
 
 
@@ -237,6 +266,51 @@ def build_management_steps(changes: list[ManagementChange], cutover: str | None)
     return steps
 
 
+def build_route_steps(changes: list[RouteChange]) -> tuple[list[Step], list[Step]]:
+    """Turn route changes into ``(creates, deletes)`` steps."""
+    creates: list[Step] = []
+    deletes: list[Step] = []
+    for change in changes:
+        if change.kind == DELETE:
+            deletes.append(
+                Step(DELETE, change.resource_name, change.key, "route", change.uuid, route=True)
+            )
+            continue
+        svm, destination, gateway = change.key
+        route = route_schema.DesiredRoute(change.resource_name, svm, destination, gateway)
+        creates.append(
+            Step(
+                CREATE,
+                change.resource_name,
+                change.key,
+                "route",
+                None,
+                route_schema.to_api_kwargs(route),
+                route=True,
+            )
+        )
+    return creates, deletes
+
+
+def _route_key(key: tuple[str, ...]) -> route_schema.RouteKey:
+    """Narrow a route step's key to ``(svm, destination, gateway)``."""
+    svm, destination, gateway = key
+    return (svm, destination, gateway)
+
+
+def _step_meta(step: Step) -> tuple[str, str, str]:
+    """Return ``(type name, slug, label)`` for a step."""
+    if step.route:
+        return (
+            route_schema.TYPE_NAME,
+            route_schema.SLUG,
+            route_schema.route_label(_route_key(step.key)),
+        )
+    if step.management:
+        return management_schema.TYPE_NAME, management_schema.SLUG, "/".join(step.key)
+    return TYPE_NAME, SLUG, "/".join(step.key)
+
+
 def _update_steps(change: Change) -> list[Step]:
     after, before, changed = change.after, change.before, set(change.changed)
     groups: list[tuple[str, dict[str, Any]]] = []
@@ -265,36 +339,42 @@ def _update_steps(change: Change) -> list[Step]:
 
 def _failure_message(steps: list[Step], completed: list[Step], failed: Step, error: str) -> str:
     """Name the failed step, ONTAP's message and the steps that already ran."""
-    type_name = management_schema.TYPE_NAME if failed.management else TYPE_NAME
+    type_name, _, name = _step_meta(failed)
     lines = [
         f"ontap apply failed at step {len(completed) + 1} of {len(steps)} "
-        f"({failed.kind} {type_name} '{label(failed.key)}', {failed.part}): {error}"
+        f"({failed.kind} {type_name} '{name}', {failed.part}): {error}"
     ]
     if completed:
         lines.append(f"{len(completed)} step(s) completed before it:")
         lines.extend(
-            f"- {s.kind} {management_schema.TYPE_NAME if s.management else TYPE_NAME} "
-            f"'{label(s.key)}' ({s.part})"
-            for s in completed
+            f"- {s.kind} {_step_meta(s)[0]} '{_step_meta(s)[2]}' ({s.part})" for s in completed
         )
     else:
         lines.append("No step completed before it.")
     return "\n".join(lines)
 
 
-def _outcomes(steps: list[Step], names: dict[tuple[str, str], str]) -> list[ResourceOutcome]:
-    """One outcome per LIF: create beats delete beats update."""
-    best: dict[tuple[bool, tuple[str, str]], Step] = {}
+def _outcomes(
+    steps: list[Step],
+    names: dict[tuple[str, str], str],
+    route_names: dict[route_schema.RouteKey, str] | None = None,
+) -> list[ResourceOutcome]:
+    """One outcome per LIF or route: create beats delete beats update."""
+    best: dict[tuple[str, tuple[str, ...]], Step] = {}
     for step in steps:
-        current = best.get((step.management, step.key))
+        ident = (_step_meta(step)[0], step.key)
+        current = best.get(ident)
         if current is None or _ACTION_RANK[step.kind] < _ACTION_RANK[current.kind]:
-            best[(step.management, step.key)] = step
+            best[ident] = step
     outcomes: list[ResourceOutcome] = []
-    for (management, key), step in best.items():
+    for (_, key), step in best.items():
         name = step.resource_name
-        if step.kind == DELETE and name == label(key):
-            name = names.get(key, name)
-        slug = management_schema.SLUG if management else SLUG
+        if step.kind == DELETE and step.route:
+            if name == _step_meta(step)[2]:
+                name = (route_names or {}).get(_route_key(key), name)
+        elif step.kind == DELETE and name == label((key[0], key[1])):
+            name = names.get((key[0], key[1]), name)
+        slug = _step_meta(step)[1]
         outcomes.append(
             ResourceOutcome(address=f"ontap_{slug}.{name}", action=step.kind, resource_name=name)
         )
@@ -364,7 +444,7 @@ class OntapManager:
             desired = [d for d in desired if d.resource_name in wanted]
             add_only = True
         managed = managed_resources.get(TYPE_NAME, []) if managed_resources is not None else None
-        index = managed_index(managed)
+        index: ManagedIndex[tuple[str, str]] = managed_index(managed)
         plan = OntapPlan(
             resources=list(resources),
             add_only=add_only,
@@ -384,8 +464,50 @@ class OntapManager:
                 host=settings.host,
                 resolve_management=lambda: self._resolver(settings.host),
             )
-        self._plan_management(env_name, resources, plan, target_resources)
+        route_wanted = set(target_resources) if target_resources else None
+        routes = [
+            r
+            for r in route_schema.desired_from_resources(resources)
+            if route_wanted is None or r.resource_name in route_wanted
+        ]
+        self._plan_management(
+            env_name,
+            resources,
+            plan,
+            target_resources,
+            route_gateways={r.gateway for r in routes if not r.svm and not r.absent},
+        )
+        self._plan_routes(env_name, routes, plan, add_only, managed_resources)
         return self._finish(plan)
+
+    def _plan_routes(
+        self,
+        env_name: str,
+        desired: list[route_schema.DesiredRoute],
+        plan: OntapPlan,
+        add_only: bool,
+        managed_resources: Mapping[str, list[ResourceConfig]] | None,
+    ) -> None:
+        """Diff the declared routes; the cluster is read only when a route is in play."""
+        managed = (
+            managed_resources.get(route_schema.TYPE_NAME, [])
+            if managed_resources is not None
+            else None
+        )
+        index: ManagedIndex[route_schema.RouteKey] = managed_index(
+            managed, parse=route_schema.desired_from_resources
+        )
+        if not desired and not index.names:
+            return
+        plan.route_names = index.names
+        _, service = self._service(env_name)
+        plan.routes = compute_route_diff(
+            desired,
+            service.list_routes(),
+            add_only=add_only,
+            managed_keys=set(index.names) if managed_resources is not None else None,
+            report_scopes={d.svm for d in desired},
+        )
 
     def _plan_management(
         self,
@@ -393,6 +515,7 @@ class OntapManager:
         resources: list[ResourceConfig],
         plan: OntapPlan,
         target_resources: list[str] | None,
+        route_gateways: Collection[str] = (),
     ) -> None:
         """Diff the declared management LIFs; plan the cutover when the run needs one."""
         wanted = set(target_resources) if target_resources else None
@@ -412,6 +535,7 @@ class OntapManager:
             connection_ip=connection_ip,
             target_ip=target_ip,
             host=settings.target_host,
+            route_gateways=route_gateways,
         )
         cutover = plan.management.cutover
         if cutover is not None and connection_ip and target_ip:
@@ -425,13 +549,25 @@ class OntapManager:
     def _finish(plan: OntapPlan) -> OntapPlan:
         """Order the changes into steps and carry the diffs' warnings and refusals."""
         cutover = plan.management.cutover
-        plan.steps = build_steps(plan.diff.changes) + build_management_steps(
+        management = build_management_steps(
             plan.management.changes, cutover.name if cutover else None
+        )
+        node_steps = [s for s in management if s.key[0] != management_schema.CLUSTER]
+        cluster_steps = [s for s in management if s.key[0] == management_schema.CLUSTER]
+        route_creates, route_deletes = build_route_steps(plan.routes.changes)
+        plan.steps = (
+            build_steps(plan.diff.changes)
+            + node_steps
+            + route_creates
+            + cluster_steps
+            + route_deletes
         )
         plan.warnings.extend(plan.diff.warnings)
         plan.warnings.extend(plan.management.warnings)
+        plan.warnings.extend(plan.routes.warnings)
         plan.refusals.extend(plan.diff.refusals)
         plan.refusals.extend(plan.management.refusals)
+        plan.refusals.extend(plan.routes.refusals)
         return plan
 
     def plan_destroy(
@@ -455,22 +591,39 @@ class OntapManager:
         if target_resources:
             wanted = set(target_resources)
             desired = [d for d in desired if d.resource_name in wanted]
+        routes = [r for r in route_schema.desired_from_resources(resources) if not r.absent]
+        if target_resources:
+            routes = [r for r in routes if r.resource_name in set(target_resources)]
         plan = OntapPlan(resources=list(resources), add_only=True)
         svms = sorted({d.svm for d in desired})
-        if not svms:
+        if not svms and not routes:
             return plan
         settings, service = self._service(env_name)
-        live = _live_by_key(service.list_interfaces(svms))
-        for obj in desired:
-            found = live.get(obj.key)
-            if found is not None:
-                plan.diff.changes.append(
-                    Change(DELETE, obj.key, obj.resource_name, found["uuid"], found)
+        if svms:
+            live = _live_by_key(service.list_interfaces(svms))
+            for obj in desired:
+                found = live.get(obj.key)
+                if found is not None:
+                    plan.diff.changes.append(
+                        Change(DELETE, obj.key, obj.resource_name, found["uuid"], found)
+                    )
+            if plan.diff.changes:
+                plan.diff.refusals.extend(
+                    lockout_refusals(
+                        plan.diff.changes, settings.host, self._resolver(settings.host)
+                    )
                 )
-        if plan.diff.changes:
-            plan.diff.refusals.extend(
-                lockout_refusals(plan.diff.changes, settings.host, self._resolver(settings.host))
-            )
+        if routes:
+            live_routes = _live_routes(service.list_routes())
+            for route in routes:
+                found_route = live_routes.get(route.key)
+                if found_route is not None:
+                    plan.routes.changes.append(
+                        RouteChange(
+                            DELETE, route.key, route.resource_name, found_route["uuid"], found_route
+                        )
+                    )
+            plan.routes.refusals.extend(route_lockout_refusals(plan.routes.changes, live_routes))
         return self._finish(plan)
 
     def apply(self, env_name: str, plan: OntapPlan) -> OntapApplyResult:
@@ -494,7 +647,7 @@ class OntapManager:
                 self._run(service, plan.steps, result)
             else:
                 self._run_cutover(env_name, service, plan, result)
-        result.outcomes = _outcomes(result.completed, plan.names)
+        result.outcomes = _outcomes(result.completed, plan.names, plan.route_names)
         result.counts = {
             kind: sum(1 for o in result.outcomes if o.action == kind)
             for kind in (CREATE, UPDATE, DELETE)
@@ -506,7 +659,14 @@ class OntapManager:
     @staticmethod
     def _send(service: OntapService, step: Step) -> None:
         """Send one step to the cluster."""
-        if step.kind == CREATE:
+        if step.route:
+            if step.kind == CREATE:
+                service.create_route(**step.fields)
+            elif step.uuid is None:
+                raise OntapError(f"{step.kind} step has no route uuid")
+            else:
+                service.delete_route(step.uuid)
+        elif step.kind == CREATE:
             service.create_interface(**step.fields)
         elif step.uuid is None:
             raise OntapError(f"{step.kind} step has no interface uuid")
@@ -519,7 +679,7 @@ class OntapManager:
     def _fail(steps: list[Step], step: Step, exc: OntapError, result: OntapApplyResult) -> None:
         result.failed = step
         result.error = _failure_message(steps, result.completed, step, str(exc))
-        logger.error("ontap apply failed at '%s' (%s)", label(step.key), step.part)
+        logger.error("ontap apply failed at '%s' (%s)", _step_meta(step)[2], step.part)
 
     @classmethod
     def _run(
@@ -528,9 +688,10 @@ class OntapManager:
         steps: list[Step],
         result: OntapApplyResult,
         upto: int | None = None,
+        start: int = 0,
     ) -> None:
-        """Send each step (the first ``upto`` of them); record the first failure and stop."""
-        for step in steps[:upto]:
+        """Send the steps ``start`` to ``upto``; record the first failure and stop."""
+        for step in steps[start:upto]:
             try:
                 cls._send(service, step)
             except OntapError as exc:
@@ -545,11 +706,12 @@ class OntapManager:
         plan: OntapPlan,
         result: OntapApplyResult,
     ) -> None:
-        """Run every step, the cluster LIF update last, then move to the new address.
+        """Run the steps before the cluster LIF update, it, then the rest at the new address.
 
-        The cutover step is always the last one. A lost connection on it is taken as possibly
-        applied; the run then releases the override and waits for the cluster to show the
-        new address at the configured host.
+        A lost connection on the cutover step is taken as possibly applied; the run then
+        releases the override and waits for the cluster to show the new address at the
+        configured host. The steps after it (the route deletes) run on a fresh service at
+        that address.
         """
         if plan.cutover is None:
             return
@@ -595,6 +757,10 @@ class OntapManager:
         result.cutover_to = new
         self._settings[env_name] = new_settings
         self._services.pop(env_name, None)
+        rest = split + 1
+        if rest < len(steps):
+            _, new_service = self._service(env_name)
+            self._run(new_service, steps, result, start=rest)
 
     @staticmethod
     def _released(plan: OntapPlan) -> list[ReleasedResource]:
@@ -611,6 +777,7 @@ class OntapManager:
                 continue
             seen.add(row.name)
             released.append({"resource_type": TYPE_NAME, "name": row.name})
+        released.extend(OntapManager._released_routes(plan))
         # Management LIFs are never deleted; a row that left the YAML is only released.
         mgmt_rows = plan.managed_resources.get(management_schema.TYPE_NAME, [])
         mgmt_names = {r.name for r in plan.resources if r.type == management_schema.TYPE_NAME}
@@ -619,6 +786,21 @@ class OntapManager:
                 continue
             seen.add(row.name)
             released.append({"resource_type": management_schema.TYPE_NAME, "name": row.name})
+        return released
+
+    @staticmethod
+    def _released_routes(plan: OntapPlan) -> list[ReleasedResource]:
+        """List managed route rows that left the YAML (ADR-0018)."""
+        rows = (plan.managed_resources or {}).get(route_schema.TYPE_NAME, [])
+        seen: set[str] = set()
+        yaml_names = {r.name for r in plan.resources if r.type == route_schema.TYPE_NAME}
+        unparsed = managed_index(rows, parse=route_schema.desired_from_resources).unparsed
+        released: list[ReleasedResource] = []
+        for row in rows:
+            if row.name in yaml_names or row.name in unparsed or row.name in seen:
+                continue
+            seen.add(row.name)
+            released.append({"resource_type": route_schema.TYPE_NAME, "name": row.name})
         return released
 
     def destroy(
@@ -651,7 +833,8 @@ class OntapManager:
         ]
         svms = sorted({d.svm for d in desired})
         mgmt = management_schema.desired_from_resources(resources)
-        if not svms and not mgmt:
+        routes = [r for r in route_schema.desired_from_resources(resources) if not r.absent]
+        if not svms and not mgmt and not routes:
             return {}
         _, service = self._service(env_name)
         ids: dict[str, str] = {}
@@ -673,7 +856,26 @@ class OntapManager:
                     if d.name in views and views[d.name]["uuid"]
                 }
             )
+        if routes:
+            live_routes = _live_routes(service.list_routes())
+            ids.update(
+                {
+                    r.resource_name: str(live_routes[r.key]["uuid"])
+                    for r in routes
+                    if r.key in live_routes and live_routes[r.key]["uuid"]
+                }
+            )
         return ids
+
+
+def _live_routes(rows: list[dict[str, Any]]) -> dict[route_schema.RouteKey, dict[str, Any]]:
+    """Index the live routes by identity, as comparison views."""
+    views: dict[route_schema.RouteKey, dict[str, Any]] = {}
+    for record in rows:
+        view = route_schema.live_view(record)
+        if view["destination"] and view["gateway"]:
+            views.setdefault((view["svm"], view["destination"], view["gateway"]), view)
+    return views
 
 
 def _live_by_key(rows: list[dict[str, Any]]) -> dict[tuple[str, str], dict[str, Any]]:

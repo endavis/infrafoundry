@@ -92,6 +92,18 @@ class OntapService(Protocol):
         """Delete an IP interface."""
         ...
 
+    def list_routes(self) -> list[dict[str, Any]]:
+        """Return the IP routes (cluster and SVM scope) as nested REST records."""
+        ...
+
+    def create_route(self, **fields: Any) -> None:
+        """Create an IP route from flat dotted field names (one POST)."""
+        ...
+
+    def delete_route(self, uuid: str) -> None:
+        """Delete an IP route."""
+        ...
+
     def cluster_info(self) -> dict[str, Any]:
         """Return the cluster ``name`` and ``version`` record."""
         ...
@@ -289,6 +301,40 @@ class PynetappOntapService:
 
         try:
             response = Mutation(OntapIpInterface, self._client).delete(uuid)
+            if isinstance(response, dict) and "job" in response:
+                JobTracker.from_response(response, self._client).wait()
+        except Exception as exc:
+            raise self._translate(exc) from None
+
+    def list_routes(self) -> list[dict[str, Any]]:
+        """Return the IP routes (cluster and SVM scope) as nested REST records."""
+        from pynetappfoundry.models.ontap.network.ip.routes.model import OntapNetworkRoute
+        from pynetappfoundry.query.queryset import QuerySet
+
+        try:
+            query = QuerySet(OntapNetworkRoute, self._client, config=self._config)
+            return [m.model_dump() for m in query.all()]
+        except Exception as exc:
+            raise self._translate(exc) from None
+
+    def create_route(self, **fields: Any) -> None:
+        """Create an IP route from flat dotted field names (one POST)."""
+        from pynetappfoundry.models.ontap.network.ip.routes.model import OntapNetworkRoute
+        from pynetappfoundry.query.mutation import Mutation
+
+        try:
+            Mutation(OntapNetworkRoute, self._client).create(poll=True, **fields)
+        except Exception as exc:
+            raise self._translate(exc) from None
+
+    def delete_route(self, uuid: str) -> None:
+        """Delete an IP route, waiting for the job when the cluster starts one."""
+        from pynetappfoundry.models.ontap.network.ip.routes.model import OntapNetworkRoute
+        from pynetappfoundry.query.job import JobTracker
+        from pynetappfoundry.query.mutation import Mutation
+
+        try:
+            response = Mutation(OntapNetworkRoute, self._client).delete(uuid)
             if isinstance(response, dict) and "job" in response:
                 JobTracker.from_response(response, self._client).wait()
         except Exception as exc:

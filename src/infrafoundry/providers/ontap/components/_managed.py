@@ -9,7 +9,9 @@ config.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from typing import Any
 
 from infrafoundry.core.provider import ResourceConfig
 
@@ -19,25 +21,29 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass
-class ManagedIndex:
+class ManagedIndex[K]:
     """The managed rows resolved to identity keys."""
 
-    names: dict[tuple[str, str], str] = field(default_factory=dict)
+    names: dict[K, str] = field(default_factory=dict)
     """Identity key to the managed row's name (the first row wins)."""
     unparsed: set[str] = field(default_factory=set)
     """Names of managed rows whose config no longer parses (kept, never released)."""
 
 
-def managed_index(resources: list[ResourceConfig] | None) -> ManagedIndex:
+def managed_index[K](
+    resources: list[ResourceConfig] | None,
+    parse: Callable[[list[ResourceConfig]], Iterable[Any]] = desired_from_resources,
+) -> ManagedIndex[K]:
     """Map the managed rows to their keys and flag the unparsable ones.
 
     Args:
         resources: Managed rows of the type, or ``None``.
+        parse: Turns one row into declared objects with a ``key`` (data LIFs by default).
     """
-    index = ManagedIndex()
+    index: ManagedIndex[K] = ManagedIndex()
     for row in resources or []:
         try:
-            keys = [obj.key for obj in desired_from_resources([row])]
+            keys = [obj.key for obj in parse([row])]
         except (ValueError, TypeError, KeyError):
             logger.warning(
                 "ontap: managed row %r could not be parsed; it will not be deleted or released",
