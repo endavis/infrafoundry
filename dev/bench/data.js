@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797097298084,
+  "lastUpdate": 1797101138611,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -11594,6 +11594,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000006653658947186096",
             "extra": "mean: 93.3849604750276 usec\nrounds: 11284"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d9c32e7fb1bf3e0ca16a7183d6db4980209af097",
+          "message": "feat: manage ontap ntp servers (merges PR #1932, addresses #1927)\n\nAdd cluster.ntp.server to the ONTAP provider: the normalized server\n(IP or host name) is the identity, and servers are created or deleted,\nnever updated, so changing a server is a create plus a delete. Deletes\nfollow the managed-set rules (ADR-0018). NTP steps run after every LIF\nand route step (creates before deletes), so in a renumber the cluster\nis already on its new subnet when ONTAP validates the new server, and\nin a cutover they run at the new address.\n\nThe generic _released_of replaces _released_routes for routes and NTP.\nThe pynetappfoundry service layer gains list_ntp_servers,\ncreate_ntp_server and delete_ntp_server. Export-policy rules, the other\nhalf of the issue, move to #1931.\n\nAddresses #1927\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-12T18:44:47Z",
+          "tree_id": "bdb822da3a83f37b24e4529a83e9f93f9be8d572",
+          "url": "https://github.com/endavis/infrafoundry/commit/d9c32e7fb1bf3e0ca16a7183d6db4980209af097"
+        },
+        "date": 1797101137494,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 62.587497730513675,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0011845393895427742",
+            "extra": "mean: 15.97763189552254 msec\nrounds: 67"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10493.687935780748,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00001042792122045149",
+            "extra": "mean: 95.29538195911657 usec\nrounds: 11352"
           }
         ]
       }
