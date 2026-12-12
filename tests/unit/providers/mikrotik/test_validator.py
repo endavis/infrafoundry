@@ -138,3 +138,29 @@ def test_sops_secret_uri_checked_like_the_deprecated_prefix() -> None:
     report = ValidationReport()
     MikroTikValidator(make_env(settings, {}), report).validate_offline([])
     assert _failed(report) == ["mikrotik_secret_password"]
+
+
+def test_route_gateway_interface_must_exist(factory: FakeRouterOS) -> None:
+    validator, report = _validator(factory)
+    resources = [
+        resource("ip.route", "ok", **{"dst-address": "0.0.0.0/0", "gateway": "ether1"}),
+        resource("ip.route", "bad", **{"dst-address": "10.0.0.0/8", "gateway": "ether9"}),
+    ]
+    with patch("infrafoundry.providers.mikrotik.validator.load_settings", return_value=SETTINGS):
+        validator.validate_references(resources)
+    assert _failed(report) == ["mikrotik_reference_bad"]
+
+
+def test_route_gateway_outside_every_subnet_warns(factory: FakeRouterOS) -> None:
+    validator, report = _validator(factory)
+    resources = [
+        resource("interface.vlan", "vlan10", interface="bridge", **{"vlan-id": 10}),
+        resource("ip.address", "a", address="192.0.2.2/24", interface="vlan10"),
+        resource("ip.route", "in", **{"dst-address": "0.0.0.0/0", "gateway": "192.0.2.1"}),
+        resource("ip.route", "out", **{"dst-address": "10.0.0.0/8", "gateway": "198.51.100.1"}),
+    ]
+    with patch("infrafoundry.providers.mikrotik.validator.load_settings", return_value=SETTINGS):
+        validator.validate_references(resources)
+    assert _failed(report) == ["mikrotik_reference_out"]
+    (result,) = [r for r in report.results if not r.passed]
+    assert result.level == ValidationLevel.WARNING

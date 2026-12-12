@@ -40,7 +40,9 @@ from .ordering import (
     IPAddress,
     ManagementPath,
     Step,
+    check_cutover_route,
     check_management_path,
+    check_route_changes,
     check_service_changes,
     end_state,
     live_management_path,
@@ -54,6 +56,7 @@ _STRUCTURAL = (
     "interface.vlan",
     "ip.address",
     "ip.dhcp-client",
+    "ip.route",
 )
 
 logger = logging.getLogger(__name__)
@@ -356,9 +359,18 @@ class MikroTikManager:
                     "so the plan cannot prove it keeps the management connection"
                 )
             else:
-                check = check_management_path(end_state(plan.diffs, live), new_ip)
+                end = end_state(plan.diffs, live)
+                check = check_management_path(end, new_ip)
                 plan.refusals.extend(check.refusals)
                 plan.warnings.extend(check.warnings)
+                if "ip.route" in plan.diffs:
+                    routes = check_route_changes(plan.diffs["ip.route"], live, end)
+                    plan.refusals.extend(routes.refusals)
+                    plan.warnings.extend(routes.warnings)
+                if plan.cutover is not None:
+                    cutover = check_cutover_route(end, new_ip)
+                    plan.refusals.extend(cutover.refusals)
+                    plan.warnings.extend(cutover.warnings)
                 if not moving:
                     plan.refusals.extend(_deleted_management_address(plan, path, old_ip))
         return plan
@@ -374,7 +386,9 @@ class MikroTikManager:
 
         Steps before the first one that touches the management path run at the old address.
         Then the override is released and a client built from the configured ``api_url`` waits
-        for the new address to show up, and the remaining steps run there.
+        for the new address to show up, and the remaining steps run there. A route whose gateway
+        lies in the old management subnet counts as a management step, so the old default route
+        goes at the new address, after the new route and address exist.
         """
         if plan.cutover is None:
             return execute_steps(self._client_factory(settings), plan.steps)

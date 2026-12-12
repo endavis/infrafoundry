@@ -30,6 +30,7 @@
     {".id": "*30", "address": "192.0.2.2/24", "network": "192.0.2.0", "interface": "vlan99", "disabled": "false", "dynamic": "false"}
   ],
   "ip/dhcp-client": [],
+  "ip/route": [],
   "ip/service": [
     {".id": "*40", "name": "www", "port": "80", "address": "", "disabled": "true", "dynamic": "false"},
     {".id": "*41", "name": "www-ssl", "port": "443", "address": "", "disabled": "false", "dynamic": "false"}
