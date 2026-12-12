@@ -1951,3 +1951,75 @@ def test_apply_parallel_aborted_package_event_is_retried_next_apply(rig_factory:
     aborting[0] = False
     _parallel(rig, {"proxmox": [_resource_with_events("web")]})
     assert rig.pending("package") == []
+
+
+def _guest_vm(ip: str) -> ResourceConfig:
+    return ResourceConfig(
+        name="vm-a",
+        type="vm",
+        provider="opnsense",
+        config={},
+        package_variables={"mgmt_ip": ip},
+        guest_address_inputs={"mgmt_ip": None},
+        package_path="opnsense/pkg-a",
+    )
+
+
+def test_apply_records_guest_addresses_on_the_creating_row() -> None:
+    """The CREATING row carries the configured first-boot address inputs (#1928)."""
+    executor, _, state = _opnsense_executor({"success": True})
+
+    _apply_opnsense(executor, [_guest_vm("192.0.2.20")])
+
+    creating = state.track_resource.call_args_list[0].kwargs
+    assert creating["state"] == ResourceState.CREATING
+    assert creating["metadata"] == {"guest_addresses": {"mgmt_ip": "192.0.2.20"}}
+
+
+def test_apply_warns_when_a_first_boot_address_changed() -> None:
+    """A changed marked input is reported before the runner runs (#1928)."""
+    from types import SimpleNamespace
+
+    from rich.console import Console
+
+    rows = [
+        SimpleNamespace(
+            resource_type="vm",
+            name="vm-a",
+            config={},
+            extra_data={"guest_addresses": {"mgmt_ip": "192.0.2.10"}},
+        )
+    ]
+    executor, runner, state = _opnsense_executor({"success": True}, rows)
+    console = Console(record=True, width=200)
+    executor.console = console
+
+    _apply_opnsense(executor, [_guest_vm("192.0.2.20")])
+
+    text = console.export_text()
+    assert "set only at first boot" in text
+    assert "mgmt_ip configured 192.0.2.20 differs from the deployed 192.0.2.10" in text
+    state.get_managed_resources.assert_called_once_with("dev", "opnsense")
+    runner.apply.assert_called_once()
+
+
+def test_apply_is_silent_when_a_first_boot_address_is_unchanged() -> None:
+    from types import SimpleNamespace
+
+    from rich.console import Console
+
+    rows = [
+        SimpleNamespace(
+            resource_type="vm",
+            name="vm-a",
+            config={},
+            extra_data={"guest_addresses": {"mgmt_ip": "192.0.2.10"}},
+        )
+    ]
+    executor, _, _ = _opnsense_executor({"success": True}, rows)
+    console = Console(record=True, width=200)
+    executor.console = console
+
+    _apply_opnsense(executor, [_guest_vm("192.0.2.10")])
+
+    assert "first boot" not in console.export_text()

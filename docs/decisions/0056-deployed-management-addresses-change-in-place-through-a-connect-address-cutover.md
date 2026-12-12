@@ -45,9 +45,10 @@ A command-line option cannot leak into later runs or other controllers, and unat
 - A new core module and an option on two commands are public surface; the option is additive.
 - The Proxmox warning does not appear with `ip_tags: false`.
 - AIQUM connects at the override for the whole run. It has no cutover because its REST API cannot change the appliance's own address; re-addressing is a redeploy, and the plan says so ([#1914](https://github.com/endavis/infrafoundry/issues/1914), see [AIQUM provider](../providers/aiqum.md#changing-the-address)).
+- A blueprint input marked `guest_address` is recorded in the VM's state row at create time, and a later plan or apply warns when the configured value differs, since an address read only at first boot never reaches the existing guest ([#1928](https://github.com/endavis/infrafoundry/issues/1928), see [Renumbering Deployed Devices](../guides/renumbering.md#addresses-set-only-at-first-boot)). The warning needs one recorded apply first and stops after the apply that brings in the change.
 
 ## Related
 
-- Issues #1900, #1902, #1903, #1904, #1913, #1914, #1915, #1916, #1923, #1926
+- Issues #1900, #1902, #1903, #1904, #1913, #1914, #1915, #1916, #1923, #1926, #1928
 - ADR-0014 (OPNsense direct API apply), ADR-0018, ADR-0024 (provider instances), ADR-0046
 - Documentation: [Renumbering Deployed Devices](../guides/renumbering.md), [Proxmox Provider](../providers/proxmox.md), [CLI Reference](../usage/cli-reference.md)

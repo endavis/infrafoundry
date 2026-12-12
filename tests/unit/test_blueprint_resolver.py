@@ -284,6 +284,42 @@ class TestBlueprintResolverInputs:
         with pytest.raises(InvalidConfigurationError, match="unknown keys"):
             resolver.resolve("bp")
 
+    def test_guest_address_inputs_are_collected(self, temp_dir: Path) -> None:
+        """``guest_address`` marks map to None (first boot only) or a provider (#1928)."""
+        envs_dir = temp_dir / "envs"
+        envs_dir.mkdir()
+        resolver = _make_resolver(envs_dir)
+        manifest = {
+            "name": "bp",
+            "inputs": [
+                {"name": "a", "guest_address": True},
+                {"name": "b", "guest_address": "mikrotik"},
+                {"name": "c", "guest_address": False},
+                {"name": "d"},
+            ],
+            "providers": {"proxmox": {"inputs": [{"name": "e", "guest_address": "ontap"}]}},
+        }
+        _create_blueprint(envs_dir, "bp", manifest)
+
+        result = resolver.resolve("bp")
+
+        assert result["guest_address_inputs"] == {"a": None, "b": "mikrotik"}
+        assert result["providers"]["proxmox"]["guest_address_inputs"] == {"e": "ontap"}
+
+    @pytest.mark.parametrize("value", [1, "", "bogus", None, ["mikrotik"]])
+    def test_guest_address_invalid_value_raises(self, temp_dir: Path, value: Any) -> None:
+        """Other ``guest_address`` values name the scope, input and allowed values (#1928)."""
+        envs_dir = temp_dir / "envs"
+        envs_dir.mkdir()
+        resolver = _make_resolver(envs_dir)
+        manifest = {"name": "bp", "inputs": [{"name": "foo", "guest_address": value}]}
+        _create_blueprint(envs_dir, "bp", manifest)
+
+        with pytest.raises(
+            InvalidConfigurationError, match=r"input 'foo'.*guest_address.*mikrotik"
+        ):
+            resolver.resolve("bp")
+
     def test_input_section_must_be_list(self, temp_dir: Path) -> None:
         """``inputs:`` must be a list of entries."""
         envs_dir = temp_dir / "envs"

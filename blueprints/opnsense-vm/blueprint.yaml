@@ -50,6 +50,7 @@ inputs:
   - name: wan_vlan
     default: 10
   - name: wan_ip
+    guest_address: opnsense
     default: "192.0.2.250"
   - name: wan_prefix
     type: integer
@@ -59,6 +60,7 @@ inputs:
   - name: lan_bridge
     default: vmbr1
   - name: lan_ip
+    guest_address: opnsense
     default: "203.0.113.1"
   - name: lan_prefix
     type: integer
@@ -75,6 +77,7 @@ inputs:
     type: integer
     default: 0
   - name: sync_ip
+    guest_address: opnsense
     description: "Static address of the sync interface (required when sync_bridge is set)"
     default: ""
   - name: sync_prefix

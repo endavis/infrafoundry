@@ -19,6 +19,7 @@ inputs:
   - name: ssh_public_key
     description: "SSH public key installed for root; only the type and base64 fields are kept"
   - name: mgmt_ip
+    guest_address: true
     description: "Static address of the LAN (management) NIC; required, because the image's vendor default would otherwise stay"
 
   # --- Proxmox ---

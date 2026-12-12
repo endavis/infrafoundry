@@ -16,10 +16,13 @@ inputs:
   - name: cluster_name
     description: "Name of the ONTAP cluster"
   - name: cluster_mgmt_ip
+    guest_address: ontap
     description: "Cluster management IP (DHCP reservation)"
   - name: data_lif1_ip
+    guest_address: ontap
     description: "Data LIF 1 IP address (DHCP reservation)"
   - name: data_lif2_ip
+    guest_address: ontap
     description: "Data LIF 2 IP address (DHCP reservation)"
   - name: node01_name
     description: "Hostname and Proxmox VM name for node 1"
@@ -29,6 +32,7 @@ inputs:
   - name: node01_target
     description: "Proxmox node to deploy node 1 onto"
   - name: node01_mgmt_ip
+    guest_address: ontap
     description: "Management IP for node 1 (DHCP reservation)"
   - name: node02_name
     description: "Hostname and Proxmox VM name for node 2"
@@ -38,6 +42,7 @@ inputs:
   - name: node02_target
     description: "Proxmox node to deploy node 2 onto"
   - name: node02_mgmt_ip
+    guest_address: ontap
     description: "Management IP for node 2 (DHCP reservation)"
 
   # Admin password for the cluster; put it in the package's secrets.yaml.

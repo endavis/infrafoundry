@@ -13,6 +13,7 @@ import yaml
 
 from infrafoundry.core.config.manifest_utils import extract_inventory_block
 from infrafoundry.core.config.yaml_loader import load_config_yaml
+from infrafoundry.core.connect_address import SUPPORTED_BASES
 from infrafoundry.core.exceptions import InvalidConfigurationError
 from infrafoundry.core.requirements.models import BlueprintRequirements
 
@@ -21,7 +22,9 @@ logger = logging.getLogger(__name__)
 BLUEPRINT_MANIFEST = "blueprint.yaml"
 
 # Allowed keys in an ``inputs:`` entry.
-_ALLOWED_INPUT_KEYS = frozenset({"name", "description", "type", "default", "required"})
+_ALLOWED_INPUT_KEYS = frozenset(
+    {"name", "description", "type", "default", "required", "guest_address"}
+)
 
 
 class BlueprintResolver:
@@ -73,7 +76,10 @@ class BlueprintResolver:
             ``resources``, ``events``, ``inventory``, ``blueprint_dir``,
             ``providers`` and ``requirements`` (a ``BlueprintRequirements``),
             plus ``required_inputs`` (a ``frozenset`` of input names marked
-            ``required: true``; per-provider blocks carry their own).
+            ``required: true``; per-provider blocks carry their own) and
+            ``guest_address_inputs`` (input name to ``None`` or the provider
+            that changes the address in place, for inputs marked
+            ``guest_address``; per-provider blocks carry their own).
 
         Raises:
             InvalidConfigurationError: If the blueprint directory or
@@ -128,6 +134,9 @@ class BlueprintResolver:
                 new_block["required_inputs"] = self._required_input_names(
                     provider_block.get("inputs")
                 )
+                new_block["guest_address_inputs"] = self._guest_address_inputs(
+                    provider_block.get("inputs")
+                )
                 normalised_providers[provider_name] = new_block
 
         # Normalise optional fields
@@ -138,6 +147,7 @@ class BlueprintResolver:
             "defaults": top_defaults,
             "input_names": top_input_names,
             "required_inputs": self._required_input_names(top_inputs_raw),
+            "guest_address_inputs": self._guest_address_inputs(top_inputs_raw),
             "resources": data.get("resources", []),
             "events": data.get("events", {}),
             "inventory": data.get("inventory"),
@@ -363,6 +373,18 @@ class BlueprintResolver:
                         f"has a 'default' in {manifest_path}; a required input "
                         "cannot have a default."
                     )
+            if "guest_address" in entry:
+                marker = entry["guest_address"]
+                allowed_providers = sorted(SUPPORTED_BASES)
+                if not (
+                    isinstance(marker, bool)
+                    or (isinstance(marker, str) and marker in SUPPORTED_BASES)
+                ):
+                    raise InvalidConfigurationError(
+                        f"{scope} input '{name}' has an invalid 'guest_address' "
+                        f"value {marker!r} in {manifest_path}; use true, false or a "
+                        f"provider name from {allowed_providers}."
+                    )
             names.append(name)
             if "default" in entry:
                 defaults[name] = entry["default"]
@@ -388,6 +410,33 @@ class BlueprintResolver:
             for entry in inputs_raw
             if isinstance(entry, dict) and entry.get("required") is True
         )
+
+    @staticmethod
+    def _guest_address_inputs(inputs_raw: Any) -> dict[str, str | None]:
+        """Collect the inputs marked ``guest_address`` (#1928).
+
+        Expects *inputs_raw* to have passed :meth:`_parse_inputs_section`.
+
+        Args:
+            inputs_raw: Value of an ``inputs:`` key (may be ``None``).
+
+        Returns:
+            Mapping of input name to ``None`` (``guest_address: true``, set only
+            at first boot) or the provider name that changes the address in
+            place. ``guest_address: false`` is unmarked and left out.
+        """
+        marked: dict[str, str | None] = {}
+        if not isinstance(inputs_raw, list):
+            return marked
+        for entry in inputs_raw:
+            if not isinstance(entry, dict):
+                continue
+            marker = entry.get("guest_address")
+            if marker is True:
+                marked[entry["name"]] = None
+            elif isinstance(marker, str):
+                marked[entry["name"]] = marker
+        return marked
 
     @staticmethod
     def _validate_manifest(data: dict[str, Any], manifest_path: Path) -> None:

@@ -33,6 +33,7 @@ from infrafoundry.core.exceptions import (
     TerraformError,
 )
 from infrafoundry.core.failed_resources import mark_resources_failed
+from infrafoundry.core.guest_address_inputs import report_guest_address_input_changes
 from infrafoundry.core.hooks import HookExecutionMixin, HookManager
 from infrafoundry.core.jumphost_preflight import deployment_state
 from infrafoundry.core.known_hosts import forget_on_jumphost, hosts_to_forget
@@ -986,6 +987,9 @@ class PlanOrchestrator(HookExecutionMixin):
                 managed_rows = self.state_manager.get_managed_resources(env_name, provider_name)
                 self._track_planned_resources(
                     deployment_id, env_name, provider_name, provider_resources, managed_rows
+                )
+                report_guest_address_input_changes(
+                    self.console, provider_name, provider_resources, managed_rows
                 )
 
                 provider_results: dict[str, Any] = {"resources": len(provider_resources)}
