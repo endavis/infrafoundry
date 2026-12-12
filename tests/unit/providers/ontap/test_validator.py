@@ -180,3 +180,24 @@ def test_a_cluster_scope_route_needs_no_svm_check() -> None:
 
     assert _names(_connect(FakeOntapService(), [route("r1")], refs=True)) == []
     assert _names(_connect(FakeOntapService(), [route("r1", svm="svm1")], refs=True)) == []
+
+
+def test_ntp_schema_findings_are_reported_offline(spec_dir: Path) -> None:
+    from .conftest import ntp
+
+    report = ValidationReport()
+    OntapValidator(make_env(_settings(spec_dir), SECRETS), report).validate_offline(
+        [ntp("n1", server="bad host!")]
+    )
+    assert "ontap_schema_n1" in _names(report)
+
+
+def test_an_ntp_schema_error_stops_reference_checks_before_any_connection() -> None:
+    from .conftest import ntp
+
+    class Boom(FakeOntapService):
+        def list_names(self, kind: str) -> set[str]:
+            raise AssertionError("no network call expected")
+
+    report = _connect(Boom(), [ntp("n1", version="4")], refs=True)
+    assert "ontap_schema_n1" in _names(report)

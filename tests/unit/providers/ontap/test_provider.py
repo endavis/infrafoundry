@@ -32,6 +32,7 @@ def test_register_metadata() -> None:
         "network.ip.interface",
         "network.ip.management_interface",
         "network.ip.route",
+        "cluster.ntp.server",
     ]
     assert meta.provider_class is OntapProvider
     assert meta.cli_registration is None
@@ -43,18 +44,25 @@ def test_resource_types_dependencies_and_terraform_types(tmp_path: Path) -> None
         "network.ip.interface",
         "network.ip.management_interface",
         "network.ip.route",
+        "cluster.ntp.server",
     ]
     assert provider.get_dependencies() == {
         "network.ip.interface": [],
         "network.ip.management_interface": [],
         "network.ip.route": [],
+        "cluster.ntp.server": [],
     }
     assert provider.get_terraform_resource_types() == {
         "network.ip.interface": ["ontap_network_ip_interface"],
         "network.ip.management_interface": ["ontap_network_ip_management_interface"],
         "network.ip.route": ["ontap_network_ip_route"],
+        "cluster.ntp.server": ["ontap_cluster_ntp_server"],
     }
-    assert provider.deletable_types() == {"network.ip.interface", "network.ip.route"}
+    assert provider.deletable_types() == {
+        "network.ip.interface",
+        "network.ip.route",
+        "cluster.ntp.server",
+    }
     assert provider.validate_config({}) and not provider.validate_config([])  # type: ignore[arg-type]
 
 

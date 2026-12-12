@@ -13,7 +13,7 @@ from infrafoundry.core.validation import ValidationReport
 from infrafoundry.providers._netapp.ontap import OntapService, spec_hint
 from infrafoundry.secrets.resolver import sops_uri_path
 
-from . import management_schema, route_schema
+from . import management_schema, ntp_schema, route_schema
 from .components.manager import default_service_factory
 from .schema import TYPE_NAME, check_resources, desired_from_resources, live_view
 from .settings import PROVIDER_NAME, OntapSettings, load_settings, settings_problems, spec_file_for
@@ -54,6 +54,7 @@ class OntapValidator:
             *check_resources(resources),
             *management_schema.check_resources(resources),
             *route_schema.check_resources(resources),
+            *ntp_schema.check_resources(resources),
         ]:
             self.report.add_check(
                 check_name=f"ontap_schema_{finding.resource}",
@@ -111,6 +112,7 @@ class OntapValidator:
             check_resources(resources)
             or management_schema.check_resources(resources)
             or route_schema.check_resources(resources)
+            or ntp_schema.check_resources(resources)
         ):
             return
         desired = [d for d in desired_from_resources(resources) if not d.absent]

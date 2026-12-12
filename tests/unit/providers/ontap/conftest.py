@@ -147,6 +147,23 @@ def route(resource_name: str = "default_route", /, **config: Any) -> ResourceCon
     )
 
 
+def ntp_record(server: str = "ntp.example.com") -> dict[str, Any]:
+    """Build a ``cluster/ntp/servers`` record."""
+    return {"server": server, "version": "auto"}
+
+
+def ntp(resource_name: str = "ntp1", /, **config: Any) -> ResourceConfig:
+    """Build a ``cluster.ntp.server`` resource; defaults match ``ntp_record()``."""
+    values: dict[str, Any] = {"server": "ntp.example.com"}
+    values.update(config)
+    return ResourceConfig(
+        name=resource_name,
+        type="cluster.ntp.server",
+        provider="ontap",
+        config={k: v for k, v in values.items() if v is not None},
+    )
+
+
 def make_env(
     settings: dict[str, Any] | None = None, secrets: dict[str, Any] | None = None
 ) -> EnvironmentConfig:
@@ -180,6 +197,8 @@ class FakeOntapService:
         self.mgmt_reads = 0
         self.routes: list[dict[str, Any]] = []
         self.route_reads = 0
+        self.ntp_servers: list[dict[str, Any]] = []
+        self.ntp_reads = 0
         self.fail_on = fail_on
         self.version = "NetApp Release 9.18.1"
         self.names: dict[str, set[str]] = {
@@ -238,6 +257,20 @@ class FakeOntapService:
         self._maybe_fail("delete_route", {})
         self.calls.append(("delete_route", uuid, {}))
         self.routes = [r for r in self.routes if r["uuid"] != uuid]
+
+    def list_ntp_servers(self) -> list[dict[str, Any]]:
+        self.ntp_reads += 1
+        return [copy.deepcopy(r) for r in self.ntp_servers]
+
+    def create_ntp_server(self, server: str) -> None:
+        self._maybe_fail("create_ntp", {"server": server})
+        self.calls.append(("create_ntp", None, {"server": server}))
+        self.ntp_servers.append(ntp_record(server))
+
+    def delete_ntp_server(self, server: str) -> None:
+        self._maybe_fail("delete_ntp", {"server": server})
+        self.calls.append(("delete_ntp", server, {}))
+        self.ntp_servers = [r for r in self.ntp_servers if r["server"] != server]
 
     def cluster_info(self) -> dict[str, Any]:
         return {"name": "cluster1", "version": {"full": self.version}}
