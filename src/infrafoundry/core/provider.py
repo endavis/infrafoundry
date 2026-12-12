@@ -25,6 +25,9 @@ class ResourceConfig(BaseModel):
     hooks: HooksConfig | None = None
     events: dict[str, list[dict[str, Any]]] | None = None
     package_variables: dict[str, Any] | None = None
+    # Blueprint inputs marked ``guest_address`` (input name -> None for set-at-first-boot only,
+    # or the provider that changes the address in place); set on VMs by the loader (#1928).
+    guest_address_inputs: dict[str, str | None] | None = None
     # Raw ``variables:`` of the owning package's secrets.yaml (None: no secrets.yaml). Only
     # ``package.<key>`` secret refs read it; kept out of dumps and reprs (#1565).
     package_secrets: dict[str, Any] | None = Field(default=None, exclude=True, repr=False)

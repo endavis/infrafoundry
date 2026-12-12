@@ -164,6 +164,9 @@ class ResourceTrackingMetadata(TypedDict, total=False):
 
     depends_on: list[str]
     custom_tags: dict[str, str]
+    # Blueprint address inputs set only at first boot, as configured when the VM was created
+    # (input name -> value, "" for none); see core/guest_address_inputs.py (#1928).
+    guest_addresses: dict[str, str]
 
 
 class ResourceEventData(TypedDict, total=False):

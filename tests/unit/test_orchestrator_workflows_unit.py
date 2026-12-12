@@ -4382,3 +4382,52 @@ def test_apply_does_not_clean_up_a_resource_the_filter_excludes(console: Console
         _apply(orchestrator, {"aws": ["node-a"]}, resource_filter=["node-b"])
 
     remove.assert_not_called()
+
+
+def test_plan_orchestrator_warns_about_a_changed_first_boot_address() -> None:
+    """A dry-run plan reports a marked input that differs from the recorded value (#1928)."""
+    state_manager = MagicMock()
+    state_manager.create_deployment.return_value = 2
+    state_manager.get_managed_resources.return_value = [
+        SimpleNamespace(
+            resource_type="vm",
+            name="vm-a",
+            config={},
+            extra_data={"guest_addresses": {"mgmt_ip": "192.0.2.10"}},
+        )
+    ]
+    vm = ResourceConfig(
+        name="vm-a",
+        type="vm",
+        provider="proxmox",
+        config={},
+        package_variables={"mgmt_ip": "192.0.2.20"},
+        guest_address_inputs={"mgmt_ip": None},
+        package_path="proxmox/pkg-a",
+    )
+    console = Console(record=True, width=200)
+    orchestrator = PlanOrchestrator(
+        console,
+        state_manager,
+        MagicMock(),
+        MagicMock(),
+        get_providers=lambda: {"proxmox": MagicMock()},
+        load_resources=lambda env: ([vm], {"proxmox": [vm]}),
+        iter_provider_batches=lambda resources_by_provider, filt, reverse, env_name: [
+            ProviderResourceBatch("proxmox", resources_by_provider["proxmox"], 1)
+        ],
+        validate_resources=MagicMock(),
+        has_policies=lambda: False,
+        check_policies=MagicMock(),
+        secret_manager_factory=MagicMock(),
+        get_current_user=lambda: "tester",
+        fail_on_missing_secrets=False,
+        get_runner_priorities=lambda _: {},
+    )
+
+    orchestrator.plan(env_name="dev", dry_run=True, resource_filter=None, enforce_policies=False)
+
+    assert "mgmt_ip configured 192.0.2.20 differs from the deployed 192.0.2.10" in (
+        console.export_text()
+    )
+    state_manager.get_managed_resources.assert_called_once_with("dev", "proxmox")

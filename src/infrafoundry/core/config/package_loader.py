@@ -439,6 +439,7 @@ class PackageLoader:
         # ----- Blueprint resolution -----
         blueprint: dict[str, Any] | None = None
         blueprint_dir: Path | None = None
+        guest_address_inputs: dict[str, str | None] = {}
 
         if manifest.blueprint:
             if self._blueprint_resolver is None:
@@ -483,6 +484,14 @@ class PackageLoader:
                     manifest.events = dict(provider_block["events"])
 
             manifest.variables = merged_vars
+
+            # Inputs marked ``guest_address`` (#1928): blueprint level, then the provider block.
+            guest_address_inputs = {
+                **blueprint.get("guest_address_inputs", {}),
+                **(bp_providers or {})
+                .get(manifest.provider or provider or "", {})
+                .get("guest_address_inputs", {}),
+            }
 
             # Inherit resources from blueprint if package doesn't declare its own
             # (only when no provider-conditional selection occurred above)
@@ -555,6 +564,8 @@ class PackageLoader:
             resource.package_name = manifest.name
             resource.package_path = package_path
             resource.package_secrets = copy.deepcopy(package_secrets)
+            if guest_address_inputs and resource.type == "vm":
+                resource.guest_address_inputs = dict(guest_address_inputs)
 
         # Derived from the public host keys only; a scalar, so event ``env:`` blocks survive
         # the JSON round trip below (#1581).

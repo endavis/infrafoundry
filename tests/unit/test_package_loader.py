@@ -748,6 +748,51 @@ class TestBlueprintIntegration:
         assert variables["cluster_name"] == "prod-cluster"
         assert variables["node_count"] == 2
 
+    def test_guest_address_inputs_set_on_vms_only(self, temp_dir: Path) -> None:
+        """Marked blueprint inputs reach VM resources, not other types (#1928)."""
+        resolver = BlueprintResolver(temp_dir)
+        resolver.blueprints_dir = temp_dir / "blueprints"
+        _create_blueprint(
+            temp_dir,
+            "addr-bp",
+            {
+                "name": "addr-bp",
+                "inputs": [
+                    {"name": "mgmt_ip", "guest_address": "mikrotik"},
+                    {"name": "other_ip", "default": "", "guest_address": True},
+                ],
+                "providers": {
+                    "proxmox": {
+                        "inputs": [{"name": "extra_ip", "default": "", "guest_address": True}],
+                        "resources": ["vm.yaml", "firewall_rule.yaml"],
+                    }
+                },
+            },
+            {
+                "vm.yaml": "vm:\n  - name: vm-a\n",
+                "firewall_rule.yaml": "firewall_rule:\n  - name: rule-a\n",
+            },
+        )
+        loader = PackageLoader(temp_dir, blueprint_resolver=resolver)
+        pkg_dir = _create_package(
+            temp_dir,
+            "dev",
+            "proxmox",
+            "pkg-a",
+            {"name": "pkg-a", "blueprint": "addr-bp", "variables": {"mgmt_ip": "192.0.2.10"}},
+        )
+
+        resources, _, _ = loader.load_package(pkg_dir, "proxmox", "dev")
+
+        by_type = {r.type: r for r in resources}
+        assert sorted(by_type) == ["firewall_rule", "vm"]
+        assert by_type["vm"].guest_address_inputs == {
+            "mgmt_ip": "mikrotik",
+            "other_ip": None,
+            "extra_ip": None,
+        }
+        assert by_type["firewall_rule"].guest_address_inputs is None
+
     def test_blueprint_resources_inherited(self, temp_dir: Path) -> None:
         """Package without resources inherits from blueprint."""
         resolver = BlueprintResolver(temp_dir)

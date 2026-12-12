@@ -13,6 +13,10 @@ from infrafoundry.core.events import EventAbortedError, EventManager, EventType
 from infrafoundry.core.exceptions import InfraFoundryError, ResourceFilterError
 from infrafoundry.core.execution_planner import ExecutionPlanner
 from infrafoundry.core.failed_resources import mark_resources_failed
+from infrafoundry.core.guest_address_inputs import (
+    guest_address_metadata,
+    report_guest_address_input_changes,
+)
 from infrafoundry.core.managed_set import ReleasedResource, build_managed_resources
 from infrafoundry.core.protocols import Applyable, StateAware
 from infrafoundry.core.provider import ProviderBase, ResourceConfig, group_by_package_variables
@@ -702,15 +706,29 @@ class DeploymentExecutor:
         """
         resource_ids: dict[str, int] = {}
         for resource in resources:
-            tracked_resource = self.state_manager.track_resource(
-                deployment_id=deployment_id,
-                environment=env_name,
-                provider=provider_name,
-                resource_type=resource.type,
-                name=resource.name,
-                state=ResourceState.CREATING,
-                config=resource.config,
-            )
+            # Only a VM with marked first-boot address inputs records metadata (#1928).
+            metadata = guest_address_metadata(resource)
+            if metadata:
+                tracked_resource = self.state_manager.track_resource(
+                    deployment_id=deployment_id,
+                    environment=env_name,
+                    provider=provider_name,
+                    resource_type=resource.type,
+                    name=resource.name,
+                    state=ResourceState.CREATING,
+                    config=resource.config,
+                    metadata=metadata,
+                )
+            else:
+                tracked_resource = self.state_manager.track_resource(
+                    deployment_id=deployment_id,
+                    environment=env_name,
+                    provider=provider_name,
+                    resource_type=resource.type,
+                    name=resource.name,
+                    state=ResourceState.CREATING,
+                    config=resource.config,
+                )
             resource_ids[resource.name] = tracked_resource.id
             creating_event: ResourceEventData = {
                 "resource_id": tracked_resource.id,
@@ -733,9 +751,10 @@ class DeploymentExecutor:
         deferred_names: set[str] = set()
         # Rows InfraFoundry already applied: direct-API runners delete only these
         # (ADR-0018). Read before this run's rows reach ACTIVE.
-        managed = build_managed_resources(
-            self.state_manager.get_managed_resources(env_name, provider_name), provider_name
-        )
+        managed_rows = self.state_manager.get_managed_resources(env_name, provider_name)
+        managed = build_managed_resources(managed_rows, provider_name)
+        if not retry_deferred:
+            report_guest_address_input_changes(self.console, provider_name, resources, managed_rows)
 
         for tool_name, runner in self._get_sorted_runners():
             # Only IaC runners auto-run; config tools run as event handlers

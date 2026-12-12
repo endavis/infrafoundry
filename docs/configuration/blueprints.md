@@ -77,12 +77,20 @@ inputs:
 | `type`        | Declared type hint. Informational; not enforced by the validator.  |
 | `default`     | Default value. Presence marks the input as optional.               |
 | `required`    | Boolean. `true` makes the package fail at load (`infra doctor`, `plan`, `apply`) when the value is missing or empty, after `secrets.yaml` is merged. Cannot be combined with `default`. |
+| `guest_address` | Marks an address that is set only at a VM's first boot (cloud-init network data, a console bootstrap, an installer answer file). `true` means changing it later needs a redeploy; a provider name (`mikrotik`, `ontap`, `opnsense`, `aiqum`) means that provider changes it in place with `--connect-address`. `false` is the same as leaving the key out; any other value is rejected. |
 
 Use `required: true` for inputs that are only read at run time and never
 rendered into a template (so a missing value would otherwise go unnoticed),
 such as secrets. The error names the package and the input, never its value.
 The `ontap-cluster` blueprint marks `ontap_password` this way: set it under
 `variables:` in the package's `secrets.yaml`.
+
+Mark an address input with `guest_address` when the guest reads it only at first
+boot. InfraFoundry records the configured value of each marked input when it
+creates or applies the VM, and a later `infra plan` or `infra apply` warns when the
+configuration differs from that recorded value, because the change alone does not
+re-address the guest. Never mark a secret: the warning prints the configured and
+the recorded value. See [Renumbering Deployed Devices](../guides/renumbering.md#guests-on-proxmox).
 
 Unknown keys are rejected at resolve time to catch typos early. Declaring
 both `inputs:` and the legacy `defaults:` section in the same scope is a

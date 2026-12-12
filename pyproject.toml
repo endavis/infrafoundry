@@ -549,6 +549,8 @@ pytest_add_cli_args_test_selection = [
     "tests/unit/test_runner_terraform.py",
     "tests/unit/test_terraform_orphans.py",
     "tests/unit/test_terraform_guest_addresses.py",
+    "tests/unit/test_guest_address_inputs.py",
+    "tests/unit/test_blueprint_guest_address_inputs.py",
     "tests/unit/test_connect_address.py",
     "tests/unit/test_secrets.py",
     "tests/unit/test_secrets_rotation.py",

@@ -45,6 +45,7 @@ inputs:
     type: integer
     default: 0
   - name: mgmt_ip
+    guest_address: mikrotik
     description: "Static address of ether1; empty keeps the DHCP client (the address is then not probed)"
     default: ""
   - name: mgmt_prefix

@@ -54,6 +54,16 @@ With `ip_tags` (the default), a VM's IPv4 addresses are rendered into its Proxmo
 | API-managed device (for example a firewall) | For OPNsense and MikroTik, change the address in the configuration and use `--connect-address`. For AIQUM, use `--connect-address` to connect; re-addressing it is a redeploy. For other providers, once supported. |
 | Appliance without an API path | Redeploy it at the new address. |
 
+### Addresses set only at first boot
+
+Some blueprint inputs are not tags: a cloud-init VM's static address, an appliance's installer answer file or a console bootstrap are read once, at first boot. A blueprint marks such an input with `guest_address` ([blueprint inputs](../configuration/blueprints.md#the-inputs-schema)), and the tag check above cannot see it. InfraFoundry records the configured value of each marked input in the VM's state row when an apply creates or re-applies the VM. A later `infra plan` or `infra apply` compares the configuration with that recorded value and warns when they differ, naming the package and the input.
+
+- There is no warning until one apply has recorded a value, so a VM deployed before this check shows nothing, and an input that was empty when recorded is not compared.
+- The warning stops after the apply that brings in the change, because that apply records the new value. The guest is not re-addressed by it.
+- An input marked with a provider name (`mikrotik`, `ontap`, `opnsense`) is changed through that provider: use `--connect-address <provider>[@<instance>]=<old address>`. An input marked `true` needs a redeploy (destroy and recreate).
+
+The blueprints that mark inputs are `routeros-chr` (`mgmt_ip`), `openwrt-vm` (`mgmt_ip`), `opnsense-vm` (`wan_ip`, `lan_ip`, `sync_ip`) and `ontap-cluster` (the cluster and node management and the data LIF addresses). The other blueprints rely on the tag check.
+
 ## Finish
 
 Run the next `plan` and `apply` **without** `--connect-address`. A clean plan confirms the configuration, the tags and the device agree.

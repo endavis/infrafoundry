@@ -453,7 +453,7 @@ The `service-vm`, `reverse-proxy`, `aiqum`, `console-connector` and
   tags are part of the recreate triggers).
 - **Existing VMs**: the next plan shows a one-time in-place `tags` addition.
 - **Opt out**: `ip_tags: false` leaves the VM's `tags` as written.
-- **Changing an address**: the tag is only a label. When the configured address differs from the one in state, `infra plan` and `infra apply` print a warning that the run changes only the tag and the guest keeps its address. Re-address the guest as described in [Renumbering Deployed Devices](../guides/renumbering.md). With `ip_tags: false` there is no tag to compare, so no warning appears.
+- **Changing an address**: the tag is only a label. When the configured address differs from the one in state, `infra plan` and `infra apply` print a warning that the run changes only the tag and the guest keeps its address. Re-address the guest as described in [Renumbering Deployed Devices](../guides/renumbering.md). With `ip_tags: false` there is no tag to compare, so no warning appears. Blueprint inputs that are set only at first boot get their own warning; see [Addresses set only at first boot](../guides/renumbering.md#addresses-set-only-at-first-boot).
 
 ### SDN zones and vnets
 
