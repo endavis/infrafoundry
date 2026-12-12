@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797095783624,
+  "lastUpdate": 1797097298084,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -11556,6 +11556,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000005093356421172184",
             "extra": "mean: 77.45739266640206 usec\nrounds: 13854"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "291c221e5b743066bfad6121ee050eb20134fd12",
+          "message": "fix: report blueprint guest addresses that only live in first-boot variables (merges PR #1930, addresses #1928)\n\nBlueprint inputs can be marked guest_address (true, or the provider that\nchanges the address in place). The configured values are recorded in the\nresource extra_data on each apply and compared on plan and apply, so a\nchanged first-boot address is reported with the right action (redeploy or\n--connect-address) instead of being silently ignored. Marks the routeros-chr,\nopenwrt-vm, opnsense-vm and ontap-cluster address inputs.\n\nAddresses #1928\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-12T17:40:47Z",
+          "tree_id": "a55f94ee4444c0ac6e64fb0e270beebc9edc8ff4",
+          "url": "https://github.com/endavis/infrafoundry/commit/291c221e5b743066bfad6121ee050eb20134fd12"
+        },
+        "date": 1797097296736,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 63.126546135563075,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00027141019421221026",
+            "extra": "mean: 15.841196156249682 msec\nrounds: 64"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10708.362405608274,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000006653658947186096",
+            "extra": "mean: 93.3849604750276 usec\nrounds: 11284"
           }
         ]
       }
