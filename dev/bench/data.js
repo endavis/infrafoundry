@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797080958570,
+  "lastUpdate": 1797095783624,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -11518,6 +11518,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000007049809618113624",
             "extra": "mean: 94.60598831075151 usec\nrounds: 11378"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e9518b1998ac418b1bf71e1b98ea2ef469abd3f4",
+          "message": "feat: manage mikrotik ip routes and move them with a management cutover (merges PR #1929, addresses #1926)\n\nAdd an ip.route resource type keyed on dst-address, gateway and\nrouting-table. Routes are created after the address and deleted before\nit, so a connect-address cutover creates the new route before the poll\nand removes the old one afterwards. Refuse deleting or disabling the\nlast default route in a table, and warn when a cutover leaves no\ndefault route through the new management subnet.\n\nAddresses #1926\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-12T17:15:36Z",
+          "tree_id": "1dca6aa927a81a7fd57d664ba8458b35754cc51c",
+          "url": "https://github.com/endavis/infrafoundry/commit/e9518b1998ac418b1bf71e1b98ea2ef469abd3f4"
+        },
+        "date": 1797095782457,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 83.41657554506683,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00009648564654307983",
+            "extra": "mean: 11.98802508333296 msec\nrounds: 84"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12910.323541445003,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000005093356421172184",
+            "extra": "mean: 77.45739266640206 usec\nrounds: 13854"
           }
         ]
       }
