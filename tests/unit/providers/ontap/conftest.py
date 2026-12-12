@@ -164,6 +164,53 @@ def ntp(resource_name: str = "ntp1", /, **config: Any) -> ResourceConfig:
     )
 
 
+def export_rule_record(
+    index: int,
+    clients: list[str] | None = None,
+    ro: list[str] | None = None,
+    rw: list[str] | None = None,
+    superuser: list[str] | None = None,
+    protocols: list[str] | None = None,
+) -> dict[str, Any]:
+    """Build one rule of a ``protocols/nfs/export-policies`` record."""
+    return {
+        "index": index,
+        "clients": [{"match": c} for c in (clients or ["192.0.2.0/24"])],
+        "ro_rule": ro or ["sys"],
+        "rw_rule": rw or ["sys"],
+        "superuser": superuser or ["sys"],
+        "protocols": protocols or ["any"],
+    }
+
+
+def export_policy_record(
+    policy: str = "policy1",
+    svm: str = "svm1",
+    id: int = 12,
+    rules: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Build a ``protocols/nfs/export-policies`` record."""
+    return {"id": id, "name": policy, "svm": {"name": svm}, "rules": rules or []}
+
+
+def export_rule(resource_name: str = "r1", /, **config: Any) -> ResourceConfig:
+    """Build a ``protocols.nfs.export_policy.rule`` resource; defaults match the record."""
+    values: dict[str, Any] = {
+        "svm": "svm1",
+        "policy": "policy1",
+        "clients": "192.0.2.0/24",
+        "ro_rule": ["sys"],
+        "rw_rule": ["sys"],
+    }
+    values.update(config)
+    return ResourceConfig(
+        name=resource_name,
+        type="protocols.nfs.export_policy.rule",
+        provider="ontap",
+        config={k: v for k, v in values.items() if v is not None},
+    )
+
+
 def make_env(
     settings: dict[str, Any] | None = None, secrets: dict[str, Any] | None = None
 ) -> EnvironmentConfig:
@@ -199,6 +246,8 @@ class FakeOntapService:
         self.route_reads = 0
         self.ntp_servers: list[dict[str, Any]] = []
         self.ntp_reads = 0
+        self.export_policies: list[dict[str, Any]] = []
+        self.export_reads = 0
         self.fail_on = fail_on
         self.version = "NetApp Release 9.18.1"
         self.names: dict[str, set[str]] = {
@@ -281,6 +330,37 @@ class FakeOntapService:
     @property
     def writes(self) -> list[str]:
         return [c[0] for c in self.calls]
+
+    def list_export_policies(self) -> list[dict[str, Any]]:
+        self.export_reads += 1
+        return [copy.deepcopy(p) for p in self.export_policies]
+
+    def _policy(self, policy_id: int) -> dict[str, Any]:
+        return next(p for p in self.export_policies if p["id"] == policy_id)
+
+    def create_export_rule(self, policy_id: int, body: dict[str, Any]) -> None:
+        self._maybe_fail("create_export", body)
+        self.calls.append(("create_export", f"{policy_id}/-", body))
+        rules = self._policy(policy_id)["rules"]
+        new = export_rule_record(max((r["index"] for r in rules), default=0) + 1)
+        new.update(copy.deepcopy(body))
+        rules.append(new)
+
+    def update_export_rule(self, policy_id: int, index: int, body: dict[str, Any]) -> None:
+        self._maybe_fail("update_export", body)
+        self.calls.append(("update_export", f"{policy_id}/{index}", body))
+        rule = next(r for r in self._policy(policy_id)["rules"] if r["index"] == index)
+        rule.update(copy.deepcopy(body))
+
+    def delete_export_rule(self, policy_id: int, index: int) -> None:
+        """Delete a rule and renumber the higher indexes down by one, as ONTAP does."""
+        self._maybe_fail("delete_export", {})
+        self.calls.append(("delete_export", f"{policy_id}/{index}", {}))
+        policy = self._policy(policy_id)
+        policy["rules"] = [r for r in policy["rules"] if r["index"] != index]
+        for rule in policy["rules"]:
+            if rule["index"] > index:
+                rule["index"] -= 1
 
 
 def manager_for(
