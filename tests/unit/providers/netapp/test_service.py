@@ -582,3 +582,48 @@ def test_management_listing_filters_on_the_cluster_scope(
     service.list_management_interfaces()
     [(method, url, _body)] = session.calls
     assert method == "GET" and "scope=cluster" in url
+
+
+def test_route_reads_and_writes_send_the_expected_requests(
+    spec_file: Path, session: FakeSession
+) -> None:
+    service = connect_ontap(_params(spec_file), session=session)
+    service.list_routes()
+    destination = {"address": "0.0.0.0", "netmask": "0"}
+    session.responses = [(201, {})]
+    service.create_route(
+        **{
+            "destination.address": "0.0.0.0",
+            "destination.netmask": "0",
+            "gateway": "198.51.100.1",
+            "svm.name": "svm1",
+        }
+    )
+    session.responses = [(201, {})]
+    service.create_route(
+        **{
+            "destination.address": "0.0.0.0",
+            "destination.netmask": "0",
+            "gateway": "198.51.100.1",
+        }
+    )
+    session.responses = [(200, {})]
+    service.delete_route("r1")
+
+    (m1, u1, _), (m2, u2, b2), (m3, u3, b3), (m4, u4, b4) = session.calls
+    assert (m1, u1) == ("GET", "https://192.0.2.1/api/network/ip/routes?fields=%2A")
+    assert (m2, u2) == ("POST", "https://192.0.2.1/api/network/ip/routes")
+    assert b2 == {"destination": destination, "gateway": "198.51.100.1", "svm": {"name": "svm1"}}
+    assert (m3, u3) == ("POST", "https://192.0.2.1/api/network/ip/routes")
+    assert b3 == {"destination": destination, "gateway": "198.51.100.1"}
+    assert (m4, u4, b4) == ("DELETE", "https://192.0.2.1/api/network/ip/routes/r1", None)
+
+
+def test_a_route_write_waits_for_its_job(spec_file: Path, session: FakeSession) -> None:
+    service = connect_ontap(_params(spec_file), session=session)
+    session.responses = [
+        (202, {"job": {"uuid": JOB, "_links": {"self": {"href": f"/api/cluster/jobs/{JOB}"}}}}),
+        (200, {"uuid": JOB, "state": "success"}),
+    ]
+    service.delete_route("r1")
+    assert [m for m, _u, _b in session.calls] == ["DELETE", "GET"]

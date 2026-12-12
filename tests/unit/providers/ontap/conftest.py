@@ -116,6 +116,37 @@ def lif(resource_name: str = "lif1", /, **config: Any) -> ResourceConfig:
     )
 
 
+def route_record(
+    destination: str = "0.0.0.0/0",
+    gateway: str = "192.0.2.254",
+    svm: str | None = None,
+    uuid: str | None = None,
+) -> dict[str, Any]:
+    """Build a ``network/ip/routes`` record (nested, as REST returns it)."""
+    address, _, prefix = destination.partition("/")
+    row: dict[str, Any] = {
+        "uuid": uuid or f"uuid-route-{svm or 'cluster'}-{destination}-{gateway}",
+        "scope": "svm" if svm else "cluster",
+        "destination": {"address": address, "netmask": prefix},
+        "gateway": gateway,
+    }
+    if svm:
+        row["svm"] = {"name": svm}
+    return row
+
+
+def route(resource_name: str = "default_route", /, **config: Any) -> ResourceConfig:
+    """Build a ``network.ip.route`` resource; defaults match ``route_record()``."""
+    values: dict[str, Any] = {"destination": "0.0.0.0/0", "gateway": "192.0.2.254"}
+    values.update(config)
+    return ResourceConfig(
+        name=resource_name,
+        type="network.ip.route",
+        provider="ontap",
+        config={k: v for k, v in values.items() if v is not None},
+    )
+
+
 def make_env(
     settings: dict[str, Any] | None = None, secrets: dict[str, Any] | None = None
 ) -> EnvironmentConfig:
@@ -147,6 +178,8 @@ class FakeOntapService:
         self.calls: list[tuple[str, str | None, dict[str, Any]]] = []
         self.reads: list[list[str]] = []
         self.mgmt_reads = 0
+        self.routes: list[dict[str, Any]] = []
+        self.route_reads = 0
         self.fail_on = fail_on
         self.version = "NetApp Release 9.18.1"
         self.names: dict[str, set[str]] = {
@@ -187,6 +220,24 @@ class FakeOntapService:
         self._maybe_fail("delete", {})
         self.calls.append(("delete", uuid, {}))
         self.rows = [r for r in self.rows if r["uuid"] != uuid]
+
+    def list_routes(self) -> list[dict[str, Any]]:
+        self.route_reads += 1
+        return [copy.deepcopy(r) for r in self.routes]
+
+    def create_route(self, **fields: Any) -> None:
+        self._maybe_fail("create_route", fields)
+        self.calls.append(("create_route", None, dict(fields)))
+        new: dict[str, Any] = {"scope": "svm" if "svm.name" in fields else "cluster"}
+        for dotted, value in fields.items():
+            _set(new, dotted, value)
+        new["uuid"] = f"uuid-new-route-{len(self.routes)}"
+        self.routes.append(new)
+
+    def delete_route(self, uuid: str) -> None:
+        self._maybe_fail("delete_route", {})
+        self.calls.append(("delete_route", uuid, {}))
+        self.routes = [r for r in self.routes if r["uuid"] != uuid]
 
     def cluster_info(self) -> dict[str, Any]:
         return {"name": "cluster1", "version": {"full": self.version}}

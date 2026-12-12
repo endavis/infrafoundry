@@ -115,3 +115,21 @@ def test_a_move_out_of_the_subnet_warns_about_routes() -> None:
     assert any("outside its current subnet" in w for w in diff.warnings)
     inside = _diff([mgmt_lif(address=NEW)], [mgmt_record()], target=NEW)
     assert not inside.warnings
+
+
+@pytest.mark.parametrize(("gateway", "warns"), [("198.51.100.1", False), ("203.0.113.1", True)])
+def test_a_declared_route_gateway_in_the_new_subnet_silences_the_warning(
+    gateway: str, warns: bool
+) -> None:
+    diff = compute_management_diff(
+        desired_from_resources([mgmt_lif(address="198.51.100.5")]),
+        [mgmt_record()],
+        connection_ip=NEW,
+        target_ip=NEW,
+        host="cluster1.example.com",
+        route_gateways=[gateway],
+    )
+    assert bool(diff.warnings) is warns
+    if warns:
+        assert "outside its current subnet" in diff.warnings[0]
+        assert "198.51.100.0/24" in diff.warnings[0]

@@ -155,3 +155,28 @@ def test_a_missing_management_lif_is_a_reference_finding() -> None:
     report = _connect(FakeOntapService(), [mgmt_lif()], refs=True)
     [check] = [c for c in report.results if not c.passed and "reference" in c.check_name]
     assert "management LIF 'cluster_mgmt'" in check.message
+
+
+def test_route_schema_findings_are_reported_offline(spec_dir: Path) -> None:
+    from .conftest import route
+
+    report = ValidationReport()
+    OntapValidator(make_env(_settings(spec_dir), SECRETS), report).validate_offline(
+        [route("r1", destination="192.0.2.5/24")]
+    )
+    assert "ontap_schema_r1" in _names(report)
+
+
+def test_a_route_in_a_missing_svm_is_a_reference_finding() -> None:
+    from .conftest import route
+
+    report = _connect(FakeOntapService(), [route("r1", svm="svm9")], refs=True)
+    [check] = [c for c in report.results if not c.passed and "reference" in c.check_name]
+    assert "svm 'svm9'" in check.message
+
+
+def test_a_cluster_scope_route_needs_no_svm_check() -> None:
+    from .conftest import route
+
+    assert _names(_connect(FakeOntapService(), [route("r1")], refs=True)) == []
+    assert _names(_connect(FakeOntapService(), [route("r1", svm="svm1")], refs=True)) == []

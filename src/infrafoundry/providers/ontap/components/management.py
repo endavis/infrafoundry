@@ -9,6 +9,7 @@ connects through and the change moves the cluster management LIF to the configur
 from __future__ import annotations
 
 import ipaddress
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -59,8 +60,12 @@ class ManagementDiff:
         return not self.changes
 
 
-def _outside_subnet(change: ManagementChange) -> bool:
-    """True when the new address is not in the subnet the LIF has now."""
+def _outside_subnet(change: ManagementChange, route_gateways: Collection[str] = ()) -> bool:
+    """True when the new address is not in the subnet the LIF has now.
+
+    A declared cluster-scope route whose gateway is in the new subnet makes the move
+    reachable, so it is not outside.
+    """
     if "address" not in change.changed:
         return False
     live_address, live_prefix = change.before.get("address"), change.before.get("netmask")
@@ -68,9 +73,17 @@ def _outside_subnet(change: ManagementChange) -> bool:
         return False
     try:
         network = ipaddress.ip_interface(f"{live_address}/{live_prefix}").network
-        return ipaddress.ip_address(change.after["address"]) not in network
+        if ipaddress.ip_address(change.after["address"]) in network:
+            return False
+        return not any(ipaddress.ip_address(g) in _new_network(change) for g in route_gateways)
     except ValueError:
         return False
+
+
+def _new_network(change: ManagementChange) -> ipaddress.IPv4Network | ipaddress.IPv6Network:
+    """The network the LIF has after the change."""
+    prefix = change.after.get("netmask", change.before.get("netmask"))
+    return ipaddress.ip_interface(f"{change.after['address']}/{prefix}").network
 
 
 def compute_management_diff(
@@ -80,6 +93,7 @@ def compute_management_diff(
     connection_ip: str | None,
     target_ip: str | None,
     host: str,
+    route_gateways: Collection[str] = (),
 ) -> ManagementDiff:
     """Diff the declared management LIFs against the live cluster-scope interfaces.
 
@@ -90,6 +104,8 @@ def compute_management_diff(
         target_ip: The address the configured host resolves to (equal to ``connection_ip``
             without ``--connect-address``), or ``None`` when unresolved.
         host: The configured host, for messages.
+        route_gateways: Gateways of the declared cluster-scope routes; one in a LIF's new
+            subnet silences the "outside its current subnet" warning.
 
     Returns:
         The updates, warnings, refusals and the cutover change when there is one.
@@ -124,11 +140,12 @@ def compute_management_diff(
             )
 
     for change in diff.changes:
-        if _outside_subnet(change):
+        if _outside_subnet(change, route_gateways):
             diff.warnings.append(
                 f"management LIF '{change.label}' moves to {change.after['address']}, outside "
-                "its current subnet; routes are not managed, check the admin SVM's default "
-                "route reaches the new subnet"
+                "its current subnet; no declared cluster-scope network.ip.route has a gateway "
+                f"in {_new_network(change)}, so the cluster may not answer off-subnet clients "
+                "there"
             )
 
     moving = connection_ip is not None and target_ip is not None and connection_ip != target_ip
