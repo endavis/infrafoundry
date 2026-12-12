@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797101138611,
+  "lastUpdate": 1797104808553,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -11632,6 +11632,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00001042792122045149",
             "extra": "mean: 95.29538195911657 usec\nrounds: 11352"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fd49e6ac3ca03ce97bdba05f572d334a6ae31a9e",
+          "message": "feat: manage ontap nfs export policy rules (merges PR #1933, addresses #1931)\n\nAdd protocols.nfs.export_policy.rule to the ontap provider. A rule is\nidentified by svm, policy and its sorted client matches. A change to\nro_rule, rw_rule, superuser or protocols updates the rule in place\n(other rule fields are not managed); a change of clients is a create plus a delete. Deletes\nrun highest index first within a policy, after NTP. A rule naming an\nexport policy that does not exist is refused at plan and validate.\n\nDocuments the type in the ontap provider page and the renumbering\nguide, and adds it to ADR-0042.\n\nAddresses #1931\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-12T19:45:58Z",
+          "tree_id": "12d78d4790cd06ba64b1be80870f3576a05d6c30",
+          "url": "https://github.com/endavis/infrafoundry/commit/fd49e6ac3ca03ce97bdba05f572d334a6ae31a9e"
+        },
+        "date": 1797104807513,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 62.82856834141054,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0006912318023876384",
+            "extra": "mean: 15.916326384615331 msec\nrounds: 65"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10492.756915239463,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000066302908553457515",
+            "extra": "mean: 95.3038375021936 usec\nrounds: 11194"
           }
         ]
       }
