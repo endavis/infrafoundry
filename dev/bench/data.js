@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797255509765,
+  "lastUpdate": 1797263814713,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -11784,6 +11784,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000012389192314075129",
             "extra": "mean: 82.93961928118355 usec\nrounds: 13661"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ca4f1b801629a8f407e91e807fde70f33a9d1be2",
+          "message": "feat: bind opnsense ip alias virtual ips to a carp vhid (merges PR #1945, addresses #1944)\n\nAn ipalias virtual IP now accepts an optional vhid, so on an HA pair the\nalias is active only on the CARP master for that VHID instead of being\nsynced onto both nodes. The payload always carries vhid for an ipalias\n(\"\" when unset) so removing it from config clears it on the box. The\nvhid is part of the identity for CARP only, so changing an alias's vhid\nis an in-place update and existing aliases keep their identity. Plan\nrefuses an ipalias vhid that names no CARP virtual IP on the same\ninterface in config; vhid on proxyarp warns.\n\nAddresses #1944\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-14T15:55:52Z",
+          "tree_id": "471fb897b8dd0a46939cefb59621bf8db9dc4c38",
+          "url": "https://github.com/endavis/infrafoundry/commit/ca4f1b801629a8f407e91e807fde70f33a9d1be2"
+        },
+        "date": 1797263813315,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 83.94413020942346,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00011694488706975634",
+            "extra": "mean: 11.912685228915997 msec\nrounds: 83"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 13011.572067622898,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000004728232905716308",
+            "extra": "mean: 76.85466404849967 usec\nrounds: 13877"
           }
         ]
       }
