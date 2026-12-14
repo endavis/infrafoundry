@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797253507303,
+  "lastUpdate": 1797255509765,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -11746,6 +11746,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000018107479182040423",
             "extra": "mean: 161.1471142254414 usec\nrounds: 6636"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "00678641154acae48c2be101ab451526f6111d29",
+          "message": "feat: let the host provider run on the controller without ssh (merges PR #1943, addresses #1940)\n\nAdd an optional connection field to the host resource: ssh (default)\nor local. A local host is rendered into the inventory as\nansible_connection: local only, so the built-in and user playbooks run\non the controller without SSH. A local host takes no address and no\nSSH-only field (ssh_user, ssh_port, ssh_private_key_file); doctor skips\nits SSH probe, and it cannot be a certificate install target.\nbecome in the built-in playbooks needs passwordless sudo on the\ncontroller.\n\nAddresses #1940\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-14T13:37:35Z",
+          "tree_id": "35804021189b30ab797638289e9732e9116d17b7",
+          "url": "https://github.com/endavis/infrafoundry/commit/00678641154acae48c2be101ab451526f6111d29"
+        },
+        "date": 1797255508614,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 82.90856503523285,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00013556406637115843",
+            "extra": "mean: 12.061480012047484 msec\nrounds: 83"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12056.963953617631,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000012389192314075129",
+            "extra": "mean: 82.93961928118355 usec\nrounds: 13661"
           }
         ]
       }
