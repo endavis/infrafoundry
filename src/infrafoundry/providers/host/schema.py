@@ -25,6 +25,7 @@ KNOWN_KEYS = frozenset(
         "ansible",
         "tailscale",
         "terraform_secrets",
+        "routes",
     }
 )
 """Keys a ``host`` resource may carry; any other key is reported as a warning."""
@@ -37,6 +38,8 @@ _HOSTNAME_RE = re.compile(rf"^{_LABEL}(?:\.{_LABEL})*$")
 _USER_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
 _VAR_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _OUTPUT_PREFIX = "outputs."
+_IFACE_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.@-]{0,14}$")
+_ROUTE_KEYS = ("destination", "gateway", "interface")
 
 
 @dataclass(frozen=True)
@@ -199,6 +202,110 @@ def _check_playbooks(name: str, ansible: Any, repo_root: Path | None) -> list[Ho
     return findings
 
 
+def _parse_route(name: str, index: int, route: dict[Any, Any]) -> list[HostFinding]:
+    """Check one route mapping; return its ERROR findings."""
+    err = ValidationLevel.ERROR
+    where = f"Host '{name}' routes[{index}]"
+    findings: list[HostFinding] = []
+    network: ipaddress.IPv4Network | ipaddress.IPv6Network | None = None
+    gateway: ipaddress.IPv4Address | ipaddress.IPv6Address | None = None
+    destination = route.get("destination")
+    if destination is None:
+        findings.append(HostFinding(name, err, f"{where} requires 'destination'"))
+    else:
+        try:
+            network = ipaddress.ip_network(str(destination), strict=True)
+        except ValueError:
+            findings.append(
+                HostFinding(
+                    name,
+                    err,
+                    f"{where} destination {destination!r} is not a CIDR network "
+                    "(host bits must not be set)",
+                )
+            )
+    gw = route.get("gateway")
+    if gw is None:
+        findings.append(HostFinding(name, err, f"{where} requires 'gateway'"))
+    else:
+        try:
+            gateway = ipaddress.ip_address(str(gw))
+        except ValueError:
+            findings.append(HostFinding(name, err, f"{where} gateway {gw!r} is not an IP address"))
+    if network is not None and gateway is not None and network.version != gateway.version:
+        findings.append(
+            HostFinding(name, err, f"{where} destination and gateway are different IP families")
+        )
+    interface = route.get("interface")
+    if interface is not None and (
+        not isinstance(interface, str) or not _IFACE_RE.fullmatch(interface)
+    ):
+        findings.append(
+            HostFinding(
+                name,
+                err,
+                f"{where} interface must be a Linux interface name "
+                "(1-15 characters, not starting with '-')",
+            )
+        )
+    elif interface is None and gateway is not None and gateway.is_link_local:
+        findings.append(
+            HostFinding(name, err, f"{where} a link-local gateway requires 'interface'")
+        )
+    for key in route:
+        if key not in _ROUTE_KEYS:
+            findings.append(
+                HostFinding(name, ValidationLevel.WARNING, f"{where} has unknown key '{key}'")
+            )
+    return findings
+
+
+def _check_routes(name: str, routes: Any) -> list[HostFinding]:
+    """Check the ``routes:`` list of one host."""
+    err = ValidationLevel.ERROR
+    if not isinstance(routes, list):
+        return [HostFinding(name, err, f"Host '{name}' routes must be a list")]
+    findings: list[HostFinding] = []
+    seen: set[str] = set()
+    for index, route in enumerate(routes):
+        if not isinstance(route, dict):
+            findings.append(
+                HostFinding(name, err, f"Host '{name}' routes[{index}] must be a mapping")
+            )
+            continue
+        findings.extend(_parse_route(name, index, route))
+        try:
+            key = str(ipaddress.ip_network(str(route.get("destination")), strict=True))
+        except ValueError:
+            continue
+        if key in seen:
+            findings.append(
+                HostFinding(name, err, f"Host '{name}' routes[{index}] repeats destination {key}")
+            )
+        seen.add(key)
+    return findings
+
+
+def host_routes(resource: ResourceConfig) -> list[dict[str, str | None]]:
+    """Return the normalized routes of a validated host.
+
+    Args:
+        resource: A ``host`` resource whose ``routes`` passed ``check_host``.
+
+    Returns:
+        One mapping per route with ``destination``, ``gateway`` and ``interface``.
+    """
+    routes = (resource.config or {}).get("routes") or []
+    return [
+        {
+            "destination": str(ipaddress.ip_network(str(r["destination"]), strict=True)),
+            "gateway": str(ipaddress.ip_address(str(r["gateway"]))),
+            "interface": r.get("interface"),
+        }
+        for r in routes
+    ]
+
+
 def _check_tailscale(resource: ResourceConfig) -> list[HostFinding]:
     """Check the ``tailscale:`` block of one host (validated on a copy)."""
     block = (resource.config or {}).get("tailscale")
@@ -283,6 +390,8 @@ def check_host(resource: ResourceConfig, repo_root: Path | None) -> list[HostFin
 
     if "ansible" in config:
         findings.extend(_check_playbooks(name, config["ansible"], repo_root))
+    if "routes" in config:
+        findings.extend(_check_routes(name, config["routes"]))
     findings.extend(_check_tailscale(resource))
 
     for key in sorted(set(config) - KNOWN_KEYS):

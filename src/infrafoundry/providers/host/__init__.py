@@ -2,7 +2,7 @@
 
 InfraFoundry never creates or deletes the machine. ``infra apply`` writes an Ansible
 inventory under ``generated/<env>/ansible/host/`` and ``HostRunner`` runs the
-host's playbooks (and Tailscale enrollment) against it; ``infra destroy`` only
+host's playbooks (static routes, Tailscale enrollment) against it; ``infra destroy`` only
 forgets the host in the state database (ADR-0022).
 """
 
@@ -45,6 +45,7 @@ from .schema import (
     ansible_output_refs,
     ansible_vars,
     check_hosts,
+    host_routes,
     tailscale_auth_ref,
 )
 from .validator import HostValidator
@@ -53,6 +54,9 @@ logger = logging.getLogger(__name__)
 
 ENROLLMENT_PLAYBOOK = "tailscale.yml"
 """Name of the generated Tailscale enrollment playbook."""
+
+ROUTES_PLAYBOOK = "routes.yml"
+"""Name of the generated static routes playbook."""
 
 
 @dataclass(frozen=True)
@@ -65,6 +69,8 @@ class HostRun:
     enrollment_playbook: str | None = None
     ansible_vars: tuple[tuple[str, Any], ...] = ()
     """The host's ``ansible.vars`` as ordered ``(name, value-or-reference)`` pairs."""
+    routes_playbook: str | None = None
+    """The generated static routes playbook; set when the host declares ``routes``."""
 
 
 class HostProvider(
@@ -192,6 +198,14 @@ class HostProvider(
         elif enrollment.exists():
             enrollment.unlink()
 
+        routes = self.ansible_dir / ROUTES_PLAYBOOK
+        if any("routes" in (h.config or {}) for h in hosts):
+            self._write_ansible_file(
+                ROUTES_PLAYBOOK, self.render_template("host/routes.yml.j2", {})
+            )
+        elif routes.exists():
+            routes.unlink()
+
     def _render_inventory(self, hosts: list[ResourceConfig]) -> str:
         """Render the Ansible inventory; holds no secret value or reference."""
         all_hosts: dict[str, dict[str, Any]] = {}
@@ -220,6 +234,8 @@ class HostProvider(
                         "auth_mode",
                     )
                 }
+            if "routes" in config:
+                entry["infrafoundry_routes"] = host_routes(host)
             all_hosts[host.name] = entry
             for group in config.get("groups", []):
                 groups.setdefault(group, {})[host.name] = {}
@@ -241,6 +257,10 @@ class HostProvider(
             ref = tailscale_auth_ref(host)
             playbooks: list[str] = []
             enrollment: str | None = None
+            routes_playbook: str | None = None
+            if "routes" in host.config:
+                routes_playbook = str((self.ansible_dir / ROUTES_PLAYBOOK).resolve())
+                playbooks.append(routes_playbook)
             if ref is not None:
                 enrollment = str((self.ansible_dir / ENROLLMENT_PLAYBOOK).resolve())
                 playbooks.append(enrollment)
@@ -253,6 +273,7 @@ class HostProvider(
                     ref,
                     enrollment,
                     tuple(ansible_vars(host).items()),
+                    routes_playbook,
                 )
             )
         return runs

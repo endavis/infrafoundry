@@ -288,6 +288,43 @@ def test_vars_file_is_passed_to_host_playbook_only(
     assert OUTPUT_VALUE not in " ".join(argv)
 
 
+def test_vars_file_is_not_passed_to_the_routes_playbook(
+    runner: HostRunner, provider: HostProvider
+) -> None:
+    _generate(
+        provider, _vars_host(routes=[{"destination": "192.0.2.0/24", "gateway": "198.51.100.1"}])
+    )
+    with _vars_patches(), patch(PATCH_RUN, return_value=_ok()) as run:
+        result = runner.apply(provider)
+    assert result["success"]
+    routes, own = run.call_args_list
+    assert routes.args[0][-1].endswith("routes.yml")
+    assert "-e" not in routes.args[0]
+    assert "-e" in own.args[0]
+    assert own.args[0][-1].endswith("base.yml")
+
+
+def test_routes_playbook_runs_first(runner: HostRunner, provider: HostProvider) -> None:
+    _generate(
+        provider,
+        host(
+            "a",
+            routes=[{"destination": "192.0.2.0/24", "gateway": "198.51.100.1"}],
+            tailscale=tailscale_block(),
+            ansible={"playbooks": ["playbooks/base.yml"]},
+        ),
+    )
+    env = make_env({"tailscale": {"oauth_client_secret": SECRET_VALUE}})
+    with (
+        patch.object(HostProvider, "_load_environment_config", return_value=env),
+        patch(PATCH_RUN, return_value=_ok()) as run,
+    ):
+        result = runner.apply(provider)
+    assert result["success"]
+    names = [Path(c.args[0][-1]).name for c in run.call_args_list]
+    assert names == ["routes.yml", "tailscale.yml", "base.yml"]
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="file mode bits are POSIX-only")
 def test_vars_file_is_mode_0600(runner: HostRunner, provider: HostProvider) -> None:
     _generate(provider, _vars_host())

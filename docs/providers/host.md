@@ -44,6 +44,10 @@ host:
         db_password: outputs.storage.db_password   # another provider's Terraform output
         backup_token: secret://sops/backup.token
         backup_bucket: example-backup               # a plain value
+    routes:
+      - destination: 192.0.2.0/24
+        gateway: 198.51.100.1
+        interface: eth0              # optional; found from the gateway when omitted
     tailscale:
       auth:
         oauth:
@@ -64,13 +68,14 @@ host:
 | `groups` | Ansible inventory groups. Names match `[A-Za-z_][A-Za-z0-9_]*`. |
 | `ansible.playbooks` | Playbooks run against the host, in order. Paths are relative to the config repo and must stay inside it. |
 | `ansible.vars` | Variables handed to the host's own playbooks: a name mapped to an `outputs.<provider>.<output>` reference, a `secret://` URI or a plain scalar. See [Variables From Other Providers](#variables-from-other-providers). |
+| `routes` | Static routes written as systemd-networkd drop-ins; see [Static Routes](#static-routes). |
 | `tailscale` | Enrollment block; see below. |
 
 Unknown keys are reported as warnings.
 
 ## What Apply Does
 
-`foundry infra apply --env prod` writes `generated/prod/ansible/host/` (`inventory.yml`, `ansible.cfg` and, when a host has a `tailscale:` block, `tailscale.yml`) and then runs, for each host, `ansible-playbook -i inventory.yml --limit <host> <playbook>`: the enrollment playbook first, then the host's own playbooks. The Ansible `roles_path` is the config repo's `roles/` directory. The generated `ansible.cfg` sets `host_key_checking = True`, so each host's key must be in your `~/.ssh/known_hosts` (see [SSH Host Key Checking](../guides/ssh-host-key-checking.md)).
+`foundry infra apply --env prod` writes `generated/prod/ansible/host/` (`inventory.yml`, `ansible.cfg`, `routes.yml` when a host has a `routes:` key and `tailscale.yml` when a host has a `tailscale:` block) and then runs, for each host, `ansible-playbook -i inventory.yml --limit <host> <playbook>`: the routes playbook first, then the enrollment playbook, then the host's own playbooks. The Ansible `roles_path` is the config repo's `roles/` directory. The generated `ansible.cfg` sets `host_key_checking = True`, so each host's key must be in your `~/.ssh/known_hosts` (see [SSH Host Key Checking](../guides/ssh-host-key-checking.md)).
 
 The host is a tracked resource. It appears in `infra deployed`, and `-r vps-01` and `-P host` scope a run to it. The first apply records a `create`, later ones an `update`, so `on_create` and `on_update` handlers fire. The generated Terraform is an empty `terraform {}` block, since nothing is managed through Terraform.
 
@@ -84,11 +89,30 @@ The playbooks themselves must be idempotent: they run on every apply.
 - a `secret://` URI, resolved through the environment's secret backends.
 - any other scalar (string, number, boolean), passed through unchanged.
 
-At apply, the values are written to a mode 0600 JSON file in a temporary directory and the host's own playbooks run as `ansible-playbook -i inventory.yml --limit <host> -e @<file> <playbook>`. Only the path is on the command line. The file is deleted when that host's runs finish, also on failure, and the values never reach `generated/`, the config repo, the logs or an error message. The Tailscale enrollment playbook does not receive the file. An output that cannot be read fails the host before any playbook runs, with the reference named.
+At apply, the values are written to a mode 0600 JSON file in a temporary directory and the host's own playbooks run as `ansible-playbook -i inventory.yml --limit <host> -e @<file> <playbook>`. Only the path is on the command line. The file is deleted when that host's runs finish, also on failure, and the values never reach `generated/`, the config repo, the logs or an error message. The built-in playbooks (routes, Tailscale enrollment) do not receive the file. An output that cannot be read fails the host before any playbook runs, with the reference named.
 
 `infra plan` reads the outputs leniently: an output not yet applied gets a placeholder and a warning, and no playbook runs.
 
 Tasks that use these variables should set `no_log: true`, since Ansible prints task arguments otherwise.
+
+## Static Routes
+
+`routes:` is a list of routes the host should have. Each item has:
+
+- `destination`: a CIDR network with no host bits set (`192.0.2.0/24`, `2001:db8::/32`). Required, and unique within the host.
+- `gateway`: an IP address of the same family as the destination. Required.
+- `interface`: the interface name (at most 15 characters, not starting with `-`). Optional; when omitted, the host is asked which interface reaches the gateway (`ip -j route get`). Required for an IPv6 link-local gateway.
+
+An unknown key in a route is a warning.
+
+For a host with a `routes` key, apply runs a built-in playbook, `routes.yml`, before anything else, with `become`. It needs systemd-networkd to manage the interface, which includes netplan on the networkd renderer, and a networkd recent enough for `networkctl status --json`. NetworkManager is not supported: an interface without a network file fails with a clear message.
+
+The playbook asks networkd which `.network` file manages the interface and writes `/etc/systemd/network/<network file>.d/90-infrafoundry-routes.conf` beside it, with one `[Route]` section per route. A drop-in applies to every interface its `.network` file matches. The first line of the file is the marker `# Managed by InfraFoundry; overwritten on apply.`. `networkctl reload` runs only when a drop-in was written or removed, and the playbook then checks that each route is installed. A second apply with the same routes changes nothing.
+
+- `routes: []` removes every route InfraFoundry wrote on the host. Dropping the `routes` key leaves them in place.
+- Only files named `90-infrafoundry-routes.conf` that carry the marker are changed or removed, and routes InfraFoundry removed from a file are also deleted from the running table. Hand-written drop-ins and routes are never touched, and drop-in directories are never removed.
+- If a hand-written drop-in already declares the same route, networkd sees a duplicate. Delete the hand-written one after the first apply.
+- To configure the machine InfraFoundry runs on, declare it as a host at an address it can SSH to. The provider has no local connection mode.
 
 ## Tailscale
 

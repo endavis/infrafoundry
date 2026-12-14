@@ -37,6 +37,7 @@ Alternatives rejected:
 ## Related Issues
 
 - Issue #1408: manage existing hosts that no provider creates
+- Issue #1924: declare static routes on hosts
 - Issue #1401: remove an instance's tailnet device when it is destroyed
 
 ## Related Documentation
