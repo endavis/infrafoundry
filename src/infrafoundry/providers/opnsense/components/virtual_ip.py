@@ -272,8 +272,8 @@ class VirtualIPManager(BaseComponentManager):
         """Return ``{resource_name: opnsense_uuid}`` for live VIPs matching YAML.
 
         Matches by the natural-key ``(interface, mode, address, vhid)``
-        tuple — the operator-facing ``name`` is only used as the dict
-        key in the return value.
+        tuple (``vhid`` is CARP-only in the key); the operator-facing
+        ``name`` is only used as the dict key in the return value.
 
         Args:
             env_name: Active environment name.
@@ -360,7 +360,8 @@ class VirtualIPManager(BaseComponentManager):
         Returns:
             YAML string containing the live VIPs in resource-centric
             form. Operator-facing ``name`` is synthesized from the
-            ``(interface, mode, address, vhid)`` natural-key tuple — the
+            ``(interface, mode, address, vhid)`` natural-key tuple (``vhid``
+            is CARP-only; an ipalias ``vhid`` is exported as a field) — the
             operator can rename freely after import. CARP passwords are
             redacted (placeholder ``secret://`` URI) since OPNsense
             never returns plaintext passwords on read.

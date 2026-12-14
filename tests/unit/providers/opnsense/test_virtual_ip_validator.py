@@ -938,12 +938,12 @@ class TestModeMismatchWarnings:
     ) -> None:
         validator.validate(
             OPNsenseValidationContext(
-                virtual_ips=[_ipalias("ok", vhid="5")],
+                virtual_ips=[_ipalias("ok", advskew="50")],
                 interface_assignment_names={"lan"},
                 existing_interfaces={},
             )
         )
-        warnings = _warnings(report, "virtual_ip_ok_vhid_mode_mismatch")
+        warnings = _warnings(report, "virtual_ip_ok_advskew_mode_mismatch")
         assert warnings
 
     def test_carp_only_field_on_proxyarp_warns(
@@ -1328,3 +1328,77 @@ class TestDottedPathXRefs:
             c for c in report.results if c.check_name == "virtual_ip_ok_interface" and c.passed
         ]
         assert passed
+
+
+# ---------------------------------------------------------------------------
+# ipalias bound to a CARP vhid (#1944)
+# ---------------------------------------------------------------------------
+
+
+def _run(vips: list[ResourceConfig], index: Any = None) -> ValidationReport:
+    report = ValidationReport()
+    VirtualIPValidator(report).validate(
+        OPNsenseValidationContext(
+            virtual_ips=vips,
+            interface_assignment_names={"lan", "opt1"},
+            existing_interfaces={},
+            index=index,
+        )
+    )
+    return report
+
+
+class TestIpaliasVhid:
+    def test_matching_carp_passes(self) -> None:
+        report = _run([_ipalias("a", vhid=1), _carp("c")])
+        assert not _failures(report, "virtual_ip_a_vhid_ref")
+        assert [c for c in report.results if c.check_name == "virtual_ip_a_vhid_ref" and c.passed]
+
+    def test_carp_listed_first_passes(self) -> None:
+        report = _run([_carp("c"), _ipalias("a", vhid="1")])
+        assert not _failures(report, "virtual_ip_a_vhid_ref")
+
+    def test_no_carp_is_error(self) -> None:
+        report = _run([_ipalias("a", vhid=1)])
+        assert _errors(report, "virtual_ip_a_vhid_ref")
+
+    def test_carp_other_interface_is_error(self) -> None:
+        report = _run([_ipalias("a", vhid=1), _carp("c", interface="opt1")])
+        assert _errors(report, "virtual_ip_a_vhid_ref")
+
+    def test_carp_other_vhid_is_error(self) -> None:
+        report = _run([_ipalias("a", vhid=2), _carp("c")])
+        assert _errors(report, "virtual_ip_a_vhid_ref")
+
+    @pytest.mark.parametrize("bad", ["abc", 0, 256, True])
+    def test_malformed_vhid_is_error_without_ref_check(self, bad: Any) -> None:
+        report = _run([_ipalias("a", vhid=bad), _carp("c")])
+        assert _errors(report, "virtual_ip_a_vhid")
+        assert not [c for c in report.results if c.check_name == "virtual_ip_a_vhid_ref"]
+
+    def test_unset_vhid_no_checks(self) -> None:
+        report = _run([_ipalias("a")])
+        assert not [c for c in report.results if c.check_name.startswith("virtual_ip_a_vhid")]
+
+    def test_dotted_interface_refs_resolve(self) -> None:
+        from infrafoundry.providers.opnsense.validators._xref import build_xref_index
+
+        iface = ResourceConfig(
+            name="lan",
+            type="interfaces.assignments",
+            provider="opnsense",
+            config={"name": "lan"},
+        )
+        index = build_xref_index([iface])
+        report = _run(
+            [
+                _ipalias("a", vhid=1, interface="assignments.lan"),
+                _carp("c", interface="interfaces.assignments.lan"),
+            ],
+            index=index,
+        )
+        assert not _failures(report, "virtual_ip_a_vhid_ref")
+
+    def test_vhid_on_proxyarp_warns(self) -> None:
+        report = _run([_proxyarp("p", vhid=1)])
+        assert _warnings(report, "virtual_ip_p_vhid_mode_mismatch")

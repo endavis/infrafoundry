@@ -5,7 +5,9 @@ Manages OPNsense virtual IPs (CARP, IP aliases, ProxyARP) via the
 tuple ``(interface, mode, address, vhid)`` — including ``mode`` and
 ``vhid`` lets multiple CARP VIPs coexist on the same interface+address
 (different vhids), and distinguishes ipalias vs CARP at the same IP.
-``vhid`` is the empty string for non-CARP modes.
+``vhid`` is the identity component for CARP only; it is the empty string
+in the key for every other mode (an ipalias ``vhid`` is a bound field, not
+identity, #1944).
 
 Endpoint surface (confirmed live on ``fw-prod`` running ``26.1.6_2``,
 2026-05-04 probe):
@@ -39,7 +41,8 @@ to re-probe). All write fields are simple strings on the wire:
   ``"0"``), ``peer`` (unicast IPv4 peer), ``peer6`` (unicast IPv6 peer),
   ``nosync`` (bool string).
 - Optional (ipalias): ``gateway`` (gateway name), ``noexpand`` (bool
-  string), ``nobind`` (bool string).
+  string), ``nobind`` (bool string), ``vhid`` (binds the alias to a CARP
+  VHID; always sent, ``""`` when unset, so removing it clears the binding).
 - ``descr`` (wire) ↔ ``description`` (YAML) — matches the rest of the
   provider's resources.
 
@@ -50,10 +53,11 @@ manager / service can rely on the field types.
 Identity contract recap:
 
 - Two VIPs with the same ``(interface, mode, address, vhid)`` tuple are
-  the same record by the diff engine. Updating any of those fields is
-  a delete + add (the diff engine emits both); updating ``descr``,
-  ``password``, or any other non-identity field is an in-place
-  ``setItem`` (preserves UUID).
+  the same record by the diff engine (``vhid`` is ``""`` in the key unless
+  the mode is CARP). Updating any of those fields is a delete + add (the
+  diff engine emits both); updating ``descr``, ``password``, an ipalias
+  ``vhid`` or any other non-identity field is an in-place ``setItem``
+  (preserves UUID).
 - Operator-facing YAML ``name`` is metadata only — used for cross-
   resource references and ``ResourceOutcome.address``-style addressing.
 - ``lock: true`` is honored: locked entries appear in ``Diff.locked``
@@ -129,7 +133,8 @@ class VirtualIPConfig:
         lock: Per-resource safety annotation (ADR-0014 §6).
         password: CARP password (plaintext after secret resolution).
             Empty for non-CARP modes.
-        vhid: CARP virtual host ID. Empty for non-CARP modes.
+        vhid: CARP virtual host ID, or the VHID an ipalias is bound to.
+            Empty otherwise.
         advbase: CARP advertisement base (default ``"1"``).
         advskew: CARP advertisement skew (default ``"0"``).
         peer: CARP unicast peer (IPv4). Empty for default multicast.
@@ -165,8 +170,11 @@ class VirtualIPConfig:
 
     @property
     def diff_key(self) -> tuple[str, str, str, str]:
-        """Identity tuple: ``(interface, mode, address, vhid)``."""
-        return (self.interface, self.mode, self.address, self.vhid)
+        """Identity tuple: ``(interface, mode, address, vhid)``.
+
+        ``vhid`` is part of the identity for CARP only.
+        """
+        return (self.interface, self.mode, self.address, self.vhid if self.mode == "carp" else "")
 
     def to_payload(self) -> dict[str, Any]:
         """Serialize to the ``addItem``/``setItem`` envelope.
@@ -197,6 +205,7 @@ class VirtualIPConfig:
             payload["gateway"] = self.gateway
             payload["noexpand"] = _bool_str(self.noexpand)
             payload["nobind"] = _bool_str(self.nobind)
+            payload["vhid"] = self.vhid
 
         # ``proxyarp`` carries no extra fields.
         return {"vip": payload}
@@ -230,8 +239,11 @@ class LiveVirtualIP:
 
     @property
     def diff_key(self) -> tuple[str, str, str, str]:
-        """Identity tuple: ``(interface, mode, address, vhid)``."""
-        return (self.interface, self.mode, self.address, self.vhid)
+        """Identity tuple: ``(interface, mode, address, vhid)``.
+
+        ``vhid`` is part of the identity for CARP only.
+        """
+        return (self.interface, self.mode, self.address, self.vhid if self.mode == "carp" else "")
 
 
 @dataclass
@@ -245,8 +257,8 @@ class Diff:
     desired YAML with their (possibly missing) live record.
 
     Note that changing any field in the identity tuple (``interface``,
-    ``mode``, ``address``, or ``vhid``) on a YAML resource produces a
-    delete + add, not an update.
+    ``mode``, ``address``, or a CARP ``vhid``) on a YAML resource produces
+    a delete + add, not an update. An ipalias ``vhid`` change is an update.
     """
 
     adds: list[VirtualIPConfig] = field(default_factory=list)
@@ -484,6 +496,7 @@ def virtual_ip_configs_from_resources(
             gateway = _coerce_string(config.get("gateway", ""), "gateway", resource.name)
             noexpand = _require_bool(config, "noexpand", default=False, resource_name=resource.name)
             nobind = _require_bool(config, "nobind", default=False, resource_name=resource.name)
+            vhid = _coerce_optional_vhid(config.get("vhid"), resource.name)
         # ``proxyarp`` carries no extra fields.
 
         configs.append(
@@ -561,6 +574,19 @@ def _coerce_vhid(value: Any, resource_name: str) -> str:
     if isinstance(value, str):
         if not value:
             raise ValueError(f"virtual_ip '{resource_name}' (carp) requires non-empty 'vhid'")
+        return value
+    if isinstance(value, int) and not isinstance(value, bool):
+        return str(value)
+    raise ValueError(
+        f"virtual_ip '{resource_name}' vhid must be a string or integer, got {type(value).__name__}"
+    )
+
+
+def _coerce_optional_vhid(value: Any, resource_name: str) -> str:
+    """Coerce an optional ipalias ``vhid`` — None or ``""`` means unset."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
         return value
     if isinstance(value, int) and not isinstance(value, bool):
         return str(value)
@@ -844,6 +870,9 @@ def _live_to_export_config(get_response: dict[str, Any]) -> dict[str, Any]:
         config["gateway"] = _normalize_field(item.get("gateway"))
         config["noexpand"] = _normalize_field(item.get("noexpand")) == "1"
         config["nobind"] = _normalize_field(item.get("nobind")) == "1"
+        vhid = _normalize_field(item.get("vhid"))
+        if vhid:
+            config["vhid"] = vhid
     # ``proxyarp`` has no extra fields.
 
     return config

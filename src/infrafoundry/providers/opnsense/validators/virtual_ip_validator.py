@@ -12,7 +12,9 @@ problems (malformed IP, out-of-range CIDR mask) as
 Discriminator pattern (mirrors ``nat_rule_validator``): ``_validate_one``
 calls ``_validate_mode`` then branches on the result for CARP-required
 fields (``password``, ``vhid``), ipalias-only fields (``gateway``,
-``noexpand``, ``nobind``), and proxyarp (no extra fields).
+``noexpand``, ``nobind``), and proxyarp (no extra fields). An ipalias may
+also set an optional ``vhid`` (#1944); it must name a CARP virtual IP on the
+same interface in config (ERROR ``virtual_ip_<name>_vhid_ref`` otherwise).
 
 Secret URIs:
 
@@ -41,6 +43,9 @@ from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.validation import ValidationLevel, ValidationReport
 from infrafoundry.providers.opnsense.validators._xref import XRefIndex, resolve_xref
 from infrafoundry.providers.opnsense.validators.context import OPNsenseValidationContext
+from infrafoundry.providers.opnsense.validators.virtual_ip_topology_validator import (
+    resolve_vip_interface,
+)
 
 # Cross-reference target type for the virtual-IP `interface` field.
 _MANAGED_INTERFACE_TYPE = "interfaces.assignments"
@@ -82,6 +87,7 @@ class VirtualIPValidator(SpecializedValidator[OPNsenseValidationContext]):
         existing_interfaces = context.existing_interfaces
         index = context.index
         seen_keys: dict[tuple[str, str, str, str], str] = {}
+        carp_vhids = self._collect_carp_vhids(virtual_ips, index)
         for vip in virtual_ips:
             self._validate_one(
                 vip,
@@ -89,7 +95,30 @@ class VirtualIPValidator(SpecializedValidator[OPNsenseValidationContext]):
                 existing_interfaces=existing_interfaces,
                 seen_keys=seen_keys,
                 index=index,
+                carp_vhids=carp_vhids,
             )
+
+    @staticmethod
+    def _collect_carp_vhids(
+        virtual_ips: list[ResourceConfig], index: XRefIndex | None
+    ) -> set[tuple[str, int]]:
+        """Collect ``(interface, vhid)`` of the CARP VIPs in config; skip malformed ones."""
+        found: set[tuple[str, int]] = set()
+        for vip in virtual_ips:
+            if vip.config.get("mode") != "carp":
+                continue
+            raw = vip.config.get("vhid")
+            if isinstance(raw, bool) or not isinstance(raw, (str, int)):
+                continue
+            try:
+                value = int(str(raw))
+            except ValueError:
+                continue
+            interface = resolve_vip_interface(vip, index)
+            if interface is None or not _VHID_MIN <= value <= _VHID_MAX:
+                continue
+            found.add((interface, value))
+        return found
 
     def _validate_one(
         self,
@@ -99,6 +128,7 @@ class VirtualIPValidator(SpecializedValidator[OPNsenseValidationContext]):
         existing_interfaces: dict[str, Any],
         seen_keys: dict[tuple[str, str, str, str], str],
         index: XRefIndex | None,
+        carp_vhids: set[tuple[str, int]],
     ) -> None:
         """Run all checks for a single virtual-IP entry."""
         mode = self._validate_mode(vip)
@@ -129,8 +159,18 @@ class VirtualIPValidator(SpecializedValidator[OPNsenseValidationContext]):
             self._validate_bool(vip, "noexpand")
             self._validate_bool(vip, "nobind")
             self._reject_carp_only_fields(vip)
+            if vip.config.get("vhid") not in (None, ""):
+                bound = self._validate_vhid(vip, mode_label="ipalias")
+                if bound is not None and interface is not None:
+                    self._validate_vhid_ref(
+                        vip,
+                        resolve_vip_interface(vip, index) or interface,
+                        int(bound),
+                        carp_vhids,
+                    )
         elif mode == "proxyarp":
             self._reject_carp_only_fields(vip)
+            self._reject_vhid_on_proxyarp(vip)
             self._reject_ipalias_only_fields(vip)
 
         if mode is not None and interface is not None and address is not None:
@@ -343,14 +383,39 @@ class VirtualIPValidator(SpecializedValidator[OPNsenseValidationContext]):
     # CARP-only validators
     # ------------------------------------------------------------------
 
-    def _validate_vhid(self, vip: ResourceConfig) -> str | None:
-        """Validate CARP ``vhid`` (required, 1-255). Returns the value or None."""
+    def _validate_vhid_ref(
+        self,
+        vip: ResourceConfig,
+        interface: str,
+        vhid: int,
+        carp_vhids: set[tuple[str, int]],
+    ) -> None:
+        """Check an ipalias ``vhid`` names a CARP VIP on the same interface in config."""
+        found = (interface, vhid) in carp_vhids
+        self.report.add_check(
+            check_name=f"virtual_ip_{vip.name}_vhid_ref",
+            passed=found,
+            message=(
+                f"virtual_ip '{vip.name}' (ipalias) vhid {vhid} resolved to a CARP "
+                f"virtual IP on interface '{interface}'"
+                if found
+                else f"virtual_ip '{vip.name}' (ipalias) vhid {vhid} names no CARP "
+                f"virtual IP on interface '{interface}' in config"
+            ),
+            level=ValidationLevel.INFO if found else ValidationLevel.ERROR,
+        )
+
+    def _validate_vhid(self, vip: ResourceConfig, mode_label: str = "carp") -> str | None:
+        """Validate ``vhid`` (required for CARP, optional on ipalias; 1-255).
+
+        Returns the value or None.
+        """
         vhid_raw = vip.config.get("vhid")
         if vhid_raw is None or vhid_raw == "":
             self.report.add_check(
                 check_name=f"virtual_ip_{vip.name}_vhid",
                 passed=False,
-                message=f"virtual_ip '{vip.name}' (carp) requires 'vhid'",
+                message=f"virtual_ip '{vip.name}' ({mode_label}) requires 'vhid'",
                 level=ValidationLevel.ERROR,
             )
             return None
@@ -488,7 +553,6 @@ class VirtualIPValidator(SpecializedValidator[OPNsenseValidationContext]):
 
     _CARP_ONLY_FIELDS = (
         "password",
-        "vhid",
         "advbase",
         "advskew",
         "peer",
@@ -519,6 +583,20 @@ class VirtualIPValidator(SpecializedValidator[OPNsenseValidationContext]):
                 ),
                 level=ValidationLevel.WARNING,
             )
+
+    def _reject_vhid_on_proxyarp(self, vip: ResourceConfig) -> None:
+        """Warn on ``vhid`` set for proxyarp (valid only for carp or ipalias)."""
+        if vip.config.get("vhid") in ("", None):
+            return
+        self.report.add_check(
+            check_name=f"virtual_ip_{vip.name}_vhid_mode_mismatch",
+            passed=False,
+            message=(
+                f"virtual_ip '{vip.name}' field 'vhid' is only applicable to "
+                f"mode=carp or mode=ipalias; will be ignored at apply time"
+            ),
+            level=ValidationLevel.WARNING,
+        )
 
     def _reject_ipalias_only_fields(self, vip: ResourceConfig) -> None:
         """Warn on ipalias-only fields set when ``mode`` is not ipalias."""
