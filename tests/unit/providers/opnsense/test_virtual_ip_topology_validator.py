@@ -17,6 +17,7 @@ from infrafoundry.providers.opnsense.validators._xref import build_xref_index
 from infrafoundry.providers.opnsense.validators.context import OPNsenseValidationContext
 from infrafoundry.providers.opnsense.validators.virtual_ip_topology_validator import (
     VirtualIPTopologyValidator,
+    resolve_vip_interface,
 )
 
 
@@ -219,3 +220,22 @@ class TestSubnetMembership:
 
 def test_empty_virtual_ips_gives_no_checks() -> None:
     assert _run([], [_LAN]).results == []
+
+
+class TestResolveVipInterface:
+    def test_bare_name(self) -> None:
+        assert resolve_vip_interface(_ipalias("a", interface="lan"), None) == "lan"
+
+    def test_dotted_with_index(self) -> None:
+        index = build_xref_index([_LAN])
+        vip = _ipalias("a", interface="interfaces.assignments.lan")
+        assert resolve_vip_interface(vip, index) == "lan"
+
+    def test_dotted_without_index(self) -> None:
+        vip = _ipalias("a", interface="interfaces.assignments.lan")
+        assert resolve_vip_interface(vip, None) == "interfaces.assignments.lan"
+
+    def test_missing_interface(self) -> None:
+        vip = _ipalias("a")
+        vip.config.pop("interface")
+        assert resolve_vip_interface(vip, None) is None

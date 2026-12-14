@@ -44,6 +44,34 @@ _Network = ipaddress.IPv4Network | ipaddress.IPv6Network
 _Address = ipaddress.IPv4Address | ipaddress.IPv6Address
 
 
+def resolve_vip_interface(vip: ResourceConfig, index: XRefIndex | None) -> str | None:
+    """Return a VIP's interface name, resolving a dotted ref when possible.
+
+    Args:
+        vip: The virtual-IP resource.
+        index: Cross-reference index, or None when none was built.
+
+    Returns:
+        The bare interface name, the dotted ref unchanged when it cannot be
+        resolved, or None when ``interface`` is missing or not a non-empty string.
+    """
+    interface = vip.config.get("interface")
+    if not isinstance(interface, str) or not interface:
+        return None
+    if "." not in interface:
+        return interface
+    if index is None:
+        return interface
+    current_plugin = vip.type.split(".", 1)[0] if "." in vip.type else None
+    resolved = resolve_xref(
+        interface,
+        expected_type=_ASSIGNMENT_TYPE,
+        index=index,
+        current_plugin=current_plugin,
+    )
+    return resolved.name if resolved is not None else interface
+
+
 class VirtualIPTopologyValidator(SpecializedValidator[OPNsenseValidationContext]):
     """Checks CARP VHID reuse and CARP address membership in the interface subnet."""
 
@@ -94,21 +122,7 @@ class VirtualIPTopologyValidator(SpecializedValidator[OPNsenseValidationContext]
     @staticmethod
     def _resolve_interface(vip: ResourceConfig, index: XRefIndex | None) -> str | None:
         """Return the VIP's interface name, resolving a dotted ref when possible."""
-        interface = vip.config.get("interface")
-        if not isinstance(interface, str) or not interface:
-            return None
-        if "." not in interface:
-            return interface
-        if index is None:
-            return interface
-        current_plugin = vip.type.split(".", 1)[0] if "." in vip.type else None
-        resolved = resolve_xref(
-            interface,
-            expected_type=_ASSIGNMENT_TYPE,
-            index=index,
-            current_plugin=current_plugin,
-        )
-        return resolved.name if resolved is not None else interface
+        return resolve_vip_interface(vip, index)
 
     @staticmethod
     def _parse_address(raw: Any) -> _Address | None:

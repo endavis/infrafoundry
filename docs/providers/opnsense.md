@@ -427,6 +427,26 @@ The check tests connectivity to the API (`validate_connectivity`), that referenc
 
 `infra plan`, `infra apply` and `infra doctor` warn when a CARP `vhid` is reused on more than one interface, and fail when a CARP virtual IP lies outside the static subnet of its interface in config (or outside the subnet of an `ipalias` virtual IP on that interface). The subnet check is skipped when the interface address is not static in config, and for `ipalias` and `proxyarp` virtual IPs.
 
+An `ipalias` virtual IP may set `vhid` to bind the alias to a CARP VHID, so on an HA pair it is active only on the CARP master. `infra plan`, `infra apply` and `infra doctor` fail when that `vhid` is not an integer from 1 to 255 or names no CARP virtual IP on the same interface in config. Changing or removing it updates the alias in place. `vhid` on a `proxyarp` virtual IP warns.
+
+```yaml
+interfaces:
+  virtual_ips:
+    lan-carp:
+      mode: carp
+      interface: lan
+      address: 192.0.2.254
+      network: "24"
+      vhid: 1
+      password: secret://sops/opnsense/carp_passwords/lan
+    lan-old-gateway:
+      mode: ipalias
+      interface: lan
+      address: 192.0.2.1
+      network: "24"
+      vhid: 1
+```
+
 `infra doctor` also reports CARP pair health. It reads the CARP VIP state and, when `synchronize_to_ip` is set, asks the peer for its version through `core/hasync_status/version`. A node with `synchronize_to_ip` set is the sync source and is expected to be MASTER on every VIP. The report is an error when a VIP is not MASTER on the sync source, when a VIP is in INIT or DISABLED, when MASTER and BACKUP VIPs are mixed on a node with no sync target, when CARP is disabled (`allow` is 0), or when the peer does not answer. It is a warning when maintenance mode is on, the demotion counter is above 0, there are CARP VIPs but no `synchronize_to_ip` (the role is unknown), or the peer answers without a version. A single node, with no CARP VIPs and no sync target, produces no output. The per-VIP lines appear with `--verbose`. An unreachable peer takes about 60 seconds to report, and never longer than `ha_sync_timeout`. A both-MASTER split cannot be seen from the primary alone; an unreachable peer is reported as "cannot be ruled out". See [CARP pair health](../development/opnsense-resource-coverage.md#carp-pair-health-1393).
 
 That warning also appears on `infra plan` and `infra apply`, which run the OPNsense checks that need no API access. The checks that compare against the live box (aliases, interfaces, gateways, Unbound overrides) remain doctor-only. See [Validation during plan and apply](../usage/validation.md#validation-during-plan-and-apply).

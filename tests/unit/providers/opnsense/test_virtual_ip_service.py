@@ -158,8 +158,8 @@ class TestPayloadIpalias:
         assert inner["gateway"] == "my-gw"
         assert inner["noexpand"] == "1"
         assert inner["nobind"] == "0"
-        # CARP-only fields absent.
-        assert "vhid" not in inner
+        # An ipalias always carries vhid ("" when unset); other CARP fields absent.
+        assert inner["vhid"] == ""
         assert "password" not in inner
         assert "advbase" not in inner
 
@@ -1114,3 +1114,103 @@ class TestRejectedWrites:
             svc.apply_diff(Diff(adds=[_vip("vip")]))
         endpoints_called = [c.args[1] for c in client.request.call_args_list]
         assert "interfaces/vip_settings/reconfigure" not in endpoints_called
+
+
+# ---------------------------------------------------------------------------
+# ipalias bound to a CARP vhid (#1944)
+# ---------------------------------------------------------------------------
+
+
+class TestIpaliasVhidPayloadAndIdentity:
+    def test_payload_sends_vhid(self) -> None:
+        inner = _vip("a", mode="ipalias", vhid="3").to_payload()["vip"]
+        assert inner["vhid"] == "3"
+
+    def test_payload_without_vhid_sends_empty(self) -> None:
+        inner = _vip("a", mode="ipalias").to_payload()["vip"]
+        assert inner["vhid"] == ""
+
+    def test_proxyarp_has_no_vhid(self) -> None:
+        inner = _vip("a", mode="proxyarp").to_payload()["vip"]
+        assert "vhid" not in inner
+
+    def test_ipalias_key_ignores_vhid(self) -> None:
+        with_vhid = _vip("a", vhid="3")
+        without = _vip("a")
+        assert with_vhid.diff_key[3] == ""
+        assert with_vhid.diff_key == without.diff_key
+
+    def test_live_ipalias_key_ignores_vhid(self) -> None:
+        assert _live("u1", vhid="3").diff_key[3] == ""
+
+    def test_carp_key_keeps_vhid(self) -> None:
+        assert _vip("a", mode="carp", vhid="3").diff_key[3] == "3"
+        assert _live("u1", mode="carp", vhid="3").diff_key[3] == "3"
+
+
+class TestIpaliasVhidDiff:
+    def test_converges_with_live_row(self) -> None:
+        want = _vip("a", address="192.0.2.1", vhid="3")
+        row = {**_searchitem_row("192.0.2.1", mode="ipalias", vhid="3")}
+        row.update({"gateway": "", "noexpand": "0", "nobind": "0"})
+        assert compute_diff([want], [_row_to_live(row)]).is_empty
+
+    @pytest.mark.parametrize(("want_vhid", "live_vhid"), [("3", "4"), ("", "3"), ("3", "")])
+    def test_vhid_change_is_in_place_update(self, want_vhid: str, live_vhid: str) -> None:
+        want = _vip("a", vhid=want_vhid)
+        live = _live(
+            "u1", vhid=live_vhid, raw_overrides={"gateway": "", "noexpand": "0", "nobind": "0"}
+        )
+        diff = compute_diff([want], [live])
+        assert len(diff.updates) == 1
+        assert diff.updates[0][0].uuid == "u1"
+        assert diff.adds == []
+        assert diff.deletes == []
+
+    def test_managed_keys_from_stored_row_still_match(self) -> None:
+        stored = _vip("a")  # stored without vhid
+        want = _vip("a", vhid="3")
+        live = _live("u1", vhid="3", raw_overrides={"gateway": "", "noexpand": "0", "nobind": "0"})
+        diff = compute_diff([want], [live], managed_keys={stored.diff_key})
+        assert diff.deletes == []
+        assert diff.unmanaged == []
+        assert diff.is_empty
+
+
+class TestIpaliasVhidParserAndExport:
+    @staticmethod
+    def _cfg(extra: dict[str, Any]) -> list[VirtualIPConfig]:
+        base = {"mode": "ipalias", "interface": "lan", "address": "192.0.2.1", "network": "24"}
+        return virtual_ip_configs_from_resources([_resource("a", {**base, **extra})])
+
+    def test_int_vhid_stringified(self) -> None:
+        assert self._cfg({"vhid": 3})[0].vhid == "3"
+
+    @pytest.mark.parametrize("extra", [{}, {"vhid": ""}, {"vhid": None}])
+    def test_unset_vhid_empty(self, extra: dict[str, Any]) -> None:
+        assert self._cfg(extra)[0].vhid == ""
+
+    @pytest.mark.parametrize("bad", [True, ["1"]])
+    def test_bad_vhid_type_raises(self, bad: Any) -> None:
+        with pytest.raises(ValueError, match="vhid"):
+            self._cfg({"vhid": bad})
+
+    def _export(self, vhid: str) -> dict[str, Any]:
+        return _live_to_export_config(
+            {
+                "vip": {
+                    "interface": {"lan": {"value": "LAN", "selected": 1}},
+                    "mode": {"ipalias": {"value": "IP Alias", "selected": 1}},
+                    "address": "192.0.2.1",
+                    "network": "192.0.2.1/24",
+                    "descr": "",
+                    "vhid": vhid,
+                }
+            }
+        )
+
+    def test_export_includes_vhid(self) -> None:
+        assert self._export("3")["vhid"] == "3"
+
+    def test_export_omits_empty_vhid(self) -> None:
+        assert "vhid" not in self._export("")
