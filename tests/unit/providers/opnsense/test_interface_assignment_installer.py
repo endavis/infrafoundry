@@ -490,6 +490,30 @@ class TestArgBuilders:
         assert args[0] == "scp"
         assert args[-1] == "root@fw.lan:/remote/path.php"
 
+    @pytest.mark.parametrize(
+        ("host", "expected"),
+        [
+            ("2001:db8::1", "root@[2001:db8::1]:/remote/path.php"),
+            ("192.0.2.1", "root@192.0.2.1:/remote/path.php"),
+            ("fw.example.com", "root@fw.example.com:/remote/path.php"),
+        ],
+    )
+    def test_scp_args_brackets_only_ipv6_hosts(
+        self, tmp_path: Path, host: str, expected: str
+    ) -> None:
+        target = installer.SshTarget(
+            host=host, user="root", port=22, key_path=None, install_path="/x"
+        )
+        src = tmp_path / "x.php"
+        src.write_text("d", encoding="utf-8")
+        assert installer._scp_args(target, src, "/remote/path.php")[-1] == expected
+
+    def test_ssh_args_keep_ipv6_host_unbracketed(self) -> None:
+        target = installer.SshTarget(
+            host="2001:db8::1", user="root", port=22, key_path=None, install_path="/x"
+        )
+        assert installer._ssh_args(target)[-1] == "root@2001:db8::1"
+
     def test_run_uses_shell_false(self) -> None:
         # Defensive: never run shell=True. The wrapper takes a list
         # and invokes subprocess.run(...).

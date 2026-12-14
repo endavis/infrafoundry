@@ -140,6 +140,7 @@ For `interfaces.assignments` (#1902, [ADR-0056](../decisions/0056-deployed-manag
 - A `spoof_mac` left out keeps the live value.
 - An update keeps the fields InfraFoundry does not model (gateway, MTU, DHCP client options, the track6 prefix id), because the controller changes the interface's node in place.
 - Live addresses are read from each interface's `config.xml` node, so a declared static address is compared with the real one.
+- IPv6 addresses are compared in compressed form, so `2001:db8:0:0::1` and `2001:db8::1` are the same address (#1908).
 - A managed stack whose live mode is not supported (for example `pppoe`, `idassoc6`) fails the plan. An unmanaged one does not.
 
 ```yaml
@@ -160,13 +161,13 @@ opnsense:
 
 ### Changing the management address
 
-An update that changes only the static IPv4 address or prefix of an interface goes through the controller's `setAddress` action (#1903). It works on `lan`, `wan` and `optN`, writes only `ipaddr` and `subnet`, and keeps every other field. Any other update still uses `setItem`.
+An update that changes only the static IPv4 or IPv6 address or prefix of an interface goes through the controller's `setAddress` action (#1903, #1908). It works on `lan`, `wan` and `optN`, writes only `ipaddr`/`subnet` or only `ipaddrv6`/`subnetv6` (one stack per call), and keeps every other field. Any other update still uses `setItem`.
 
 When the interface carries the address the run connects through, that change is a cutover, because the API stops answering at the old address. It needs `--connect-address <provider-id>=<old address>` and `api_url` set to the new address. Without the option, `plan` and `apply` fail before any write and name the option. If `api_url` still points elsewhere, the run fails with `api_url still points at ...`.
 
 With the option, `apply` runs in this order:
 
-1. The deletes and every other change, at the old address. Other changes to the management interface itself are sent with `ipv4: keep`.
+1. The deletes and every other change, at the old address. Other changes to the management interface itself are sent with `ipv4: keep` (`ipv6: keep` for an IPv6 cutover).
 2. The controller is installed over SSH, still at the old address, and `setAddress` is sent with a detached reconfigure so the reply goes out before the address moves. A lost reply is expected and logged.
 3. The override is released, so every later call uses `api_url`.
 4. The run polls the configured address for up to 180 seconds until the interface shows the new address.
@@ -176,8 +177,8 @@ If the new address does not answer in time, the run fails and says so, naming bo
 
 Limits:
 
-- Only a static-to-static IPv4 change is supported. A change of the management interface to DHCP or none fails with an error.
-- A static IPv6 management address is not supported yet; it fails with an error naming [#1908](https://github.com/endavis/infrafoundry/issues/1908).
+- Only a static-to-static change is supported, for either family. A change of the management address to DHCP, track-interface or none fails with an error.
+- Changing both management addresses of one interface in one run fails; change one per run.
 - `system.firmware` is left out of a run that carries a cutover, with a printed note; a firmware update can reboot the box mid-run. It runs on the next apply.
 - On an HA pair, renumber the backup first, then the primary (see [Renumbering](../guides/renumbering.md)).
 
@@ -195,6 +196,25 @@ opnsense:
 ```bash
 foundry infra apply -e <env> --firewall fw-b --connect-address opnsense@fw-b=192.0.2.1
 ```
+
+For a static IPv6 management address, set `api_url` to the new bracketed address and pass the old one:
+
+```yaml
+opnsense:
+  interfaces:
+    assignments:
+      - name: lan
+        config:
+          device: vtnet1
+          description: management
+          ipv6: {type: static, address: "2001:db8::2", subnet: 64}  # was 2001:db8::1
+```
+
+```bash
+foundry infra apply -e <env> --firewall fw-b --connect-address opnsense@fw-b=2001:db8::1
+```
+
+with `api_url: https://[2001:db8::2]`. Whether `configd interface reconfigure` applies a changed static IPv6 address in place is not yet verified on a live firewall.
 
 ## Resource Type Catalog
 

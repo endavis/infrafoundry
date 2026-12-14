@@ -45,18 +45,33 @@ def test_keep_is_allowed_in_set_item_only(php_source: str) -> None:
 # --- setAddress (#1903) ---------------------------------------------------------------
 
 
-def test_set_address_writes_only_ipaddr_and_subnet(php_source: str) -> None:
+def test_set_address_writes_only_the_address_pairs(php_source: str) -> None:
     body = _action_body(php_source, "setAddressAction")
     assert "$node->{self::CONFIG_KEY_IPADDR} =" in body
     assert "$node->{self::CONFIG_KEY_SUBNET} =" in body
+    assert "$node->{self::CONFIG_KEY_IPADDRV6} =" in body
+    assert "$node->{self::CONFIG_KEY_SUBNETV6} =" in body
     for forbidden in (
         "CONFIG_KEY_IF}",
         "CONFIG_KEY_DESCR",
         "CONFIG_KEY_ENABLE",
-        "CONFIG_KEY_IPADDRV6",
-        "CONFIG_KEY_SUBNETV6",
+        "CONFIG_KEY_DHCP6",
+        "CONFIG_KEY_TRACK6_INTERFACE",
+        "CONFIG_KEY_GATEWAYV6",
     ):
         assert forbidden not in body
+
+
+def test_set_address_validates_ipv6_as_static(php_source: str) -> None:
+    body = _action_body(php_source, "setAddressAction")
+    assert "validateIpv6(" in body
+    assert "self::IPV6_TYPE_STATIC" in body
+    assert "FILTER_FLAG_IPV6" in body
+
+
+def test_set_address_takes_exactly_one_family(php_source: str) -> None:
+    body = _action_body(php_source, "setAddressAction")
+    assert "Give either ipv4Address/ipv4Subnet or ipv6Address/ipv6Subnet." in body
 
 
 def test_set_address_allows_lan_and_wan(php_source: str) -> None:
