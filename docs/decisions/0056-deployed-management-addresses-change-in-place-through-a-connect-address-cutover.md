@@ -29,9 +29,9 @@ Changing the management address of a deployed device does not work end to end (#
 2. **Ordering rule for a cutover:** writes at the old address with the management-address change last, then release the override, reconnect at the configured address, verify by polling, then finish address-bound objects (virtual IPs), finalization hooks and the HA sync at the new address.
 3. **Guests by kind:** cloud-init VMs with a static address are redeployed (#1916); API-managed devices use their provider and this cutover (OPNsense first, the others as follow-ups); appliances with no API path are a documented redeploy.
 4. **The plan reports a guest-address change** instead of hiding it in a tag change: the Terraform runner compares the IPv4 tags declared in the `.tf` files with those in state and prints a warning.
-5. **OPNsense specifics:** a narrow `setAddress` controller action changes only `ipaddr` and `subnet` of a static IPv4 node (including `lan` and `wan`); an absent or empty `ipv4`/`ipv6` means not managed (keep live), while `type: none` still clears; on an HA pair the backup is renumbered first.
+5. **OPNsense specifics:** a narrow `setAddress` controller action changes only `ipaddr` and `subnet` of a static IPv4 node, or `ipaddrv6` and `subnetv6` of a static IPv6 node (#1908) (including `lan` and `wan`); an absent or empty `ipv4`/`ipv6` means not managed (keep live), while `type: none` still clears; on an HA pair the backup is renumbered first.
 
-Delivered in stages: the connect-address plumbing, the OPNsense connection and the Proxmox warning with the renumbering guide (#1900); the unmanaged-address fix (#1902); OPNsense in-place addressing and the cutover (#1903); MikroTik, whose cutover point is the first plan step that touches the management path, not the end of the run (#1913); AIQUM, connect only, where re-addressing is a redeploy (#1914); ONTAP (#1915); cloud-init VMs as a redeploy (#1916).
+Delivered in stages: the connect-address plumbing, the OPNsense connection and the Proxmox warning with the renumbering guide (#1900); the unmanaged-address fix (#1902); OPNsense in-place addressing and the cutover (#1903), extended to static IPv6 (#1908); MikroTik, whose cutover point is the first plan step that touches the management path, not the end of the run (#1913); AIQUM, connect only, where re-addressing is a redeploy (#1914); ONTAP (#1915); cloud-init VMs as a redeploy (#1916).
 
 ## Rationale
 
@@ -49,6 +49,6 @@ A command-line option cannot leak into later runs or other controllers, and unat
 
 ## Related
 
-- Issues #1900, #1902, #1903, #1904, #1913, #1914, #1915, #1916, #1923, #1926, #1928
+- Issues #1900, #1902, #1903, #1904, #1908, #1913, #1914, #1915, #1916, #1923, #1926, #1928
 - ADR-0014 (OPNsense direct API apply), ADR-0018, ADR-0024 (provider instances), ADR-0046
 - Documentation: [Renumbering Deployed Devices](../guides/renumbering.md), [Proxmox Provider](../providers/proxmox.md), [CLI Reference](../usage/cli-reference.md)

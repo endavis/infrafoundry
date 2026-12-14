@@ -38,11 +38,12 @@ but never adds, updates, or deletes it.
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import logging
 import re
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from infrafoundry.core.exceptions import APIError
 from infrafoundry.core.provider import ResourceConfig
@@ -226,6 +227,8 @@ class Diff:
         cutover: The ``(live, want)`` update that changes the address the run
             connects through (#1903); it stays in ``updates`` and is set by the
             manager's ``plan`` when ``--connect-address`` is given.
+        cutover_family: The address family the cutover changes, ``"ipv4"`` or
+            ``"ipv6"`` (#1908); set together with ``cutover``.
     """
 
     adds: list[InterfaceAssignmentConfig] = field(default_factory=list)
@@ -239,6 +242,7 @@ class Diff:
     )
 
     cutover: tuple[LiveInterfaceAssignment, InterfaceAssignmentConfig] | None = None
+    cutover_family: str = "ipv4"
 
     @property
     def is_empty(self) -> bool:
@@ -251,10 +255,15 @@ class Diff:
         if self.cutover is None:
             return None
         live, want = self.cutover
-        _, old_address, old_subnet = _project_live_ipv4(live)
+        if self.cutover_family == "ipv6":
+            _, old_address, old_subnet, _ = _project_live_ipv6(live)
+            new_address, new_subnet = want.ipv6_address, want.ipv6_subnet
+        else:
+            _, old_address, old_subnet = _project_live_ipv4(live)
+            new_address, new_subnet = want.ipv4_address, want.ipv4_subnet
         return (
             f"{want.name}: {old_address}/{old_subnet} -> "
-            f"{want.ipv4_address}/{want.ipv4_subnet} last (management address cutover)"
+            f"{new_address}/{new_subnet} last (management address cutover)"
         )
 
 
@@ -452,6 +461,12 @@ def _parse_ipv6_block(
             raise ValueError(
                 f"interface_assignment '{name}' ipv6.subnet {subnet_int} out of range 1-128"
             )
+        try:
+            address = str(ipaddress.IPv6Address(address))
+        except ValueError as exc:
+            raise ValueError(
+                f"interface_assignment '{name}' ipv6.address {address!r} is not an IPv6 address"
+            ) from exc
         return ("static", address, subnet_int, None)
 
     if ipv6_type == "track-interface":
@@ -621,6 +636,8 @@ def _project_live_ipv6(
         )
 
     address = mode_raw
+    with contextlib.suppress(ValueError):  # unparsable stays raw; it never matches
+        address = str(ipaddress.IPv6Address(mode_raw))
     subnet_raw: Any = raw.get("subnetv6")
     if subnet_raw is None or subnet_raw == "":
         raise ValueError(
@@ -723,8 +740,32 @@ def _needs_update(have: LiveInterfaceAssignment, want: InterfaceAssignmentConfig
     return False
 
 
+def _address_only_family(
+    live: LiveInterfaceAssignment, want: InterfaceAssignmentConfig
+) -> Literal["ipv4", "ipv6"] | None:
+    """Return the family whose static address is the only thing the update changes."""
+    if live.device != want.device or live.description != want.description:
+        return None
+    if want.spoof_mac is not None and _project_live_spoof_mac(live) != want.spoof_mac:
+        return None
+    changed: list[Literal["ipv4", "ipv6"]] = []
+    if want.ipv4_type is not None:
+        v4 = _project_live_ipv4(live)
+        if v4 != (want.ipv4_type, want.ipv4_address, want.ipv4_subnet):
+            if v4[0] != "static" or want.ipv4_type != "static":
+                return None
+            changed.append("ipv4")
+    if want.ipv6_type is not None:
+        v6 = _project_live_ipv6(live)
+        if v6 != (want.ipv6_type, want.ipv6_address, want.ipv6_subnet, want.ipv6_track):
+            if v6[0] != "static" or want.ipv6_type != "static":
+                return None
+            changed.append("ipv6")
+    return changed[0] if len(changed) == 1 else None
+
+
 def is_address_only_change(live: LiveInterfaceAssignment, want: InterfaceAssignmentConfig) -> bool:
-    """Return ``True`` if the update changes a static IPv4 address or prefix only.
+    """Return ``True`` if the update changes one static IP address or prefix only.
 
     Such an update goes through the controller's ``setAddress``, which works on
     ``lan`` and ``wan`` too and leaves every other field alone.
@@ -734,27 +775,14 @@ def is_address_only_change(live: LiveInterfaceAssignment, want: InterfaceAssignm
         want: Desired-state config.
 
     Returns:
-        ``True`` when device, description, a set spoof MAC and a managed IPv6
-        stack all match, the live IPv4 stack is static, the desired one is
-        static, and the address or prefix differs.
+        ``True`` when device, description and a set spoof MAC match, every
+        managed stack but one matches, and that one is static on both sides with
+        a different address or prefix (IPv4 or IPv6).
 
     Raises:
         ValueError: If a live stack the comparison reads has an unmapped mode.
     """
-    if live.device != want.device or live.description != want.description:
-        return False
-    if want.spoof_mac is not None and _project_live_spoof_mac(live) != want.spoof_mac:
-        return False
-    if want.ipv6_type is not None:
-        v6 = _project_live_ipv6(live)
-        if v6 != (want.ipv6_type, want.ipv6_address, want.ipv6_subnet, want.ipv6_track):
-            return False
-    if want.ipv4_type != "static":
-        return False
-    v4 = _project_live_ipv4(live)
-    if v4[0] != "static":
-        return False
-    return v4 != ("static", want.ipv4_address, want.ipv4_subnet)
+    return _address_only_family(live, want) is not None
 
 
 def _same_ip(left: str | None, right: str | None) -> bool:
@@ -767,50 +795,96 @@ def _same_ip(left: str | None, right: str | None) -> bool:
         return False
 
 
+def _carries_and_changes(
+    live: LiveInterfaceAssignment,
+    want: InterfaceAssignmentConfig,
+    connect_addresses: set[str],
+    family: Literal["ipv4", "ipv6"],
+) -> bool:
+    """Return ``True`` if the family's live static address is a connect address that changes."""
+    if family == "ipv4":
+        if want.ipv4_type is None:
+            return False
+        v4 = _project_live_ipv4(live)
+        return (
+            v4[0] == "static"
+            and any(_same_ip(v4[1], a) for a in connect_addresses)
+            and v4 != (want.ipv4_type, want.ipv4_address, want.ipv4_subnet)
+        )
+    if want.ipv6_type is None:
+        return False
+    v6 = _project_live_ipv6(live)
+    return (
+        v6[0] == "static"
+        and any(_same_ip(v6[1], a) for a in connect_addresses)
+        and v6 != (want.ipv6_type, want.ipv6_address, want.ipv6_subnet, want.ipv6_track)
+    )
+
+
+def management_family(
+    live: LiveInterfaceAssignment,
+    want: InterfaceAssignmentConfig,
+    connect_addresses: set[str],
+) -> Literal["ipv4", "ipv6"] | None:
+    """Return the address family whose connect address the update changes.
+
+    Args:
+        live: Live assignment.
+        want: Desired-state config.
+        connect_addresses: Addresses this run reaches the firewall at.
+
+    Returns:
+        ``"ipv4"`` or ``"ipv6"`` for the stack whose live static address is a
+        connect address and whose desired value differs, or ``None``. IPv4 wins
+        when both qualify; ``management_update`` rejects that case.
+    """
+    if _carries_and_changes(live, want, connect_addresses, "ipv4"):
+        return "ipv4"
+    if _carries_and_changes(live, want, connect_addresses, "ipv6"):
+        return "ipv6"
+    return None
+
+
 def management_update(
-    diff: Diff, connect_addresses: set[str], *, ipv6_issue: str = "#1908"
+    diff: Diff, connect_addresses: set[str]
 ) -> tuple[LiveInterfaceAssignment, InterfaceAssignmentConfig] | None:
     """Find the update that changes the address the run connects through.
 
     Args:
         diff: Diff from ``compute_diff``.
         connect_addresses: Addresses this run reaches the firewall at.
-        ipv6_issue: Issue that tracks the static IPv6 cutover, named in the error.
 
     Returns:
-        The ``(live, want)`` pair whose live static IPv4 address is a connect
-        address and whose desired IPv4 differs from it, or ``None``.
+        The ``(live, want)`` pair whose live static IPv4 or IPv6 address is a
+        connect address and whose desired value differs from it, or ``None``.
 
     Raises:
-        ValueError: If that update is not a static-to-static IPv4 change, or a
-            connect address is the live static IPv6 address of an interface whose
-            IPv6 changes (not supported yet).
+        ValueError: If that update is not a static-to-static change of one
+            family, or both stacks of one interface carry a connect address and
+            both change.
     """
     for live, want in diff.updates:
-        if want.ipv4_type is not None:
-            v4 = _project_live_ipv4(live)
-            carries = v4[0] == "static" and any(_same_ip(v4[1], a) for a in connect_addresses)
-            if carries and v4 != (want.ipv4_type, want.ipv4_address, want.ipv4_subnet):
-                if want.ipv4_type != "static":
-                    raise ValueError(
-                        f"interface_assignment '{want.name}' carries the connect address; "
-                        "only a static-to-static IPv4 management address change is supported"
-                    )
-                return (live, want)
-        if want.ipv6_type is not None:
-            v6 = _project_live_ipv6(live)
-            carries6 = v6[0] == "static" and any(_same_ip(v6[1], a) for a in connect_addresses)
-            if carries6 and v6 != (
-                want.ipv6_type,
-                want.ipv6_address,
-                want.ipv6_subnet,
-                want.ipv6_track,
-            ):
+        v4 = _carries_and_changes(live, want, connect_addresses, "ipv4")
+        v6 = _carries_and_changes(live, want, connect_addresses, "ipv6")
+        if v4 and v6:
+            raise ValueError(
+                f"interface_assignment '{want.name}' carries the connect address on both "
+                "IPv4 and IPv6 and both change; change one management address per run"
+            )
+        if v4:
+            if want.ipv4_type != "static":
                 raise ValueError(
-                    f"interface_assignment '{want.name}' carries the connect address on its "
-                    "static IPv6 address; a static IPv6 management address cutover is not "
-                    f"supported yet (see {ipv6_issue})"
+                    f"interface_assignment '{want.name}' carries the connect address; "
+                    "only a static-to-static IPv4 management address change is supported"
                 )
+            return (live, want)
+        if v6:
+            if want.ipv6_type != "static":
+                raise ValueError(
+                    f"interface_assignment '{want.name}' carries the connect address; "
+                    "only a static-to-static IPv6 management address change is supported"
+                )
+            return (live, want)
     return None
 
 
@@ -1016,11 +1090,14 @@ class InterfaceAssignmentService(BaseService):
     def set_address(
         self, identifier: str, address: str, subnet: int, *, detach: bool = False
     ) -> dict[str, Any]:
-        """Change only the static IPv4 address of an interface via ``setAddress``.
+        """Change only the static IPv4 or IPv6 address of an interface via ``setAddress``.
+
+        The family follows the address; the controller writes ``ipaddr``/``subnet``
+        or ``ipaddrv6``/``subnetv6`` and nothing else.
 
         Args:
             identifier: Logical interface name (``lan``, ``wan`` or ``optN``).
-            address: New IPv4 address.
+            address: New IPv4 or IPv6 address.
             subnet: New prefix length.
             detach: ``True`` to reconfigure in the background so the reply goes
                 out before the address moves (the management cutover).
@@ -1029,11 +1106,12 @@ class InterfaceAssignmentService(BaseService):
             API response dict.
         """
         ep = endpoints.ASSIGN_SET_ADDRESS
-        return self.client.request(
-            ep.method,
-            ep.path(uuid=identifier),
-            data={"assign": {"ipv4Address": address, "ipv4Subnet": subnet, "detach": detach}},
-        )
+        assign: dict[str, Any]
+        if ipaddress.ip_address(address).version == 6:
+            assign = {"ipv6Address": address, "ipv6Subnet": subnet, "detach": detach}
+        else:
+            assign = {"ipv4Address": address, "ipv4Subnet": subnet, "detach": detach}
+        return self.client.request(ep.method, ep.path(uuid=identifier), data={"assign": assign})
 
     def delete(self, identifier: str) -> dict[str, Any]:
         """Delete an assignment via the controller's ``delItem`` endpoint.
@@ -1108,12 +1186,14 @@ class InterfaceAssignmentService(BaseService):
             result.created += 1
 
         for live, want in diff.updates:
-            if (
-                want.ipv4_address is not None
-                and want.ipv4_subnet is not None
-                and is_address_only_change(live, want)
-            ):
+            family = _address_only_family(live, want)
+            if family == "ipv4" and want.ipv4_address is not None and want.ipv4_subnet is not None:
                 response = self.set_address(live.identifier, want.ipv4_address, want.ipv4_subnet)
+                label = f"setAddress {want.name}"
+            elif (
+                family == "ipv6" and want.ipv6_address is not None and want.ipv6_subnet is not None
+            ):
+                response = self.set_address(live.identifier, want.ipv6_address, want.ipv6_subnet)
                 label = f"setAddress {want.name}"
             else:
                 response = self.update(live.identifier, want)

@@ -320,13 +320,14 @@ class AssignSettingsController extends ApiControllerBase
     }
 
     /**
-     * Change only the IPv4 address and prefix of an existing static interface.
+     * Change only the IPv4 or IPv6 address and prefix of an existing static interface.
      *
      * Works on every logical interface, 'lan' and 'wan' included, because it
-     * writes nothing but ipaddr and subnet. Payload (under 'assign'):
-     * ipv4Address, ipv4Subnet and an optional boolean detach. With detach true
+     * writes nothing but ipaddr and subnet, or ipaddrv6 and subnetv6. Payload
+     * (under 'assign'): either ipv4Address and ipv4Subnet, or ipv6Address and
+     * ipv6Subnet (exactly one family), and an optional boolean detach. With detach true
      * the interface reconfigure runs in the background, so the HTTP reply goes
-     * out before the address moves (the management-address cutover, #1903).
+     * out before the address moves (the management-address cutover, #1903, #1908).
      *
      * @param string $uuid The logical interface name (e.g., 'lan', 'opt1').
      * @return array ['result' => 'saved', 'ifname' => $uuid] on success.
@@ -352,11 +353,25 @@ class AssignSettingsController extends ApiControllerBase
                 throw new UserException("Invalid payload structure. Expected 'assign' object.");
             }
 
-            $ipv4 = $this->validateIpv4([
-                'ipv4Type' => self::IPV4_TYPE_STATIC,
-                'ipv4Address' => $data['ipv4Address'] ?? null,
-                'ipv4Subnet' => $data['ipv4Subnet'] ?? null,
-            ]);
+            $hasV4 = isset($data['ipv4Address']);
+            $hasV6 = isset($data['ipv6Address']);
+            if ($hasV4 === $hasV6) {
+                throw new UserException("Give either ipv4Address/ipv4Subnet or ipv6Address/ipv6Subnet.");
+            }
+            $family = $hasV6 ? 'ipv6' : 'ipv4';
+            if ($hasV6) {
+                $ipv6 = $this->validateIpv6([
+                    'ipv6Type' => self::IPV6_TYPE_STATIC,
+                    'ipv6Address' => $data['ipv6Address'] ?? null,
+                    'ipv6Subnet' => $data['ipv6Subnet'] ?? null,
+                ]);
+            } else {
+                $ipv4 = $this->validateIpv4([
+                    'ipv4Type' => self::IPV4_TYPE_STATIC,
+                    'ipv4Address' => $data['ipv4Address'] ?? null,
+                    'ipv4Subnet' => $data['ipv4Subnet'] ?? null,
+                ]);
+            }
             $detach = filter_var($data['detach'] ?? false, FILTER_VALIDATE_BOOLEAN);
 
             $config = Config::getInstance();
@@ -366,14 +381,23 @@ class AssignSettingsController extends ApiControllerBase
                 throw new UserException("Interface '{$uuid}' does not exist.");
             }
             $node = $configHandle->{self::CONFIG_KEY_INTERFACES}->{$uuid};
-            $current = isset($node->{self::CONFIG_KEY_IPADDR}) ? (string)$node->{self::CONFIG_KEY_IPADDR} : '';
-            if (filter_var($current, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
-                throw new UserException("Interface '{$uuid}' has no static IPv4 address; setAddress changes a static address only.");
+            if ($hasV6) {
+                $current = isset($node->{self::CONFIG_KEY_IPADDRV6}) ? (string)$node->{self::CONFIG_KEY_IPADDRV6} : '';
+                if (filter_var($current, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) === false) {
+                    throw new UserException("Interface '{$uuid}' has no static IPv6 address; setAddress changes a static address only.");
+                }
+                // Only these two keys are written; every other child survives.
+                $node->{self::CONFIG_KEY_IPADDRV6} = $ipv6['address'];
+                $node->{self::CONFIG_KEY_SUBNETV6} = (string)$ipv6['subnet'];
+            } else {
+                $current = isset($node->{self::CONFIG_KEY_IPADDR}) ? (string)$node->{self::CONFIG_KEY_IPADDR} : '';
+                if (filter_var($current, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
+                    throw new UserException("Interface '{$uuid}' has no static IPv4 address; setAddress changes a static address only.");
+                }
+                // Only these two keys are written; every other child survives.
+                $node->{self::CONFIG_KEY_IPADDR} = $ipv4['address'];
+                $node->{self::CONFIG_KEY_SUBNET} = (string)$ipv4['subnet'];
             }
-
-            // Only these two keys are written; every other child survives.
-            $node->{self::CONFIG_KEY_IPADDR} = $ipv4['address'];
-            $node->{self::CONFIG_KEY_SUBNET} = (string)$ipv4['subnet'];
 
             $config->save();
             error_log("{$log_prefix} Configuration saved for '{$uuid}' (detach=" . ($detach ? 'true' : 'false') . ").");
@@ -383,6 +407,7 @@ class AssignSettingsController extends ApiControllerBase
 
             $result['result'] = 'saved';
             $result['ifname'] = $uuid;
+            $result['family'] = $family;
         } catch (UserException $e) {
             error_log("{$log_prefix} UserException: " . $e->getMessage());
             $this->response->setStatusCode(400, "Bad Request");

@@ -33,13 +33,16 @@ from infrafoundry.providers.opnsense.services.interface_assignment import (
     InterfaceAssignmentService,
     LiveInterfaceAssignment,
     _needs_update,
+    _parse_ipv6_block,
     _parse_live_to_config,
+    _project_live_ipv6,
     _row_to_live_assignment,
     _search_row_to_live_assignment,
     compute_diff,
     find_lockout_conflicts,
     interface_assignment_configs_from_resources,
     is_address_only_change,
+    management_family,
     management_update,
 )
 
@@ -1627,8 +1630,8 @@ class TestManagementUpdate:
         want = _static_cfg(
             "lan", "192.0.2.9", ipv6_type="static", ipv6_address="2001:db8::2", ipv6_subnet=64
         )
-        with pytest.raises(ValueError, match="#1908"):
-            management_update(Diff(updates=[(live, want)]), {"2001:db8::1"})
+        pair = (live, want)
+        assert management_update(Diff(updates=[pair]), {"2001:db8::1"}) == pair
 
     def test_none_when_connect_address_is_on_no_updated_interface(self) -> None:
         pair = (_static_live("opt1", "192.0.2.77"), _static_cfg("opt1", "192.0.2.78"))
@@ -1655,8 +1658,126 @@ class TestManagementUpdate:
             ipv6_address="2001:db8::2",
             ipv6_subnet=64,
         )
-        with pytest.raises(ValueError, match="#1908"):
-            management_update(Diff(updates=[(live, want)]), {"2001:db8::1"})
+        pair = (live, want)
+        assert management_update(Diff(updates=[pair]), {"2001:db8::1"}) == pair
+
+    def test_static_ipv6_to_dhcp_raises(self) -> None:
+        want = _static_cfg("lan", "192.0.2.9", ipv6_type="dhcp")
+        with pytest.raises(ValueError, match="static-to-static IPv6"):
+            management_update(Diff(updates=[(_v6_live(), want)]), {"2001:db8::1"})
+
+    def test_static_ipv6_to_track_raises(self) -> None:
+        want = _static_cfg("lan", "192.0.2.9", ipv6_type="track-interface", ipv6_track="wan")
+        with pytest.raises(ValueError, match="static-to-static IPv6"):
+            management_update(Diff(updates=[(_v6_live(), want)]), {"2001:db8::1"})
+
+    def test_both_families_carrying_and_changing_raises(self) -> None:
+        pair = (_v6_live(), _v6_cfg())
+        with pytest.raises(ValueError, match="one management address per run"):
+            management_update(Diff(updates=[pair]), {"192.0.2.9", "2001:db8::1"})
+
+    def test_v6_change_with_v4_connect_address_is_not_a_cutover(self) -> None:
+        live = _v6_live(v4="192.0.2.1")
+        want = _v6_cfg(v4="192.0.2.1")
+        assert management_update(Diff(updates=[(live, want)]), {"192.0.2.1"}) is None
+
+
+def _v6_live(v4: str = "192.0.2.9", v6: str = "2001:db8::1") -> LiveInterfaceAssignment:
+    return _static_live("lan", v4, ipv6={"ipaddrv6": v6, "subnetv6": "64"})
+
+
+def _v6_cfg(v4: str = "198.51.100.1", v6: str = "2001:db8::2") -> InterfaceAssignmentConfig:
+    return _static_cfg("lan", v4, ipv6_type="static", ipv6_address=v6, ipv6_subnet=64)
+
+
+class TestManagementFamily:
+    def test_ipv4(self) -> None:
+        assert management_family(_static_live(), _static_cfg(), {"192.0.2.1"}) == "ipv4"
+
+    def test_ipv6(self) -> None:
+        assert management_family(_v6_live(), _v6_cfg("192.0.2.9"), {"2001:db8::1"}) == "ipv6"
+
+    def test_none(self) -> None:
+        assert management_family(_v6_live(), _v6_cfg("192.0.2.9"), {"192.0.2.77"}) is None
+
+
+class TestIpv6Normalisation:
+    def test_parse_compresses_static_address(self) -> None:
+        block = {"type": "static", "address": "2001:db8:0:0::1", "subnet": 64}
+        assert _parse_ipv6_block(block, "lan") == ("static", "2001:db8::1", 64, None)
+
+    @pytest.mark.parametrize("bad", ["not-an-ip", "192.0.2.1"])
+    def test_parse_rejects_non_ipv6(self, bad: str) -> None:
+        with pytest.raises(ValueError, match="is not an IPv6 address"):
+            _parse_ipv6_block({"type": "static", "address": bad, "subnet": 64}, "lan")
+
+    def test_project_compresses_live_address(self) -> None:
+        live = _v6_live(v6="2001:db8:0:0::1")
+        assert _project_live_ipv6(live) == ("static", "2001:db8::1", 64, None)
+
+    def test_expanded_live_equals_compressed_desired(self) -> None:
+        live = _v6_live(v6="2001:db8:0:0:0:0:0:1")
+        want = _static_cfg(
+            "lan",
+            "192.0.2.9",
+            ipv6_type="static",
+            ipv6_address="2001:db8::1",
+            ipv6_subnet=64,
+        )
+        assert not _needs_update(live, want)
+
+
+class TestSetAddressIpv6:
+    def test_ipv6_payload_has_no_v4_keys(self) -> None:
+        client = MagicMock()
+        client.request.return_value = {"result": "saved"}
+        InterfaceAssignmentService(client).set_address("lan", "2001:db8::2", 64, detach=True)
+        client.request.assert_called_once_with(
+            "POST",
+            "interfaces/assign_settings/setAddress/lan",
+            data={"assign": {"ipv6Address": "2001:db8::2", "ipv6Subnet": 64, "detach": True}},
+        )
+
+    @pytest.mark.parametrize("name", ["lan", "wan", "opt1"])
+    def test_v6_only_change_uses_set_address(self, name: str) -> None:
+        client = MagicMock()
+        client.request.return_value = {"result": "saved"}
+        live = _static_live(
+            name, "198.51.100.1", ipv6={"ipaddrv6": "2001:db8::1", "subnetv6": "64"}
+        )
+        want = _static_cfg(
+            name,
+            "198.51.100.1",
+            ipv6_type="static",
+            ipv6_address="2001:db8::2",
+            ipv6_subnet=64,
+        )
+        InterfaceAssignmentService(client).apply_diff(Diff(updates=[(live, want)]))
+        call = client.request.call_args
+        assert call.args[1] == f"interfaces/assign_settings/setAddress/{name}"
+        assert call.kwargs["data"]["assign"]["ipv6Address"] == "2001:db8::2"
+        assert "ipv4Address" not in call.kwargs["data"]["assign"]
+
+    def test_both_families_changing_uses_set_item(self) -> None:
+        client = MagicMock()
+        client.request.return_value = {"result": "saved"}
+        InterfaceAssignmentService(client).apply_diff(Diff(updates=[(_v6_live(), _v6_cfg())]))
+        assert client.request.call_args.args[1] == "interfaces/assign_settings/setItem/lan"
+
+    def test_static_to_track_uses_set_item(self) -> None:
+        client = MagicMock()
+        client.request.return_value = {"result": "saved"}
+        want = _static_cfg("lan", "192.0.2.9", ipv6_type="track-interface", ipv6_track="wan")
+        InterfaceAssignmentService(client).apply_diff(Diff(updates=[(_v6_live(), want)]))
+        assert client.request.call_args.args[1] == "interfaces/assign_settings/setItem/lan"
+
+
+def test_cutover_note_ipv6() -> None:
+    pair = (_v6_live(), _v6_cfg("192.0.2.9"))
+    diff = Diff(updates=[pair], cutover=pair, cutover_family="ipv6")
+    assert diff.cutover_note == (
+        "lan: 2001:db8::1/64 -> 2001:db8::2/64 last (management address cutover)"
+    )
 
 
 def test_cutover_note_text() -> None:

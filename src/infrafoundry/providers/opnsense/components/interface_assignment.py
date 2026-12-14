@@ -26,8 +26,8 @@ Apply flow:
    there is no end-of-batch reconfigure step (differs from VLAN's
    pattern).
 
-Management address cutover (#1903, ADR-0056): an update that changes the static IPv4
-address the run connects through is held back from the forward writes.
+Management address cutover (#1903, #1908, ADR-0056): an update that changes the static
+IPv4 or IPv6 address the run connects through is held back from the forward writes.
 ``find_cutover`` checks it before any write, ``apply_cutover`` runs it after the forward
 pass (install the controller, ``setAddress`` detached, release ``--connect-address``,
 poll at the configured ``api_url`` until the new address answers).
@@ -44,7 +44,7 @@ import logging
 import socket
 import time
 from collections.abc import Callable
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal
 from urllib.parse import urlsplit
 
 import httpx
@@ -71,8 +71,10 @@ from ..services.interface_assignment import (
     _is_success,
     _needs_update,
     _project_live_ipv4,
+    _project_live_ipv6,
     find_lockout_conflicts,
     interface_assignment_configs_from_resources,
+    management_family,
     management_update,
 )
 from ._managed import managed_keys as derive_managed_keys
@@ -93,9 +95,6 @@ _SSH_PREFLIGHT_MESSAGE = (
     "always apply. Key auth only (ssh-agent or ~/.ssh/config); no password support. "
     "See src/infrafoundry/providers/opnsense/extensions/interface_assignments/PROVENANCE.md."
 )
-
-#: Issue that tracks the static IPv6 management address cutover (not supported yet).
-_IPV6_CUTOVER_ISSUE = "#1908"
 
 #: How long ``apply_cutover`` waits for the firewall to answer at the new address.
 _CUTOVER_TIMEOUT_S = 180
@@ -120,6 +119,30 @@ _CUTOVER_API_URL_MISMATCH = (
     "interfaces.assignments: api_url still points at {current}; set it to the new "
     "address {new} before changing the management address of '{name}'."
 )
+
+
+def _cutover_addresses(
+    live: LiveInterfaceAssignment,
+    want: InterfaceAssignmentConfig,
+    family: Literal["ipv4", "ipv6"],
+) -> tuple[str, int | None, str, int]:
+    """Return ``(old address, old subnet, new address, new subnet)`` of the cutover.
+
+    Raises:
+        RuntimeError: If the desired config has no static address of that family.
+    """
+    if family == "ipv6":
+        _, old_address, old_subnet, _ = _project_live_ipv6(live)
+        new_address, new_subnet = want.ipv6_address, want.ipv6_subnet
+    else:
+        _, old_address, old_subnet = _project_live_ipv4(live)
+        new_address, new_subnet = want.ipv4_address, want.ipv4_subnet
+    if new_address is None or new_subnet is None:
+        raise RuntimeError(
+            f"interface '{want.name}': no static {'IPv6' if family == 'ipv6' else 'IPv4'} "
+            "address to change to"
+        )
+    return (old_address or "", old_subnet, new_address, new_subnet)
 
 
 def _host_addresses(host: str) -> set[str]:
@@ -216,7 +239,10 @@ class InterfaceAssignmentManager(BaseComponentManager):
                 type_name="interfaces.assignments",
             ),
         )
-        diff.cutover = self._check_cutover(diff, env_name, provider_name)
+        checked = self._check_cutover(diff, env_name, provider_name)
+        if checked is not None:
+            diff.cutover = (checked[0], checked[1])
+            diff.cutover_family = checked[2]
         return diff
 
     def find_cutover(
@@ -338,10 +364,12 @@ class InterfaceAssignmentManager(BaseComponentManager):
         # The management address change waits for apply_cutover; without
         # --connect-address _check_cutover raises before anything is written.
         cutover_pending = False
-        pair = self._check_cutover(diff, env_name, provider_name)
-        if pair is not None:
+        checked = self._check_cutover(diff, env_name, provider_name)
+        if checked is not None:
             cutover_pending = True
-            diff.updates = self._without_management_address(diff.updates, pair)
+            diff.updates = self._without_management_address(
+                diff.updates, (checked[0], checked[1]), checked[2]
+            )
 
         # Pre-flight 1: lockout check before mutating.
         conflicts = find_lockout_conflicts(diff, live)
@@ -550,10 +578,10 @@ class InterfaceAssignmentManager(BaseComponentManager):
                 "resource_outcomes": [],
             }
         live, want = pair
-        new_address, new_subnet = want.ipv4_address, want.ipv4_subnet
-        if new_address is None or new_subnet is None:
-            raise RuntimeError(f"interface '{want.name}': no static IPv4 address to change to")
-        old_address = _project_live_ipv4(live)[1] or ""
+        family = management_family(live, want, self._connect_addresses(env_name, provider_name))
+        if family is None:
+            raise RuntimeError(f"interface '{want.name}': no management address to change")
+        old_address, _, new_address, new_subnet = _cutover_addresses(live, want, family)
 
         installer.ensure_installed(self._resolve_ssh_target(env_name, provider_name))
         service = InterfaceAssignmentService.from_environment(
@@ -588,11 +616,15 @@ class InterfaceAssignmentManager(BaseComponentManager):
                 timeout=_CUTOVER_POLL_REQUEST_TIMEOUT_S,
             )
         )
-        expected = ("static", new_address, new_subnet)
+
+        def shows_new_address(row: LiveInterfaceAssignment) -> bool:
+            if family == "ipv6":
+                return _project_live_ipv6(row) == ("static", new_address, new_subnet, None)
+            return _project_live_ipv4(row) == ("static", new_address, new_subnet)
 
         def answers_at_new_address() -> bool:
             return any(
-                row.identifier == want.name and _project_live_ipv4(row) == expected
+                row.identifier == want.name and shows_new_address(row)
                 for row in poll_service.list()
             )
 
@@ -653,12 +685,12 @@ class InterfaceAssignmentManager(BaseComponentManager):
 
     def _check_cutover(
         self, diff: Diff, env_name: str, provider_name: str
-    ) -> tuple[LiveInterfaceAssignment, InterfaceAssignmentConfig] | None:
+    ) -> tuple[LiveInterfaceAssignment, InterfaceAssignmentConfig, Literal["ipv4", "ipv6"]] | None:
         """Find the management update and check the run is set up for it.
 
         Returns:
-            The ``(live, want)`` pair when the cutover is supported and ready, or
-            ``None`` when no update touches the address this run connects through.
+            The ``(live, want, family)`` triple when the cutover is supported and
+            ready, or ``None`` when no update touches the address this run connects through.
 
         Raises:
             RuntimeError: If the update is unsupported, ``--connect-address`` is
@@ -667,17 +699,15 @@ class InterfaceAssignmentManager(BaseComponentManager):
         if not diff.updates:
             return None
         try:
-            pair = management_update(
-                diff,
-                self._connect_addresses(env_name, provider_name),
-                ipv6_issue=_IPV6_CUTOVER_ISSUE,
-            )
+            connect = self._connect_addresses(env_name, provider_name)
+            pair = management_update(diff, connect)
+            family = management_family(*pair, connect) if pair is not None else None
         except ValueError as exc:
             raise RuntimeError(f"interfaces.assignments: {exc}") from exc
-        if pair is None:
+        if pair is None or family is None:
             return None
         live, want = pair
-        old_address = _project_live_ipv4(live)[1] or ""
+        old_address, _, new_address, _ = _cutover_addresses(live, want, family)
         if connect_address_for(provider_name) is None:
             raise RuntimeError(
                 _CUTOVER_MISSING_OPTION.format(
@@ -685,28 +715,35 @@ class InterfaceAssignmentManager(BaseComponentManager):
                 )
             )
         targets = self._api_url_addresses(env_name, provider_name)
-        if want.ipv4_address not in targets:
+        if new_address not in targets:
             raise RuntimeError(
                 _CUTOVER_API_URL_MISMATCH.format(
                     current=", ".join(sorted(targets)) or "an address that does not resolve",
-                    new=want.ipv4_address,
+                    new=new_address,
                     name=want.name,
                 )
             )
-        return pair
+        return (live, want, family)
 
     @staticmethod
     def _without_management_address(
         updates: list[tuple[LiveInterfaceAssignment, InterfaceAssignmentConfig]],
         pair: tuple[LiveInterfaceAssignment, InterfaceAssignmentConfig],
+        family: Literal["ipv4", "ipv6"] = "ipv4",
     ) -> list[tuple[LiveInterfaceAssignment, InterfaceAssignmentConfig]]:
         """Drop the management address from the forward writes.
 
-        The interface keeps its other changes, sent with ``ipv4: keep``; when nothing
-        else differs its update is dropped.
+        The interface keeps its other changes, sent with ``ipv4: keep`` (or
+        ``ipv6: keep`` for an IPv6 cutover); when nothing else differs its update
+        is dropped.
         """
         live, want = pair
-        kept = dataclasses.replace(want, ipv4_type=None, ipv4_address=None, ipv4_subnet=None)
+        if family == "ipv6":
+            kept = dataclasses.replace(
+                want, ipv6_type=None, ipv6_address=None, ipv6_subnet=None, ipv6_track=None
+            )
+        else:
+            kept = dataclasses.replace(want, ipv4_type=None, ipv4_address=None, ipv4_subnet=None)
         result = [item for item in updates if item[1] is not want]
         if _needs_update(live, kept):
             result.append((live, kept))

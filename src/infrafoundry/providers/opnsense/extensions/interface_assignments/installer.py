@@ -230,7 +230,11 @@ def _ssh_args(target: SshTarget) -> list[str]:
 
 
 def _scp_args(target: SshTarget, source_path: Path, remote_path: str) -> list[str]:
-    """Build an SCP argv that transfers a single file."""
+    """Build an SCP argv that transfers a single file.
+
+    An IPv6 host is bracketed (``user@[2001:db8::1]:/path``); scp cannot parse it bare.
+    """
+    host = f"[{target.host}]" if ":" in target.host else target.host
     return [
         "scp",
         *_identity_args(target),
@@ -241,7 +245,7 @@ def _scp_args(target: SshTarget, source_path: Path, remote_path: str) -> list[st
         "-o",
         "StrictHostKeyChecking=accept-new",
         str(source_path),
-        f"{target.remote}:{remote_path}",
+        f"{target.user}@{host}:{remote_path}",
     ]
 
 
