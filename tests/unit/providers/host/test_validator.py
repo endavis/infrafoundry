@@ -10,7 +10,7 @@ from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.validation import ValidationLevel, ValidationReport
 from infrafoundry.providers.host.validator import HostValidator, SshProbe, ssh_argv
 
-from .conftest import AUTH_REF, host, make_env, tailscale_block
+from .conftest import AUTH_REF, host, local_host, make_env, tailscale_block
 
 
 def _validate(
@@ -173,3 +173,11 @@ def test_ansible_vars_rejections(values: object, fragment: str) -> None:
 
 def test_ansible_vars_key_is_not_reported_as_unknown() -> None:
     assert _schema_messages(vars={"a": "x"}, bogus=1) == ["Host 'a' ansible.bogus is unknown"]
+
+
+def test_local_host_is_not_probed_and_records_a_passed_check() -> None:
+    calls: list[list[str]] = []
+    report = _validate([local_host(), host()], _recording(calls))
+    assert len(calls) == 1
+    assert "host_ssh_controller1" in _names(report, True)
+    assert not report.has_errors()

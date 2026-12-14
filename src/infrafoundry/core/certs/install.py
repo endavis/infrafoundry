@@ -487,6 +487,10 @@ def resolve_target(
     if resource_type != "host":
         return CertificateTarget(**{**target.__dict__, "endpoint": _pinned_endpoint(host)})
     config = host.config or {}
+    if config.get("connection") == "local":
+        raise CertificateSchemaError(
+            f"target host '{target.resource}' uses connection: local; certificate install needs SSH"
+        )
     endpoint = TargetEndpoint(
         address=str(config.get("address", "")),
         port=int(config.get("ssh_port", 22)),

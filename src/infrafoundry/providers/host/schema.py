@@ -17,6 +17,7 @@ from infrafoundry.core.validation_helpers.terraform_secrets_validator import out
 KNOWN_KEYS = frozenset(
     {
         "name",
+        "connection",
         "address",
         "ssh_user",
         "ssh_port",
@@ -31,6 +32,17 @@ KNOWN_KEYS = frozenset(
 """Keys a ``host`` resource may carry; any other key is reported as a warning."""
 
 DEFAULT_SSH_PORT = 22
+
+CONNECTIONS = ("ssh", "local")
+"""Values of a host's ``connection``; ``ssh`` is the default."""
+
+_SSH_ONLY_KEYS = ("ssh_user", "ssh_port", "ssh_private_key_file")
+
+
+def is_local(resource: ResourceConfig) -> bool:
+    """Return whether the host is the controller itself (``connection: local``)."""
+    return (resource.config or {}).get("connection") == "local"
+
 
 _GROUP_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
@@ -350,31 +362,58 @@ def check_host(resource: ResourceConfig, repo_root: Path | None) -> list[HostFin
     err = ValidationLevel.ERROR
     findings: list[HostFinding] = []
 
-    if "address" not in config:
-        findings.append(HostFinding(name, err, f"Host '{name}' requires 'address'"))
-    elif not is_valid_address(config["address"]):
+    connection = config.get("connection", "ssh")
+    if not isinstance(connection, str) or connection not in CONNECTIONS:
         findings.append(
             HostFinding(
                 name,
                 err,
-                f"Host '{name}' address {config['address']!r} is not an IP address or hostname "
-                "(it must not start with '-')",
+                f"Host '{name}' connection {connection!r} must be one of: "
+                + ", ".join(CONNECTIONS),
             )
         )
-
-    user = config.get("ssh_user")
-    if user is not None and (not isinstance(user, str) or not _USER_RE.fullmatch(user)):
-        findings.append(HostFinding(name, err, f"Host '{name}' ssh_user is not a valid user name"))
-
-    port = config.get("ssh_port", DEFAULT_SSH_PORT)
-    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
-        findings.append(HostFinding(name, err, f"Host '{name}' ssh_port must be 1-65535"))
-
-    key_file = config.get("ssh_private_key_file")
-    if key_file is not None and (not isinstance(key_file, str) or not key_file):
-        findings.append(
-            HostFinding(name, err, f"Host '{name}' ssh_private_key_file must be a path string")
+    if connection == "local":
+        if "address" in config:
+            findings.append(
+                HostFinding(name, err, f"Host '{name}' with connection: local takes no address")
+            )
+        findings.extend(
+            HostFinding(
+                name,
+                err,
+                f"Host '{name}' {key} is SSH-only and cannot be combined with connection: local",
+            )
+            for key in _SSH_ONLY_KEYS
+            if key in config
         )
+    else:
+        if "address" not in config:
+            findings.append(HostFinding(name, err, f"Host '{name}' requires 'address'"))
+        elif not is_valid_address(config["address"]):
+            findings.append(
+                HostFinding(
+                    name,
+                    err,
+                    f"Host '{name}' address {config['address']!r} is not an IP address or hostname "
+                    "(it must not start with '-')",
+                )
+            )
+
+        user = config.get("ssh_user")
+        if user is not None and (not isinstance(user, str) or not _USER_RE.fullmatch(user)):
+            findings.append(
+                HostFinding(name, err, f"Host '{name}' ssh_user is not a valid user name")
+            )
+
+        port = config.get("ssh_port", DEFAULT_SSH_PORT)
+        if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+            findings.append(HostFinding(name, err, f"Host '{name}' ssh_port must be 1-65535"))
+
+        key_file = config.get("ssh_private_key_file")
+        if key_file is not None and (not isinstance(key_file, str) or not key_file):
+            findings.append(
+                HostFinding(name, err, f"Host '{name}' ssh_private_key_file must be a path string")
+            )
 
     groups = config.get("groups", [])
     if not isinstance(groups, list) or not all(

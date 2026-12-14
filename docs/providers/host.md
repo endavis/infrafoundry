@@ -15,7 +15,7 @@ The host provider configures a machine that already exists. A typical case is a 
 
 | Type | Description |
 |------|-------------|
-| `host` | An existing machine reachable over SSH |
+| `host` | An existing machine reachable over SSH, or the controller itself |
 
 ## Configuration
 
@@ -61,21 +61,39 @@ host:
 | Field | Meaning |
 | :--- | :--- |
 | `name` | Host name; the inventory host and the resource name. |
-| `address` | Required. An IPv4 or IPv6 address or a DNS name. It must not start with `-`. |
-| `ssh_user` | Login user. Defaults to Ansible's default (the current user). |
-| `ssh_port` | SSH port, 1 to 65535. Default 22. |
-| `ssh_private_key_file` | Private key path passed to SSH and Ansible. |
+| `connection` | `ssh` (default) or `local`; see [Local Connection](#local-connection). |
+| `address` | Required unless `connection: local`. An IPv4 or IPv6 address or a DNS name. It must not start with `-`. |
+| `ssh_user` | SSH only. Login user. Defaults to Ansible's default (the current user). |
+| `ssh_port` | SSH only. SSH port, 1 to 65535. Default 22. |
+| `ssh_private_key_file` | SSH only. Private key path passed to SSH and Ansible. |
 | `groups` | Ansible inventory groups. Names match `[A-Za-z_][A-Za-z0-9_]*`. |
 | `ansible.playbooks` | Playbooks run against the host, in order. Paths are relative to the config repo and must stay inside it. |
 | `ansible.vars` | Variables handed to the host's own playbooks: a name mapped to an `outputs.<provider>.<output>` reference, a `secret://` URI or a plain scalar. See [Variables From Other Providers](#variables-from-other-providers). |
 | `routes` | Static routes written as systemd-networkd drop-ins; see [Static Routes](#static-routes). |
 | `tailscale` | Enrollment block; see below. |
 
-Unknown keys are reported as warnings.
+The SSH-only fields are an error with `connection: local`. Unknown keys are reported as warnings.
+
+## Local Connection
+
+`connection: local` makes the host the machine InfraFoundry runs on, for example to manage its own static routes. The inventory entry is only `ansible_connection: local`, so the built-in playbooks and your own run on the controller without SSH. `address` and the SSH-only fields are rejected.
+
+```yaml
+host:
+  - name: controller1
+    connection: local
+    routes:
+      - destination: 192.0.2.0/24
+        gateway: 198.51.100.1
+```
+
+- `become: true` in the built-in playbooks becomes local `sudo`. The runner is non-interactive, so the user running foundry needs passwordless sudo.
+- Ansible picks the controller's system Python, not the virtualenv's. A playbook that needs libraries from the virtualenv can set `ansible_python_interpreter` through `ansible.vars`.
+- Normally only one host in an environment is local.
 
 ## What Apply Does
 
-`foundry infra apply --env prod` writes `generated/prod/ansible/host/` (`inventory.yml`, `ansible.cfg`, `routes.yml` when a host has a `routes:` key and `tailscale.yml` when a host has a `tailscale:` block) and then runs, for each host, `ansible-playbook -i inventory.yml --limit <host> <playbook>`: the routes playbook first, then the enrollment playbook, then the host's own playbooks. The Ansible `roles_path` is the config repo's `roles/` directory. The generated `ansible.cfg` sets `host_key_checking = True`, so each host's key must be in your `~/.ssh/known_hosts` (see [SSH Host Key Checking](../guides/ssh-host-key-checking.md)).
+`foundry infra apply --env prod` writes `generated/prod/ansible/host/` (`inventory.yml`, `ansible.cfg`, `routes.yml` when a host has a `routes:` key and `tailscale.yml` when a host has a `tailscale:` block) and then runs, for each host, `ansible-playbook -i inventory.yml --limit <host> <playbook>`: the routes playbook first, then the enrollment playbook, then the host's own playbooks. The Ansible `roles_path` is the config repo's `roles/` directory. The generated `ansible.cfg` sets `host_key_checking = True`, so each host's key must be in your `~/.ssh/known_hosts` (see [SSH Host Key Checking](../guides/ssh-host-key-checking.md)). `host_key_checking` and `known_hosts` apply to SSH hosts only.
 
 The host is a tracked resource. It appears in `infra deployed`, and `-r vps-01` and `-P host` scope a run to it. The first apply records a `create`, later ones an `update`, so `on_create` and `on_update` handlers fire. The generated Terraform is an empty `terraform {}` block, since nothing is managed through Terraform.
 
@@ -112,7 +130,7 @@ The playbook asks networkd which `.network` file manages the interface and write
 - `routes: []` removes every route InfraFoundry wrote on the host. Dropping the `routes` key leaves them in place.
 - Only files named `90-infrafoundry-routes.conf` that carry the marker are changed or removed, and routes InfraFoundry removed from a file are also deleted from the running table. Hand-written drop-ins and routes are never touched, and drop-in directories are never removed.
 - If a hand-written drop-in already declares the same route, networkd sees a duplicate. Delete the hand-written one after the first apply.
-- To configure the machine InfraFoundry runs on, declare it as a host at an address it can SSH to. The provider has no local connection mode.
+- To configure the machine InfraFoundry runs on, see [Local Connection](#local-connection).
 
 ## Tailscale
 
@@ -128,6 +146,8 @@ The `tailscale:` block is the one the [cloud instances take](tailscale.md#instan
 
 A host can receive a Let's Encrypt certificate issued by the [ACME provider](acme.md): a `certificate` resource names it as its `target`. The host provider implements the optional install hook, so nothing needs configuring on the host resource beyond `address`, `ssh_user`, `ssh_port` and `ssh_private_key_file`, which the install reuses.
 
+A host with `connection: local` cannot be a target: the install needs SSH.
+
 The install is non-interactive and strict: SSH runs with `BatchMode=yes` and `StrictHostKeyChecking=yes`, so the host's key must be in your `~/.ssh/known_hosts` (see [SSH Host Key Checking](../guides/ssh-host-key-checking.md)). The certificate and key travel on standard input, never on a command line. Each file is written to `<path>.infrafoundry-new` under `umask 077`, given its owner and mode, and then one remote command backs up the old files, moves the new ones into place and runs the `reload` argv. If a move or the reload fails, the old files are restored, the reload runs again and the install reports the failure; the temporary files are removed either way. With `sudo: true` the remote commands run through `sudo -n`, which needs a passwordless rule on the host. Afterwards `foundry certs` connects to the `verify` port and compares the SHA-256 of the served certificate with the installed one.
 
 ## Destroy
@@ -138,7 +158,7 @@ Removing a host from the YAML does not forget it. Run `infra destroy -r <host>` 
 
 ## Doctor
 
-`foundry infra doctor --env prod -P host` checks the schema (including `ansible.vars` names, values and `outputs.*` syntax; it does not read the outputs), the `tailscale:` secret references, that `ansible-playbook` is installed (a warning when not), and that each host accepts an SSH login (`ssh -o BatchMode=yes -o ConnectTimeout=10 ... true`). The key must work without a prompt.
+`foundry infra doctor --env prod -P host` checks the schema (including `ansible.vars` names, values and `outputs.*` syntax; it does not read the outputs), the `tailscale:` secret references, that `ansible-playbook` is installed (a warning when not), and that each host accepts an SSH login (`ssh -o BatchMode=yes -o ConnectTimeout=10 ... true`). The key must work without a prompt. The SSH probe is skipped for a host with `connection: local`.
 
 ## Not Covered
 

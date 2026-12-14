@@ -11,7 +11,7 @@ from infrafoundry.core.exceptions import SchemaValidationError
 from infrafoundry.core.terraform_outputs import PLACEHOLDER
 from infrafoundry.providers.host import HostProvider
 
-from .conftest import AUTH_REF, SECRET_VALUE, host, make_env, tailscale_block
+from .conftest import AUTH_REF, SECRET_VALUE, host, local_host, make_env, tailscale_block
 
 
 def test_types_terraform_map_and_dependencies(provider: HostProvider) -> None:
@@ -315,3 +315,60 @@ def test_resolve_ansible_vars_lenient_passes_strict_false(provider: HostProvider
         values = provider.resolve_ansible_vars(run, strict=False)
     assert outputs.call_args.kwargs["strict"] is False
     assert values["db_password"] == PLACEHOLDER
+
+
+def test_local_host_inventory_is_only_a_local_connection(provider: HostProvider) -> None:
+    provider.generate_host([local_host(), host("remote", ssh_user="admin")])
+    hosts = _inventory(provider)["all"]["hosts"]
+    assert hosts["controller1"] == {"ansible_connection": "local"}
+    assert hosts["remote"]["ansible_host"] == "vps-01.example.com"
+    assert hosts["remote"]["ansible_user"] == "admin"
+
+
+def test_local_host_keeps_routes_groups_and_tailscale(provider: HostProvider) -> None:
+    env = make_env({"tailscale": {"oauth_client_secret": SECRET_VALUE}})
+    route = {"destination": "192.0.2.0/24", "gateway": "198.51.100.1"}
+    with patch.object(HostProvider, "_load_environment_config", return_value=env):
+        provider.generate_host(
+            [local_host(routes=[route], groups=["lan"], tailscale=tailscale_block())]
+        )
+    inventory = _inventory(provider)
+    entry = inventory["all"]["hosts"]["controller1"]
+    assert entry["ansible_connection"] == "local"
+    assert "infrafoundry_routes" in entry
+    assert "infrafoundry_tailscale" in entry
+    assert "controller1" in inventory["all"]["children"]["lan"]["hosts"]
+    assert (provider.ansible_dir / "routes.yml").exists()
+    assert (provider.ansible_dir / "tailscale.yml").exists()
+
+
+def test_explicit_ssh_connection_behaves_like_the_default(provider: HostProvider) -> None:
+    provider.generate_host([host(connection="ssh")])
+    entry = _inventory(provider)["all"]["hosts"]["vps-01"]
+    assert entry["ansible_host"] == "vps-01.example.com"
+
+
+def test_connection_is_a_known_key(provider: HostProvider) -> None:
+    from infrafoundry.providers.host.schema import check_host
+
+    assert check_host(local_host(), None) == []
+
+
+@pytest.mark.parametrize(
+    ("resource", "fragment"),
+    [
+        (local_host(connection="winrm"), "connection"),
+        (host(connection="winrm"), "connection"),
+        (local_host(connection=True), "connection"),
+        (local_host(connection=""), "connection"),
+        (local_host(address="192.0.2.10"), "takes no address"),
+        (local_host(ssh_user="admin"), "SSH-only"),
+        (local_host(ssh_port=22), "SSH-only"),
+        (local_host(ssh_private_key_file="keys/id"), "SSH-only"),
+    ],
+)
+def test_invalid_connection_settings_are_rejected(
+    provider: HostProvider, resource: Any, fragment: str
+) -> None:
+    with pytest.raises(SchemaValidationError, match=fragment):
+        provider.generate_host([resource])

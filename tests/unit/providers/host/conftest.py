@@ -20,6 +20,13 @@ def host(name: str = "vps-01", **extra: Any) -> ResourceConfig:
     return ResourceConfig(name=name, type="host", provider="host", config=config)
 
 
+def local_host(name: str = "controller1", **extra: Any) -> ResourceConfig:
+    """A valid host resource that runs on the controller (``connection: local``)."""
+    config: dict[str, Any] = {"connection": "local"}
+    config.update(extra)
+    return ResourceConfig(name=name, type="host", provider="host", config=config)
+
+
 def tailscale_block(**extra: Any) -> dict[str, Any]:
     """A valid OAuth ``tailscale:`` block."""
     block: dict[str, Any] = {

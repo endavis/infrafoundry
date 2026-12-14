@@ -22,7 +22,7 @@ Add a `host` provider with one resource type, `host`, and a provider-specific Ia
 - **Provider:** `generate_host` writes an Ansible inventory, `ansible.cfg` and, when a host has a `tailscale:` block, a built-in enrollment playbook under `generated/<env>/ansible/host/`. `generate_terraform` writes only an empty `terraform {}` block. `get_terraform_resource_types` returns the pseudo prefix `host`, so outcomes with the address `host.<name>` fire the resource lifecycle events.
 - **Runner:** `HostRunner` (`tool_name = "host_ansible"`, an IaC runner) acts only for the `host` provider. Apply runs `ansible-playbook --limit <host>` per host and playbook and returns a `ResourceOutcome` of `create` the first time and `update` once the host is in the managed set; the existing executor then records state and fires handlers. Destroy returns `delete` outcomes and never contacts the machine, so the existing destroy flow marks the rows `DELETED`, fires `on_destroy` and removes the tailnet device (#1401).
 - **Tailscale:** the same `tailscale:` block, validated by `process_tailscale_config`. Enrollment runs at apply; `additional_parts` is an error. The auth secret reaches the enrollment run in one environment variable, never in the inventory or on controller disk.
-- **Doctor:** schema checks, secret references and an SSH probe per host.
+- **Doctor:** schema checks, secret references and an SSH probe per host (skipped for a host with `connection: local`).
 - **Out of scope:** drift detection. Removing a host from the YAML does not forget it; `infra destroy -r <host>` does.
 
 ## Rationale
@@ -38,6 +38,7 @@ Alternatives rejected:
 
 - Issue #1408: manage existing hosts that no provider creates
 - Issue #1924: declare static routes on hosts
+- Issue #1940: let the host provider run on the controller without ssh
 - Issue #1401: remove an instance's tailnet device when it is destroyed
 
 ## Related Documentation
