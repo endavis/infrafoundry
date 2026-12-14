@@ -15,7 +15,8 @@ A host's ``ansible.vars`` (``outputs.*`` references, ``secret://`` URIs and lite
 resolved when its runs start and handed to the host's own playbooks as ``-e @<file>``: a
 mode-0600 JSON file in a temporary directory that is deleted when that host's runs finish,
 also on failure. Only the path is on the command line; the values never reach ``generated/``,
-the config repo, the logs or an error message. The enrollment playbook does not get the file.
+the config repo, the logs or an error message. The built-in playbooks (routes, enrollment) do
+not get the file.
 """
 
 from __future__ import annotations
@@ -237,7 +238,8 @@ class HostRunner(BaseRunner):
     ) -> str | None:
         """Run a host's playbooks in order; stop at the first error."""
         for playbook in run.playbooks:
-            extra = vars_file if playbook != run.enrollment_playbook else None
+            builtin = {run.enrollment_playbook, getattr(run, "routes_playbook", None)}
+            extra = vars_file if playbook not in builtin else None
             error = self._run_playbook(provider, ansible_dir, run, playbook, extra)
             if error:
                 return error
