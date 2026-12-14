@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797251071958,
+  "lastUpdate": 1797253507303,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -11708,6 +11708,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000009204104451729696",
             "extra": "mean: 95.27626293902499 usec\nrounds: 11303"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "666fd9e2a48df169d4c8827021acdca756f9e156",
+          "message": "feat: cut over a static ipv6 opnsense management address (merges PR #1942, addresses #1908)\n\nExtend the OPNsense management-address cutover from static IPv4 to\nstatic IPv6. The setAddress controller action takes exactly one family\nand, for IPv6, writes only ipaddrv6/subnetv6 of a node that already has\na static IPv6 address. The service picks the family from the address,\ncompares IPv6 addresses in compressed form, and routes IPv6-only\naddress changes on any interface through setAddress. The manager finds\nwhich stack carries the connect address, holds that address back in the\nforward pass (ipv6: keep), sets it last and polls for it at the new\naddress. Static-to-non-static changes stay refused, and changing both\nmanagement addresses of one interface in one run fails. scp now\nbrackets an IPv6 host when installing the controller.\n\nAddresses #1908\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-14T13:04:22Z",
+          "tree_id": "48f97cff2ead4ddb8d80e81bde01070be19724c3",
+          "url": "https://github.com/endavis/infrafoundry/commit/666fd9e2a48df169d4c8827021acdca756f9e156"
+        },
+        "date": 1797253506540,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 46.480069021043775,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0002023137769879141",
+            "extra": "mean: 21.514597999999776 msec\nrounds: 47"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6205.509821299196,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000018107479182040423",
+            "extra": "mean: 161.1471142254414 usec\nrounds: 6636"
           }
         ]
       }
