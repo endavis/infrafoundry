@@ -19,6 +19,7 @@ from tests.unit.providers.host.conftest import (
     AUTH_REF,
     SECRET_VALUE,
     host,
+    local_host,
     make_env,
     tailscale_block,
 )
@@ -103,6 +104,21 @@ def test_apply_argv_cwd_and_create_outcome(runner: HostRunner, provider: HostPro
     assert result["resources_created"] == 1
     outcome = result["resource_outcomes"][0]
     assert (outcome.address, outcome.action, outcome.resource_name) == ("host.a", "create", "a")
+
+
+def test_apply_local_host_uses_the_same_argv_shape(
+    runner: HostRunner, provider: HostProvider
+) -> None:
+    route = {"destination": "192.0.2.0/24", "gateway": "198.51.100.1"}
+    _generate(provider, local_host(routes=[route]))
+    with patch(PATCH_RUN, return_value=_ok()) as run:
+        result = runner.apply(provider)
+    argv = run.call_args.args[0]
+    assert argv[1:5] == ["-i", "inventory.yml", "--limit", "controller1"]
+    assert argv[-1].endswith("routes.yml")
+    assert result["resource_outcomes"][0].action == "create"
+    inventory = (provider.ansible_dir / "inventory.yml").read_text()
+    assert "ansible_connection: local" in inventory
 
 
 def test_apply_reports_update_for_a_managed_host(

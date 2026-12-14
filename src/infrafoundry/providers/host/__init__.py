@@ -46,6 +46,7 @@ from .schema import (
     ansible_vars,
     check_hosts,
     host_routes,
+    is_local,
     tailscale_auth_ref,
 )
 from .validator import HostValidator
@@ -212,14 +213,18 @@ class HostProvider(
         groups: dict[str, dict[str, dict[str, Any]]] = {}
         for host in hosts:
             config = host.config
-            entry: dict[str, Any] = {
-                "ansible_host": config["address"],
-                "ansible_port": config.get("ssh_port", DEFAULT_SSH_PORT),
-            }
-            if config.get("ssh_user"):
-                entry["ansible_user"] = config["ssh_user"]
-            if config.get("ssh_private_key_file"):
-                entry["ansible_ssh_private_key_file"] = config["ssh_private_key_file"]
+            entry: dict[str, Any]
+            if is_local(host):
+                entry = {"ansible_connection": "local"}
+            else:
+                entry = {
+                    "ansible_host": config["address"],
+                    "ansible_port": config.get("ssh_port", DEFAULT_SSH_PORT),
+                }
+                if config.get("ssh_user"):
+                    entry["ansible_user"] = config["ssh_user"]
+                if config.get("ssh_private_key_file"):
+                    entry["ansible_ssh_private_key_file"] = config["ssh_private_key_file"]
             module = process_tailscale_config(copy.deepcopy(host), base64_encode=False)
             if module is not None:
                 entry["infrafoundry_tailscale"] = {

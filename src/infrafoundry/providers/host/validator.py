@@ -1,4 +1,7 @@
-"""Validation for the host provider: schema, secret references and SSH reachability."""
+"""Validation for the host provider: schema, secret references and SSH reachability.
+
+A host with ``connection: local`` is not probed over SSH.
+"""
 
 from __future__ import annotations
 
@@ -12,7 +15,7 @@ from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.validation import ValidationLevel, ValidationReport
 from infrafoundry.core.validation_helpers import validate_terraform_secrets_references
 
-from .schema import DEFAULT_SSH_PORT, check_hosts, is_valid_address
+from .schema import DEFAULT_SSH_PORT, check_hosts, is_local, is_valid_address
 
 SSH_TIMEOUT_SECONDS = 30
 
@@ -112,6 +115,13 @@ class HostValidator:
         self.validate_offline(resources)
         hosts = [r for r in resources if r.type == "host"]
         for host in hosts:
+            if is_local(host):
+                self.report.add_check(
+                    f"host_ssh_{host.name}",
+                    True,
+                    f"Host '{host.name}' uses a local connection; no SSH probe",
+                )
+                continue
             if is_valid_address(host.config.get("address")):
                 self._probe(host)
 

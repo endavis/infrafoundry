@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import pytest
 
-from infrafoundry.core.certs.install import CertificateTarget, TargetEndpoint, resolve_target
+from infrafoundry.core.certs.install import (
+    CertificateSchemaError,
+    CertificateTarget,
+    TargetEndpoint,
+    resolve_target,
+)
 from infrafoundry.core.certs.keys import der_sha256
 from infrafoundry.core.certs.models import CertificateInstallError
 from infrafoundry.core.certs.ssh_installer import SshCertificateInstaller
@@ -120,3 +125,10 @@ def test_an_unreachable_host_raises_os_error(provider: HostProvider) -> None:
     provider._fetch = down
     with pytest.raises(OSError):
         provider.serves_certificate(served_target(), "x")
+
+
+def test_a_local_host_cannot_be_a_certificate_target() -> None:
+    local = host_resource(connection="local")
+    local.config.pop("address")
+    with pytest.raises(CertificateSchemaError, match="connection: local"):
+        resolve_target(certificate_resource().config["target"], ["example.com"], [local])
