@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797104808553,
+  "lastUpdate": 1797251071958,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -11670,6 +11670,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.0000066302908553457515",
             "extra": "mean: 95.3038375021936 usec\nrounds: 11194"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "dd64ac058ec7669f48f9bb7f7286aad88501a232",
+          "message": "feat: declare static routes on hosts (merges PR #1941, addresses #1924)\n\nAdd an optional routes list to the host resource: destination, gateway\nand an optional interface. When a host declares routes, the provider\nwrites a built-in routes.yml playbook that runs first for that host. It\nwrites one systemd-networkd drop-in per network file\n(90-infrafoundry-routes.conf, marked as managed), reloads networkd only\nwhen a drop-in changed or was removed, deletes routes it wrote earlier\nthat are no longer declared, and checks every declared route is\ninstalled. Hand-written drop-ins and routes are never touched.\nroutes: [] removes every managed drop-in on the host.\n\nNetplan hosts on the networkd renderer are covered by the same\ndrop-ins; a link not managed by networkd fails with a clear message.\nThe host's ansible.vars file is not passed to the built-in playbook.\n\nAddresses #1924\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-14T12:23:27Z",
+          "tree_id": "0c959c3b3cd0279c9aa92705602fb3311a8f6588",
+          "url": "https://github.com/endavis/infrafoundry/commit/dd64ac058ec7669f48f9bb7f7286aad88501a232"
+        },
+        "date": 1797251070782,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 62.42045305159906,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0010120783097578897",
+            "extra": "mean: 16.020389970149097 msec\nrounds: 67"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10495.793696694223,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000009204104451729696",
+            "extra": "mean: 95.27626293902499 usec\nrounds: 11303"
           }
         ]
       }
