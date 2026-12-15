@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797326691146,
+  "lastUpdate": 1797327144382,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -11860,6 +11860,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000010956612215909698",
             "extra": "mean: 105.99412045660696 usec\nrounds: 10510"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9e262af59c4ae9343e1bdf56a1372fdd8629060f",
+          "message": "chore(deps): Bump cryptography from 50.0.2 to 51.0.1 (merges PR #1939)\n\nBumps [cryptography](https://github.com/pyca/cryptography) from 50.0.2 to 51.0.1.\n- [Changelog](https://github.com/pyca/cryptography/blob/main/CHANGELOG.rst)\n- [Commits](https://github.com/pyca/cryptography/compare/50.0.2...51.0.1)\n\n---\nupdated-dependencies:\n- dependency-name: cryptography\n  dependency-version: 51.0.1\n  dependency-type: direct:production\n  update-type: version-update:semver-major\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-15T09:31:38Z",
+          "tree_id": "2a5aeb3d28d7783a4caa2d632e7afa59c1ba1478",
+          "url": "https://github.com/endavis/infrafoundry/commit/9e262af59c4ae9343e1bdf56a1372fdd8629060f"
+        },
+        "date": 1797327143326,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 65.64039683152487,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00039598184485824364",
+            "extra": "mean: 15.234520939394043 msec\nrounds: 66"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10519.168516518366,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000067471287620862696",
+            "extra": "mean: 95.06454796590519 usec\nrounds: 11258"
           }
         ]
       }
