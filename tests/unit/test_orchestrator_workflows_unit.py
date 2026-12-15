@@ -2546,10 +2546,16 @@ def _run_destroy(
     deleted: list[str],
     resource_filter: list[str] | None = None,
     tf_calls: list[str] | None = None,
+    managed_rows: Any = None,
+    managed_rows_error: Exception | None = None,
 ) -> None:
     state_manager = MagicMock()
     state_manager.create_deployment.return_value = 40
     state_manager.track_resource.return_value = MagicMock(id=1, terraform_id=None)
+    if managed_rows_error is not None:
+        state_manager.get_managed_resources.side_effect = managed_rows_error
+    elif managed_rows is not None:
+        state_manager.get_managed_resources.return_value = managed_rows
 
     outcomes = [
         ResourceOutcome(address=f"proxmox_vm.{n}", action="delete", resource_name=n)
@@ -2617,6 +2623,57 @@ def test_destroy_emits_one_aggregate_with_package_variables(console: Console) ->
     aggregates = [c for c in _deleted_calls(event_manager) if not c.kwargs.get("resource_scoped")]
     assert len(aggregates) == 1
     assert aggregates[0].kwargs["target_resources"] == ["a", "b"]
+    assert aggregates[0].kwargs["package_variables"] == {"x": 1}
+
+
+def _recorded_row(name: str) -> Any:
+    return SimpleNamespace(
+        resource_type="vm",
+        name=name,
+        extra_data={
+            "guest_addresses": {"mgmt_ip": "192.0.2.10"},
+            "recorded_inputs": {"ip_address": "192.0.2.5"},
+        },
+    )
+
+
+def test_destroy_hands_deployed_inputs_to_every_resource_of_the_package(
+    console: Console,
+) -> None:
+    """Both aggregate emits carry the recorded deploy-time values, in one group (#1954)."""
+    event_manager = MagicMock()
+    event_manager.emit_event.return_value = []
+    resources = [
+        _pkg_resource(name, {"x": 1}).model_copy(update={"package_path": "proxmox/pkg-a"})
+        for name in ("a", "b")
+    ]
+
+    _run_destroy(console, event_manager, resources, ["a", "b"], managed_rows=[_recorded_row("a")])
+
+    expected = {"x": 1, "deployed_inputs": {"mgmt_ip": "192.0.2.10", "ip_address": "192.0.2.5"}}
+    for event in (EventType.RESOURCE_DELETING, EventType.RESOURCE_DELETED):
+        aggregates = [
+            c
+            for c in event_manager.emit_event.call_args_list
+            if c.args[0] == event and not c.kwargs.get("resource_scoped")
+        ]
+        assert len(aggregates) == 1
+        assert aggregates[0].kwargs["target_resources"] == ["a", "b"]
+        assert aggregates[0].kwargs["package_variables"] == expected
+
+
+def test_destroy_survives_a_state_read_error(console: Console) -> None:
+    """A failed lookup of the recorded values leaves the package variables unchanged."""
+    event_manager = MagicMock()
+    event_manager.emit_event.return_value = []
+    resources = [_pkg_resource("a", {"x": 1})]
+
+    _run_destroy(
+        console, event_manager, resources, ["a"], managed_rows_error=RuntimeError("db down")
+    )
+
+    aggregates = [c for c in _deleted_calls(event_manager) if not c.kwargs.get("resource_scoped")]
+    assert len(aggregates) == 1
     assert aggregates[0].kwargs["package_variables"] == {"x": 1}
 
 

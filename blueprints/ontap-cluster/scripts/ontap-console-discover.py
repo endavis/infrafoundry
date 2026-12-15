@@ -5,7 +5,10 @@ Reads ``INFRAFOUNDRY_PACKAGE_VARS`` (a JSON object of package variables, secrets
 included) from the environment. No secret is taken from argv or printed.
 
 With ``--remove`` the script instead deletes the cluster's working environment(s)
-from the NetApp Console (used by the blueprint's ``on_destroy`` event, #1225).
+from the NetApp Console (used by the blueprint's ``on_destroy`` event, #1225). After a
+re-IP it also tries the agent address and cluster address recorded at deploy time
+(``deployed_inputs``, #1954): the agent only when the configured address has no agent at
+all, with the same one-active-agent rule.
 
 Discovery runs only when ``console_client_id``, ``console_client_secret`` and an agent
 are set. The agent is named by ``console_agent_id`` or, when that is empty, by
@@ -64,6 +67,8 @@ class Config:
     agent_address: str
     account_id: str
     workspace_id: str
+    deployed_agent_address: str = ""
+    deployed_cluster_ip: str = ""
 
 
 def load_config(package_vars: dict[str, Any]) -> Config | None:
@@ -99,7 +104,15 @@ def load_config(package_vars: dict[str, Any]) -> Config | None:
     for key in ("cluster_mgmt_ip", "ontap_password"):
         if not get(key):
             raise DiscoveryError(f"{key} is not set")
+    deployed = package_vars.get("deployed_inputs")
+    deployed_vars = deployed if isinstance(deployed, dict) else {}
+
+    def deployed_value(key: str) -> str:
+        return str(deployed_vars.get(key) or "").strip()
+
     return Config(
+        deployed_agent_address=deployed_value("console_agent_address"),
+        deployed_cluster_ip=deployed_value("cluster_mgmt_ip"),
         cluster_ip=get("cluster_mgmt_ip"),
         cluster_user=get("console_cluster_user") or "admin",
         cluster_password=get("ontap_password"),
@@ -152,11 +165,19 @@ def find_existing(systems: list[dict[str, Any]], cfg: Config) -> dict[str, Any] 
 
 
 def find_all_matching(systems: list[dict[str, Any]], cfg: Config) -> list[dict[str, Any]]:
-    """Return every on-prem system :func:`find_existing` would match (name or address)."""
+    """Return every on-prem system :func:`find_existing` would match (name or address).
+
+    The cluster address recorded at deploy time also matches (#1954).
+    """
     matches: list[dict[str, Any]] = []
     for system in systems:
         props = system.get("ontapClusterProperties") or {}
-        if system.get("name") == cfg.system_name or props.get("clusterAddress") == cfg.cluster_ip:
+        address = props.get("clusterAddress")
+        if (
+            system.get("name") == cfg.system_name
+            or address == cfg.cluster_ip
+            or (cfg.deployed_cluster_ip and address == cfg.deployed_cluster_ip)
+        ):
             matches.append(system)
     return matches
 
@@ -315,8 +336,11 @@ def agents_at_address(listing: Any, address: str) -> list[tuple[str, str]]:
     return found
 
 
-def resolve_agent(cfg: Config, token: str) -> str:
+def resolve_agent(cfg: Config, token: str, *, removing: bool = False) -> str:
     """Return the Console agent ID: the configured one, or the active agent at the address.
+
+    When ``removing`` and the configured address has no agent at all, the address recorded at
+    deploy time is tried with the same rule (#1954).
 
     Raises:
         DiscoveryError: If no single active agent is registered at the address.
@@ -328,23 +352,34 @@ def resolve_agent(cfg: Config, token: str) -> str:
         API_URL + CONNECTORS_PATH.format(account=urllib.parse.quote(account, safe="")),
         token=token,
     )
-    matches = agents_at_address(listing, cfg.agent_address)
+    address = cfg.agent_address
+    matches = agents_at_address(listing, address)
+    searched = address
+    if (
+        removing
+        and not matches
+        and cfg.deployed_agent_address
+        and cfg.deployed_agent_address != address
+    ):
+        address = cfg.deployed_agent_address
+        searched = f"{cfg.agent_address} or {address}"
+        matches = agents_at_address(listing, address)
     active = [agent_id for agent_id, status in matches if status == "active"]
     if len(active) == 1:
         return active[0]
     if len(active) > 1:
         raise DiscoveryError(
-            f"more than one active Console agent is registered at {cfg.agent_address}; "
+            f"more than one active Console agent is registered at {address}; "
             "set console_agent_id to one of: " + ", ".join(active)
         )
     if not matches:
         raise DiscoveryError(
-            f"no Console agent registered at {cfg.agent_address}; register the "
+            f"no Console agent registered at {searched}; register the "
             "console-connector first or set console_agent_id"
         )
     listed = ", ".join(f"{agent_id} ({status or 'unknown'})" for agent_id, status in matches)
     raise DiscoveryError(
-        f"no active Console agent at {cfg.agent_address}; found: {listed}. "
+        f"no active Console agent at {address}; found: {listed}. "
         "Set console_agent_id once one is active"
     )
 
@@ -388,7 +423,7 @@ def remove(cfg: Config) -> str:
         A one-line result message.
     """
     token = fetch_token(cfg)
-    cfg = dataclasses.replace(cfg, agent_id=resolve_agent(cfg, token))
+    cfg = dataclasses.replace(cfg, agent_id=resolve_agent(cfg, token, removing=True))
     url = API_URL + ONPREM_PATH
     systems = _request(f"{url}?fields=ontapClusterProperties", token=token, agent_id=cfg.agent_id)
     matches = find_all_matching(systems if isinstance(systems, list) else [], cfg)

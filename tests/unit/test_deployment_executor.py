@@ -1976,6 +1976,19 @@ def test_apply_records_guest_addresses_on_the_creating_row() -> None:
     assert creating["metadata"] == {"guest_addresses": {"mgmt_ip": "192.0.2.20"}}
 
 
+def test_apply_records_recorded_inputs_on_the_creating_row() -> None:
+    """A VM with ``recorded`` inputs records them on the CREATING row (#1954)."""
+    executor, _, state = _opnsense_executor({"success": True})
+    vm = _guest_vm("192.0.2.20").model_copy(
+        update={"guest_address_inputs": None, "recorded_inputs": ["mgmt_ip"]}
+    )
+
+    _apply_opnsense(executor, [vm])
+
+    creating = state.track_resource.call_args_list[0].kwargs
+    assert creating["metadata"] == {"recorded_inputs": {"mgmt_ip": "192.0.2.20"}}
+
+
 def test_apply_warns_when_a_first_boot_address_changed() -> None:
     """A changed marked input is reported before the runner runs (#1928)."""
     from types import SimpleNamespace

@@ -793,6 +793,43 @@ class TestBlueprintIntegration:
         }
         assert by_type["firewall_rule"].guest_address_inputs is None
 
+    def test_recorded_inputs_set_on_vms_only(self, temp_dir: Path) -> None:
+        """``recorded`` blueprint inputs reach VM resources, merged across levels (#1954)."""
+        resolver = BlueprintResolver(temp_dir)
+        resolver.blueprints_dir = temp_dir / "blueprints"
+        _create_blueprint(
+            temp_dir,
+            "rec-bp",
+            {
+                "name": "rec-bp",
+                "inputs": [{"name": "ip_address", "default": "", "recorded": True}],
+                "providers": {
+                    "proxmox": {
+                        "inputs": [{"name": "agent", "default": "", "recorded": True}],
+                        "resources": ["vm.yaml", "firewall_rule.yaml"],
+                    }
+                },
+            },
+            {
+                "vm.yaml": "vm:\n  - name: vm-a\n",
+                "firewall_rule.yaml": "firewall_rule:\n  - name: rule-a\n",
+            },
+        )
+        loader = PackageLoader(temp_dir, blueprint_resolver=resolver)
+        pkg_dir = _create_package(
+            temp_dir,
+            "dev",
+            "proxmox",
+            "pkg-a",
+            {"name": "pkg-a", "blueprint": "rec-bp", "variables": {"ip_address": "192.0.2.10"}},
+        )
+
+        resources, _, _ = loader.load_package(pkg_dir, "proxmox", "dev")
+
+        by_type = {r.type: r for r in resources}
+        assert by_type["vm"].recorded_inputs == ["ip_address", "agent"]
+        assert by_type["firewall_rule"].recorded_inputs is None
+
     def test_blueprint_resources_inherited(self, temp_dir: Path) -> None:
         """Package without resources inherits from blueprint."""
         resolver = BlueprintResolver(temp_dir)

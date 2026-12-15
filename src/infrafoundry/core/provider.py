@@ -28,6 +28,9 @@ class ResourceConfig(BaseModel):
     # Blueprint inputs marked ``guest_address`` (input name -> None for set-at-first-boot only,
     # or the provider that changes the address in place); set on VMs by the loader (#1928).
     guest_address_inputs: dict[str, str | None] | None = None
+    # Blueprint inputs marked ``recorded: true``; their configured value is recorded on the VM's
+    # CREATING row and handed to destroy-time handlers as ``deployed_inputs`` (#1954).
+    recorded_inputs: list[str] | None = None
     # Raw ``variables:`` of the owning package's secrets.yaml (None: no secrets.yaml). Only
     # ``package.<key>`` secret refs read it; kept out of dumps and reprs (#1565).
     package_secrets: dict[str, Any] | None = Field(default=None, exclude=True, repr=False)

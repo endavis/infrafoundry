@@ -33,7 +33,10 @@ from infrafoundry.core.exceptions import (
     TerraformError,
 )
 from infrafoundry.core.failed_resources import mark_resources_failed
-from infrafoundry.core.guest_address_inputs import report_guest_address_input_changes
+from infrafoundry.core.guest_address_inputs import (
+    report_guest_address_input_changes,
+    with_deployed_inputs,
+)
 from infrafoundry.core.hooks import HookExecutionMixin, HookManager
 from infrafoundry.core.jumphost_preflight import deployment_state
 from infrafoundry.core.known_hosts import forget_on_jumphost, hosts_to_forget
@@ -1850,6 +1853,12 @@ class DestroyOrchestrator(HookExecutionMixin):
             # that gives a destroyed VM its IP (#656).
             all_resources = [r for rs in resources_by_provider.values() for r in rs]
             resources_by_provider = _apply_provider_filter(resources_by_provider, provider_filter)
+            # Hand each package the values recorded when it was deployed, before any event
+            # fires or row is marked destroyed (#1954).
+            resources_by_provider = {
+                name: self._with_deployed_inputs(env_name, name, rs)
+                for name, rs in resources_by_provider.items()
+            }
             providers = self._get_providers()
             destroyed_resources: list[ResourceConfig] = []
 
@@ -2312,6 +2321,23 @@ class DestroyOrchestrator(HookExecutionMixin):
             for hr in handler_results:
                 if not hr.success and hr.abort:
                     raise EventAbortedError(EventType.RESOURCE_DELETED, hr)
+
+    def _with_deployed_inputs(
+        self, env_name: str, provider_name: str, resources: list[ResourceConfig]
+    ) -> list[ResourceConfig]:
+        """Attach each package's recorded deploy-time values to its resources (#1954).
+
+        A state read error is logged and leaves the resources unchanged, so it never fails
+        the destroy.
+        """
+        try:
+            managed_rows = self.state_manager.get_managed_resources(env_name, provider_name)
+            return with_deployed_inputs(resources, managed_rows)
+        except Exception as exc:
+            logger.warning(
+                "Could not read recorded deploy-time values for %s: %s", provider_name, exc
+            )
+            return resources
 
     def _emit_aggregate_destroying_events(
         self,

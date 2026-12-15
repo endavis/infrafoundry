@@ -373,7 +373,7 @@ Scripts and playbooks receive resource context via environment variables:
 | `INFRAFOUNDRY_CONFIG_DIR` | Path to environment config directory (not available on jumphost runs) |
 | `INFRAFOUNDRY_PACKAGE_DIR` | Absolute path to the consuming env package directory (e.g., `envs/prod/proxmox/ontap-cluster/`). Set when the handler is dispatched from a package context (always set when the handler comes from a package or its consumed blueprint). Use this — not `$(dirname "$0")` — to locate runtime artifacts. On a jumphost run it is an empty scratch directory. |
 | `INFRAFOUNDRY_VAR_<key>` | Individual package variable (uppercase key); a whole `secret://` URI value arrives resolved |
-| `INFRAFOUNDRY_PACKAGE_VARS` | JSON dict of all merged package variables |
+| `INFRAFOUNDRY_PACKAGE_VARS` | JSON dict of all merged package variables. On `infra destroy` (`on_destroying`, `on_destroy`) it also holds `deployed_inputs`: the values recorded at deploy time for the inputs marked `guest_address` or `recorded` ([blueprint inputs](../configuration/blueprints.md#the-inputs-schema)), absent when none were recorded. |
 | `INFRAFOUNDRY_INVENTORY` | Absolute path to the package's `.generated-inventory.yml` (set only when the package defines an `inventory:` block) |
 | `INFRAFOUNDRY_WARNINGS_FILE` | Per-apply JSONL warnings file (set during `infra apply`). Scripts may append records of the form `{"source":"x","message":"y"}`; the framework groups them by source and renders a summary panel at the end of apply. |
 

@@ -276,6 +276,12 @@ UI procedure (stop the VM, then remove the inactive agent).
 
 - It lists the Console's agents and deletes every one whose callback address host equals
   `ip_address`, so stale agents left by earlier rebuilds at that address go too.
+- After a re-IP, when no agent matches the configured `ip_address`, it retries with the
+  address recorded at deploy time (`deployed_inputs`, #1954) and removes only agents there
+  that are not active. An active agent at the old address is left alone and named in the
+  output. If nothing is removed, the output names every address searched and a warning asks
+  you to remove a stale agent under Agents > Manage agents. A deployment recorded before this
+  change has no recorded address until one apply.
 - Without the inputs it skips; with only some of them it fails.
 - If the Console refuses, the destroy fails with a message naming the agent ID. A rerun
   will not retry, because the VM is already gone: remove the agent in the Console under

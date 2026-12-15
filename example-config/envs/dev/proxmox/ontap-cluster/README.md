@@ -73,7 +73,10 @@ only. The Console forwards the request to the agent, and the agent connects to
 management address, is left alone. With `console_agent_address`, the script finds the
 agent ID in the Console's agent list (an undocumented endpoint the Console web UI uses)
 and needs exactly one active agent at that address. `infra destroy` removes the cluster
-from the Console again (`--remove`). Destroy the cluster before the connector, in a
+from the Console again (`--remove`). If the agent or cluster address changed in the
+configuration since the deploy, the destroy also tries the addresses recorded at deploy
+time; it uses a recorded agent address only when the configured one has no agent, and
+needs exactly one active agent there. Destroy the cluster before the connector, in a
 separate run.
 
 To add a cluster that already exists without rebuilding it, run the script

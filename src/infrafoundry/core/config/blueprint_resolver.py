@@ -23,7 +23,7 @@ BLUEPRINT_MANIFEST = "blueprint.yaml"
 
 # Allowed keys in an ``inputs:`` entry.
 _ALLOWED_INPUT_KEYS = frozenset(
-    {"name", "description", "type", "default", "required", "guest_address"}
+    {"name", "description", "type", "default", "required", "guest_address", "recorded"}
 )
 
 
@@ -79,7 +79,8 @@ class BlueprintResolver:
             ``required: true``; per-provider blocks carry their own) and
             ``guest_address_inputs`` (input name to ``None`` or the provider
             that changes the address in place, for inputs marked
-            ``guest_address``; per-provider blocks carry their own).
+            ``guest_address``; per-provider blocks carry their own) and
+            ``recorded_inputs`` (names of inputs marked ``recorded: true``).
 
         Raises:
             InvalidConfigurationError: If the blueprint directory or
@@ -137,6 +138,7 @@ class BlueprintResolver:
                 new_block["guest_address_inputs"] = self._guest_address_inputs(
                     provider_block.get("inputs")
                 )
+                new_block["recorded_inputs"] = self._recorded_inputs(provider_block.get("inputs"))
                 normalised_providers[provider_name] = new_block
 
         # Normalise optional fields
@@ -148,6 +150,7 @@ class BlueprintResolver:
             "input_names": top_input_names,
             "required_inputs": self._required_input_names(top_inputs_raw),
             "guest_address_inputs": self._guest_address_inputs(top_inputs_raw),
+            "recorded_inputs": self._recorded_inputs(top_inputs_raw),
             "resources": data.get("resources", []),
             "events": data.get("events", {}),
             "inventory": data.get("inventory"),
@@ -385,6 +388,11 @@ class BlueprintResolver:
                         f"value {marker!r} in {manifest_path}; use true, false or a "
                         f"provider name from {allowed_providers}."
                     )
+            if "recorded" in entry and not isinstance(entry["recorded"], bool):
+                raise InvalidConfigurationError(
+                    f"{scope} input '{name}' has a non-boolean 'recorded' "
+                    f"value in {manifest_path}; use true or false."
+                )
             names.append(name)
             if "default" in entry:
                 defaults[name] = entry["default"]
@@ -410,6 +418,26 @@ class BlueprintResolver:
             for entry in inputs_raw
             if isinstance(entry, dict) and entry.get("required") is True
         )
+
+    @staticmethod
+    def _recorded_inputs(inputs_raw: Any) -> list[str]:
+        """Collect the names of inputs marked ``recorded: true`` (#1954).
+
+        Expects *inputs_raw* to have passed :meth:`_parse_inputs_section`.
+
+        Args:
+            inputs_raw: Value of an ``inputs:`` key (may be ``None``).
+
+        Returns:
+            Input names, in declaration order.
+        """
+        if not isinstance(inputs_raw, list):
+            return []
+        return [
+            entry["name"]
+            for entry in inputs_raw
+            if isinstance(entry, dict) and entry.get("recorded") is True
+        ]
 
     @staticmethod
     def _guest_address_inputs(inputs_raw: Any) -> dict[str, str | None]:
