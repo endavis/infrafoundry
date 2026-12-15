@@ -10,7 +10,7 @@ stops the run: it is reported and the next certificate is processed.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -265,6 +265,7 @@ class CertificateService:
         only: Sequence[str] = (),
         force: bool = False,
         reinstall: Mapping[str, str] | None = None,
+        target_rebuilt: Collection[str] = (),
     ) -> list[CertOutcome]:
         """Issue and install the certificates that need it, one at a time.
 
@@ -278,6 +279,9 @@ class CertificateService:
             force: Issue again even when the stored certificate is current.
             reinstall: Names whose installed certificate must be installed again without a
                 new order (see :meth:`served_mismatches`).
+            target_rebuilt: Names whose target device was rebuilt and no longer serves the
+                recorded install: that record is dropped first, so the install connects with
+                the configured trust.
 
         Returns:
             One outcome per processed certificate.
@@ -304,6 +308,7 @@ class CertificateService:
                         issuer,
                         resources,
                         reinstall=bool(reinstall and resource.name in reinstall),
+                        target_rebuilt=resource.name in target_rebuilt,
                     )
                 )
             except (InfraFoundryError, OSError) as exc:
@@ -384,9 +389,18 @@ class CertificateService:
         resources: Sequence[ResourceConfig],
         *,
         reinstall: bool = False,
+        target_rebuilt: bool = False,
     ) -> CertOutcome:
         target = replace(resolve_target(spec.target, spec.names, resources), env=self._env)
         action: Action = "skipped"
+        if target_rebuilt and entry is not None:
+            # Persist the cleared record first: the install client reloads its settings from
+            # the store and must fall back to its configured trust.
+            entry = {**entry, **_install_record(None)}
+            self._write_entry(resource, entry)
+            logger.info(
+                "certificate '%s': dropped the recorded install (target rebuilt)", resource.name
+            )
         if needs_issue:
             issued = issuer.issue(spec)
             entry = _entry_from(issued, entry)

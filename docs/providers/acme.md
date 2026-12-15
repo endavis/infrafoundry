@@ -188,6 +188,10 @@ A provider that switches its client to host-name validation (MikroTik, ONTAP, Op
 
 Writes are atomic (`sops set` on a copy, then a rename), and no plaintext key ever touches disk or a command line. `acme_certificates` never reaches package variables, script environments or templates.
 
+### Rebuilt target
+
+After a device is destroyed and deployed again at the same address, the recorded install still says it serves the old certificate, so the client keeps validating the CA chain and host name against the new device's self-signed certificate and cannot connect. Run `foundry certs issue --env <env> cluster1-cert --target-rebuilt` to forget that install: the install connects with the configured trust (`tls_fingerprint`, `ca_bundle` or `verify_ssl`), and once it succeeds the client switches back to CA and host-name validation. The flag requires certificate names and never trusts less than the configuration already allows. The cleared record is stored before the install, so a failed install leaves the client on the configured trust too.
+
 ## Related
 
 - [Host provider](host.md#install-target-for-certificates)

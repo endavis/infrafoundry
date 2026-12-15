@@ -558,3 +558,109 @@ def test_status_still_reports_not_installed_during_the_renewal_window() -> None:
         [certificate_resource(stored=waiting)], directory=LETSENCRYPT_PRODUCTION
     )
     assert [(p.name, p.action) for p in plans] == [("proxy-cert", "install")]
+
+
+def _no_new_order(rig: Rig) -> bool:
+    return rig.acme.calls == []
+
+
+def test_target_rebuilt_installs_with_the_configured_trust_and_no_new_order() -> None:
+    rig, host = production_rig()
+    old = installed_production_entry(rig)
+    cert = certificate_resource(stored=old)
+    outcomes = production_issue(rig, host, cert, target_rebuilt={"proxy-cert"})
+    assert [o.action for o in outcomes] == ["installed"]
+    assert host.seen == [None]
+    assert _no_new_order(rig)
+    first = next(v for k, v in rig.writer.history if k == STORE_KEYS)
+    assert [first[k] for k in INSTALLED_KEYS] == ["", "", "", []]
+    assert first["sha256"] == old["sha256"]
+    last = rig.writer.history[-1][1]
+    assert last["installed_sha256"] == last["sha256"] == old["sha256"]
+    assert last["installed_directory"] == last["directory"]
+    assert last["installed_names"] == last["names"]
+
+
+def test_target_rebuilt_after_a_forced_reissue_reaches_the_new_device() -> None:
+    rig, host = production_rig()
+    old = installed_production_entry(rig)
+    production_issue(rig, host, certificate_resource(stored=old), force=True)
+    waiting = dict(rig.writer.values[STORE_KEYS])
+    waiting.update(
+        installed_sha256=old["sha256"],
+        installed_directory=LETSENCRYPT_PRODUCTION,
+        installed_not_after=old["not_after"],
+        installed_names=list(old["names"]),
+    )
+    assert waiting["installed_sha256"] != waiting["sha256"]
+    rig.acme.calls.clear()
+    host.seen.clear()
+    cert = certificate_resource(stored=waiting)
+    outcomes = production_issue(rig, host, cert, target_rebuilt={"proxy-cert"})
+    assert [o.action for o in outcomes] == ["installed"]
+    assert _no_new_order(rig)
+    assert host.seen == [None]
+    assert rig.writer.values[STORE_KEYS]["installed_sha256"] == waiting["sha256"]
+
+
+def test_target_rebuilt_with_force_issues_a_certificate_with_an_empty_record() -> None:
+    rig, host = production_rig()
+    old = installed_production_entry(rig)
+    cert = certificate_resource(stored=old)
+    outcomes = production_issue(rig, host, cert, force=True, target_rebuilt={"proxy-cert"})
+    assert [o.action for o in outcomes] == ["issued"]
+    assert host.seen == [None]
+    issued = [v for k, v in rig.writer.history if k == STORE_KEYS]
+    assert issued[0]["installed_sha256"] == "" and issued[0]["sha256"] == old["sha256"]
+    assert [issued[1][k] for k in INSTALLED_KEYS] == ["", "", "", []]
+    assert issued[1]["sha256"] != old["sha256"]
+
+
+def test_a_failed_install_after_target_rebuilt_keeps_the_cleared_record() -> None:
+    rig, _ = production_rig()
+    old = installed_production_entry(rig)
+    rig.host.error = CertificateInstallError("boom")
+    outcomes = rig.service({"host": rig.host}).issue(
+        resources(certificate_resource(stored=old)),
+        rig.issuer,
+        AccountRecord("KEY", rig.acme.account_uri),
+        directory=LETSENCRYPT_PRODUCTION,
+        directory_id="production",
+        target_rebuilt=["proxy-cert"],
+    )
+    assert outcomes[0].action == "failed"
+    stored = rig.writer.values[STORE_KEYS]
+    assert [stored[k] for k in INSTALLED_KEYS] == ["", "", "", []]
+    rebuilt = certificate_resource(stored=stored)
+    assert installed_server_name([rebuilt], "host", NOW) is None
+
+
+def test_target_rebuilt_on_a_never_issued_certificate_is_a_plain_first_issue() -> None:
+    rig, host = production_rig()
+    outcomes = production_issue(rig, host, certificate_resource(), target_rebuilt={"proxy-cert"})
+    assert [o.action for o in outcomes] == ["issued"]
+    assert host.seen == [None]
+    first = next(v for k, v in rig.writer.history if k == STORE_KEYS)
+    assert [first[k] for k in INSTALLED_KEYS] == ["", "", "", []]
+    assert len([1 for k, _ in rig.writer.history if k == STORE_KEYS]) == 2
+
+
+def test_target_rebuilt_leaves_other_certificates_untouched() -> None:
+    rig, host = production_rig()
+    installed = certificate_resource(stored=installed_production_entry(rig))
+    rig.writer.history.clear()
+    outcomes = production_issue(rig, host, installed, target_rebuilt={"another-cert"})
+    assert [o.action for o in outcomes] == ["skipped"]
+    assert rig.writer.history == []
+
+
+def test_target_rebuilt_leaks_no_key_material(caplog: pytest.LogCaptureFixture) -> None:
+    rig, host = production_rig()
+    old = installed_production_entry(rig)
+    with caplog.at_level("DEBUG"):
+        outcomes = production_issue(
+            rig, host, certificate_resource(stored=old), target_rebuilt={"proxy-cert"}
+        )
+    text = " ".join(o.message for o in outcomes) + caplog.text
+    assert KEY_ARMOUR not in text
+    assert "PRIVATE" not in text

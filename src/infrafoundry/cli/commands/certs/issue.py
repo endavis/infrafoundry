@@ -29,6 +29,16 @@ LOCK_TTL = 900
     "--force", is_flag=True, help="Issue again even when the stored certificate is current"
 )
 @click.option(
+    "--target-rebuilt",
+    "target_rebuilt",
+    is_flag=True,
+    help=(
+        "The target device was rebuilt and no longer serves the recorded certificate: forget "
+        "that install and install with the configured trust (tls_fingerprint, ca_bundle or "
+        "verify_ssl). Needs NAMES."
+    ),
+)
+@click.option(
     "--lock-timeout",
     type=int,
     default=0,
@@ -42,6 +52,7 @@ def issue(
     env: str,
     names: tuple[str, ...],
     force: bool,
+    target_rebuilt: bool,
     lock_timeout: int,
 ) -> None:
     """Issue and install the certificates that are missing, due or not yet installed.
@@ -50,7 +61,11 @@ def issue(
     and a failure does not stop the others. Exit codes: 0 ok, 1 a certificate failed,
     2 usage error, 75 the environment lock is held. The certificate store is a SOPS file in
     the config repo (commit it afterwards) or, with ``secret_store`` set, a secret backend.
+    ``--target-rebuilt NAME...`` drops the recorded install of a certificate whose device was
+    rebuilt, so the install connects with the configured trust.
     """
+    if target_rebuilt and not names:
+        raise click.UsageError("--target-rebuilt needs at least one certificate NAME")
     deps = _common.DEPS
     resources = orchestrator.config_manager.get_all_resources_all_providers(env)
     if not certificate_resources(resources):
@@ -68,7 +83,7 @@ def issue(
     )
     issuer = _common.build_issuer(settings, deps)
     try:
-        reinstall = service.served_mismatches(resources, only=names)
+        reinstall = {} if target_rebuilt else service.served_mismatches(resources, only=names)
     except CertificateError as exc:
         raise click.UsageError(str(exc)) from None
     try:
@@ -83,6 +98,7 @@ def issue(
                     only=names,
                     force=force,
                     reinstall=reinstall,
+                    target_rebuilt=names if target_rebuilt else (),
                 )
             except CertificateError as exc:
                 raise click.UsageError(str(exc)) from None
