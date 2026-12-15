@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797343075542,
+  "lastUpdate": 1797347890601,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -12012,6 +12012,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000008535654428236691",
             "extra": "mean: 122.71726940121061 usec\nrounds: 8801"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "48c30666eda02f1d2bf78811e5498b842ec8a1cf",
+          "message": "feat: start stopped ova vms on apply (merges PR #1955, addresses #1946)\n\nOVA and disk-image VMs are terraform_data resources running qm scripts, so\nnothing tracked their power state: a stopped one showed no change in the\nplan and stayed stopped after apply.\n\nA new direct runner, proxmox_ova_power (priority -10, before Terraform),\nreads each node's VM list through the Proxmox API once and reconciles the\ndeclared power state:\n- declared running (started, else oncreate, else running) and stopped: plan\n  shows \"1 to start: <vm>\", apply starts it through the API, no rebuild\n- running: no change; oncreate: false alone leaves the VM alone\n- only an explicit started: false shuts a VM down (graceful)\n\nIt runs before Terraform so a VM created or rebuilt in the same apply is\nstill left for its blueprint bootstrap, which boots it itself. The runner is\ndeliberately not DriftDetectable. The validator checks `started`. ADR 0057\nrecords the design.\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T15:17:20Z",
+          "tree_id": "63e70f1e2f9298d7313ba927e44662795ef4130c",
+          "url": "https://github.com/endavis/infrafoundry/commit/48c30666eda02f1d2bf78811e5498b842ec8a1cf"
+        },
+        "date": 1797347889597,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 64.13681305027903,
+            "unit": "iter/sec",
+            "range": "stddev: 0.001305594469965684",
+            "extra": "mean: 15.591669626865711 msec\nrounds: 67"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10499.12084805354,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000012765308350554897",
+            "extra": "mean: 95.24607007313307 usec\nrounds: 11488"
           }
         ]
       }
