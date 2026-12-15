@@ -11,10 +11,12 @@ import pytest
 from rich.console import Console
 
 from infrafoundry.core.guest_address_inputs import (
+    deployed_inputs,
     guest_address_input_changes,
     guest_address_input_warning,
     guest_address_metadata,
     report_guest_address_input_changes,
+    with_deployed_inputs,
 )
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.state import ResourceState, StateManager
@@ -207,3 +209,117 @@ def test_recorded_value_round_trips_through_the_state_database(tmp_path: Path) -
     changed = _vm(variables={"mgmt_ip": "192.0.2.20"})
     assert len(guest_address_input_changes([changed], rows)) == 1
     assert guest_address_input_changes([resource], rows) == []
+
+
+def _recorded_vm(name: str = "vm-a", package_path: str | None = "proxmox/pkg-a") -> ResourceConfig:
+    return ResourceConfig(
+        name=name,
+        type="vm",
+        provider="proxmox",
+        config={},
+        package_variables={"ip_address": " 192.0.2.5 ", "mgmt_ip": "192.0.2.10"},
+        guest_address_inputs={"mgmt_ip": None},
+        recorded_inputs=["ip_address"],
+        package_path=package_path,
+    )
+
+
+@pytest.mark.unit
+class TestRecordedInputs:
+    def test_metadata_records_recorded_inputs_alone(self) -> None:
+        resource = ResourceConfig(
+            name="vm-a",
+            type="vm",
+            provider="p",
+            config={},
+            package_variables={"ip_address": " 192.0.2.5 "},
+            recorded_inputs=["ip_address"],
+        )
+        assert guest_address_metadata(resource) == {"recorded_inputs": {"ip_address": "192.0.2.5"}}
+
+    def test_metadata_records_both_kinds(self) -> None:
+        assert guest_address_metadata(_recorded_vm()) == {
+            "guest_addresses": {"mgmt_ip": "192.0.2.10"},
+            "recorded_inputs": {"ip_address": "192.0.2.5"},
+        }
+
+    def test_metadata_none_without_either(self) -> None:
+        resource = ResourceConfig(name="a", type="vm", provider="p", config={}, recorded_inputs=[])
+        assert guest_address_metadata(resource) is None
+
+    def test_deployed_inputs_merges_both_kinds_per_package(self) -> None:
+        row = SimpleNamespace(
+            resource_type="vm",
+            name="vm-a",
+            extra_data={
+                "guest_addresses": {"mgmt_ip": "192.0.2.10", "gone": ""},
+                "recorded_inputs": {"ip_address": "192.0.2.5"},
+            },
+        )
+        assert deployed_inputs([_recorded_vm()], [row]) == {
+            "proxmox/pkg-a": {"mgmt_ip": "192.0.2.10", "ip_address": "192.0.2.5"}
+        }
+
+    def test_deployed_inputs_ignores_unusable_rows(self) -> None:
+        assert deployed_inputs([_recorded_vm()], "not a list") == {}
+        bare = SimpleNamespace(resource_type="vm", name="vm-a", extra_data=None)
+        assert deployed_inputs([_recorded_vm()], [bare]) == {}
+        assert deployed_inputs([_recorded_vm()], []) == {}
+
+    def test_with_deployed_inputs_reaches_every_resource_of_the_package(self) -> None:
+        vm = _recorded_vm()
+        other = ResourceConfig(
+            name="rule",
+            type="firewall_rule",
+            provider="proxmox",
+            config={},
+            package_variables={"x": 1},
+            package_path="proxmox/pkg-a",
+        )
+        elsewhere = ResourceConfig(
+            name="rule2",
+            type="firewall_rule",
+            provider="proxmox",
+            config={},
+            package_variables={"x": 1},
+            package_path="proxmox/pkg-b",
+        )
+        row = _row({"ip_address": "192.0.2.5"}, key="recorded_inputs")
+
+        result = with_deployed_inputs([vm, other, elsewhere], [row])
+
+        deployed = {"deployed_inputs": {"ip_address": "192.0.2.5"}}
+        assert result[0].package_variables == {**(vm.package_variables or {}), **deployed}
+        assert result[1].package_variables == {"x": 1, **deployed}
+        assert result[2] is elsewhere
+        assert "deployed_inputs" not in (vm.package_variables or {})
+        assert "deployed_inputs" not in (other.package_variables or {})
+
+    def test_with_deployed_inputs_without_records_returns_resources_unchanged(self) -> None:
+        vm = _recorded_vm()
+        assert with_deployed_inputs([vm], []) == [vm]
+        assert with_deployed_inputs([vm], "x")[0] is vm
+
+    def test_round_trips_through_the_state_database(self, tmp_path: Path) -> None:
+        state = StateManager(f"sqlite:///{tmp_path / 'state.db'}")
+        state.initialize()
+        deployment_id = state.create_deployment("dev", "apply")
+        resource = _recorded_vm()
+        tracked = state.track_resource(
+            deployment_id=deployment_id,
+            environment="dev",
+            provider="proxmox",
+            resource_type="vm",
+            name="vm-a",
+            state=ResourceState.CREATING,
+            config={},
+            metadata=guest_address_metadata(resource),
+        )
+        state.update_resource_state(tracked.id, ResourceState.ACTIVE)
+
+        result = with_deployed_inputs([resource], state.get_managed_resources("dev", "proxmox"))
+
+        assert (result[0].package_variables or {})["deployed_inputs"] == {
+            "mgmt_ip": "192.0.2.10",
+            "ip_address": "192.0.2.5",
+        }

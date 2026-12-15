@@ -580,6 +580,107 @@ def test_main_remove_needs_no_agent_cert(
     assert "removed Console agent(s): agent-a1clients" in capsys.readouterr().out
 
 
+# --- Deregistration after a re-IP (#1954) ---
+
+REIP_VARS: dict[str, Any] = {
+    **FULL_VARS,
+    "ip_address": "192.0.2.7",
+    "deployed_inputs": {"ip_address": "192.0.2.5"},
+}
+
+
+def _delete_paths(fake: FakeConsole) -> list[str]:
+    return [path for method, path, _, _ in fake.requests if method == "DELETE"]
+
+
+def test_load_config_reads_deployed_ip() -> None:
+    assert reg.load_config(REIP_VARS).deployed_ip == "192.0.2.5"
+    assert reg.load_config(FULL_VARS).deployed_ip == ""
+    assert reg.load_config({**FULL_VARS, "deployed_inputs": "x"}).deployed_ip == ""
+
+
+def test_deregister_falls_back_to_deployed_address_for_inactive_agent(fake: FakeConsole) -> None:
+    fake.connectors = {"occms": [_occm("agent-a1clients", "https://192.0.2.5", "inactive")]}
+    msg = reg.deregister(reg.load_config(REIP_VARS))
+    assert "agent-a1clients" in msg
+    assert _delete_paths(fake) == ["/agents-mgmt/agent/agent-a1clients"]
+
+
+def test_deregister_fallback_never_deletes_an_active_agent(
+    fake: FakeConsole, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    warnings_file = tmp_path / "warnings.jsonl"
+    monkeypatch.setenv("INFRAFOUNDRY_WARNINGS_FILE", str(warnings_file))
+    fake.connectors = {"occms": [_occm("agent-a1clients", "https://192.0.2.5", "active")]}
+    msg = reg.deregister(reg.load_config(REIP_VARS))
+    assert _delete_paths(fake) == []
+    assert "192.0.2.5" in msg
+    assert "agent-a1clients" in msg
+    assert "never removed" in msg
+    assert "Agents > Manage agents" in warnings_file.read_text()
+
+
+def test_deregister_fallback_treats_status_case_insensitively(fake: FakeConsole) -> None:
+    fake.connectors = {"occms": [_occm("agent-a1clients", "https://192.0.2.5", "ACTIVE")]}
+    reg.deregister(reg.load_config(REIP_VARS))
+    assert _delete_paths(fake) == []
+
+
+def test_deregister_configured_address_wins_over_deployed(fake: FakeConsole) -> None:
+    fake.connectors = {
+        "occms": [
+            _occm("agent-new1clients", "https://192.0.2.7", "inactive"),
+            _occm("agent-a1clients", "https://192.0.2.5", "inactive"),
+        ]
+    }
+    reg.deregister(reg.load_config(REIP_VARS))
+    assert _delete_paths(fake) == ["/agents-mgmt/agent/agent-new1clients"]
+
+
+def test_deregister_without_a_recorded_address_warns(
+    fake: FakeConsole, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    warnings_file = tmp_path / "warnings.jsonl"
+    monkeypatch.setenv("INFRAFOUNDRY_WARNINGS_FILE", str(warnings_file))
+    fake.connectors = {"occms": [_occm("agent-c3clients", "https://192.0.2.50")]}
+    msg = reg.deregister(reg.load_config(FULL_VARS))
+    assert "192.0.2.5" in msg
+    assert "no deployed address was recorded" in msg
+    assert _delete_paths(fake) == []
+    record = json.loads(warnings_file.read_text().splitlines()[0])
+    assert record["source"] == "console-connector"
+    assert "Agents > Manage agents" in record["message"]
+
+
+def test_deregister_names_both_addresses_when_nothing_matches(fake: FakeConsole) -> None:
+    msg = reg.deregister(reg.load_config(REIP_VARS))
+    assert "192.0.2.7 or 192.0.2.5" in msg
+    assert _delete_paths(fake) == []
+
+
+def test_deregister_same_deployed_address_searches_once_without_warning(
+    fake: FakeConsole, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    warnings_file = tmp_path / "warnings.jsonl"
+    monkeypatch.setenv("INFRAFOUNDRY_WARNINGS_FILE", str(warnings_file))
+    same = {**FULL_VARS, "deployed_inputs": {"ip_address": "192.0.2.5"}}
+    msg = reg.deregister(reg.load_config(same))
+    assert " or " not in msg
+    assert not warnings_file.exists()
+
+
+def test_main_remove_uses_deployed_address(
+    fake: FakeConsole, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake.connectors = {"occms": [_occm("agent-a1clients", "https://192.0.2.5", "inactive")]}
+    monkeypatch.setenv("INFRAFOUNDRY_PACKAGE_VARS", json.dumps(REIP_VARS))
+    assert reg.main(["--remove"]) == 0
+    out = capsys.readouterr()
+    assert "removed Console agent(s): agent-a1clients" in out.out
+    for secret in (SECRET, TOKEN):
+        assert secret not in out.out + out.err
+
+
 # --- Fetching the latest installer from the Console (#1948) ---
 
 SAS = "sv=2024&sig=SASSECRET123"

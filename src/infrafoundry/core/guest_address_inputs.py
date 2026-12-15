@@ -8,6 +8,11 @@ resource row's ``extra_data`` at ``CREATING`` time; a later plan or apply compar
 configured value and warns. A new apply records the configured value again, so the warning stops
 once the run that brings in the change has succeeded. See ADR-0056 and
 ``docs/guides/renumbering.md``.
+
+Inputs marked ``recorded: true`` are recorded the same way, under ``recorded_inputs``, without
+the plan warning. At destroy time the recorded values of both kinds are handed to the package's
+handlers as ``package_variables["deployed_inputs"]``, so a handler can find what the package
+created under an address that has since changed (#1954).
 """
 
 from __future__ import annotations
@@ -56,12 +61,20 @@ def guest_address_metadata(resource: ResourceConfig) -> ResourceTrackingMetadata
         resource has no marked inputs.
     """
     marked = resource.guest_address_inputs
-    if not isinstance(marked, dict) or not marked:
+    recorded = resource.recorded_inputs
+    has_marked = isinstance(marked, dict) and bool(marked)
+    has_recorded = isinstance(recorded, list) and bool(recorded)
+    if not has_marked and not has_recorded:
         return None
     variables = resource.package_variables
     if not isinstance(variables, dict):
         variables = {}
-    return {"guest_addresses": {name: _text(variables.get(name)) for name in marked}}
+    metadata: ResourceTrackingMetadata = {}
+    if has_marked and isinstance(marked, dict):
+        metadata["guest_addresses"] = {name: _text(variables.get(name)) for name in marked}
+    if has_recorded and isinstance(recorded, list):
+        metadata["recorded_inputs"] = {name: _text(variables.get(name)) for name in recorded}
+    return metadata
 
 
 def _package_key(resource: ResourceConfig) -> str:
@@ -74,6 +87,73 @@ def _recorded_addresses(row: Any) -> dict[str, Any] | None:
         return None
     recorded = extra.get("guest_addresses")
     return recorded if isinstance(recorded, dict) else None
+
+
+def deployed_inputs(
+    resources: Iterable[ResourceConfig], managed_rows: Any
+) -> dict[str, dict[str, str]]:
+    """Collect the values recorded when each package was deployed (#1954).
+
+    Args:
+        resources: The provider's resources being destroyed.
+        managed_rows: The managed state rows (``StateManager.get_managed_resources``).
+
+    Returns:
+        Package key mapped to the non-empty recorded ``guest_addresses`` and
+        ``recorded_inputs`` of that package's rows; packages with none are left out.
+    """
+    if not isinstance(managed_rows, list):
+        return {}
+    rows = {
+        (getattr(row, "resource_type", None), getattr(row, "name", None)): row
+        for row in managed_rows
+    }
+    result: dict[str, dict[str, str]] = {}
+    for resource in resources:
+        row = rows.get((resource.type, resource.name))
+        extra = getattr(row, "extra_data", None) if row is not None else None
+        if not isinstance(extra, dict):
+            continue
+        for key in ("guest_addresses", "recorded_inputs"):
+            recorded = extra.get(key)
+            if not isinstance(recorded, dict):
+                continue
+            for name, value in recorded.items():
+                text = _text(value)
+                if text:
+                    result.setdefault(_package_key(resource), {})[str(name)] = text
+    return result
+
+
+def with_deployed_inputs(
+    resources: Iterable[ResourceConfig], managed_rows: Any
+) -> list[ResourceConfig]:
+    """Return copies of the resources whose package variables carry ``deployed_inputs``.
+
+    Every resource of a package with recorded values gets the same dict, so the package's
+    resources stay in one destroy group. Other resources are returned unchanged.
+
+    Args:
+        resources: The provider's resources being destroyed.
+        managed_rows: The managed state rows read before any row is marked destroyed.
+
+    Returns:
+        The resources in their original order; the inputs are not mutated.
+    """
+    resource_list = list(resources)
+    deployed = deployed_inputs(resource_list, managed_rows)
+    if not deployed:
+        return resource_list
+    result: list[ResourceConfig] = []
+    for resource in resource_list:
+        values = deployed.get(_package_key(resource))
+        if not values:
+            result.append(resource)
+            continue
+        variables = dict(resource.package_variables or {})
+        variables["deployed_inputs"] = dict(values)
+        result.append(resource.model_copy(update={"package_variables": variables}))
+    return result
 
 
 def guest_address_input_changes(

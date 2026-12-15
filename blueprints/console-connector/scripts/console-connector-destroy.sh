@@ -2,7 +2,9 @@
 # Console Connector — Destroy Event Handler (#1629)
 #
 # Triggered by the blueprint's on_destroy event. Runs after the VM is destroyed and
-# removes every agent registered at the package's ip_address from the NetApp Console.
+# removes every agent registered at the package's ip_address from the NetApp Console. When
+# there is none and the package was deployed at another address, it removes the non-active
+# agents at that deployed address (#1954); an active agent there is left alone.
 # Skips (exit 0) when the service account inputs are not set. No secret is put on argv.
 #
 # Environment variables (injected by ScriptHandler):

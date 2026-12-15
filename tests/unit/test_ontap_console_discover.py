@@ -439,3 +439,101 @@ def test_remove_with_address_uses_looked_up_agent(fake: FakeConsole) -> None:
     deletes = _deletes(fake)
     assert len(deletes) == 1
     assert deletes[0][1]["x-agent-id"] == "agent-new2clients"
+
+
+# --- removal after a re-IP (#1954) ---
+
+REIP_VARS: dict[str, Any] = {
+    **ADDRESS_VARS,
+    "cluster_mgmt_ip": "192.0.2.81",
+    "deployed_inputs": {
+        "console_agent_address": "192.0.2.50",
+        "cluster_mgmt_ip": "192.0.2.80",
+    },
+}
+
+
+def test_load_config_reads_deployed_inputs() -> None:
+    cfg = disc.load_config(REIP_VARS)
+    assert cfg.deployed_agent_address == "192.0.2.50"
+    assert cfg.deployed_cluster_ip == "192.0.2.80"
+    plain = disc.load_config(ADDRESS_VARS)
+    assert plain.deployed_agent_address == ""
+    assert plain.deployed_cluster_ip == ""
+
+
+def test_find_all_matching_matches_deployed_cluster_address() -> None:
+    cfg = disc.load_config(REIP_VARS)
+    systems = [
+        {
+            "name": "other",
+            "publicId": "a",
+            "ontapClusterProperties": {"clusterAddress": "192.0.2.80"},
+        },
+        {
+            "name": "other2",
+            "publicId": "b",
+            "ontapClusterProperties": {"clusterAddress": "192.0.2.99"},
+        },
+    ]
+    assert [s["publicId"] for s in disc.find_all_matching(systems, cfg)] == ["a"]
+
+
+def test_remove_falls_back_to_the_deployed_agent_address(fake: FakeConsole) -> None:
+    fake.connectors = {"occms": [_occm("agent-old1clients", "https://192.0.2.50")]}
+    fake.systems = [{"name": "lab", "publicId": "OnPrem-1"}]
+    disc.remove(disc.load_config(REIP_VARS))
+    deletes = _deletes(fake)
+    assert len(deletes) == 1
+    assert deletes[0][1]["x-agent-id"] == "agent-old1clients"
+
+
+def test_remove_prefers_the_configured_agent_address(fake: FakeConsole) -> None:
+    fake.connectors = {
+        "occms": [
+            _occm("agent-new1clients", "https://192.0.2.51"),
+            _occm("agent-old1clients", "https://192.0.2.50"),
+        ]
+    }
+    fake.systems = [{"name": "lab", "publicId": "OnPrem-1"}]
+    disc.remove(disc.load_config(REIP_VARS))
+    assert _deletes(fake)[0][1]["x-agent-id"] == "agent-new1clients"
+
+
+def test_resolve_agent_without_removing_never_falls_back(fake: FakeConsole) -> None:
+    fake.connectors = {"occms": [_occm("agent-old1clients", "https://192.0.2.50")]}
+    with pytest.raises(disc.DiscoveryError, match=r"no Console agent registered at 192\.0\.2\.51"):
+        disc.resolve_agent(disc.load_config(REIP_VARS), TOKEN)
+
+
+def test_discover_never_uses_the_deployed_agent(fake: FakeConsole) -> None:
+    fake.connectors = {"occms": [_occm("agent-old1clients", "https://192.0.2.50")]}
+    with pytest.raises(disc.DiscoveryError):
+        disc.discover(disc.load_config(REIP_VARS))
+    assert _posts(fake) == []
+
+
+def test_remove_fallback_error_names_both_addresses(fake: FakeConsole) -> None:
+    with pytest.raises(disc.DiscoveryError, match=r"192\.0\.2\.51 or 192\.0\.2\.50"):
+        disc.remove(disc.load_config(REIP_VARS))
+
+
+def test_remove_fallback_still_needs_an_active_agent(fake: FakeConsole) -> None:
+    fake.connectors = {"occms": [_occm("agent-old1clients", "https://192.0.2.50", "inactive")]}
+    with pytest.raises(disc.DiscoveryError, match=r"no active Console agent at 192\.0\.2\.50"):
+        disc.remove(disc.load_config(REIP_VARS))
+
+
+def test_remove_with_configured_agent_id_makes_no_listing_call(fake: FakeConsole) -> None:
+    fake.systems = [{"name": "lab", "publicId": "OnPrem-1"}]
+    disc.remove(disc.load_config({**REIP_VARS, "console_agent_id": AGENT}))
+    assert _listing_calls(fake) == []
+
+
+def test_blueprint_records_the_console_agent_address() -> None:
+    """The agent address is recorded at deploy time for the destroy-time fallback (#1954)."""
+    inputs = {
+        i["name"]: i for i in yaml.safe_load((BLUEPRINT / "blueprint.yaml").read_text())["inputs"]
+    }
+    assert inputs["console_agent_address"]["recorded"] is True
+    assert inputs["cluster_mgmt_ip"]["guest_address"] == "ontap"

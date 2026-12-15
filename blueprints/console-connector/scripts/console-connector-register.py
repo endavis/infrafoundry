@@ -10,8 +10,12 @@ exits 0; with only some set it fails and names the missing ones.
 
 With ``--remove`` the script instead deregisters the agent from the Console (used by
 the blueprint's ``on_destroy`` event, #1629): it lists the Console's agents, picks every
-one whose callback address host equals ``ip_address`` and deletes it. It makes Console
-calls only, so it needs no ``--agent-cert``. The ``agents-mgmt`` endpoints are
+one whose callback address host equals ``ip_address`` and deletes it. When none matches and
+the package was deployed at another address (``deployed_inputs.ip_address``, recorded at
+deploy time, #1954), it deletes the agents at that address that are not active; an active
+agent there is left alone. When nothing is removed it says which addresses it searched and
+writes a warning to ``INFRAFOUNDRY_WARNINGS_FILE`` if the stale entry may remain. It makes
+Console calls only, so it needs no ``--agent-cert``. The ``agents-mgmt`` endpoints are
 undocumented; they are what the Console web UI uses.
 
 With ``--fetch-installer <dir>`` the script instead prepares the Console agent installer
@@ -95,6 +99,7 @@ class Config:
     account_id: str
     company: str
     site: str
+    deployed_ip: str = ""
 
 
 def load_config(package_vars: dict[str, Any]) -> Config | None:
@@ -124,8 +129,13 @@ def load_config(package_vars: dict[str, Any]) -> Config | None:
     ip = get("ip_address")
     if not ip:
         raise RegistrationError("ip_address is not set")
+    deployed = package_vars.get("deployed_inputs")
+    deployed_ip = ""
+    if isinstance(deployed, dict):
+        deployed_ip = str(deployed.get("ip_address") or "").strip()
     return Config(
         ip=ip,
+        deployed_ip=deployed_ip,
         client_id=get("console_client_id"),
         client_secret=get("console_client_secret"),
         admin_email=get("console_admin_email"),
@@ -416,8 +426,38 @@ def agents_at_address(listing: Any, address: str) -> list[tuple[str, str]]:
     return found
 
 
+def _warn(message: str) -> None:
+    """Append a warning to ``INFRAFOUNDRY_WARNINGS_FILE`` when it is set; never raise."""
+    path = os.environ.get("INFRAFOUNDRY_WARNINGS_FILE")
+    if not path:
+        return
+    record = json.dumps({"source": "console-connector", "message": message}) + "\n"
+    with contextlib.suppress(OSError), open(path, "a", encoding="utf-8") as handle:
+        handle.write(record)
+
+
+def _delete_agent(agent_id: str, token: str) -> None:
+    """Delete one Console agent; a refusal names the agent ID."""
+    try:
+        _request(
+            f"{AGENT_MGMT_URL}/{urllib.parse.quote(agent_id, safe='')}",
+            method="DELETE",
+            token=token,
+        )
+    except RegistrationError as exc:
+        raise RegistrationError(
+            f"{redact(str(exc), [token])}. Remove agent {agent_id} in the NetApp Console under "
+            "Agents > Manage agents"
+        ) from None
+
+
 def deregister(cfg: Config) -> str:
-    """Remove every Console agent registered at ``cfg.ip``.
+    """Remove the Console agents registered for this package.
+
+    Agents at ``cfg.ip`` are removed. When there are none and the package was deployed at
+    another address (``cfg.deployed_ip``), the agents there that are not active are removed:
+    the hook runs after the VM is gone, so an active agent at the old address belongs to
+    something else and is left alone (#1954).
 
     Returns:
         A one-line result message.
@@ -429,23 +469,41 @@ def deregister(cfg: Config) -> str:
     account = resolve_account(cfg, token)
     listing = _request(f"{CONNECTORS_URL}/{urllib.parse.quote(account, safe='')}", token=token)
     matches = agents_at_address(listing, cfg.ip)
-    if not matches:
-        return f"no Console agent registered at {cfg.ip}; nothing to do"
     removed: list[str] = []
-    for agent_id, _status in matches:
-        try:
-            _request(
-                f"{AGENT_MGMT_URL}/{urllib.parse.quote(agent_id, safe='')}",
-                method="DELETE",
-                token=token,
-            )
-        except RegistrationError as exc:
-            raise RegistrationError(
-                f"{redact(str(exc), [token])}. Remove agent {agent_id} in the NetApp Console under "
-                "Agents > Manage agents"
-            ) from None
+    skipped: list[str] = []
+    searched = [cfg.ip]
+    if matches:
+        to_delete = [agent_id for agent_id, _status in matches]
+    else:
+        to_delete = []
+        if cfg.deployed_ip and cfg.deployed_ip != cfg.ip:
+            searched.append(cfg.deployed_ip)
+            for agent_id, status in agents_at_address(listing, cfg.deployed_ip):
+                if status.strip().lower() == "active":
+                    skipped.append(agent_id)
+                else:
+                    to_delete.append(agent_id)
+    for agent_id in to_delete:
+        _delete_agent(agent_id, token)
         removed.append(agent_id)
-    return "removed Console agent(s): " + ", ".join(removed)
+    if removed:
+        return "removed Console agent(s): " + ", ".join(removed)
+    where = " or ".join(searched)
+    message = f"no Console agent registered at {where}; nothing to do"
+    if skipped:
+        message += (
+            f"; left active agent(s) at {cfg.deployed_ip}: {', '.join(skipped)} "
+            "(an active agent is never removed by the deployed-address fallback)"
+        )
+    if cfg.deployed_ip and cfg.deployed_ip == cfg.ip:
+        return message
+    if not cfg.deployed_ip:
+        message += "; no deployed address was recorded for this package"
+    _warn(
+        message + ". If the agent was registered at an earlier address, remove it in the "
+        "NetApp Console under Agents > Manage agents."
+    )
+    return message
 
 
 def installer_source(package_vars: dict[str, Any]) -> str:

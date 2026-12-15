@@ -64,6 +64,13 @@ Some blueprint inputs are not tags: a cloud-init VM's static address, an applian
 
 The blueprints that mark inputs are `routeros-chr` (`mgmt_ip`), `openwrt-vm` (`mgmt_ip`), `opnsense-vm` (`wan_ip`, `lan_ip`, `sync_ip`) and `ontap-cluster` (the cluster and node management and the data LIF addresses). The other blueprints rely on the tag check.
 
+### Destroying after a re-IP
+
+A destroy-time handler that looks something up by address would miss it after the address changed in the configuration. InfraFoundry hands such handlers the values recorded at deploy time as `deployed_inputs` ([blueprint inputs](../configuration/blueprints.md#the-inputs-schema)). The `console-connector` destroy uses it to find its NetApp Console agent at the deployed address and removes it only when it is not active; the `ontap-cluster` destroy uses it to find the agent and the cluster entry it registered.
+
+- A deployment recorded before this change has no recorded value; one apply records it. Until then the connector destroy says so and writes a warning to remove the agent in the Console under Agents > Manage agents.
+- An `infra apply` between the configuration change and the destroy records the new address, the same way the first-boot warning above stops after an apply.
+
 ## Finish
 
 Run the next `plan` and `apply` **without** `--connect-address`. A clean plan confirms the configuration, the tags and the device agree.

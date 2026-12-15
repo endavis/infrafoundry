@@ -706,7 +706,7 @@ class DeploymentExecutor:
         """
         resource_ids: dict[str, int] = {}
         for resource in resources:
-            # Only a VM with marked first-boot address inputs records metadata (#1928).
+            # Only a VM with marked or recorded inputs records metadata (#1928, #1954).
             metadata = guest_address_metadata(resource)
             if metadata:
                 tracked_resource = self.state_manager.track_resource(

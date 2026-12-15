@@ -77,6 +77,7 @@ inputs:
 | `type`        | Declared type hint. Informational; not enforced by the validator.  |
 | `default`     | Default value. Presence marks the input as optional.               |
 | `required`    | Boolean. `true` makes the package fail at load (`infra doctor`, `plan`, `apply`) when the value is missing or empty, after `secrets.yaml` is merged. Cannot be combined with `default`. |
+| `recorded` | `true` records the input's configured value on the VM's state row when it is created or applied (no plan warning). Destroy-time handlers get it back as `deployed_inputs` (see below). Boolean; any other value is rejected. |
 | `guest_address` | Marks an address that is set only at a VM's first boot (cloud-init network data, a console bootstrap, an installer answer file). `true` means changing it later needs a redeploy; a provider name (`mikrotik`, `ontap`, `opnsense`, `aiqum`) means that provider changes it in place with `--connect-address`. `false` is the same as leaving the key out; any other value is rejected. |
 
 Use `required: true` for inputs that are only read at run time and never
@@ -91,6 +92,13 @@ creates or applies the VM, and a later `infra plan` or `infra apply` warns when 
 configuration differs from that recorded value, because the change alone does not
 re-address the guest. Never mark a secret: the warning prints the configured and
 the recorded value. See [Renumbering Deployed Devices](../guides/renumbering.md#guests-on-proxmox).
+
+Mark an input with `recorded: true` when a destroy-time handler must find what the
+package created under the value it had at deploy time, for example after the address
+was changed in the configuration. Both `recorded` and `guest_address` values are handed
+to the package's handlers on `infra destroy` as `package_variables["deployed_inputs"]`
+(a dict of input name to the recorded value), read from `INFRAFOUNDRY_PACKAGE_VARS`.
+Only values recorded by an earlier apply exist; never mark a secret.
 
 Unknown keys are rejected at resolve time to catch typos early. Declaring
 both `inputs:` and the legacy `defaults:` section in the same scope is a

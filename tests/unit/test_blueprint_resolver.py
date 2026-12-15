@@ -306,6 +306,39 @@ class TestBlueprintResolverInputs:
         assert result["guest_address_inputs"] == {"a": None, "b": "mikrotik"}
         assert result["providers"]["proxmox"]["guest_address_inputs"] == {"e": "ontap"}
 
+    def test_recorded_inputs_are_collected(self, temp_dir: Path) -> None:
+        """``recorded: true`` inputs are listed, at the top level and per provider (#1954)."""
+        envs_dir = temp_dir / "envs"
+        envs_dir.mkdir()
+        resolver = _make_resolver(envs_dir)
+        manifest = {
+            "name": "bp",
+            "inputs": [
+                {"name": "a", "recorded": True},
+                {"name": "b", "recorded": False},
+                {"name": "c"},
+            ],
+            "providers": {"proxmox": {"inputs": [{"name": "e", "recorded": True}]}},
+        }
+        _create_blueprint(envs_dir, "bp", manifest)
+
+        result = resolver.resolve("bp")
+
+        assert result["recorded_inputs"] == ["a"]
+        assert result["providers"]["proxmox"]["recorded_inputs"] == ["e"]
+
+    @pytest.mark.parametrize("value", [1, "yes", None, ["a"]])
+    def test_recorded_invalid_value_raises(self, temp_dir: Path, value: Any) -> None:
+        """A non-boolean ``recorded`` names the input (#1954)."""
+        envs_dir = temp_dir / "envs"
+        envs_dir.mkdir()
+        resolver = _make_resolver(envs_dir)
+        manifest = {"name": "bp", "inputs": [{"name": "foo", "recorded": value}]}
+        _create_blueprint(envs_dir, "bp", manifest)
+
+        with pytest.raises(InvalidConfigurationError, match=r"input 'foo'.*'recorded'"):
+            resolver.resolve("bp")
+
     @pytest.mark.parametrize("value", [1, "", "bogus", None, ["mikrotik"]])
     def test_guest_address_invalid_value_raises(self, temp_dir: Path, value: Any) -> None:
         """Other ``guest_address`` values name the scope, input and allowed values (#1928)."""

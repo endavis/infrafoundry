@@ -15,6 +15,7 @@ import textwrap
 from pathlib import Path
 
 import pytest
+import yaml
 
 from infrafoundry.core.config.blueprint_resolver import BlueprintResolver
 from infrafoundry.core.config.package_loader import PackageLoader
@@ -788,3 +789,12 @@ def test_readme_documents_the_installer_source() -> None:
     assert "may have\n   been rotated" in text
     assert "runs on the\nInfraFoundry host" not in text
     assert "even when a jumphost is set" not in text
+
+
+def test_blueprint_records_ip_address_for_destroy() -> None:
+    """ip_address is recorded at deploy time for the destroy-time fallback (#1954)."""
+    manifest = yaml.safe_load(
+        (REPO_ROOT / "blueprints" / "console-connector" / "blueprint.yaml").read_text()
+    )
+    inputs = {i["name"]: i for i in manifest["inputs"]}
+    assert inputs["ip_address"]["recorded"] is True

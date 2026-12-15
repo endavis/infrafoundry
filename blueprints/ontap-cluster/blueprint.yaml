@@ -209,6 +209,7 @@ inputs:
   - name: console_agent_address
     description: "Address of the Console agent VM (the console-connector package's ip_address); used when console_agent_id is empty"
     default: ""
+    recorded: true
   - name: console_account_id
     description: "Console organization ID; empty: the only one the service account sees"
     default: ""

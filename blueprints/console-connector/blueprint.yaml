@@ -15,6 +15,7 @@ inputs:
     description: "Proxmox storage pool for the Console agent VM disk"
   - name: ip_address
     description: "Static IPv4 address for the Console agent VM (DHCP reservation)"
+    recorded: true
   - name: dhcp_subnet
     description: "OPNsense DHCP subnet identifier used for the reservation"
 
