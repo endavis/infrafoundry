@@ -19,15 +19,20 @@ inputs:
     description: "OPNsense DHCP subnet identifier used for the reservation"
 
   # --- Installer source (read by the post-terraform script only) ---
+  # Either all three mirror inputs, or none (the latest installer is then downloaded from the
+  # NetApp Console with the service account inputs below). Checked at apply time.
   - name: console_agent_url_base
-    description: "URL base of an internal mirror of the NetApp Console agent installer"
-    required: true
+    description: "URL base of an internal mirror of the installer; empty with the others: download the latest from the Console"
+    default: ""
   - name: console_agent_installer
     description: "Installer file name on the mirror, e.g. netapp-console-agent-<version>"
-    required: true
+    default: ""
   - name: console_agent_sha256
-    description: "SHA-256 of the installer; checked on the VM before it runs as root"
-    required: true
+    description: "SHA-256 of the mirrored installer; checked on the VM before it runs as root"
+    default: ""
+  - name: console_agent_signing_key_sha256
+    description: "Optional SHA-256 of the DER public key of the installer signing certificate; when set, a Console download must be signed with exactly that key"
+    default: ""
 
   # --- VM hardware ---
   - name: template_vmid
@@ -115,7 +120,7 @@ events:
     - type: script
       name: console-connector-setup
       script: scripts/console-connector-post-terraform.sh
-      description: "Install Docker and the NetApp Console agent (registers it when service account inputs are set)"
+      description: "Install Docker and the NetApp Console agent: the mirrored installer, or the latest one downloaded and verified with the service account (registers it when those inputs are set)"
       timeout: 3600
       continue_on_error: false
       requires:

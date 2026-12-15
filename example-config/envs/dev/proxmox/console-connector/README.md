@@ -20,6 +20,8 @@ foundry infra apply --env dev --package console-connector
 foundry infra destroy --env dev --package console-connector
 ```
 
+The installer is either mirrored (the three `console_agent_*` inputs) or, with the service
+account inputs set and the mirror inputs removed, downloaded and verified from the NetApp Console.
 Replace the placeholder installer URL, installer file name and jumphost before
 applying. Registration in the NetApp Console is a manual browser step unless you set
 `console_client_id`, `console_client_secret` (in a SOPS `secrets.yaml`) and

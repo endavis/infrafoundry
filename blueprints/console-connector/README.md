@@ -34,6 +34,8 @@ variables:
   console_agent_url_base: "http://web/applications/console-connector"
   console_agent_installer: "netapp-console-agent-<version>"
   console_agent_sha256: "<sha256sum of the installer>"
+  # Or leave the three console_agent_* mirror inputs out and set the service account
+  # inputs: the latest installer is then downloaded from the NetApp Console.
 ```
 
 ```bash
@@ -52,9 +54,57 @@ infra apply --env <env> --package console-connector
 | `disk_storage` | Proxmox storage pool for the disk |
 | `ip_address` | VM IP (assigned via DHCP reservation) |
 | `dhcp_subnet` | OPNsense Kea subnet reference |
-| `console_agent_url_base` | Base URL of your internal mirror of the installer |
-| `console_agent_installer` | Installer file name, `netapp-console-agent-<version>` |
-| `console_agent_sha256` | SHA-256 of the installer (`sha256sum <file>`). The VM refuses to run a download that does not match. |
+
+### Installer source (one of two)
+
+The installer must be current: an agent installed from a stale installer cannot reach the
+Console. Its Console login fails with HTTP 401, which the `service-manager-2` container log
+on the VM shows. A mirrored
+installer goes stale the same way, so refresh it when NetApp releases a new agent.
+
+| Source | Inputs | Behavior |
+|---|---|---|
+| Mirror | all of `console_agent_url_base`, `console_agent_installer`, `console_agent_sha256` | The VM downloads `${console_agent_url_base}/${console_agent_installer}` and refuses to run a file whose SHA-256 differs from `console_agent_sha256` (`sha256sum <file>`). |
+| Console download | `console_client_id`, `console_client_secret`, `console_admin_email`, none of the mirror inputs | `console-connector-post-terraform.sh` downloads the latest installer from the NetApp Console, verifies it and uploads only the verified file to the VM. |
+
+The mirror wins when all three of its inputs are set. A partly set mirror fails and names the
+missing inputs; with neither source complete the run fails and names what is missing. The check
+runs at apply time, so none of these inputs is required at load time. Optional
+`console_agent_signing_key_sha256` (see below) hardens the Console download.
+
+#### Console download
+
+On the host that runs the script (the InfraFoundry host, or the jumphost when `jumphost` is set,
+since the whole script then runs there; it needs `openssl`, Python 3 and HTTPS access to
+`api.bluexp.netapp.com`):
+
+1. List the active `STANDARD_RESTRICTED_INSTALLER` releases and pick the highest `releaseVersion`.
+2. `PATCH` the release with `SIGN_URL` to get a 24 h signed download URL. The URL is a
+   credential: its query string is never printed or put on a command line.
+3. Download the `.tar.gz` bundle without credentials. It holds the installer, its `.sha256`,
+   `.md5` and `.sig`, and `installer_signing.crt`. Only the installer, `.sha256`, `.sig` and
+   certificate are extracted, by name; the `.md5` is ignored.
+4. Check the SHA-256 against the bundled `.sha256`, check that the signing certificate has the
+   NetApp subject (`C=US, ST=California, L=Sunnyvale, O=NetApp, Inc, CN=NetApp, Inc`) and the
+   Entrust code-signing issuer (`C=US, O=Entrust, Inc., CN=Entrust Code Signing CA - OVCS2`),
+   and verify the signature with `openssl`. The run logs the SHA-256 of the signing public key;
+   set `console_agent_signing_key_sha256` to it to pin the key, so a certificate renewal with a
+   new key stops the run until you update the pin.
+5. Upload the installer to the VM. The VM checks the SHA-256 the host computed again before it
+   runs the installer as root.
+
+The release `checksum` the API lists is not the digest of the bundle and is not used. To check a
+bundle by hand:
+
+```bash
+sha256sum -c netapp-console-agent-<version>.sha256
+openssl x509 -in installer_signing.crt -noout -pubkey > signing.pub
+openssl dgst -sha256 -verify signing.pub -signature netapp-console-agent-<version>.sig \
+  netapp-console-agent-<version>
+```
+
+You can also download the installer yourself from the NetApp Console (Agents, deploy, On-premises)
+and mirror it.
 
 ### Optional (blueprint defaults)
 
@@ -77,6 +127,7 @@ infra apply --env <env> --package console-connector
 | `console_client_id` | `""` | Service account client ID; enables scripted registration |
 | `console_client_secret` | `""` | Service account secret; put it in `secrets.yaml` (SOPS) |
 | `console_admin_email` | `""` | Email of the Console user that administers the agent |
+| `console_agent_signing_key_sha256` | `""` | SHA-256 of the DER public key of the installer signing certificate; when set, a Console download must be signed with that key |
 | `console_account_id` | `""` | Console organization ID; empty: the only account the service account sees |
 | `console_company` | `""` | Company name sent at registration; empty: `vm_name` |
 | `console_site` | `default` | Site name sent at registration |
@@ -148,9 +199,9 @@ and [ADR-0032](../../docs/decisions/0032-blueprint-vms-get-pre-generated-ssh-hos
 ## Prerequisites
 
 - The `ubuntu-template` blueprint applied (template `ubuntu-2404-template`, VM ID `900`).
-- The installer mirrored at `${console_agent_url_base}/${console_agent_installer}`.
-  Download it from the NetApp Console or the NetApp Support Site and put it on an
-  internal web server.
+- The installer: either the service account inputs (the latest installer is downloaded from the
+  Console), or mirrored at `${console_agent_url_base}/${console_agent_installer}` on an internal
+  web server. See [Installer source](#installer-source-one-of-two).
 - SSH jumphost reachable from the InfraFoundry host, if `jumphost` is set.
 - Outbound access from the VM, at least to `mysupport.netapp.com` and
   `signin.b2c.netapp.com`. The NetApp page lists the full set of endpoints;
@@ -166,8 +217,9 @@ infra apply --package console-connector
   +-- Terraform: DHCP reservation on OPNsense
   +-- on_create: console-connector-post-terraform.sh
        +-- Phase 0: preflight (ssh-agent, SSH probe)
+       +-- Phase 0b: no mirror: fetch and verify the latest installer from the Console
        +-- Phase 1: wait for SSH, then cloud-init
-       +-- Phase 2: upload console-connector-install-remote.sh
+       +-- Phase 2: upload console-connector-install-remote.sh (and the fetched installer)
        +-- Phase 3: run it on the VM
        |    +-- skip when the agent is already installed
        |    +-- unset proxy variables, check free space on /opt and /var
@@ -200,9 +252,9 @@ Console login yet, the script first runs the agent's own register step
    the service account sees more than one organization; otherwise registration
    fails and lists the choices.
 
-The helper `scripts/console-connector-register.py` (stdlib only) runs on the
-InfraFoundry host, as the Phase 4 check does, even when a jumphost is set. That
-host must reach `netapp-cloud-account.auth0.com`,
+The helper `scripts/console-connector-register.py` (stdlib only) runs where the
+`on_create` script runs. With `jumphost` set, the framework runs that whole script on the
+jumphost, so that host needs the Console access and `openssl`. It must reach `netapp-cloud-account.auth0.com`,
 `api.bluexp.netapp.com` and the agent over HTTPS. It is idempotent: an agent
 that already reports `isSetup` is left alone and no token is requested. Every
 request to the agent, including the status checks, is certificate-pinned: Phase 5
