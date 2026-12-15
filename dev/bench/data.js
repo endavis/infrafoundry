@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797352484544,
+  "lastUpdate": 1797359223193,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -12126,6 +12126,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000007889746461918433",
             "extra": "mean: 87.44604001913832 usec\nrounds: 12544"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5157e56ee817d5c9e7eb25bbeb243d5722553c53",
+          "message": "fix: resolve the aiqum certificate export against the config repo (merges PR #1961, addresses #1957)\n\n* fix: preflight the aiqum certificate export path against the config repo\n\nPhase 0 of the aiqum setup now checks aiqum_cert_export on local runs. A path\noutside the active config repo whose directory does not exist fails before the\nlong install, naming aiqum_cert_export and provider_settings.aiqum.ca_bundle.\nAn outside path whose directory exists produces a warning. Paths under the\nconfig repo and absolute paths in general keep working. The check is skipped\non jumphost runs, which cannot see the operator's config repo.\n\nAddresses #1957\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\n* fix: resolve aiqum cert export against the config repo and refuse paths outside it\n\nHandlers can declare config_repo_paths: package variables that are resolved\non the operator host before the script runs, local or jumphost. A relative\nvalue is taken from the active config repo, and an absolute or ~ value outside\nthe repo fails the setup before anything runs. The resolved absolute path\nreplaces the variable, and relative outputs source and dest of such a handler\nresolve the same way. Handlers without the key behave as before.\n\nThe aiqum blueprint declares aiqum_cert_export, and the config-repo-relative\nform is the documented one. This replaces the script-side check-out preflight.\nFailing on a missing parent directory is tracked in #1960.\n\nAddresses #1957\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T18:26:15Z",
+          "tree_id": "802e0687c803ae1e8fccab795438cb81cf4bb5d2",
+          "url": "https://github.com/endavis/infrafoundry/commit/5157e56ee817d5c9e7eb25bbeb243d5722553c53"
+        },
+        "date": 1797359222181,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 45.27187872169211,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0016203657851134585",
+            "extra": "mean: 22.088767425524313 msec\nrounds: 47"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6459.460084957132,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000010258057111124795",
+            "extra": "mean: 154.8117004900784 usec\nrounds: 6731"
           }
         ]
       }
