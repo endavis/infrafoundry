@@ -304,6 +304,8 @@ def _target_check(target: Target, codes: dict[str, int], error: str = "") -> Che
 def output_checks(
     handlers: Iterable[dict[str, Any]],
     resources: Iterable[ResourceConfig],
+    *,
+    repo_root: Path | None = None,
 ) -> dict[str, list[Check]]:
     """Check that each in-scope ``outputs:`` destination can be written.
 
@@ -315,6 +317,8 @@ def output_checks(
         resources: The resources in scope; a handler is in scope when one of
             its ``requires`` is, and that resource's package variables render
             the destination.
+        repo_root: The config repo root. A handler that declares
+            ``config_repo_paths`` may use a destination relative to it.
 
     Returns:
         ``{jumphost: [Check, ...]}`` for handlers whose package sets a jumphost.
@@ -337,17 +341,28 @@ def output_checks(
             if (jumphost, raw) in seen:
                 continue
             seen.add((jumphost, raw))
-            result.setdefault(jumphost, []).append(_output_check(template_env, raw, pkg_vars))
+            root = repo_root if handler.get("config_repo_paths") else None
+            result.setdefault(jumphost, []).append(
+                _output_check(template_env, raw, pkg_vars, repo_root=root)
+            )
     return result
 
 
-def _output_check(template_env: jinja2.Environment, raw: str, pkg_vars: dict[str, Any]) -> Check:
+def _output_check(
+    template_env: jinja2.Environment,
+    raw: str,
+    pkg_vars: dict[str, Any],
+    *,
+    repo_root: Path | None = None,
+) -> Check:
     try:
         rendered = template_env.from_string(raw).render(**pkg_vars)
     except jinja2.TemplateError as e:
         return Check(f"output {raw}", Status.WARN, f"does not render: {e}")
     name = f"output {rendered}"
     dest = Path(rendered).expanduser()
+    if repo_root is not None and rendered.strip() and not dest.is_absolute():
+        dest = repo_root.resolve() / dest
     if not dest.is_absolute():
         return Check(name, Status.WARN, "not an absolute path")
     if dest.exists():

@@ -74,7 +74,7 @@ infra apply --env <env> --package aiqum
 | `vlan_tag` | `10` | VLAN tag for the VM NIC. Empty: untagged, e.g. on an SDN vnet |
 | `mac_address` | `""` | VM MAC (empty = Proxmox auto-assigns) |
 | `aiqum_admin_user` | `umadmin` | AIQUM admin username |
-| `aiqum_cert_export` | `""` | Absolute path (`~` allowed) to write the PEM of the HTTPS certificate AIQUM serves. Empty: no export (see [Keeping AIQUM in step with ontap-cluster](#keeping-aiqum-in-step-with-ontap-cluster)) |
+| `aiqum_cert_export` | `""` | Path to write the PEM of the HTTPS certificate AIQUM serves, relative to the config repo root (`envs/<env>/certs/aiqum-https.pem`); an absolute or `~` path must lie under the config repo. Empty: no export (see [Keeping AIQUM in step with ontap-cluster](#keeping-aiqum-in-step-with-ontap-cluster)) |
 | `smtp_port` | `587` | SMTP port |
 | `ontap_admin_user` | `admin` | ONTAP admin username |
 | `ontap_cert_fingerprint` | `""` | SHA-256 fingerprint of the ONTAP management certificate. Enables the Step 5 DNS pre-check (see [ONTAP must resolve the AIQUM hostname](#ontap-must-resolve-the-aiqum-hostname)) |
@@ -226,10 +226,14 @@ the data source while the cluster is still up and waits for AIQUM to finish. A d
 `error` is deleted and re-added, and a pending deletion is waited out (bounded, 15 minutes).
 Setting the removed `aiqum_address` input on `ontap-cluster` fails with a migration message.
 
-To have the `aiqum` package produce a PEM that trusts it, set `aiqum_cert_export` to an absolute
-path (`~` allowed), for example `/srv/config/envs/<env>/certs/aiqum-https.pem`, and point
-`provider_settings.aiqum.ca_bundle` at it. After Phase 4, once the web UI is back,
-Phase 4b reads the certificate AIQUM serves on the VM over the pinned SSH session and compares
+To have the `aiqum` package produce a PEM that trusts it, set `aiqum_cert_export` to a path
+relative to the config repo root, for example `envs/<env>/certs/aiqum-https.pem`, and use the same
+string for `provider_settings.aiqum.ca_bundle`, which is read the same way. Absolute paths under
+the config repo (for example `/srv/config/envs/<env>/certs/aiqum-https.pem`) keep working. An
+absolute or `~` path outside the config repo fails before the install, for a local run and with
+`jumphost` alike, because the framework checks it on the operator host before it runs the script.
+
+After Phase 4, once the web UI is back, Phase 4b reads the certificate AIQUM serves on the VM over the pinned SSH session and compares
 it with the one served at `<ip_address>:443` from the host running the script. Only when
 the two match does it write the PEM (atomically, mode 0644). A mismatch fails the setup and
 names both fingerprints. With `jumphost` set, the script runs on the jumphost, so the framework

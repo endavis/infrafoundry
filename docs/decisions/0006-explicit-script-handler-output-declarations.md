@@ -168,3 +168,11 @@ and need runtime context to resolve.
 - Documentation:
   - [Event System → Declaring script outputs](../development/event-system.md#declaring-script-outputs)
   - [Blueprint script portability → Outputs](../development/blueprint-script-portability.md#outputs-pulling-artifacts-back-to-the-operator)
+
+## Update (#1957)
+
+A handler may also declare `config_repo_paths`, a list of package variables
+holding paths into the operator's config repo. The framework resolves and checks
+them on the operator host before dispatch, and such a handler accepts
+config-repo-relative `outputs` paths. Handlers without the key are unchanged. See
+[Event System → Declaring script outputs](../development/event-system.md#declaring-script-outputs).

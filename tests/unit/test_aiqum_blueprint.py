@@ -488,3 +488,12 @@ def test_aiqum_vm_carries_the_reservation_address_for_ip_tags(loader: PackageLoa
 
     vm = next(r for r in resources if r.provider == "proxmox" and r.type == "vm")
     assert vm.config["ip_addresses"] == ["198.51.100.50"]
+
+
+def test_aiqum_setup_handler_declares_config_repo_paths(loader: PackageLoader) -> None:
+    """The setup handler has the certificate export path checked against the repo (#1957)."""
+    _resources, events, _variables = loader.load_package(
+        PACKAGE_DIR, provider="proxmox", env_name="dev"
+    )
+
+    assert events["on_create"][0]["config_repo_paths"] == ["aiqum_cert_export"]

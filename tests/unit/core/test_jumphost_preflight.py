@@ -522,3 +522,33 @@ class TestStrictHostKeys:
         assert mode == "600"
         assert content == PINNED
         assert not Path(path).exists()
+
+
+class TestRelativeOutputChecks:
+    """A handler declaring ``config_repo_paths`` may use a repo-relative destination (#1957)."""
+
+    @staticmethod
+    def _repo_handler(dest: str) -> dict[str, Any]:
+        handler = _handler(dest)
+        handler["config_repo_paths"] = ["cert"]
+        return handler
+
+    def test_relative_destination_is_checked_against_the_repo(self, tmp_path: Path) -> None:
+        checks = output_checks(
+            [self._repo_handler("envs/test/certs/a.pem")], [_with_vars()], repo_root=tmp_path
+        )
+
+        check = checks[JUMP][0]
+        assert check.status is Status.OK
+        assert check.detail == ""
+
+    def test_relative_destination_without_the_key_still_warns(self, tmp_path: Path) -> None:
+        checks = output_checks([_handler("envs/test/a.pem")], [_with_vars()], repo_root=tmp_path)
+
+        assert checks[JUMP][0].status is Status.WARN
+        assert checks[JUMP][0].detail == "not an absolute path"
+
+    def test_relative_destination_without_a_repo_root_warns(self) -> None:
+        checks = output_checks([self._repo_handler("envs/test/a.pem")], [_with_vars()])
+
+        assert checks[JUMP][0].detail == "not an absolute path"

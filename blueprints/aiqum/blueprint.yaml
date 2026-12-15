@@ -62,8 +62,11 @@ inputs:
     default: umadmin
   - name: aiqum_cert_export
     description: >-
-      Absolute path (~ allowed) to write the PEM of the HTTPS certificate AIQUM serves,
-      for provider_settings.aiqum.ca_bundle (the aiqum provider); empty: no export
+      Path to write the PEM of the HTTPS certificate AIQUM serves, for
+      provider_settings.aiqum.ca_bundle (the aiqum provider); empty: no export. Use the form
+      relative to the config repo root (envs/<env>/certs/aiqum-https.pem) and the same string
+      in ca_bundle. An absolute or ~ path must lie under the config repo; outside it the
+      apply fails before the install
     default: ""
 
   # --- SMTP ---
@@ -113,6 +116,9 @@ events:
       description: "Install AIQUM, complete first-experience wizard, add ONTAP cluster"
       timeout: 5400
       continue_on_error: false
+      # #1957: aiqum_cert_export is checked on the operator host before the script runs (local
+      # and jumphost) and must lie under the config repo; a relative value is resolved against it.
+      config_repo_paths: [aiqum_cert_export]
       # #1648: with a jumphost the script runs there, so the exported certificate is pulled
       # back (source == dest). Unset aiqum_cert_export renders empty and is skipped.
       outputs:

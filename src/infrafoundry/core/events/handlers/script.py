@@ -232,6 +232,15 @@ class ScriptHandler(BaseHandler):
             ``INFRAFOUNDRY_WARNINGS_FILE``. An entry whose source and dest both
             render empty is skipped silently, for optional outputs. See
             ``docs/development/event-system.md`` for details.
+        config_repo_paths: Optional list of package variable names holding a
+            path into the operator's config repo. Before the script runs (and
+            before any jumphost rsync) each named, non-empty variable is
+            resolved on the operator host: relative paths are joined to the
+            config repo root, ``~``/absolute paths are expanded, and the
+            resolved result must lie under the repo root or the handler fails
+            and nothing runs. A valid path replaces the variable with its
+            absolute form. A handler that declares the key also accepts
+            config-repo-relative ``source``/``dest`` in ``outputs``.
 
     Environment variables injected:
         INFRAFOUNDRY_ENV: Environment name
@@ -322,6 +331,13 @@ class ScriptHandler(BaseHandler):
         if not isinstance(timeout, int) or timeout < 1 or timeout > 14400:
             errors.append("Timeout must be an integer between 1 and 14400")
 
+        repo_paths = self.config.get("config_repo_paths")
+        if repo_paths is not None and (
+            not isinstance(repo_paths, list)
+            or not all(isinstance(n, str) and n for n in repo_paths)
+        ):
+            errors.append("config_repo_paths must be a list of non-empty variable names")
+
         # Structural validation of optional outputs: list of dicts each with
         # string ``source`` and ``dest`` keys. The absolute-path check is
         # deferred to execute-time since the values may be Jinja2-templated
@@ -397,6 +413,19 @@ class ScriptHandler(BaseHandler):
         if resolved_vars is not context.package_variables:
             context = dataclasses.replace(context, package_variables=resolved_vars)
 
+        # Check config-repo paths on the operator host, before any dispatch or rsync
+        try:
+            repo_vars = self._resolve_config_repo_paths(context.package_variables)
+        except ValueError as exc:
+            return EventResult(
+                success=False,
+                abort=not self.config.get("continue_on_error", False),
+                reason=str(exc),
+                handler_name=self.name,
+            )
+        if repo_vars is not context.package_variables:
+            context = dataclasses.replace(context, package_variables=repo_vars)
+
         # Prepare environment
         try:
             env = self._prepare_environment(context, env_dir)
@@ -432,6 +461,67 @@ class ScriptHandler(BaseHandler):
         if jumphost and not os.environ.get("INFRAFOUNDRY_ON_JUMPHOST"):
             return self._execute_on_jumphost(script_path, env, context, jumphost)
         return self._execute_locally(script_path, working_dir, env, context)
+
+    def _outputs_repo_root(self) -> Path | None:
+        """Return the repo root when relative outputs are enabled, else ``None``."""
+        return self._repo_root() if self.config.get("config_repo_paths") else None
+
+    def _repo_root(self) -> Path:
+        """Return the resolved config repo root."""
+        return self.config_base_dir.resolve()
+
+    @staticmethod
+    def _resolve_repo_path(raw: str, repo_root: Path) -> Path:
+        """Resolve ``raw`` against the config repo root; ``~`` and absolute paths expand.
+
+        Args:
+            raw: Relative (to the repo root), absolute or ``~`` path.
+            repo_root: The resolved config repo root.
+
+        Returns:
+            The resolved absolute path.
+
+        Raises:
+            ValueError: If the resolved path is not under ``repo_root``.
+        """
+        path = Path(raw).expanduser()
+        if not path.is_absolute():
+            path = repo_root / path
+        resolved = path.resolve()
+        if not resolved.is_relative_to(repo_root):
+            raise ValueError(f"{raw!r} resolves to {resolved}, outside the config repo {repo_root}")
+        return resolved
+
+    def _resolve_config_repo_paths(self, package_variables: dict[str, Any]) -> dict[str, Any]:
+        """Resolve the variables named in ``config_repo_paths`` to absolute repo paths.
+
+        Args:
+            package_variables: The event's package variables.
+
+        Returns:
+            ``package_variables`` itself when nothing changes, else a copy with
+            each named non-empty variable replaced by its absolute path.
+
+        Raises:
+            ValueError: If a named variable's path lies outside the config repo.
+        """
+        names = self.config.get("config_repo_paths") or []
+        if not names or not package_variables:
+            return package_variables
+        repo_root = self._repo_root()
+        updated = dict(package_variables)
+        for name in names:
+            value = updated.get(name)
+            if value is None or not str(value).strip():
+                continue
+            try:
+                updated[name] = str(self._resolve_repo_path(str(value).strip(), repo_root))
+            except ValueError as exc:
+                raise ValueError(
+                    f"{name} {exc}; it must be a path under this config repo "
+                    f"(for example envs/<env>/...)"
+                ) from exc
+        return updated
 
     def _execute_locally(
         self,
@@ -512,7 +602,7 @@ class ScriptHandler(BaseHandler):
             if success:
                 outputs = self.config.get("outputs") or []
                 if outputs:
-                    self._process_outputs(outputs, context)
+                    self._process_outputs(outputs, context, repo_root=self._outputs_repo_root())
             return EventResult(
                 success=success,
                 abort=not success and not self.config.get("continue_on_error", False),
@@ -792,6 +882,7 @@ class ScriptHandler(BaseHandler):
                         context,
                         jumphost=jumphost,
                         ssh_opts=ssh_opts,
+                        repo_root=self._outputs_repo_root(),
                     )
             self._cleanup_remote(cleanup_cmd)
 
@@ -1003,6 +1094,7 @@ class ScriptHandler(BaseHandler):
         *,
         jumphost: str | None = None,
         ssh_opts: list[str] | None = None,
+        repo_root: Path | None = None,
     ) -> None:
         """Copy declared script outputs back to the operator's workstation.
 
@@ -1029,6 +1121,10 @@ class ScriptHandler(BaseHandler):
             ssh_opts: Shared ssh options (e.g.
                 ``["-o", "StrictHostKeyChecking=yes"]``). Only used when
                 ``jumphost`` is set.
+            repo_root: The resolved config repo root when the handler declares
+                ``config_repo_paths``. A relative ``source``/``dest`` is then
+                resolved against it (and must stay under it); otherwise
+                relative paths are skipped with a warning.
         """
         if not outputs:
             return
@@ -1055,6 +1151,16 @@ class ScriptHandler(BaseHandler):
             if not rendered_source.strip() and not rendered_dest.strip():
                 logger.debug("skipping output entry: source and dest both render empty")
                 continue
+
+            if repo_root is not None:
+                try:
+                    rendered_source = self._resolve_output_in_repo(rendered_source, repo_root)
+                    rendered_dest = self._resolve_output_in_repo(rendered_dest, repo_root)
+                except ValueError as exc:
+                    message = f"output skipped: {exc}"
+                    logger.debug(message)
+                    emit_warning("script_handler_outputs", message)
+                    continue
 
             if not self._is_absolute_output_path(rendered_source):
                 message = f"output source must be an absolute path (got {rendered_source!r})"
@@ -1089,6 +1195,23 @@ class ScriptHandler(BaseHandler):
                     rendered_source,
                     local_dest,
                 )
+
+    def _resolve_output_in_repo(self, value: str, repo_root: Path) -> str:
+        """Resolve a relative output path against the repo root; leave other values alone.
+
+        Args:
+            value: Rendered ``source`` or ``dest``.
+            repo_root: The resolved config repo root.
+
+        Returns:
+            The absolute path as a string for a relative value, else ``value``.
+
+        Raises:
+            ValueError: If a relative value resolves outside the repo.
+        """
+        if not value.strip() or self._is_absolute_output_path(value):
+            return value
+        return str(self._resolve_repo_path(value, repo_root))
 
     @staticmethod
     def _is_absolute_output_path(value: str) -> bool:

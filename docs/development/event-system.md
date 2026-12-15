@@ -247,6 +247,20 @@ Contract:
   errors — are **non-fatal**. Each failure appends a warning to
   `INFRAFOUNDRY_WARNINGS_FILE` under the source tag
   `script_handler_outputs`, which surfaces in the apply summary panel.
+- `config_repo_paths: [<package variable>, ...]` is an opt-in key on the
+  handler for variables that hold a path into the operator's config repo.
+  Before the script is dispatched (and before any jumphost rsync) each
+  named, non-empty variable is resolved on the operator host: a relative
+  value is joined to the config repo root, `~` and absolute values are
+  expanded, and the `resolve()`d result must lie under the repo root.
+  Otherwise the handler fails (aborting unless `continue_on_error`) and
+  nothing runs. A valid path replaces the variable with its absolute form,
+  so the script (including the jumphost stdin JSON) and `outputs:` agree.
+  A handler that declares the key also accepts config-repo-relative
+  `source`/`dest` in `outputs:`, resolved the same way for local copies and
+  `scp` copy-back, and a relative one that escapes the repo warns and is
+  skipped. Without the key, relative outputs keep warning and being
+  skipped. `infra doctor` applies the same rule to the output checks.
 - Permissions beyond what `scp` / `shutil.copy2` preserve are the
   script's responsibility (e.g. if the kubeconfig needs `chmod 600` on
   the operator host, the script that produced it should `chmod 600` it
