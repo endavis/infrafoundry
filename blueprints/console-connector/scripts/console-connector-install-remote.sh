@@ -18,11 +18,12 @@
 #   DOCKER_VERSION              Required. Docker Engine version, in the supported
 #                               range 23.0.6 to 28.0.0 (e.g. 27.5.1). Matched against
 #                               the docker-ce apt versions ("5:<version>-...").
-#   CONSOLE_AGENT_URL_BASE      Required. Base URL hosting the installer.
+#   CONSOLE_AGENT_URL_BASE      Optional. Base URL hosting the installer. Empty: the
+#                               caller uploaded the installer to $HOME (#1948).
 #   CONSOLE_AGENT_INSTALLER     Required. Installer file name
 #                               (netapp-console-agent-<version>).
-#   CONSOLE_AGENT_SHA256        Required. SHA-256 of the installer; the download
-#                               is checked against it before it runs as root.
+#   CONSOLE_AGENT_SHA256        Required. SHA-256 of the installer; the file (downloaded
+#                               or uploaded) is checked against it before it runs as root.
 #   CONSOLE_AGENT_INSTALL_ARGS  Optional. Extra installer flags (--proxy, --cacert).
 #
 # Target OS tool assumptions (Ubuntu 24.04 cloud image):
@@ -40,9 +41,13 @@ set -euo pipefail
 log() { echo "[$(date +%H:%M:%S)] $*"; }
 
 : "${DOCKER_VERSION:?required}"
-: "${CONSOLE_AGENT_URL_BASE:?required}"
+CONSOLE_AGENT_URL_BASE="${CONSOLE_AGENT_URL_BASE:-}"
 : "${CONSOLE_AGENT_INSTALLER:?required}"
 : "${CONSOLE_AGENT_SHA256:?required}"
+if ! [[ "${CONSOLE_AGENT_INSTALLER}" =~ ^netapp-console-agent-[0-9][0-9A-Za-z._-]*$ ]]; then
+    echo "ERROR: CONSOLE_AGENT_INSTALLER must be netapp-console-agent-<version>" >&2
+    exit 1
+fi
 if ! [[ "${CONSOLE_AGENT_SHA256}" =~ ^[0-9a-fA-F]{64}$ ]]; then
     echo "ERROR: CONSOLE_AGENT_SHA256 must be a 64-character hex SHA-256" >&2
     exit 1
@@ -65,6 +70,7 @@ console_agent_installed() {
 
 if console_agent_installed; then
     log "Console agent already installed; skipping"
+    rm -f "${HOME}/${CONSOLE_AGENT_INSTALLER}"
     echo "CONSOLE_AGENT_INSTALL_COMPLETE"
     exit 0
 fi
@@ -114,14 +120,22 @@ sudo systemctl enable --now docker
 
 log "=== Step 3: Downloading the Console agent installer ==="
 cd /tmp/console-connector-install
-case "${CONSOLE_AGENT_URL_BASE}" in
-    https://*) ;;
-    *) echo "WARNING: ${CONSOLE_AGENT_URL_BASE} is not https; relying on the SHA-256 check" >&2 ;;
-esac
-curl -4 -fsSO "${CONSOLE_AGENT_URL_BASE}/${CONSOLE_AGENT_INSTALLER}"
+if [ -n "${CONSOLE_AGENT_URL_BASE}" ]; then
+    case "${CONSOLE_AGENT_URL_BASE}" in
+        https://*) ;;
+        *) echo "WARNING: ${CONSOLE_AGENT_URL_BASE} is not https; relying on the SHA-256 check" >&2 ;;
+    esac
+    curl -4 -fsSO "${CONSOLE_AGENT_URL_BASE}/${CONSOLE_AGENT_INSTALLER}"
+else
+    if [ ! -f "${HOME}/${CONSOLE_AGENT_INSTALLER}" ]; then
+        echo "ERROR: no installer uploaded to ${HOME}/${CONSOLE_AGENT_INSTALLER} and no mirror URL set" >&2
+        exit 1
+    fi
+    mv -f "${HOME}/${CONSOLE_AGENT_INSTALLER}" .
+fi
 # The installer runs as root: refuse anything that is not the expected file.
 if ! echo "${CONSOLE_AGENT_SHA256}  ${CONSOLE_AGENT_INSTALLER}" | sha256sum -c --status -; then
-    echo "ERROR: ${CONSOLE_AGENT_INSTALLER} does not match console_agent_sha256; not running it" >&2
+    echo "ERROR: ${CONSOLE_AGENT_INSTALLER} does not match the expected SHA-256; not running it" >&2
     rm -f "${CONSOLE_AGENT_INSTALLER}"
     exit 1
 fi

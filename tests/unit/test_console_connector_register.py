@@ -4,13 +4,16 @@ No real network: HTTP calls go to an in-process fake server through patched
 module constants.
 """
 
+import hashlib
 import importlib.util
+import io
 import json
 import os
 import shutil
 import ssl
 import subprocess
 import sys
+import tarfile
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -66,6 +69,12 @@ class FakeConsole:
         self.requests: list[tuple[str, str, str, dict[str, Any]]] = []
         self.connectors: Any = {"occms": []}
         self.delete_status = 204
+        self.releases: Any = {"items": []}
+        self.sign_response: Any = {}
+        self.bundle = b""
+        self.headers: list[dict[str, str]] = []
+        self.download_auth: list[str] = []
+        self.download_status = 200
 
 
 @pytest.fixture
@@ -86,7 +95,21 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeConsole]:
             body = json.loads(self.rfile.read(length) or b"{}")
             auth = self.headers.get("Authorization", "")
             state.requests.append((method, self.path, auth, body))
-            if self.path == "/oauth/token":
+            state.headers.append({k.lower(): v for k, v in self.headers.items()})
+            if self.path.startswith("/download/"):
+                state.download_auth.append(auth)
+                if state.download_status != 200:
+                    self._reply(state.download_status, {"message": "expired"})
+                    return
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(state.bundle)))
+                self.end_headers()
+                self.wfile.write(state.bundle)
+            elif self.path.startswith("/gradual/agent/releases?"):
+                self._reply(200, state.releases)
+            elif method == "PATCH" and self.path.startswith("/gradual/agent/releases/"):
+                self._reply(200, state.sign_response)
+            elif self.path == "/oauth/token":
                 self._reply(200, {"access_token": TOKEN})
             elif self.path == "/tenancy/account":
                 self._reply(200, state.accounts)
@@ -140,6 +163,9 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeConsole]:
         def do_DELETE(self) -> None:
             self._handle("DELETE")
 
+        def do_PATCH(self) -> None:
+            self._handle("PATCH")
+
         def log_message(self, format: str, *args: Any) -> None:
             return
 
@@ -153,7 +179,10 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeConsole]:
     monkeypatch.setattr(reg, "AGENT_URL_TEMPLATE", base + "/occm/api/occm")
     monkeypatch.setattr(reg, "CONNECTORS_URL", f"{base}/agents-mgmt/list-connectors")
     monkeypatch.setattr(reg, "AGENT_MGMT_URL", f"{base}/agents-mgmt/agent")
+    monkeypatch.setattr(reg, "RELEASES_URL", f"{base}/gradual/agent/releases")
+    monkeypatch.setattr(reg, "SIGNED_URL_SCHEME", "http")
     monkeypatch.setattr(reg, "pinned_context", lambda pem: None)
+    state.base = base  # type: ignore[attr-defined]
     yield state
     server.shutdown()
     server.server_close()
@@ -321,7 +350,7 @@ def test_subprocess_skip() -> None:
     assert result.returncode == 0
 
 
-def _gen_cert(tmp_path: Path, name: str) -> tuple[Path, Path]:
+def _gen_cert(tmp_path: Path, name: str, subj: str = "") -> tuple[Path, Path]:
     cert, key = tmp_path / f"{name}.pem", tmp_path / f"{name}.key"
     subprocess.run(
         [
@@ -334,7 +363,7 @@ def _gen_cert(tmp_path: Path, name: str) -> tuple[Path, Path]:
             "-days",
             "1",
             "-subj",
-            f"/CN={name}",
+            subj or f"/CN={name}",
             "-keyout",
             str(key),
             "-out",
@@ -549,3 +578,449 @@ def test_main_remove_needs_no_agent_cert(
     monkeypatch.setenv("INFRAFOUNDRY_PACKAGE_VARS", json.dumps(FULL_VARS))
     assert reg.main(["--remove"]) == 0
     assert "removed Console agent(s): agent-a1clients" in capsys.readouterr().out
+
+
+# --- Fetching the latest installer from the Console (#1948) ---
+
+SAS = "sv=2024&sig=SASSECRET123"
+VERSION = "4.13.0"
+INSTALLER = f"netapp-console-agent-{VERSION}"
+CONSOLE_VARS: dict[str, Any] = {**FULL_VARS, "console_account_id": "acc-1"}
+MIRROR_VARS: dict[str, Any] = {
+    "console_agent_url_base": "https://mirror.example.com/cc",
+    "console_agent_installer": INSTALLER,
+    "console_agent_sha256": "0" * 64,
+}
+
+
+def _release(version: str, **over: Any) -> dict[str, Any]:
+    item = {
+        "id": f"rel-{version}",
+        "releaseType": "STANDARD_RESTRICTED_INSTALLER",
+        "releaseVersion": version,
+        "state": "ACTIVE",
+        "checksum": "not-the-bundle-digest",
+    }
+    item.update(over)
+    return item
+
+
+def test_installer_source_choices() -> None:
+    assert reg.installer_source({**MIRROR_VARS}) == "mirror"
+    assert reg.installer_source({**MIRROR_VARS, **FULL_VARS}) == "mirror"
+    assert reg.installer_source({**FULL_VARS}) == "console"
+    with pytest.raises(reg.RegistrationError, match="console_agent_sha256"):
+        reg.installer_source(
+            {"console_agent_url_base": "https://x", "console_agent_installer": "i"}
+        )
+    with pytest.raises(reg.RegistrationError, match="console_client_secret"):
+        reg.installer_source({"console_client_id": "cid", "console_admin_email": "a@example.com"})
+    with pytest.raises(reg.RegistrationError, match="no installer source"):
+        reg.installer_source({})
+
+
+def test_pick_latest_release_orders_numerically_and_filters() -> None:
+    listing = {
+        "items": [
+            _release("4.9.0"),
+            _release("4.13.0"),
+            _release("4.100.0", state="INACTIVE"),
+            _release("5.0.0", releaseType="STANDARD_RESTRICTED_OVA"),
+            _release("not-a-version"),
+            {"releaseVersion": "9.9.9", "state": "ACTIVE"},
+        ]
+    }
+    assert reg.pick_latest_release(listing)["releaseVersion"] == "4.13.0"
+
+
+@pytest.mark.parametrize(
+    "listing", [{"items": []}, {}, [], {"items": [_release("1.0", state="X")]}]
+)
+def test_pick_latest_release_empty_errors(listing: Any) -> None:
+    with pytest.raises(reg.RegistrationError, match="no active agent installer"):
+        reg.pick_latest_release(listing)
+
+
+def test_release_lookup_and_signing_request(fake: FakeConsole) -> None:
+    fake.releases = {"items": [_release(VERSION)]}
+    fake.sign_response = {"signedUrl": f"{fake.base}/download/bundle.tar.gz?{SAS}"}  # type: ignore[attr-defined]
+    listing = reg.list_releases(TOKEN)
+    release = reg.pick_latest_release(listing)
+    url = reg.sign_release_url(TOKEN, "acc-1", release["id"])
+    assert url.endswith(SAS)
+    method, path, auth, _ = fake.requests[0]
+    query = urllib_parse_qs(path)
+    assert (method, auth) == ("GET", f"Bearer {TOKEN}")
+    assert query["filter"] == [reg.RELEASE_FILTER]
+    assert "%20" in path and "+" not in path.split("?", 1)[1]
+    method, path, auth, body = fake.requests[1]
+    assert (method, path, auth) == (
+        "PATCH",
+        f"/gradual/agent/releases/rel-{VERSION}",
+        f"Bearer {TOKEN}",
+    )
+    assert body == {"stateDesired": "SIGN_URL"}
+    assert fake.headers[1]["x-organization-id"] == "acc-1"
+
+
+def urllib_parse_qs(path: str) -> dict[str, list[str]]:
+    from urllib.parse import parse_qs, urlsplit
+
+    return parse_qs(urlsplit(path).query)
+
+
+@pytest.mark.parametrize(
+    "response", [{}, {"signedUrl": ""}, [], {"signedUrl": "ftp://x/y?sig=SASSECRET123"}]
+)
+def test_sign_release_url_rejects_missing_or_wrong_scheme(
+    fake: FakeConsole, monkeypatch: pytest.MonkeyPatch, response: Any
+) -> None:
+    fake.sign_response = response
+    monkeypatch.setattr(reg, "SIGNED_URL_SCHEME", "https")
+    with pytest.raises(reg.RegistrationError) as err:
+        reg.sign_release_url(TOKEN, "acc-1", "rel-1")
+    assert "SASSECRET123" not in str(err.value)
+
+
+def test_safe_url_drops_query() -> None:
+    assert (
+        reg.safe_url("https://h.example.com/p/a.tar.gz?sig=SASSECRET123#f")
+        == "https://h.example.com/p/a.tar.gz"
+    )
+
+
+def test_download_sends_no_authorization_and_error_hides_sas(
+    fake: FakeConsole, tmp_path: Path
+) -> None:
+    fake.bundle = b"payload"
+    url = f"{fake.base}/download/bundle.tar.gz?{SAS}"  # type: ignore[attr-defined]
+    dest = tmp_path / "b.tar.gz"
+    reg.download(url, dest)
+    assert dest.read_bytes() == b"payload"
+    assert fake.download_auth == [""]
+    fake.download_status = 403
+    with pytest.raises(reg.RegistrationError) as err:
+        reg.download(url, dest)
+    assert "403" in str(err.value) and "SASSECRET123" not in str(err.value)
+
+
+def test_download_connection_error_hides_sas(tmp_path: Path) -> None:
+    with pytest.raises(reg.RegistrationError) as err:
+        reg.download(f"http://127.0.0.1:1/x?{SAS}", tmp_path / "b")
+    assert "SASSECRET123" not in str(err.value)
+
+
+# --- bundle, digest and signature ---
+
+
+@pytest.fixture
+def signer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
+    """A test signing certificate whose identity the helper's pin is patched to expect."""
+    if shutil.which("openssl") is None:
+        pytest.skip("openssl CLI not available to sign test installers")
+    cert, key = _gen_cert(tmp_path, "signer", "/C=US/O=Test Signer, Inc/CN=Test Signer")
+    monkeypatch.setattr(reg, "SIGNER_SUBJECT", ("C=US", "O=Test Signer, Inc", "CN=Test Signer"))
+    monkeypatch.setattr(reg, "SIGNER_ISSUER", ("C=US", "O=Test Signer, Inc", "CN=Test Signer"))
+    return {"cert": cert, "key": key}
+
+
+def _bundle(
+    tmp_path: Path,
+    signer: dict[str, Path],
+    *,
+    body: bytes = b"#!/bin/sh\necho installer\n",
+    digest: str = "",
+    sign_body: bytes | None = None,
+    cert: Path | None = None,
+    extra: list[tarfile.TarInfo] | None = None,
+    skip: str = "",
+) -> bytes:
+    """Build a .tar.gz bundle laid out like the Console's."""
+    work = tmp_path / "bundle-src"
+    work.mkdir(exist_ok=True)
+    signed = work / "signed"
+    signed.write_bytes(body if sign_body is None else sign_body)
+    sig = work / "sig"
+    subprocess.run(
+        ["openssl", "dgst", "-sha256", "-sign", str(signer["key"]), "-out", str(sig), str(signed)],
+        check=True,
+        capture_output=True,
+    )
+    files = {
+        INSTALLER: body,
+        f"{INSTALLER}.sha256": (digest or hashlib.sha256(body).hexdigest()).encode()
+        + f"  {INSTALLER}\n".encode(),
+        f"{INSTALLER}.md5": b"d41d8cd98f00b204e9800998ecf8427e  x\n",
+        f"{INSTALLER}.sig": sig.read_bytes(),
+        "installer_signing.crt": (cert or signer["cert"]).read_bytes(),
+    }
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, data in files.items():
+            if name == skip:
+                continue
+            info = tarfile.TarInfo(f"{INSTALLER}.77/{name}")
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+        for info in extra or []:
+            tar.addfile(info)
+    return buf.getvalue()
+
+
+def _write(tmp_path: Path, data: bytes) -> Path:
+    path = tmp_path / "bundle.tar.gz"
+    path.write_bytes(data)
+    return path
+
+
+def test_extract_bundle_extracts_four_members_and_ignores_md5(
+    tmp_path: Path, signer: dict[str, Path]
+) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    name = reg.extract_bundle(_write(tmp_path, _bundle(tmp_path, signer)), out)
+    assert name == INSTALLER
+    assert sorted(p.name for p in out.iterdir()) == sorted(
+        [INSTALLER, f"{INSTALLER}.sha256", f"{INSTALLER}.sig", "installer_signing.crt"]
+    )
+
+
+@pytest.mark.parametrize(
+    "missing", [INSTALLER, f"{INSTALLER}.sig", f"{INSTALLER}.sha256", "installer_signing.crt"]
+)
+def test_extract_bundle_missing_member(
+    tmp_path: Path, signer: dict[str, Path], missing: str
+) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    with pytest.raises(reg.RegistrationError):
+        reg.extract_bundle(_write(tmp_path, _bundle(tmp_path, signer, skip=missing)), out)
+
+
+def test_extract_bundle_rejects_symlink_member(tmp_path: Path, signer: dict[str, Path]) -> None:
+    link = tarfile.TarInfo(f"{INSTALLER}.77/{INSTALLER}.sig")
+    link.type = tarfile.SYMTYPE
+    link.linkname = "/etc/passwd"
+    out = tmp_path / "out"
+    out.mkdir()
+    data = _bundle(tmp_path, signer, skip=f"{INSTALLER}.sig", extra=[link])
+    with pytest.raises(reg.RegistrationError, match="not a regular file"):
+        reg.extract_bundle(_write(tmp_path, data), out)
+
+
+def test_extract_bundle_rejects_traversal_member(tmp_path: Path, signer: dict[str, Path]) -> None:
+    evil = tarfile.TarInfo("../evil")
+    out = tmp_path / "out"
+    out.mkdir()
+    with pytest.raises(reg.RegistrationError, match="unsafe path"):
+        reg.extract_bundle(_write(tmp_path, _bundle(tmp_path, signer, extra=[evil])), out)
+    assert not (tmp_path / "evil").exists()
+
+
+def test_extract_bundle_rejects_a_non_archive(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    with pytest.raises(reg.RegistrationError, match="cannot read"):
+        reg.extract_bundle(_write(tmp_path, b"not a tarball"), out)
+
+
+def test_check_sha256_match_mismatch_and_malformed(tmp_path: Path) -> None:
+    installer = tmp_path / INSTALLER
+    installer.write_bytes(b"abc")
+    good = hashlib.sha256(b"abc").hexdigest()
+    digest_file = tmp_path / "d.sha256"
+    digest_file.write_text(f"{good.upper()}  {INSTALLER}\n")
+    assert reg.check_sha256(installer, digest_file) == good
+    digest_file.write_text("0" * 64 + "\n")
+    with pytest.raises(reg.RegistrationError, match="does not match"):
+        reg.check_sha256(installer, digest_file)
+    for bad in ("", "zz", "a" * 63):
+        digest_file.write_text(bad)
+        with pytest.raises(reg.RegistrationError, match="SHA-256 digest"):
+            reg.check_sha256(installer, digest_file)
+
+
+def _extracted(tmp_path: Path, signer: dict[str, Path], **kw: Any) -> Path:
+    out = tmp_path / "ex"
+    out.mkdir(exist_ok=True)
+    reg.extract_bundle(_write(tmp_path, _bundle(tmp_path, signer, **kw)), out)
+    return out
+
+
+def test_verify_signature_good_returns_key_fingerprint(
+    tmp_path: Path, signer: dict[str, Path]
+) -> None:
+    out = _extracted(tmp_path, signer)
+    fingerprint = reg.verify_signature(
+        out / INSTALLER, out / f"{INSTALLER}.sig", out / "installer_signing.crt"
+    )
+    assert len(fingerprint) == 64
+    assert (
+        reg.verify_signature(
+            out / INSTALLER,
+            out / f"{INSTALLER}.sig",
+            out / "installer_signing.crt",
+            fingerprint.upper(),
+        )
+        == fingerprint
+    )
+
+
+def test_verify_signature_rejects_tampered_installer(
+    tmp_path: Path, signer: dict[str, Path]
+) -> None:
+    out = _extracted(tmp_path, signer, sign_body=b"something else")
+    with pytest.raises(reg.RegistrationError, match="does not verify"):
+        reg.verify_signature(
+            out / INSTALLER, out / f"{INSTALLER}.sig", out / "installer_signing.crt"
+        )
+
+
+def test_verify_signature_rejects_wrong_identity(
+    tmp_path: Path, signer: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = _extracted(tmp_path, signer)
+    monkeypatch.setattr(reg, "SIGNER_SUBJECT", ("C=US", "CN=Someone Else"))
+    with pytest.raises(reg.RegistrationError, match="not signed by the expected"):
+        reg.verify_signature(
+            out / INSTALLER, out / f"{INSTALLER}.sig", out / "installer_signing.crt"
+        )
+    monkeypatch.setattr(reg, "SIGNER_SUBJECT", ("C=US", "O=Test Signer, Inc", "CN=Test Signer"))
+    monkeypatch.setattr(reg, "SIGNER_ISSUER", ("C=US", "CN=Other CA"))
+    with pytest.raises(reg.RegistrationError, match="not signed by the expected"):
+        reg.verify_signature(
+            out / INSTALLER, out / f"{INSTALLER}.sig", out / "installer_signing.crt"
+        )
+
+
+def test_verify_signature_rejects_wrong_key_pin(tmp_path: Path, signer: dict[str, Path]) -> None:
+    out = _extracted(tmp_path, signer)
+    with pytest.raises(
+        reg.RegistrationError,
+        match="does not match console_agent_signing_key_sha256; NetApp may have rotated",
+    ):
+        reg.verify_signature(
+            out / INSTALLER, out / f"{INSTALLER}.sig", out / "installer_signing.crt", "0" * 64
+        )
+
+
+def test_verify_signature_without_openssl_fails(
+    tmp_path: Path, signer: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = _extracted(tmp_path, signer)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    with pytest.raises(reg.RegistrationError, match="cannot run openssl"):
+        reg.verify_signature(
+            out / INSTALLER, out / f"{INSTALLER}.sig", out / "installer_signing.crt"
+        )
+
+
+# --- end to end ---
+
+
+def _serve_release(fake: FakeConsole, bundle: bytes) -> None:
+    fake.releases = {"items": [_release("4.12.0"), _release(VERSION)]}
+    fake.sign_response = {"signedUrl": f"{fake.base}/download/bundle.tar.gz?{SAS}"}  # type: ignore[attr-defined]
+    fake.bundle = bundle
+
+
+def test_main_fetch_installer_end_to_end(
+    tmp_path: Path,
+    fake: FakeConsole,
+    signer: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    body = b"#!/bin/sh\necho installer\n"
+    _serve_release(fake, _bundle(tmp_path, signer, body=body))
+    out = tmp_path / "dl"
+    out.mkdir()
+    monkeypatch.setenv("INFRAFOUNDRY_PACKAGE_VARS", json.dumps(CONSOLE_VARS))
+    assert reg.main(["--fetch-installer", str(out)]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == f"console {hashlib.sha256(body).hexdigest()} {INSTALLER}\n"
+    for secret in (SECRET, TOKEN, SAS, "SASSECRET123"):
+        assert secret not in captured.out + captured.err
+    assert [p.name for p in out.iterdir()] == [INSTALLER]
+    assert (out / INSTALLER).read_bytes() == body
+    assert fake.download_auth == [""]
+    assert fake.headers[2]["x-organization-id"] == "acc-1"
+
+
+def test_main_fetch_installer_tampered_leaves_nothing(
+    tmp_path: Path,
+    fake: FakeConsole,
+    signer: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _serve_release(fake, _bundle(tmp_path, signer, sign_body=b"other"))
+    out = tmp_path / "dl"
+    out.mkdir()
+    monkeypatch.setenv("INFRAFOUNDRY_PACKAGE_VARS", json.dumps(CONSOLE_VARS))
+    assert reg.main(["--fetch-installer", str(out)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "does not verify" in captured.err
+    assert "SASSECRET123" not in captured.err
+    assert list(out.iterdir()) == []
+
+
+def test_main_fetch_installer_digest_mismatch_fails(
+    tmp_path: Path,
+    fake: FakeConsole,
+    signer: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _serve_release(fake, _bundle(tmp_path, signer, digest="1" * 64))
+    out = tmp_path / "dl"
+    out.mkdir()
+    monkeypatch.setenv("INFRAFOUNDRY_PACKAGE_VARS", json.dumps(CONSOLE_VARS))
+    assert reg.main([f"--fetch-installer={out}"]) == 1
+    assert "does not match" in capsys.readouterr().err
+    assert list(out.iterdir()) == []
+
+
+def test_main_fetch_installer_mirror_makes_no_request(
+    tmp_path: Path,
+    fake: FakeConsole,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("INFRAFOUNDRY_PACKAGE_VARS", json.dumps({**CONSOLE_VARS, **MIRROR_VARS}))
+    assert reg.main(["--fetch-installer", str(tmp_path)]) == 0
+    assert capsys.readouterr().out == "mirror\n"
+    assert fake.requests == []
+
+
+def test_main_fetch_installer_needs_a_source(
+    tmp_path: Path,
+    fake: FakeConsole,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("INFRAFOUNDRY_PACKAGE_VARS", json.dumps({"ip_address": "192.0.2.5"}))
+    assert reg.main(["--fetch-installer", str(tmp_path)]) == 1
+    assert "no installer source" in capsys.readouterr().err
+    assert fake.requests == []
+
+
+def test_main_fetch_installer_rejects_malformed_key_pin(
+    tmp_path: Path,
+    fake: FakeConsole,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    pvars = {**CONSOLE_VARS, "console_agent_signing_key_sha256": "xyz"}
+    monkeypatch.setenv("INFRAFOUNDRY_PACKAGE_VARS", json.dumps(pvars))
+    assert reg.main(["--fetch-installer", str(tmp_path)]) == 1
+    assert "64 hex" in capsys.readouterr().err
+    assert fake.requests == []
+
+
+def test_post_script_runs_fetch_before_ssh_and_cleans_up() -> None:
+    text = (SCRIPT.parent / "console-connector-post-terraform.sh").read_text()
+    assert text.index("--fetch-installer") < text.index("--- Phase 1")
+    assert "if ! FETCH_RESULT=$(python3" in text
+    assert 'rm -rf "${INSTALLER_DIR}"' in text

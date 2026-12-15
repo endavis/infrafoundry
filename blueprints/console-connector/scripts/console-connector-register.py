@@ -14,6 +14,14 @@ one whose callback address host equals ``ip_address`` and deletes it. It makes C
 calls only, so it needs no ``--agent-cert``. The ``agents-mgmt`` endpoints are
 undocumented; they are what the Console web UI uses.
 
+With ``--fetch-installer <dir>`` the script instead prepares the Console agent installer
+(#1948). When the installer mirror inputs are all set it prints ``mirror`` and makes no
+request. Otherwise it uses the service account to list the active installer releases, picks
+the highest version, downloads its signed bundle, checks the bundled SHA-256, pins the signing
+certificate and verifies the signature with ``openssl``, then leaves only the verified
+installer in ``<dir>`` and prints ``console <sha256> <installer name>``. The signed download
+URL is a credential; its query string is never printed.
+
 Every request to the agent is TLS-pinned to the agent's own certificate, passed as
 a PEM file path with ``--agent-cert``, so neither the bearer token nor the setup
 status is exchanged with any other server.
@@ -24,16 +32,22 @@ Stdlib only (see docs/development/blueprint-script-portability.md).
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
+import re
+import shutil
 import ssl
+import subprocess  # nosec B404  # openssl is run with list args, never a shell
 import sys
+import tarfile
+import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 TOKEN_URL = "https://netapp-cloud-account.auth0.com/oauth/token"  # nosec B105  # OAuth endpoint URL, not a secret
@@ -42,6 +56,19 @@ ACCOUNTS_URL = "https://api.bluexp.netapp.com/tenancy/account"
 CONNECTORS_URL = "https://api.bluexp.netapp.com/agents-mgmt/list-connectors"
 AGENT_MGMT_URL = "https://api.bluexp.netapp.com/agents-mgmt/agent"
 AGENT_URL_TEMPLATE = "https://{ip}/occm/api/occm"
+RELEASES_URL = "https://api.bluexp.netapp.com/gradual/agent/releases"
+RELEASE_FILTER = "(state eq 'ACTIVE') and (releaseType eq 'STANDARD_RESTRICTED_INSTALLER')"
+SIGNED_URL_SCHEME = "https"
+# Identity of the certificate that signs the installer, as the RDNs `openssl x509` prints.
+SIGNER_SUBJECT = ("C=US", "ST=California", "L=Sunnyvale", "O=NetApp, Inc", "CN=NetApp, Inc")
+SIGNER_ISSUER = ("C=US", "O=Entrust, Inc.", "CN=Entrust Code Signing CA - OVCS2")
+MIRROR_KEYS = ("console_agent_url_base", "console_agent_installer", "console_agent_sha256")
+SERVICE_ACCOUNT_KEYS = ("console_client_id", "console_client_secret", "console_admin_email")
+INSTALLER_NAME_RE = re.compile(r"netapp-console-agent-[0-9][0-9A-Za-z._-]*")
+SIDE_CAR_SUFFIXES = (".sha256", ".md5", ".sig")
+SIGNING_CERT_NAME = "installer_signing.crt"
+SMALL_MEMBER_LIMIT = 1024 * 1024
+CHUNK = 1024 * 1024
 TIMEOUT = 30
 PORTAL_POLL_INTERVAL = 2.0
 PORTAL_POLL_TIMEOUT = 60.0
@@ -201,6 +228,7 @@ def _request(
     body: dict[str, Any] | None = None,
     token: str = "",
     pin: str = "",
+    extra_headers: dict[str, str] | None = None,
 ) -> Any:
     """Send a JSON request and return the decoded JSON body.
 
@@ -214,6 +242,7 @@ def _request(
         headers["Content-Type"] = "application/json"
     if token:
         headers["Authorization"] = f"Bearer {token}"
+    headers.update(extra_headers or {})
     req = urllib.request.Request(url, data=data, method=method, headers=headers)
     ctx = pinned_context(pin) if pin else None
     try:
@@ -290,6 +319,18 @@ def fetch_token(cfg: Config) -> str:
     return token
 
 
+def resolve_account(cfg: Config, token: str) -> str:
+    """Return the configured account ID, or the only account the service account sees.
+
+    Raises:
+        RegistrationError: If none is configured and the choice is not unique.
+    """
+    if cfg.account_id:
+        return cfg.account_id
+    listed = _request(ACCOUNTS_URL, token=token)
+    return choose_account("", listed if isinstance(listed, list) else [])
+
+
 def register(cfg: Config, pin: str) -> str:
     """Run the registration flow.
 
@@ -310,11 +351,7 @@ def register(cfg: Config, pin: str) -> str:
         return "already-registered"
     ensure_portal_registered(cfg, pin, status)
     token = fetch_token(cfg)
-    accounts: list[dict[str, Any]] = []
-    if not cfg.account_id:
-        listed = _request(ACCOUNTS_URL, token=token)
-        accounts = listed if isinstance(listed, list) else []
-    account_id = choose_account(cfg.account_id, accounts)
+    account_id = resolve_account(cfg, token)
     base = AGENT_URL_TEMPLATE.format(ip=cfg.ip)
     try:
         _request(
@@ -389,10 +426,7 @@ def deregister(cfg: Config) -> str:
         RegistrationError: On any failure; a refused DELETE names the agent ID.
     """
     token = fetch_token(cfg)
-    account = cfg.account_id
-    if not account:
-        listed = _request(ACCOUNTS_URL, token=token)
-        account = choose_account("", listed if isinstance(listed, list) else [])
+    account = resolve_account(cfg, token)
     listing = _request(f"{CONNECTORS_URL}/{urllib.parse.quote(account, safe='')}", token=token)
     matches = agents_at_address(listing, cfg.ip)
     if not matches:
@@ -414,6 +448,361 @@ def deregister(cfg: Config) -> str:
     return "removed Console agent(s): " + ", ".join(removed)
 
 
+def installer_source(package_vars: dict[str, Any]) -> str:
+    """Decide where the installer comes from: ``"mirror"`` or ``"console"``.
+
+    A complete mirror wins. With no mirror input set the service account inputs are
+    required.
+
+    Raises:
+        RegistrationError: If the mirror is partly set, or neither source is complete.
+    """
+
+    def get(key: str) -> str:
+        return str(package_vars.get(key) or "").strip()
+
+    mirror_set = [k for k in MIRROR_KEYS if get(k)]
+    if len(mirror_set) == len(MIRROR_KEYS):
+        return "mirror"
+    if mirror_set:
+        missing = [k for k in MIRROR_KEYS if not get(k)]
+        raise RegistrationError(
+            "installer mirror is partly configured; also set: " + ", ".join(missing)
+        )
+    missing = [k for k in SERVICE_ACCOUNT_KEYS if not get(k)]
+    if missing:
+        raise RegistrationError(
+            "no installer source: set the mirror inputs (" + ", ".join(MIRROR_KEYS) + ") or "
+            "the service account inputs; missing: " + ", ".join(missing)
+        )
+    return "console"
+
+
+def _version_key(version: Any) -> tuple[int, ...] | None:
+    """Numeric sort key of a dotted release version, or None when it is not one."""
+    text = str(version or "").strip()
+    if not re.fullmatch(r"\d+(\.\d+)*", text):
+        return None
+    return tuple(int(part) for part in text.split("."))
+
+
+def pick_latest_release(listing: Any) -> dict[str, Any]:
+    """Pick the active installer release with the highest version.
+
+    The release ``checksum`` is never read: it is not the digest of the download.
+
+    Raises:
+        RegistrationError: If no active installer release is listed.
+    """
+    items = listing.get("items") if isinstance(listing, dict) else None
+    best: tuple[tuple[int, ...], dict[str, Any]] | None = None
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict) or not item.get("id"):
+            continue
+        if (
+            item.get("state") != "ACTIVE"
+            or item.get("releaseType") != "STANDARD_RESTRICTED_INSTALLER"
+        ):
+            continue
+        key = _version_key(item.get("releaseVersion"))
+        if key is not None and (best is None or key > best[0]):
+            best = (key, item)
+    if best is None:
+        raise RegistrationError("the NetApp Console lists no active agent installer release")
+    return best[1]
+
+
+def list_releases(token: str) -> Any:
+    """List the active installer releases."""
+    query = urllib.parse.urlencode({"filter": RELEASE_FILTER}, quote_via=urllib.parse.quote)
+    return _request(f"{RELEASES_URL}?{query}", token=token)
+
+
+def safe_url(url: str) -> str:
+    """Return url without its query string and fragment (a signed URL's query is a credential)."""
+    parts = urllib.parse.urlsplit(url)
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+
+
+def sign_release_url(token: str, account_id: str, release_id: str) -> str:
+    """Ask the Console for a signed download URL of a release.
+
+    Raises:
+        RegistrationError: If the response carries no https ``signedUrl``.
+    """
+    resp = _request(
+        f"{RELEASES_URL}/{urllib.parse.quote(release_id, safe='')}",
+        method="PATCH",
+        body={"stateDesired": "SIGN_URL"},
+        token=token,
+        extra_headers={"x-organization-id": account_id},
+    )
+    url = str(resp.get("signedUrl") or "") if isinstance(resp, dict) else ""
+    if not url:
+        raise RegistrationError("the NetApp Console returned no signed download URL")
+    if urllib.parse.urlsplit(url).scheme != SIGNED_URL_SCHEME:
+        raise RegistrationError(
+            f"the signed download URL is not {SIGNED_URL_SCHEME}: {safe_url(url)}"
+        )
+    return url
+
+
+def download(url: str, dest: Path) -> None:
+    """Download url to dest without credentials; errors never carry the query string.
+
+    Raises:
+        RegistrationError: On HTTP or network errors.
+    """
+    shown = safe_url(url)
+    query = urllib.parse.urlsplit(url).query
+    req = urllib.request.Request(url, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp, dest.open("wb") as out:  # nosec B310  # signed https URL checked by sign_release_url
+            shutil.copyfileobj(resp, out, CHUNK)
+    except urllib.error.HTTPError as exc:
+        raise RegistrationError(f"HTTP {exc.code} downloading {shown}") from None
+    except (urllib.error.URLError, OSError) as exc:
+        raise RegistrationError(redact(f"cannot download {shown}: {exc}", [url, query])) from None
+
+
+def _safe_member_path(name: str) -> bool:
+    """True for a relative path with no ``..`` component."""
+    path = PurePosixPath(name)
+    return not path.is_absolute() and ".." not in path.parts
+
+
+def extract_bundle(bundle: Path, dest: Path) -> str:
+    """Extract the installer, its digest, signature and signing certificate from bundle.
+
+    Only those four regular files are written, by name, flat into dest; nothing else in
+    the archive is extracted.
+
+    Returns:
+        The installer file name.
+
+    Raises:
+        RegistrationError: If the bundle is not a safe archive or a member is missing.
+    """
+    try:
+        with tarfile.open(bundle, "r:gz") as tar:
+            members = tar.getmembers()
+            for member in members:
+                if not _safe_member_path(member.name):
+                    raise RegistrationError(f"bundle member has an unsafe path: {member.name!r}")
+            by_name: dict[str, tarfile.TarInfo] = {}
+            for member in members:
+                base = PurePosixPath(member.name).name
+                sidecar = base.endswith(SIDE_CAR_SUFFIXES)
+                if base != SIGNING_CERT_NAME and not (
+                    INSTALLER_NAME_RE.fullmatch(base)
+                    and (not sidecar or INSTALLER_NAME_RE.fullmatch(base.rsplit(".", 1)[0]))
+                ):
+                    continue
+                if base.endswith(".md5"):
+                    continue
+                if not member.isreg():
+                    raise RegistrationError(f"bundle member {base} is not a regular file")
+                if base in by_name:
+                    raise RegistrationError(f"bundle holds {base} twice")
+                by_name[base] = member
+            installers = [
+                n for n in by_name if n != SIGNING_CERT_NAME and not n.endswith(SIDE_CAR_SUFFIXES)
+            ]
+            installer = installers[0] if len(installers) == 1 else ""
+            if not installer:
+                raise RegistrationError("bundle holds no single installer file")
+            needed = [installer, installer + ".sha256", installer + ".sig", SIGNING_CERT_NAME]
+            for name in needed:
+                if name not in by_name:
+                    raise RegistrationError(f"bundle lacks {name}")
+                if name != installer and by_name[name].size > SMALL_MEMBER_LIMIT:
+                    raise RegistrationError(f"bundle member {name} is implausibly large")
+            for name in needed:
+                src = tar.extractfile(by_name[name])
+                if src is None:
+                    raise RegistrationError(f"cannot read bundle member {name}")
+                with src, (dest / name).open("wb") as out:
+                    shutil.copyfileobj(src, out, CHUNK)
+    except (tarfile.TarError, OSError, EOFError) as exc:
+        raise RegistrationError(f"cannot read the installer bundle: {exc}") from None
+    return installer
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(CHUNK), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def check_sha256(installer: Path, digest_file: Path) -> str:
+    """Check installer against the bundled ``.sha256`` file.
+
+    Returns:
+        The verified lowercase hex digest.
+
+    Raises:
+        RegistrationError: If the digest file is malformed or the digest differs.
+    """
+    text = digest_file.read_text(encoding="utf-8", errors="replace").split()
+    expected = text[0].lower() if text else ""
+    if not re.fullmatch(r"[0-9a-f]{64}", expected):
+        raise RegistrationError(f"{digest_file.name} does not hold a SHA-256 digest")
+    actual = _file_sha256(installer)
+    if actual != expected:
+        raise RegistrationError(f"{installer.name} does not match its bundled SHA-256")
+    return actual
+
+
+def _openssl(args: list[str], data: bytes | None = None) -> bytes:
+    """Run openssl with list args and return stdout.
+
+    Raises:
+        RegistrationError: If openssl is missing or exits non-zero.
+    """
+    try:
+        result = subprocess.run(  # fixed argv, no shell (B603 and B607 are skipped project-wide)
+            ["openssl", *args], input=data, capture_output=True, check=False, timeout=120
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RegistrationError(
+            f"cannot run openssl (needed to verify the installer): {exc}"
+        ) from None
+    if result.returncode != 0:
+        detail = result.stderr.decode(errors="replace").strip().splitlines()
+        raise RegistrationError(
+            f"openssl {args[0]} failed: {detail[-1] if detail else 'no output'}"
+        )
+    return result.stdout
+
+
+def _name_rdns(output: str, label: str) -> tuple[str, ...]:
+    """Parse the RDNs of ``label=`` from ``openssl x509 -nameopt sep_multiline`` output."""
+    rdns: list[str] = []
+    active = False
+    for line in output.splitlines():
+        if line.startswith(("subject=", "issuer=")):
+            active = line.startswith(label + "=")
+            continue
+        if active and line.strip():
+            rdns.append(line.strip())
+    return tuple(rdns)
+
+
+def verify_signature(installer: Path, signature: Path, cert: Path, key_pin: str = "") -> str:
+    """Pin the signing certificate and verify the installer signature.
+
+    The certificate subject and issuer must equal ``SIGNER_SUBJECT`` and ``SIGNER_ISSUER``;
+    when key_pin is set its public key's SHA-256 must match too.
+
+    Returns:
+        The SHA-256 of the signing certificate's DER public key (for the operator to pin).
+
+    Raises:
+        RegistrationError: If the identity pin or the signature check fails.
+    """
+    text = _openssl(
+        ["x509", "-in", str(cert), "-noout", "-subject", "-issuer", "-nameopt", "sep_multiline"]
+    ).decode(errors="replace")
+    subject = _name_rdns(text, "subject")
+    issuer = _name_rdns(text, "issuer")
+    if subject != SIGNER_SUBJECT or issuer != SIGNER_ISSUER:
+        raise RegistrationError(
+            "the installer is not signed by the expected NetApp certificate "
+            f"(subject {', '.join(subject)}; issuer {', '.join(issuer)})"
+        )
+    pem = _openssl(["x509", "-in", str(cert), "-noout", "-pubkey"])
+    fingerprint = hashlib.sha256(_openssl(["pkey", "-pubin", "-outform", "DER"], pem)).hexdigest()
+    if key_pin and fingerprint != key_pin.lower():
+        raise RegistrationError(
+            "the installer signing key does not match console_agent_signing_key_sha256; "
+            "NetApp may have rotated its installer signing key. Verify the bundle, then set "
+            f"console_agent_signing_key_sha256 to the new key fingerprint (key is {fingerprint})"
+        )
+    pubkey = cert.with_name("installer_signing.pub")
+    pubkey.write_bytes(pem)
+    try:
+        _openssl(
+            [
+                "dgst",
+                "-sha256",
+                "-verify",
+                str(pubkey),
+                "-signature",
+                str(signature),
+                str(installer),
+            ]
+        )
+    except RegistrationError:
+        raise RegistrationError(f"the signature of {installer.name} does not verify") from None
+    return fingerprint
+
+
+def fetch_installer(cfg: Config, out_dir: Path, key_pin: str = "") -> tuple[str, str]:
+    """Download, verify and keep the latest Console agent installer in out_dir.
+
+    Returns:
+        ``(sha256, installer file name)`` of the verified installer.
+
+    Raises:
+        RegistrationError: On any API, download or verification failure.
+    """
+    token = fetch_token(cfg)
+    account_id = resolve_account(cfg, token)
+    release = pick_latest_release(list_releases(token))
+    url = sign_release_url(token, account_id, str(release["id"]))
+    work = Path(tempfile.mkdtemp(prefix="fetch-", dir=out_dir))
+    try:
+        bundle = work / "bundle.tar.gz"
+        download(url, bundle)
+        name = extract_bundle(bundle, work)
+        installer = work / name
+        digest = check_sha256(installer, work / (name + ".sha256"))
+        fingerprint = verify_signature(
+            installer, work / (name + ".sig"), work / SIGNING_CERT_NAME, key_pin
+        )
+        print(f"  signing key SHA-256: {fingerprint}", file=sys.stderr)
+        installer.replace(out_dir / name)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return digest, name
+
+
+def _flag_value(argv: list[str], flag: str) -> str:
+    """Return the value of ``flag <v>`` or ``flag=<v>`` from argv, or ''."""
+    for i, arg in enumerate(argv):
+        if arg == flag and i + 1 < len(argv):
+            return argv[i + 1]
+        if arg.startswith(flag + "="):
+            return arg.split("=", 1)[1]
+    return ""
+
+
+def run_fetch_installer(package_vars: dict[str, Any], out_dir: str) -> int:
+    """Handle ``--fetch-installer``; prints one result line on stdout."""
+    try:
+        source = installer_source(package_vars)
+        if source == "mirror":
+            print("mirror")
+            return 0
+        cfg = load_config(package_vars)
+        if cfg is None or not out_dir or not Path(out_dir).is_dir():
+            raise RegistrationError("--fetch-installer needs an existing directory")
+        key_pin = str(package_vars.get("console_agent_signing_key_sha256") or "").strip()
+        if key_pin and not re.fullmatch(r"[0-9a-fA-F]{64}", key_pin):
+            raise RegistrationError("console_agent_signing_key_sha256 must be 64 hex characters")
+        digest, name = fetch_installer(cfg, Path(out_dir), key_pin)
+    except RegistrationError as exc:
+        secrets = [
+            str(package_vars.get(k) or "") for k in ("console_client_secret", "console_client_id")
+        ]
+        print(f"ERROR: Console agent installer: {redact(str(exc), secrets)}", file=sys.stderr)
+        return 1
+    print(f"console {digest} {name}")
+    return 0
+
+
 def _agent_cert_arg(argv: list[str]) -> str:
     """Return the value of --agent-cert from argv, or ''."""
     for i, arg in enumerate(argv):
@@ -428,10 +817,18 @@ def main(argv: list[str] | None = None) -> int:
     """Entry point; returns the process exit code."""
     args = sys.argv[1:] if argv is None else argv
     removing = "--remove" in args
+    fetching = any(a == "--fetch-installer" or a.startswith("--fetch-installer=") for a in args)
     raw = os.environ.get("INFRAFOUNDRY_PACKAGE_VARS", "")
     if not raw:
         print("ERROR: INFRAFOUNDRY_PACKAGE_VARS is not set", file=sys.stderr)
         return 1
+    if fetching:
+        try:
+            fetch_vars = json.loads(raw)
+        except ValueError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
+        return run_fetch_installer(fetch_vars, _flag_value(args, "--fetch-installer"))
     try:
         package_vars = json.loads(raw)
         cfg = load_config(package_vars)

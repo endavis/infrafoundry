@@ -18,7 +18,6 @@ import pytest
 
 from infrafoundry.core.config.blueprint_resolver import BlueprintResolver
 from infrafoundry.core.config.package_loader import PackageLoader
-from infrafoundry.core.exceptions import InvalidConfigurationError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE_ENVS = REPO_ROOT / "example-config" / "envs"
@@ -176,29 +175,38 @@ def test_balloon_is_rendered_when_set(tmp_path: Path) -> None:
     assert vm.config["balloon"] == 8192
 
 
-def test_missing_required_input_fails(tmp_path: Path) -> None:
-    """A package without the installer location fails to load."""
+_MINIMAL_PACKAGE = textwrap.dedent(
+    """\
+    name: cc
+    blueprint: console-connector
+    variables:
+      vm_name: cc
+      vmid: 230
+      target_node: node1
+      disk_storage: local-lvm
+      ip_address: "192.0.2.60"
+      dhcp_subnet: s
+    """
+)
+
+
+def test_installer_inputs_are_not_required_at_load_time(tmp_path: Path) -> None:
+    """No mirror input is needed to load: the Console download is the alternative (#1948)."""
     envs = tmp_path / "envs"
     pkg = envs / "test" / "proxmox" / "cc"
     pkg.mkdir(parents=True)
-    (pkg / "infrafoundry.yml").write_text(
-        textwrap.dedent(
-            """\
-            name: cc
-            blueprint: console-connector
-            variables:
-              vm_name: cc
-              vmid: 230
-              target_node: node1
-              disk_storage: local-lvm
-              ip_address: "192.0.2.60"
-              dhcp_subnet: s
-            """
-        )
-    )
+    (pkg / "infrafoundry.yml").write_text(_MINIMAL_PACKAGE)
     loader = PackageLoader(envs, blueprint_resolver=BlueprintResolver(envs))
-    with pytest.raises(InvalidConfigurationError, match="console_agent"):
-        loader.load_package(pkg, provider="proxmox", env_name="test")
+    _r, _e, variables = loader.load_package(pkg, provider="proxmox", env_name="test")
+    for key in (
+        "console_agent_url_base",
+        "console_agent_installer",
+        "console_agent_sha256",
+    ):
+        assert variables[key] == ""
+    assert variables["console_agent_signing_key_sha256"] == (
+        "ada8718a7caedb42fabf69c2db84e60687c4787b68d08c03bb6416eb0c2470ab"
+    )
 
 
 @pytest.mark.parametrize(
@@ -289,31 +297,17 @@ def test_docker_version_lookup_survives_pipefail(tmp_path: Path) -> None:
     assert result.stdout.strip() == "5:27.5.1-1~ubuntu.24.04~noble"
 
 
-def test_sha256_is_a_required_input(tmp_path: Path) -> None:
-    """A package with the installer location but no digest fails to load."""
+def test_partly_set_mirror_still_loads_and_fails_at_apply_time(tmp_path: Path) -> None:
+    """The mirror is all-or-none, checked by the helper at apply time, not by the loader."""
     envs = tmp_path / "envs"
     pkg = envs / "test" / "proxmox" / "cc"
     pkg.mkdir(parents=True)
     (pkg / "infrafoundry.yml").write_text(
-        textwrap.dedent(
-            """\
-            name: cc
-            blueprint: console-connector
-            variables:
-              vm_name: cc
-              vmid: 230
-              target_node: node1
-              disk_storage: local-lvm
-              ip_address: "192.0.2.60"
-              dhcp_subnet: s
-              console_agent_url_base: "https://web/cc"
-              console_agent_installer: NetApp_Console_Agent_Cloud_v4.0.0
-            """
-        )
+        _MINIMAL_PACKAGE + '  console_agent_url_base: "https://web/cc"\n'
     )
     loader = PackageLoader(envs, blueprint_resolver=BlueprintResolver(envs))
-    with pytest.raises(InvalidConfigurationError, match="console_agent_sha256"):
-        loader.load_package(pkg, provider="proxmox", env_name="test")
+    _r, _e, variables = loader.load_package(pkg, provider="proxmox", env_name="test")
+    assert variables["console_agent_sha256"] == ""
 
 
 def test_post_script_upload_and_jumphost_hardening() -> None:
@@ -583,3 +577,214 @@ def test_vm_carries_the_reservation_address_for_ip_tags(loader: PackageLoader) -
 
     vm = next(r for r in resources if r.type == "vm")
     assert vm.config["ip_addresses"] == ["192.0.2.51"]
+
+
+# --- Installer source: mirror or Console download (#1948) ---
+
+
+def test_post_script_fetches_installer_before_touching_the_vm() -> None:
+    """Phase 0b runs the helper first; a failure exits before any ssh call (#1948)."""
+    text = POST_SCRIPT.read_text()
+    phase = text.index("--- Phase 0b")
+    assert phase < text.index("--- Phase 1")
+    # The exit code is tested directly, not read through a pipe.
+    assert (
+        'if ! FETCH_RESULT=$(python3 "${SCRIPT_DIR}/console-connector-register.py" '
+        "--fetch-installer" in text
+    )
+    assert 'rm -rf "${INSTALLER_DIR}"' in text
+    assert ":?required: set console_agent" not in text
+
+
+def test_post_script_puts_no_url_or_secret_on_argv() -> None:
+    """Only the temp directory path is passed; the signed URL never leaves the helper."""
+    text = POST_SCRIPT.read_text()
+    code = [ln for ln in text.splitlines() if not ln.lstrip().startswith("#")]
+    assert not any("signedUrl" in ln or "SAS" in ln for ln in code)
+    assert not any("console_client_secret" in ln and "ssh" in ln for ln in code)
+    assert "ssh ${VM_SSH_OPTS}" not in text.split("--- Phase 0b")[1].split("--- Phase 1")[0]
+
+
+def test_post_script_uploads_installer_in_console_mode_only() -> None:
+    text = POST_SCRIPT.read_text()
+    assert (
+        'if [ "${INSTALLER_SOURCE}" = "console" ]; then\n    log "Uploading the verified installer'
+        in text
+    )
+    assert "CONSOLE_AGENT_URL_BASE='${EFFECTIVE_URL_BASE}'" in text
+    assert "CONSOLE_AGENT_SHA256='${INSTALLER_SHA256}'" in text
+
+
+def _phase_0b() -> str:
+    text = POST_SCRIPT.read_text()
+    start = text.index("# --- Phase 0b")
+    return text[start : text.index("# --- Phase 1")]
+
+
+def _run_phase_0b(
+    tmp_path: Path, helper_stdout: str, helper_rc: int = 0, variables: str = ""
+) -> subprocess.CompletedProcess[str]:
+    """Run Phase 0b against a stub helper that prints helper_stdout."""
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "console-connector-register.py").write_text(
+        "import sys\nfrom pathlib import Path\n"
+        f"if {helper_rc} == 0:\n"
+        f"    out = {helper_stdout!r}\n"
+        "    parts = out.split()\n"
+        "    if parts and parts[0] == 'console' and '/' not in parts[2]:\n"
+        "        Path(sys.argv[2], parts[2]).write_text('x')\n"
+        "    print(out)\n"
+        f"sys.exit({helper_rc})\n"
+    )
+    script = (
+        "set -euo pipefail\n"
+        'log() { echo "$*"; }\n'
+        f"SCRIPT_DIR={tmp_path / 'scripts'}\n"
+        "INSTALLER_DIR=''\n"
+        f"{variables}"
+        f"{_phase_0b()}\n"
+        'echo "SRC=${INSTALLER_SOURCE} URL=${EFFECTIVE_URL_BASE}"'
+        '" NAME=${INSTALLER_NAME} SHA=${INSTALLER_SHA256}"\n'
+        'rm -rf "${INSTALLER_DIR}"\n'
+    )
+    return subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+
+
+MIRROR_ASSIGNS = (
+    "console_agent_url_base='https://mirror.example.com/cc'\n"
+    "console_agent_installer='netapp-console-agent-4.12.0'\n"
+    f"console_agent_sha256='{'b' * 64}'\n"
+)
+
+
+def test_phase_0b_mirror_mode_uses_mirror_values(tmp_path: Path) -> None:
+    result = _run_phase_0b(tmp_path, "mirror", variables=MIRROR_ASSIGNS)
+    assert result.returncode == 0, result.stderr
+    assert (
+        "SRC=mirror URL=https://mirror.example.com/cc NAME=netapp-console-agent-4.12.0 "
+        f"SHA={'b' * 64}"
+    ) in result.stdout
+
+
+def test_phase_0b_console_mode_has_no_url_base(tmp_path: Path) -> None:
+    result = _run_phase_0b(tmp_path, f"console {'c' * 64} netapp-console-agent-4.13.0")
+    assert result.returncode == 0, result.stderr
+    assert f"SRC=console URL= NAME=netapp-console-agent-4.13.0 SHA={'c' * 64}" in result.stdout
+
+
+def test_phase_0b_helper_failure_stops_the_run(tmp_path: Path) -> None:
+    result = _run_phase_0b(tmp_path, "", helper_rc=1)
+    assert result.returncode == 1
+    assert "nothing was sent to the VM" in result.stderr
+    assert "SRC=" not in result.stdout
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "console xyz netapp-console-agent-4.13.0",
+        f"console {'c' * 64} ../etc/passwd",
+        f"console {'c' * 64} netapp-console-agent-4.13.0;id",
+        "surprise",
+    ],
+)
+def test_phase_0b_rejects_unexpected_helper_output(tmp_path: Path, line: str) -> None:
+    result = _run_phase_0b(tmp_path, line)
+    assert result.returncode == 1
+    assert "unexpected result" in result.stderr
+
+
+def _remote_block(start: str, end: str) -> str:
+    text = REMOTE_SCRIPT.read_text()
+    first = text.index(start)
+    return text[first : text.index(end, first) + len(end)]
+
+
+def test_remote_script_url_base_is_optional_and_installer_name_checked() -> None:
+    text = REMOTE_SCRIPT.read_text()
+    assert ': "${CONSOLE_AGENT_URL_BASE:?required}"' not in text
+    assert 'CONSOLE_AGENT_URL_BASE="${CONSOLE_AGENT_URL_BASE:-}"' in text
+    assert 'if [ -n "${CONSOLE_AGENT_URL_BASE}" ]; then' in text
+
+
+@pytest.mark.parametrize(
+    ("name", "ok"),
+    [
+        ("netapp-console-agent-4.13.0", True),
+        ("netapp-console-agent-4.13.0.77", True),
+        ("netapp-console-agent-", False),
+        ("../netapp-console-agent-4.13.0", False),
+        ("netapp-console-agent-4.13.0;id", False),
+        ("other-4.13.0", False),
+    ],
+)
+def test_remote_script_installer_name_regex(name: str, ok: bool) -> None:
+    block = _remote_block('if ! [[ "${CONSOLE_AGENT_INSTALLER}"', "fi\n")
+    result = subprocess.run(
+        ["bash", "-c", block],
+        env={**os.environ, "CONSOLE_AGENT_INSTALLER": name},
+        capture_output=True,
+        text=True,
+    )
+    assert (result.returncode == 0) is ok
+
+
+def test_remote_script_uploaded_installer_is_checked_before_it_runs() -> None:
+    """With no URL base the uploaded file is moved in, then the same digest check applies."""
+    text = REMOTE_SCRIPT.read_text()
+    moved = text.index('mv -f "${HOME}/${CONSOLE_AGENT_INSTALLER}"')
+    check = text.index("sha256sum -c --status -")
+    assert moved < check < text.index('chmod +x "${CONSOLE_AGENT_INSTALLER}"')
+    assert check < text.index('"./${CONSOLE_AGENT_INSTALLER}"')
+
+
+def test_remote_script_empty_url_without_upload_fails(tmp_path: Path) -> None:
+    block = _remote_block('if [ -n "${CONSOLE_AGENT_URL_BASE}" ]; then', "\nfi\n")
+    result = subprocess.run(
+        ["bash", "-c", f"set -euo pipefail\n{block}"],
+        env={
+            **os.environ,
+            "HOME": str(tmp_path),
+            "CONSOLE_AGENT_URL_BASE": "",
+            "CONSOLE_AGENT_INSTALLER": "netapp-console-agent-4.13.0",
+        },
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+    )
+    assert result.returncode == 1
+    assert "no installer uploaded" in result.stderr
+
+
+def test_remote_script_empty_url_moves_the_uploaded_file(tmp_path: Path) -> None:
+    (tmp_path / "netapp-console-agent-4.13.0").write_text("x")
+    work = tmp_path / "work"
+    work.mkdir()
+    block = _remote_block('if [ -n "${CONSOLE_AGENT_URL_BASE}" ]; then', "\nfi\n")
+    result = subprocess.run(
+        ["bash", "-c", f"set -euo pipefail\n{block}"],
+        env={
+            **os.environ,
+            "HOME": str(tmp_path),
+            "CONSOLE_AGENT_URL_BASE": "",
+            "CONSOLE_AGENT_INSTALLER": "netapp-console-agent-4.13.0",
+        },
+        capture_output=True,
+        text=True,
+        cwd=work,
+    )
+    assert result.returncode == 0, result.stderr
+    assert (work / "netapp-console-agent-4.13.0").is_file()
+    assert not (tmp_path / "netapp-console-agent-4.13.0").exists()
+
+
+def test_readme_documents_the_installer_source() -> None:
+    text = BLUEPRINT_README.read_text()
+    for needle in ("401", "service-manager-2", "openssl dgst -sha256 -verify", "sha256sum -c"):
+        assert needle in text
+    assert "console_agent_signing_key_sha256" in text
+    assert "/opt/application/netapp/service-manager-2/logs/service-manager.log" in text
+    assert "may have\n   been rotated" in text
+    assert "runs on the\nInfraFoundry host" not in text
+    assert "even when a jumphost is set" not in text

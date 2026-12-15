@@ -24,7 +24,9 @@ variables:
   ip_address: "192.0.2.51"
   dhcp_subnet: my-subnet
 
-  # --- Console agent installer (mirrored from the NetApp Support Site) ---
+  # --- Console agent installer ---
+  # Either mirror the installer (all three inputs below), or delete them and set the service
+  # account inputs further down: the latest installer is then downloaded from the Console.
   console_agent_url_base: "http://your-web-server/applications/console-connector"
   console_agent_installer: "netapp-console-agent-CHANGE_ME"
   # sha256sum of the installer, checked on the VM before it runs as root.

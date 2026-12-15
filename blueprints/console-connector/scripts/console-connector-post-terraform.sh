@@ -13,9 +13,14 @@
 # Package variables are injected by InfraFoundry as:
 #   INFRAFOUNDRY_PACKAGE_VARS  - JSON string of all package variables
 #
+# Installer source (Phase 0b): with the three mirror inputs set, the VM downloads the
+# installer from the mirror. With none set, this script fetches the latest installer from
+# the NetApp Console with the service account, verifies it on the host that runs this
+# script (needs openssl and access to the Console) and uploads only the verified file.
+#
 # Prerequisites:
 # - Ubuntu 24.04 VM created and booted with cloud-init
-# - Console agent installer mirrored at console_agent_url_base
+# - Console agent installer mirrored at console_agent_url_base, or service account inputs set
 set -euo pipefail
 
 log() { echo "[$(date +%H:%M:%S)] $*"; }
@@ -135,6 +140,7 @@ wait_for_memtotal() {
 WAIT_ERR=""
 CURL_ERR=""
 AGENT_CERT=""
+INSTALLER_DIR=""
 KNOWN_HOSTS=$(mktemp)
 REMOTE_KNOWN_HOSTS=""
 cleanup() {
@@ -142,6 +148,9 @@ cleanup() {
         restore_balloon || true
     fi
     rm -f "$WAIT_ERR" "$CURL_ERR" "$AGENT_CERT" "$KNOWN_HOSTS"
+    if [ -n "${INSTALLER_DIR}" ]; then
+        rm -rf "${INSTALLER_DIR}"
+    fi
     if [ -n "${REMOTE_KNOWN_HOSTS}" ]; then
         ${JUMP_SSH} ${JUMPHOST} "rm -f '${REMOTE_KNOWN_HOSTS}'" >/dev/null 2>&1 || true
     fi
@@ -176,9 +185,6 @@ fail_host_key() {
 
 DOCKER_VERSION="${docker_version:-27.5.1}"
 INSTALL_ARGS="${console_agent_install_args:-}"
-: "${console_agent_url_base:?required: set console_agent_url_base in the package}"
-: "${console_agent_installer:?required: set console_agent_installer in the package}"
-: "${console_agent_sha256:?required: set console_agent_sha256 in the package}"
 
 # Pinned-key ssh options. With a jumphost the inner hop runs there, so the known_hosts
 # file is staged on the jumphost (mode 0600) and removed on exit.
@@ -237,6 +243,35 @@ echo "  ssh-agent: $(ssh-add -l | wc -l) key(s) loaded"
 WAIT_ERR=$(mktemp)
 CURL_ERR=$(mktemp)
 
+# --- Phase 0b: Choose the installer source, fetching the latest one when no mirror is set ---
+echo ""
+log "--- Phase 0b: Preparing the Console agent installer ---"
+command -v python3 >/dev/null 2>&1 || { echo "ERROR: python3 is required" >&2; exit 1; }
+INSTALLER_DIR=$(mktemp -d)
+# No pipe: the helper's exit code must not be hidden. It reads the package variables from
+# the environment and prints one line: "mirror" or "console <sha256> <installer name>".
+if ! FETCH_RESULT=$(python3 "${SCRIPT_DIR}/console-connector-register.py" --fetch-installer "${INSTALLER_DIR}"); then
+    echo "ERROR: no Console agent installer is available (see above); nothing was sent to the VM" >&2
+    exit 1
+fi
+read -r INSTALLER_SOURCE INSTALLER_SHA256 INSTALLER_NAME <<<"${FETCH_RESULT}"
+if [ "${INSTALLER_SOURCE}" = "console" ]; then
+    if ! [[ "${INSTALLER_SHA256}" =~ ^[0-9a-f]{64}$ ]] || ! [[ "${INSTALLER_NAME}" =~ ^netapp-console-agent-[0-9][0-9A-Za-z._-]*$ ]] || [ ! -f "${INSTALLER_DIR}/${INSTALLER_NAME}" ]; then
+        echo "ERROR: the installer helper returned an unexpected result" >&2
+        exit 1
+    fi
+    EFFECTIVE_URL_BASE=""
+    echo "  Installer: ${INSTALLER_NAME} (downloaded from the NetApp Console and verified)"
+elif [ "${INSTALLER_SOURCE}" = "mirror" ]; then
+    EFFECTIVE_URL_BASE="${console_agent_url_base}"
+    INSTALLER_NAME="${console_agent_installer}"
+    INSTALLER_SHA256="${console_agent_sha256}"
+    echo "  Installer: ${INSTALLER_NAME} (from the mirror ${EFFECTIVE_URL_BASE})"
+else
+    echo "ERROR: the installer helper returned an unexpected result" >&2
+    exit 1
+fi
+
 # --- Phase 1: Wait for SSH, then cloud-init ---
 echo ""
 log "--- Phase 1: Waiting for VM to be reachable ---"
@@ -267,6 +302,10 @@ if [ ! -f "${REMOTE_SCRIPT}" ]; then
 fi
 # Into the VM user's home, not a shared /tmp path.
 remote_upload "${REMOTE_SCRIPT}" "${ip_address}" "console-connector-install-remote.sh"
+if [ "${INSTALLER_SOURCE}" = "console" ]; then
+    log "Uploading the verified installer ${INSTALLER_NAME}"
+    remote_upload "${INSTALLER_DIR}/${INSTALLER_NAME}" "${ip_address}" "${INSTALLER_NAME}"
+fi
 
 # --- Phase 3a: Give the VM its full memory for the installer (balloon only) ---
 if balloon_enabled; then
@@ -280,7 +319,7 @@ fi
 # --- Phase 3: Install Docker and the Console agent ---
 echo ""
 log "--- Phase 3: Installing Docker ${DOCKER_VERSION} and the Console agent ---"
-remote_cmd_long "${ip_address}" "DOCKER_VERSION='${DOCKER_VERSION}' CONSOLE_AGENT_URL_BASE='${console_agent_url_base}' CONSOLE_AGENT_INSTALLER='${console_agent_installer}' CONSOLE_AGENT_SHA256='${console_agent_sha256}' CONSOLE_AGENT_INSTALL_ARGS='${INSTALL_ARGS}' bash ~/console-connector-install-remote.sh"
+remote_cmd_long "${ip_address}" "DOCKER_VERSION='${DOCKER_VERSION}' CONSOLE_AGENT_URL_BASE='${EFFECTIVE_URL_BASE}' CONSOLE_AGENT_INSTALLER='${INSTALLER_NAME}' CONSOLE_AGENT_SHA256='${INSTALLER_SHA256}' CONSOLE_AGENT_INSTALL_ARGS='${INSTALL_ARGS}' bash ~/console-connector-install-remote.sh"
 
 if [ "${BALLOON_RAISED}" -eq 1 ]; then
     log "Restoring the configured balloon (${BALLOON} MiB)"
