@@ -71,6 +71,17 @@ A destroy-time handler that looks something up by address would miss it after th
 - A deployment recorded before this change has no recorded value; one apply records it. Until then the connector destroy says so and writes a warning to remove the agent in the Console under Agents > Manage agents.
 - An `infra apply` between the configuration change and the destroy records the new address, the same way the first-boot warning above stops after an apply.
 
+## Re-plan after every phase
+
+After every phase, run a full plan for the environment, with no `--provider` filter, and apply anything it still shows before you start the next phase:
+
+```bash
+foundry infra plan --env <env>
+foundry infra apply --env <env>
+```
+
+An address often appears in several providers: a DHCP reservation, a DNS override, a firewall alias or a monitoring target can all hold the same one. A provider-scoped apply, such as `--provider fw-b`, changes only that provider and leaves the others pointing at the old address. A stale DNS override, for example, can leave a cluster unable to reach a VM by name at the new address 192.0.2.10, and that surfaces as an unrelated timeout. The full plan shows every provider that still disagrees with the configuration.
+
 ## Finish
 
 Run the next `plan` and `apply` **without** `--connect-address`. A clean plan confirms the configuration, the tags and the device agree.
