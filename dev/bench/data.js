@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797336177051,
+  "lastUpdate": 1797343075542,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -11974,6 +11974,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00000639352305283872",
             "extra": "mean: 93.71047329258525 usec\nrounds: 11289"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1fdc2ee8efb1906b670a01d93d85d062bb8e992f",
+          "message": "fix: let certs issue reinstall on a rebuilt target (merges PR #1953, addresses #1952)\n\nAfter a device was destroyed and redeployed at the same address, the\nrecorded install of its previous Let's Encrypt certificate kept every\nswitching client (ONTAP, GL.iNet, MikroTik, OMV) on CA and host-name\nvalidation, so neither plan nor the certificate installer could reach the\nnew device's self-signed certificate, and a correct tls_fingerprint pin\nwas ignored.\n\n`certs issue --target-rebuilt NAME...` clears the install record of the\nnamed certificates and stores that before installing, so the install\nconnects with the configured trust (tls_fingerprint, ca_bundle or\nverify_ssl). Once installed, the client switches back to CA validation.\nThe flag requires names and never trusts less than the configuration.\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T13:57:07Z",
+          "tree_id": "cce84d637596924b7c22c4acbd3aff854306b368",
+          "url": "https://github.com/endavis/infrafoundry/commit/1fdc2ee8efb1906b670a01d93d85d062bb8e992f"
+        },
+        "date": 1797343074639,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 50.696540798178034,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00031413416339760446",
+            "extra": "mean: 19.72521170588307 msec\nrounds: 51"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 8148.812346293414,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000008535654428236691",
+            "extra": "mean: 122.71726940121061 usec\nrounds: 8801"
           }
         ]
       }
