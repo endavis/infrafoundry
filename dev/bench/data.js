@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797263814713,
+  "lastUpdate": 1797326691146,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -11822,6 +11822,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000004728232905716308",
             "extra": "mean: 76.85466404849967 usec\nrounds: 13877"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2030112b73faf8ce263ba346a6312d013e634cc7",
+          "message": "chore(deps): Bump pip-licenses from 5.5.5 to 6.0.1 (merges PR #1938)\n\nBumps [pip-licenses](https://github.com/raimon49/pip-licenses) from 5.5.5 to 6.0.1.\n- [Release notes](https://github.com/raimon49/pip-licenses/releases)\n- [Changelog](https://github.com/poetry-in-the-code/pip-licenses/blob/master/CHANGELOG.md)\n- [Commits](https://github.com/raimon49/pip-licenses/compare/v-5.5.5...v-6.0.1)\n\n---\nupdated-dependencies:\n- dependency-name: pip-licenses\n  dependency-version: 6.0.1\n  dependency-type: direct:production\n  update-type: version-update:semver-major\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-15T09:24:07Z",
+          "tree_id": "76b8e7107d81af6b734edf1d8576c439a074ebd0",
+          "url": "https://github.com/endavis/infrafoundry/commit/2030112b73faf8ce263ba346a6312d013e634cc7"
+        },
+        "date": 1797326690181,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 61.40657126007963,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0003576098149473555",
+            "extra": "mean: 16.28490207936588 msec\nrounds: 63"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 9434.485570446248,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000010956612215909698",
+            "extra": "mean: 105.99412045660696 usec\nrounds: 10510"
           }
         ]
       }
