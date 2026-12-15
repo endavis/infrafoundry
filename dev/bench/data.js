@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797347890601,
+  "lastUpdate": 1797351576284,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -12050,6 +12050,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000012765308350554897",
             "extra": "mean: 95.24607007313307 usec\nrounds: 11488"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ed2d79c782f7a912e281f76d1d02fc6b30c54903",
+          "message": "fix: remove console registrations on destroy after a device's address changed (merges PR #1956, addresses #1954)\n\nThe console-connector and ontap-cluster destroys looked up Console agents\nonly by the address configured now. After a re-IP they found nothing, the\nconnector destroy reported \"nothing to do\", and the old entries stayed.\n\n- A blueprint input marked `recorded: true` has its configured value stored\n  on the VM's CREATING row (`recorded_inputs`), next to the ADR-0056\n  `guest_addresses`. The destroy workflow passes both to every resource of\n  the package as `package_variables[\"deployed_inputs\"]`.\n- Connector destroy: no agent at the configured address -> delete the agents\n  at the recorded address that are not active; an active agent is never\n  removed by the fallback. When nothing is removed it names every address it\n  searched and writes a warning.\n- ONTAP removal: when the configured agent address has no agent, it uses\n  the recorded one (same one-active-agent rule) and also matches the\n  recorded cluster address. Discovery never falls back.\n- `recorded: true` on the connector's `ip_address` and ontap-cluster's\n  `console_agent_address`; docs and ADR 0056 updated.\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T16:18:50Z",
+          "tree_id": "6f2695d71ff457ce09824652c88a10a4890a3725",
+          "url": "https://github.com/endavis/infrafoundry/commit/ed2d79c782f7a912e281f76d1d02fc6b30c54903"
+        },
+        "date": 1797351575043,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 91.55710158337389,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0005114019882308676",
+            "extra": "mean: 10.922145663265436 msec\nrounds: 98"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 13325.743749364909,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000007262768227832377",
+            "extra": "mean: 75.04271572441567 usec\nrounds: 14398"
           }
         ]
       }
