@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797327144382,
+  "lastUpdate": 1797334014667,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -11898,6 +11898,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.0000067471287620862696",
             "extra": "mean: 95.06454796590519 usec\nrounds: 11258"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "436ef9bc80bc88b00f5dc088645d66d0c7a7e93c",
+          "message": "fix: resolve secret:// values behind package. references (merges PR #1950, addresses #1949)\n\nresolve_package_secret() returned the raw package secrets value, so a\nsecret:// URI reached its callers unresolved (the aiqum manager sent it\nas the ONTAP password). It now resolves URI values through the\nenvironment's SecretRefLookup and names only the reference on failure.\nThe kubernetes validator skips the offline base64 check for URI values,\nand plan-time validation checks the URI's backend offline.\n\nAddresses #1949\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T11:26:06Z",
+          "tree_id": "053c796bcb13a9ff3b85c2453a4ddd90e80e87c9",
+          "url": "https://github.com/endavis/infrafoundry/commit/436ef9bc80bc88b00f5dc088645d66d0c7a7e93c"
+        },
+        "date": 1797334013674,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 64.93510886285992,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0008303972044658499",
+            "extra": "mean: 15.399989582091191 msec\nrounds: 67"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 9866.415860131474,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00001962560723501905",
+            "extra": "mean: 101.35392772575416 usec\nrounds: 11401"
           }
         ]
       }
