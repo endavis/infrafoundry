@@ -109,6 +109,14 @@ case "${CERT_EXPORT}" in
         ;;
 esac
 
+# Local runs only: a jumphost cannot see the operator's config repo. Fails when the path is
+# outside this config repo and its directory is missing (#1957).
+if [ -n "${CERT_EXPORT}" ] && [ -z "${INFRAFOUNDRY_ON_JUMPHOST:-}" ] && [ -n "${INFRAFOUNDRY_CONFIG_DIR:-}" ]; then
+    python3 "${SCRIPT_DIR}/aiqum-cert-export.py" check-out --out "${CERT_EXPORT}" \
+        --config-dir "${INFRAFOUNDRY_CONFIG_DIR}" \
+        --warnings-file "${INFRAFOUNDRY_WARNINGS_FILE:-}" || exit 1
+fi
+
 if ! ssh-add -l >/dev/null 2>&1; then
     rc=$?
     if [ $rc -eq 1 ]; then

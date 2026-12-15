@@ -26,6 +26,7 @@ def _has_guard(text: str, token: str) -> bool:
 # guarded by an INFRAFOUNDRY_ON_JUMPHOST check in the script.
 JUMPHOST_GUARDED: set[tuple[str, str]] = {
     ("k3s-cluster/scripts/oci/k3s-post-terraform.sh", "INFRAFOUNDRY_CONFIG_DIR"),
+    ("aiqum/scripts/aiqum-post-terraform.sh", "INFRAFOUNDRY_CONFIG_DIR"),
 }
 
 

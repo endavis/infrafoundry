@@ -235,7 +235,10 @@ the two match does it write the PEM (atomically, mode 0644). A mismatch fails th
 names both fingerprints. With `jumphost` set, the script runs on the jumphost, so the framework
 copies the file back to the same path after the run succeeds. That copy is not atomic and a
 failure is only a warning, so a stale file would then fail the provider with an untrusted
-certificate error. Every AIQUM rebuild generates a new certificate and rewrites that
+certificate error. Phase 0 checks the path first on a local run (not with `jumphost`): a path outside this
+config repo whose directory does not exist fails before the install, naming `aiqum_cert_export`
+and `provider_settings.aiqum.ca_bundle`, and an existing directory outside the repo only warns.
+Every AIQUM rebuild generates a new certificate and rewrites that
 file, so it changes in the config repo each time.
 
 Entries left behind by a destroy done before this existed must be removed once by hand:

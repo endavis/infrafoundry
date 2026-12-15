@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import json
 import os
 import shutil
 import socket
@@ -273,3 +274,84 @@ def test_helper_is_python39_compatible() -> None:
     assert "get_server_certificate" not in text
     tree = ast.parse(text, feature_version=(3, 9))
     assert not [n for n in ast.walk(tree) if isinstance(n, ast.Match)]
+
+
+# --- check-out preflight (#1957) ---
+
+
+def _env_dir(tmp_path: Path) -> Path:
+    env = tmp_path / "repo" / "envs" / "test"
+    env.mkdir(parents=True)
+    return env
+
+
+def test_check_out_under_repo_passes_even_when_parent_missing(tmp_path: Path) -> None:
+    env = _env_dir(tmp_path)
+    out = tmp_path / "repo" / "envs" / "test" / "certs" / "aiqum.pem"
+    ce.check_out(out, str(env))
+    assert not out.parent.exists()
+
+
+def test_check_out_outside_repo_missing_parent_fails(tmp_path: Path) -> None:
+    env = _env_dir(tmp_path)
+    out = tmp_path / "elsewhere" / "certs" / "aiqum.pem"
+    with pytest.raises(ce.ExportError) as err:
+        ce.check_out(out, str(env))
+    assert str(out) in str(err.value)
+    assert "aiqum_cert_export" in str(err.value)
+    assert "provider_settings.aiqum.ca_bundle" in str(err.value)
+
+
+def test_check_out_outside_repo_existing_parent_warns(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env = _env_dir(tmp_path)
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    warnings = tmp_path / "warnings.jsonl"
+    ce.check_out(other / "aiqum.pem", str(env), str(warnings))
+    assert "WARNING" in capsys.readouterr().err
+    line = json.loads(warnings.read_text().splitlines()[0])
+    assert line["source"] == "aiqum-cert-export"
+    assert "outside the config repo" in line["message"]
+
+
+def test_check_out_unknown_config_dir(tmp_path: Path) -> None:
+    with pytest.raises(ce.ExportError):
+        ce.check_out(tmp_path / "missing" / "a.pem")
+    (tmp_path / "there").mkdir()
+    ce.check_out(tmp_path / "there" / "a.pem")
+
+
+def test_check_out_parent_is_a_file_fails(tmp_path: Path) -> None:
+    env = _env_dir(tmp_path)
+    blocker = env / "certs"
+    blocker.write_text("x")
+    with pytest.raises(ce.ExportError, match="not a directory"):
+        ce.check_out(blocker / "a.pem", str(env))
+
+
+def test_check_out_symlinked_repo_counts_as_inside(tmp_path: Path) -> None:
+    env = _env_dir(tmp_path)
+    link = tmp_path / "link"
+    link.symlink_to(tmp_path / "repo")
+    ce.check_out(link / "envs" / "test" / "certs" / "a.pem", str(link / "envs" / "test"))
+    assert env.exists()
+
+
+def test_main_check_out_exit_codes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    env = _env_dir(tmp_path)
+    ok = ["check-out", "--out", str(env / "certs" / "a.pem"), "--config-dir", str(env)]
+    assert ce.main(ok) == 0
+    bad = ["check-out", "--out", str(tmp_path / "nope" / "a.pem"), "--config-dir", str(env)]
+    assert ce.main(bad) == 1
+    assert "ERROR:" in capsys.readouterr().err
+    assert ce.main(["check-out", "--out", "relative.pem"]) == 1
+
+
+def test_post_terraform_checks_the_export_path_in_phase_0_on_local_runs() -> None:
+    text = (ROOT / "blueprints" / "aiqum" / "scripts" / "aiqum-post-terraform.sh").read_text()
+    call = text.index('aiqum-cert-export.py" check-out')
+    assert text.index("Phase 0") < call < text.index("--- Phase 1")
+    guard = text[text.rindex("if [", 0, call) : call]
+    assert '-z "${INFRAFOUNDRY_ON_JUMPHOST:-}"' in guard
