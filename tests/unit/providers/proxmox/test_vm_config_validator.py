@@ -467,3 +467,36 @@ class TestImportIdValidation:
             for c in report.add_check.call_args_list
             if c.kwargs["check_name"].endswith("_import_id")
         ]
+
+
+class TestStartedValidation:
+    """``started`` is the declared power state of OVA and disk-image VMs (#1946)."""
+
+    @staticmethod
+    def _checks(report: MagicMock) -> list[Any]:
+        return [
+            c
+            for c in report.add_check.call_args_list
+            if c.kwargs["check_name"].endswith("_started")
+        ]
+
+    def test_non_bool_is_an_error(self, validator: VMConfigValidator, report: MagicMock) -> None:
+        vm = _vm(ova_source="/x/a.ova", started="yes")
+        validator.validate(ProxmoxConfigContext(vms=[vm]))
+        checks = self._checks(report)
+        assert len(checks) == 1
+        assert checks[0].kwargs["level"] == ValidationLevel.ERROR
+
+    def test_on_cloned_vm_is_a_warning(
+        self, validator: VMConfigValidator, report: MagicMock
+    ) -> None:
+        validator.validate(ProxmoxConfigContext(vms=[_vm(clone="100", started=True)]))
+        checks = self._checks(report)
+        assert len(checks) == 1
+        assert checks[0].kwargs["level"] == ValidationLevel.WARNING
+
+    def test_false_on_ova_vm_is_clean(
+        self, validator: VMConfigValidator, report: MagicMock
+    ) -> None:
+        validator.validate(ProxmoxConfigContext(vms=[_vm(ova_source="/x/a.ova", started=False)]))
+        assert not self._checks(report)

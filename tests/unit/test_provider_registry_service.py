@@ -109,8 +109,8 @@ class TestProviderRegistryService:
         # We expect register to be called for OPNsenseDirectRunner, TerraformRunner,
         # OpenTofuRunner, AnsibleRunner, PyInfraRunner, HostRunner, MikroTikRestRunner,
         # OpenWrtAnsibleRunner, QnapRestRunner, OntapRestRunner, AiqumRestRunner,
-        # ProxmoxCorosyncRunner
-        assert mock_registry.register.call_count == 12
+        # ProxmoxCorosyncRunner, ProxmoxOvaPowerRunner
+        assert mock_registry.register.call_count == 13
 
     def test_register_experimental_runners(self, tmp_path: Path) -> None:
         """Test that experimental runners are registered when enabled."""
@@ -128,8 +128,8 @@ class TestProviderRegistryService:
         # We expect register to be called for OPNsenseDirectRunner, TerraformRunner,
         # OpenTofuRunner, AnsibleRunner, PyInfraRunner, HostRunner, MikroTikRestRunner,
         # OpenWrtAnsibleRunner, QnapRestRunner, OntapRestRunner, AiqumRestRunner,
-        # ProxmoxCorosyncRunner, PulumiRunner
-        assert mock_registry.register.call_count == 13
+        # ProxmoxCorosyncRunner, ProxmoxOvaPowerRunner, PulumiRunner
+        assert mock_registry.register.call_count == 14
 
     def test_both_iac_runners_registered(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
