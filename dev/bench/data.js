@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797351576284,
+  "lastUpdate": 1797352484544,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -12088,6 +12088,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000007262768227832377",
             "extra": "mean: 75.04271572441567 usec\nrounds: 14398"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cec4496f77fa743fbcf6356c307d9703f7279b89",
+          "message": "docs: re-plan the whole environment after every re-ip phase (merges PR #1959, addresses #1958)\n\nAdd a step to the renumbering guide: run a full infra plan without a\nprovider filter after each phase and apply what it shows before the\nnext phase, because an address appears in several providers.\n\nAddresses #1958\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T16:33:56Z",
+          "tree_id": "9fc70929bf83917cc4f9ba3b36782dc8e6a8f6d7",
+          "url": "https://github.com/endavis/infrafoundry/commit/cec4496f77fa743fbcf6356c307d9703f7279b89"
+        },
+        "date": 1797352483251,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 79.86840750310792,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00031381667236595465",
+            "extra": "mean: 12.520595204819715 msec\nrounds: 83"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 11435.623611785522,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000007889746461918433",
+            "extra": "mean: 87.44604001913832 usec\nrounds: 12544"
           }
         ]
       }
