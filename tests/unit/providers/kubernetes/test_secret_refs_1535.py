@@ -380,6 +380,17 @@ class TestPackageRefs:
         )
         assert _errors(_validate([res], {})) == []
 
+    def test_data_secrets_uri_value_skips_base64_check_offline(self) -> None:
+        res = _pkg(
+            _secret(data_secrets={"tls": "package.key"}),
+            "kubernetes/example-app",
+            {"key": "secret://env_secrets/app/tls"},
+        )
+        with patch("subprocess.run") as run:
+            errors = _errors(_validate([res], {"app": {"tls": "!!not base64!!"}}))
+        assert errors == []
+        run.assert_not_called()
+
     def test_data_secrets_base64_validation_value_free(self) -> None:
         bad = "!!not base64!!"
         res = _pkg(

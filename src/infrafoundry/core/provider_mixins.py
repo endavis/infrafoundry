@@ -868,7 +868,9 @@ class TerraformGeneratorMixin:
                         # Resolved from the producer's Terraform outputs by the runner (#1536).
                         continue
                     if is_package_ref(ref):
-                        value = resolve_package_secret(resource, ref)  # KeyError, no value
+                        value = resolve_package_secret(
+                            resource, ref, lookup=lookup
+                        )  # KeyError, no value
                         result[f"TF_VAR_{secret_ref_tf_var(ref, resource)}"] = value
                         continue
                     tf_name = secret_ref_tf_var(ref, resource)

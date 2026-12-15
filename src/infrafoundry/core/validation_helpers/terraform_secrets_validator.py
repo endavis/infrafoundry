@@ -17,7 +17,11 @@ from __future__ import annotations
 
 from infrafoundry.core.config.models import EnvironmentConfig
 from infrafoundry.core.exceptions import InvalidConfigurationError
-from infrafoundry.core.package_secret_refs import is_package_ref, package_ref_problem
+from infrafoundry.core.package_secret_refs import (
+    is_package_ref,
+    package_ref_problem,
+    package_secret_raw,
+)
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.provider_mixins import is_output_ref
 from infrafoundry.core.secrets.secret_manager import SecretManager
@@ -130,6 +134,23 @@ def validate_terraform_secrets_references(
                     check_name=check_name,
                     passed=False,
                     message=problem,
+                    level=ValidationLevel.ERROR,
+                )
+            continue
+
+        package_uri_problems = [
+            f"Secret reference '{ref}' on resource '{resource.name}': '{raw}': {problem}"
+            for ref in refs
+            if is_package_ref(ref)
+            and is_secret_uri(raw := package_secret_raw(resource, ref))
+            and (problem := SecretRefLookup(env_config).problem(raw)) is not None
+        ]
+        if package_uri_problems:
+            for message in package_uri_problems:
+                report.add_check(
+                    check_name=check_name,
+                    passed=False,
+                    message=message,
                     level=ValidationLevel.ERROR,
                 )
             continue

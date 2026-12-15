@@ -6,17 +6,24 @@ from typing import Any
 
 import pytest
 
+from infrafoundry.core.config.models import EnvironmentConfig
 from infrafoundry.core.package_secret_refs import (
     is_package_ref,
     package_ref_key,
     package_ref_problem,
+    package_secret_raw,
     package_secret_var_name,
     package_var_slug,
     resolve_package_secret,
 )
 from infrafoundry.core.provider import ResourceConfig
+from infrafoundry.secrets.environment import SecretRefLookup
 
 _PLACEHOLDER = "not-a-real-secret"
+
+
+def _lookup(secrets: dict[str, Any] | None = None) -> SecretRefLookup:
+    return SecretRefLookup(EnvironmentConfig(name="test", secrets=secrets or {}))
 
 
 def _res(
@@ -59,8 +66,8 @@ class TestParsing:
 class TestResolution:
     def test_resolves_flat_and_nested_keys(self) -> None:
         res = _res({"admin_token": _PLACEHOLDER, "db": {"password": "x-1"}})
-        assert resolve_package_secret(res, "package.admin_token") == _PLACEHOLDER
-        assert resolve_package_secret(res, "package.db.password") == "x-1"
+        assert resolve_package_secret(res, "package.admin_token", lookup=_lookup()) == _PLACEHOLDER
+        assert resolve_package_secret(res, "package.db.password", lookup=_lookup()) == "x-1"
         assert package_ref_problem(res, "package.admin_token") is None
 
     def test_non_package_resource(self) -> None:
@@ -70,7 +77,7 @@ class TestResolution:
         assert "package.admin_token" in problem
         assert "app-admin" in problem
         with pytest.raises(KeyError):
-            resolve_package_secret(res, "package.admin_token")
+            resolve_package_secret(res, "package.admin_token", lookup=_lookup())
 
     def test_missing_secrets_file(self) -> None:
         problem = package_ref_problem(_res(None), "package.admin_token")
@@ -105,3 +112,47 @@ class TestResourceModel:
         assert _PLACEHOLDER not in repr(res)
         assert _PLACEHOLDER not in str(res)
         assert _PLACEHOLDER not in res.model_dump_json()
+
+
+class TestSecretUriValues:
+    """A ``secret://`` value behind a ``package.`` ref resolves through the lookup (#1949)."""
+
+    def test_flat_uri_value_resolves(self) -> None:
+        res = _res({"admin_token": "secret://env_secrets/app/token"})
+        value = resolve_package_secret(
+            res, "package.admin_token", lookup=_lookup({"app": {"token": _PLACEHOLDER}})
+        )
+        assert value == _PLACEHOLDER
+
+    def test_nested_uri_value_resolves(self) -> None:
+        res = _res({"db": {"password": "secret://env_secrets/app/token"}})
+        value = resolve_package_secret(
+            res, "package.db.password", lookup=_lookup({"app": {"token": _PLACEHOLDER}})
+        )
+        assert value == _PLACEHOLDER
+
+    def test_unresolvable_uri_names_ref_and_uri_not_value(self) -> None:
+        res = _res({"admin_token": "secret://env_secrets/app/missing"})
+        with pytest.raises(KeyError) as exc:
+            resolve_package_secret(
+                res, "package.admin_token", lookup=_lookup({"app": {"token": _PLACEHOLDER}})
+            )
+        message = str(exc.value.args[0])
+        assert "package.admin_token" in message
+        assert "secret://env_secrets/app/missing" in message
+        assert _PLACEHOLDER not in message
+
+    def test_malformed_uri_raises_keyerror(self) -> None:
+        res = _res({"admin_token": "secret://"})
+        with pytest.raises(KeyError) as exc:
+            resolve_package_secret(res, "package.admin_token", lookup=_lookup())
+        assert "package.admin_token" in str(exc.value.args[0])
+
+    def test_raw_returns_the_uri_unresolved(self) -> None:
+        res = _res({"admin_token": "secret://env_secrets/app/token", "plain": _PLACEHOLDER})
+        assert package_secret_raw(res, "package.admin_token") == "secret://env_secrets/app/token"
+        assert package_secret_raw(res, "package.plain") == _PLACEHOLDER
+
+    def test_raw_raises_on_a_missing_key(self) -> None:
+        with pytest.raises(KeyError):
+            package_secret_raw(_res({"a": _PLACEHOLDER}), "package.b")

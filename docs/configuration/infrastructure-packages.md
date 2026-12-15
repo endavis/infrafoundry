@@ -303,6 +303,11 @@ prefix:
   `secrets.yaml` values count, not manifest variables or defaults. `package` is a reserved
   prefix, so a top-level env secrets key named `package` cannot be referenced.
   Unprefixed and `outputs.` references behave as before.
+- **`secret://` values:** a value in the package's `secrets.yaml` may itself be a
+  `secret://<backend>/<key>` URI. The reference resolves to the secret behind it, through
+  the environment's configured backends. `infra plan` checks the backend offline and
+  reports a URI whose backend is not configured; an unresolvable URI at apply fails naming
+  the reference and URI, never a value.
 - **Checking:** `foundry infra doctor --env <env> -p <package>` lists where each reference
   resolves from and fails on one that does not. See
   [Secret Sources](../usage/validation.md#secret-sources).

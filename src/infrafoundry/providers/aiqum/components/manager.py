@@ -222,16 +222,25 @@ class AiqumManager:
         if self._resolve_password is not None:
             return self._resolve_password(env_name, resource, ref)
         from infrafoundry.core.config import ConfigManager
-        from infrafoundry.core.package_secret_refs import is_package_ref, resolve_package_secret
+        from infrafoundry.core.package_secret_refs import (
+            is_package_ref,
+            package_secret_raw,
+            resolve_package_secret,
+        )
         from infrafoundry.secrets.environment import SecretRefLookup
+        from infrafoundry.secrets.resolver import is_secret_uri
 
         try:
             if is_package_ref(ref):
-                return resolve_package_secret(resource, ref)
+                raw = package_secret_raw(resource, ref)
+                if not is_secret_uri(raw):
+                    return raw
             env_config = ConfigManager(self.config_dir).load_environment(env_name)
             if env_config is None:
                 raise AiqumError(f"environment '{env_name}' is not configured")
             with SecretRefLookup(env_config) as lookup:
+                if is_package_ref(ref):
+                    return resolve_package_secret(resource, ref, lookup=lookup)
                 return lookup.lookup(ref)
         except KeyError as exc:
             raise AiqumError(str(exc.args[0]) if exc.args else "unresolved secret") from None
