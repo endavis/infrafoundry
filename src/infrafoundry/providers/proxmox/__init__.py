@@ -50,8 +50,11 @@ if TYPE_CHECKING:
     from .corosync.manager import CorosyncApplyResult, CorosyncManager
     from .corosync.plan import CorosyncPlan
     from .corosync.spec import CorosyncSpec
+    from .ova_power import OvaPowerApplyResult, OvaPowerPlan
 
 logger = logging.getLogger(__name__)
+
+_OVA_POWER_SKIPPED = "OVA power state skipped: no Proxmox API credentials in the environment config"
 
 
 def _customized_image_filename(filename: str) -> str:
@@ -950,6 +953,84 @@ class ProxmoxProvider(
 
     def generate_proxmox_corosync(self, resources: list[ResourceConfig]) -> None:
         """Dispatch hook for ``ProxmoxCorosyncRunner``; the runner works from the API and SSH."""
+
+    def generate_proxmox_ova_power(self, resources: list[ResourceConfig]) -> None:
+        """Dispatch hook for ``ProxmoxOvaPowerRunner``; the runner works from the API (#1946)."""
+
+    @staticmethod
+    def _ova_power_vms(
+        resources: list[ResourceConfig], target_resources: list[str] | None
+    ) -> list[ResourceConfig]:
+        """Return the OVA and disk-image VMs in scope."""
+        return [
+            r
+            for r in resources
+            if r.type == "vm"
+            and _imports_disk(r)
+            and (not target_resources or r.name in target_resources)
+        ]
+
+    def ova_power_plan(
+        self,
+        env_name: str,
+        resources: list[ResourceConfig],
+        *,
+        target_resources: list[str] | None = None,
+    ) -> "OvaPowerPlan":
+        """Plan the starts of stopped OVA VMs; called by ``ProxmoxOvaPowerRunner``.
+
+        Args:
+            env_name: Environment name.
+            resources: This provider's resources.
+            target_resources: Restrict to these resource names.
+        """
+        from .ova_power import OvaPowerPlan, plan_ova_power
+
+        vms = self._ova_power_vms(resources, target_resources)
+        if not vms:
+            return OvaPowerPlan()
+        client = self._api_client()
+        if client is None:
+            return OvaPowerPlan(warnings=[_OVA_POWER_SKIPPED])
+        logger.debug("ova power plan for %d VM(s) in %s", len(vms), env_name)
+        return plan_ova_power(client, vms)
+
+    def ova_power_apply(
+        self,
+        env_name: str,
+        resources: list[ResourceConfig],
+        *,
+        target_resources: list[str] | None = None,
+    ) -> "OvaPowerApplyResult":
+        """Start the stopped OVA VMs; called by ``ProxmoxOvaPowerRunner``.
+
+        Args:
+            env_name: Environment name.
+            resources: This provider's resources.
+            target_resources: Restrict to these resource names.
+        """
+        from .ova_power import OvaPowerApplyResult, apply_ova_power
+
+        vms = self._ova_power_vms(resources, target_resources)
+        if not vms:
+            return OvaPowerApplyResult()
+        client = self._api_client()
+        if client is None:
+            return OvaPowerApplyResult(warnings=[_OVA_POWER_SKIPPED])
+        logger.debug("ova power apply for %d VM(s) in %s", len(vms), env_name)
+        return apply_ova_power(client, vms)
+
+    def ova_power_destroy(
+        self,
+        env_name: str,
+        resources: list[ResourceConfig],
+        *,
+        target_resources: list[str] | None = None,
+    ) -> "OvaPowerApplyResult":
+        """Do nothing: Terraform's destroy provisioner already stops and purges the VM."""
+        from .ova_power import OvaPowerApplyResult
+
+        return OvaPowerApplyResult()
 
     @staticmethod
     def _corosync_spec(

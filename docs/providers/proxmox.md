@@ -136,6 +136,30 @@ The first apply after upgrading adds the two helper resources per existing VM an
 replaces none. Its `qm set` needs SSH to the node, and it sets the flag to the
 configured value, so an `onboot` flag set by hand outside the config is reset.
 
+#### Power state
+
+Terraform has no power state for these VMs, so the `proxmox_ova_power` runner
+reconciles it through the Proxmox API (`VM.PowerMgmt` on the API token). `started`
+is the declared state:
+
+- `started: true` or no setting: the VM should be running. If `oncreate` is set
+  and `started` is not, a truthy `oncreate` means running and `oncreate: false`
+  leaves the VM alone (never started, never stopped).
+- `started: false`: the VM should be stopped. This is the only way a VM is
+  shut down, and it is a graceful `shutdown`, never a forced stop.
+
+`infra plan` shows a stopped VM that should run as
+`proxmox_ova_power: 1 to start: vm1`, and `infra apply` starts it. Nothing is
+rebuilt; `started` is not a replace trigger. A running VM produces no change.
+
+The runner runs before Terraform. Blueprints start their VM in an `on_create`
+role after preparing it while stopped, so a VM created or rebuilt in the same
+apply is left stopped for its bootstrap. A VM with no bootstrap that was just
+created stays stopped until the next apply, whose plan shows `1 to start`.
+
+Upgrading: an existing OVA VM that was left stopped on purpose is started by the
+next apply, unless it sets `started: false` or `oncreate: false`.
+
 ```yaml
 vms:
   - name: fw-test
@@ -147,6 +171,7 @@ vms:
     disk_storage: local-lvm
     disk_size: 16
     serial: true
+    started: true  # default; false shuts the VM down
     network:
       - { bridge: vmbr1, model: e1000 }
       - { bridge: vmbr0, model: e1000, tag: 10 }

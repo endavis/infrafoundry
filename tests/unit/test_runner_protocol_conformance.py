@@ -35,6 +35,7 @@ from infrafoundry.core.runners.opentofu_runner import OpenTofuRunner
 from infrafoundry.core.runners.openwrt_ansible_runner import OpenWrtAnsibleRunner
 from infrafoundry.core.runners.opnsense_direct_runner import OPNsenseDirectRunner
 from infrafoundry.core.runners.proxmox_corosync_runner import ProxmoxCorosyncRunner
+from infrafoundry.core.runners.proxmox_ova_power_runner import ProxmoxOvaPowerRunner
 from infrafoundry.core.runners.pulumi_runner import PulumiRunner
 from infrafoundry.core.runners.pyinfra_runner import PyInfraRunner
 from infrafoundry.core.runners.qnap_rest_runner import QnapRestRunner
@@ -54,6 +55,7 @@ PlanCapable = (
     | OntapRestRunner
     | AiqumRestRunner
     | ProxmoxCorosyncRunner
+    | ProxmoxOvaPowerRunner
 )
 DestroyCapable = (
     TerraformRunner
@@ -66,6 +68,7 @@ DestroyCapable = (
     | OntapRestRunner
     | AiqumRestRunner
     | ProxmoxCorosyncRunner
+    | ProxmoxOvaPowerRunner
 )
 
 
@@ -122,6 +125,7 @@ ALL_RUNNERS = [
     OntapRestRunner,
     AiqumRestRunner,
     ProxmoxCorosyncRunner,
+    ProxmoxOvaPowerRunner,
 ]
 DESTROY_RUNNERS = [
     TerraformRunner,
@@ -134,6 +138,7 @@ DESTROY_RUNNERS = [
     OntapRestRunner,
     AiqumRestRunner,
     ProxmoxCorosyncRunner,
+    ProxmoxOvaPowerRunner,
 ]
 
 
@@ -259,3 +264,10 @@ def test_proxmox_corosync_runner_is_drift_detectable_and_not_managed_set() -> No
     runner = ProxmoxCorosyncRunner()
     assert isinstance(_as_drift_detectable(runner), DriftDetectable)
     assert not isinstance(runner, DispatchesManagedSet)
+
+
+def test_proxmox_ova_power_runner_is_not_drift_detectable() -> None:
+    """Drift detection takes the first DriftDetectable direct runner; this must not be it."""
+    runner = ProxmoxOvaPowerRunner()
+    assert not isinstance(runner, DriftDetectable)
+    assert isinstance(_as_destroyable(runner), Destroyable)

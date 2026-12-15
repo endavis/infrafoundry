@@ -96,6 +96,7 @@ class VMConfigValidator(SpecializedValidator[ProxmoxConfigContext]):
             self._validate_ovmf_efi_disk(name, config)
             self._validate_disk_image(name, config)
             self._validate_disk_size(name, config)
+            self._validate_started(name, config)
             self._validate_import_id(name, resource.import_id, config)
             self._validate_agent_timeout(name, config)
             self._validate_ip_tags(name, config)
@@ -362,6 +363,24 @@ class VMConfigValidator(SpecializedValidator[ProxmoxConfigContext]):
             return
         if isinstance(disk_size, bool) or not isinstance(disk_size, int) or disk_size <= 0:
             self._error(name, "disk_size", "disk_size must be a positive integer (GiB).")
+
+    def _validate_started(self, name: str, config: dict[str, Any]) -> None:
+        """Check ``started`` is a bool and only used on OVA or disk-image VMs (#1946)."""
+        if "started" not in config:
+            return
+        if not isinstance(config["started"], bool):
+            self._error(name, "started", "started must be true or false.")
+            return
+        if "ova_source" not in config and "disk_image_source" not in config:
+            self.report.add_check(
+                check_name=f"proxmox_vm_{name}_started",
+                passed=True,
+                message=(
+                    f"VM '{name}': started only applies to VMs with ova_source or "
+                    "disk_image_source; it is ignored (use oncreate)."
+                ),
+                level=ValidationLevel.WARNING,
+            )
 
     def _validate_import_id(self, name: str, import_id: str | None, config: dict[str, Any]) -> None:
         """Error if import_id is malformed, mismatched, or set on an OVA/disk-image VM."""
