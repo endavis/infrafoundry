@@ -31,8 +31,8 @@ inputs:
     description: "SHA-256 of the mirrored installer; checked on the VM before it runs as root"
     default: ""
   - name: console_agent_signing_key_sha256
-    description: "Optional SHA-256 of the DER public key of the installer signing certificate; when set, a Console download must be signed with exactly that key"
-    default: ""
+    description: "SHA-256 of the DER public key of NetApp's installer signing certificate; a Console download must be signed with exactly that key (default: NetApp's current key; empty disables the pin)"
+    default: "ada8718a7caedb42fabf69c2db84e60687c4787b68d08c03bb6416eb0c2470ab"
 
   # --- VM hardware ---
   - name: template_vmid

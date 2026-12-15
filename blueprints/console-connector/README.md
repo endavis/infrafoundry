@@ -58,8 +58,9 @@ infra apply --env <env> --package console-connector
 ### Installer source (one of two)
 
 The installer must be current: an agent installed from a stale installer cannot reach the
-Console. Its Console login fails with HTTP 401, which the `service-manager-2` container log
-on the VM shows. A mirrored
+Console. Its registration fails with `access_denied / Unauthorized (401)`, which the agent's
+`service-manager-2` log on the VM shows, at
+`/opt/application/netapp/service-manager-2/logs/service-manager.log`. A mirrored
 installer goes stale the same way, so refresh it when NetApp releases a new agent.
 
 | Source | Inputs | Behavior |
@@ -69,8 +70,7 @@ installer goes stale the same way, so refresh it when NetApp releases a new agen
 
 The mirror wins when all three of its inputs are set. A partly set mirror fails and names the
 missing inputs; with neither source complete the run fails and names what is missing. The check
-runs at apply time, so none of these inputs is required at load time. Optional
-`console_agent_signing_key_sha256` (see below) hardens the Console download.
+runs at apply time, so none of these inputs is required at load time. `console_agent_signing_key_sha256` (see below) pins the key of the Console download.
 
 #### Console download
 
@@ -87,9 +87,14 @@ since the whole script then runs there; it needs `openssl`, Python 3 and HTTPS a
 4. Check the SHA-256 against the bundled `.sha256`, check that the signing certificate has the
    NetApp subject (`C=US, ST=California, L=Sunnyvale, O=NetApp, Inc, CN=NetApp, Inc`) and the
    Entrust code-signing issuer (`C=US, O=Entrust, Inc., CN=Entrust Code Signing CA - OVCS2`),
-   and verify the signature with `openssl`. The run logs the SHA-256 of the signing public key;
-   set `console_agent_signing_key_sha256` to it to pin the key, so a certificate renewal with a
-   new key stops the run until you update the pin.
+   and verify the signature with `openssl`. The default of `console_agent_signing_key_sha256`
+   pins NetApp's current installer-signing key (the SHA-256 of its DER public key), and the
+   subject and issuer check stays on as well. When NetApp rotates the key, verification fails
+   closed with a message that names `console_agent_signing_key_sha256` and says the key may have
+   been rotated. Set it to the new key fingerprint, measured from a bundle downloaded through the
+   Console:
+   `openssl x509 -in installer_signing.crt -noout -pubkey | openssl pkey -pubin -outform DER | sha256sum`.
+   An empty value disables the pin.
 5. Upload the installer to the VM. The VM checks the SHA-256 the host computed again before it
    runs the installer as root.
 
@@ -127,7 +132,7 @@ and mirror it.
 | `console_client_id` | `""` | Service account client ID; enables scripted registration |
 | `console_client_secret` | `""` | Service account secret; put it in `secrets.yaml` (SOPS) |
 | `console_admin_email` | `""` | Email of the Console user that administers the agent |
-| `console_agent_signing_key_sha256` | `""` | SHA-256 of the DER public key of the installer signing certificate; when set, a Console download must be signed with that key |
+| `console_agent_signing_key_sha256` | `ada8718a7caedb42fabf69c2db84e60687c4787b68d08c03bb6416eb0c2470ab` | SHA-256 of the DER public key of the installer signing certificate; a Console download must be signed with that key. The default is NetApp's current key; empty disables the pin |
 | `console_account_id` | `""` | Console organization ID; empty: the only account the service account sees |
 | `console_company` | `""` | Company name sent at registration; empty: `vm_name` |
 | `console_site` | `default` | Site name sent at registration |

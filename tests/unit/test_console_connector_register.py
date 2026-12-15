@@ -896,7 +896,8 @@ def test_verify_signature_rejects_wrong_identity(
 def test_verify_signature_rejects_wrong_key_pin(tmp_path: Path, signer: dict[str, Path]) -> None:
     out = _extracted(tmp_path, signer)
     with pytest.raises(
-        reg.RegistrationError, match="does not match console_agent_signing_key_sha256"
+        reg.RegistrationError,
+        match="does not match console_agent_signing_key_sha256; NetApp may have rotated",
     ):
         reg.verify_signature(
             out / INSTALLER, out / f"{INSTALLER}.sig", out / "installer_signing.crt", "0" * 64

@@ -716,8 +716,9 @@ def verify_signature(installer: Path, signature: Path, cert: Path, key_pin: str 
     fingerprint = hashlib.sha256(_openssl(["pkey", "-pubin", "-outform", "DER"], pem)).hexdigest()
     if key_pin and fingerprint != key_pin.lower():
         raise RegistrationError(
-            "the installer signing key does not match console_agent_signing_key_sha256 "
-            f"(key is {fingerprint})"
+            "the installer signing key does not match console_agent_signing_key_sha256; "
+            "NetApp may have rotated its installer signing key. Verify the bundle, then set "
+            f"console_agent_signing_key_sha256 to the new key fingerprint (key is {fingerprint})"
         )
     pubkey = cert.with_name("installer_signing.pub")
     pubkey.write_bytes(pem)

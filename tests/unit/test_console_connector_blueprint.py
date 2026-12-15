@@ -202,9 +202,11 @@ def test_installer_inputs_are_not_required_at_load_time(tmp_path: Path) -> None:
         "console_agent_url_base",
         "console_agent_installer",
         "console_agent_sha256",
-        "console_agent_signing_key_sha256",
     ):
         assert variables[key] == ""
+    assert variables["console_agent_signing_key_sha256"] == (
+        "ada8718a7caedb42fabf69c2db84e60687c4787b68d08c03bb6416eb0c2470ab"
+    )
 
 
 @pytest.mark.parametrize(
@@ -782,5 +784,7 @@ def test_readme_documents_the_installer_source() -> None:
     for needle in ("401", "service-manager-2", "openssl dgst -sha256 -verify", "sha256sum -c"):
         assert needle in text
     assert "console_agent_signing_key_sha256" in text
+    assert "/opt/application/netapp/service-manager-2/logs/service-manager.log" in text
+    assert "may have\n   been rotated" in text
     assert "runs on the\nInfraFoundry host" not in text
     assert "even when a jumphost is set" not in text
