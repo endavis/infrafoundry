@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797359223193,
+  "lastUpdate": 1797373873741,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -12164,6 +12164,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000010258057111124795",
             "extra": "mean: 154.8117004900784 usec\nrounds: 6731"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "063a0eaea02f2cdeaa8aa515e5e295faaa1d547a",
+          "message": "feat: let a script output refuse to create missing parent directories (merges PR #1962, addresses #1960)\n\nA script handler's outputs copy-back always created the destination's\nmissing parent directories (ADR 0006). For a destination in a config repo\nthat had since moved, that silently recreated a stale tree (#1957).\n\nAn outputs entry now takes an optional `create_parent` (default true, so\ntoday's `mkdir -p` stays, and k3s-cluster's ~/.kube outputs keep working).\nWith `create_parent: false` the framework never creates directories:\n- the handler checks the parent on the operator host before the script is\n  dispatched (local and jumphost runs) and fails, aborting unless\n  continue_on_error, with a message naming the destination;\n- the copy-back skips the mkdir and fails if the parent is gone;\n- the jumphost preflight in `infra doctor` reports it as FAIL.\n\nThe aiqum certificate export sets it. ADR 0006 gets an update section.\n\nAddresses #1960\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T22:30:24Z",
+          "tree_id": "d41717adeba8dee2e50738cd35157966e22b1207",
+          "url": "https://github.com/endavis/infrafoundry/commit/063a0eaea02f2cdeaa8aa515e5e295faaa1d547a"
+        },
+        "date": 1797373872557,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 91.44180540917543,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00037001428104522534",
+            "extra": "mean: 10.93591706249993 msec\nrounds: 96"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12780.00904094367,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00001071472024866975",
+            "extra": "mean: 78.24720599150378 usec\nrounds: 14287"
           }
         ]
       }
