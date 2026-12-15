@@ -256,7 +256,9 @@ def _jumphost_preflight(
     targets = targets_by_jumphost(
         resources, all_resources, deployment_state(orchestrator.state_manager, env)
     )
-    outputs = output_checks(handlers, resources)
+    outputs = output_checks(
+        handlers, resources, repo_root=orchestrator.event_manager.config_base_dir
+    )
     failed = False
     for jumphost, keys in jumphosts_to_check(resources).items():
         report = check_jumphost(jumphost, keys, targets.get(jumphost, []))

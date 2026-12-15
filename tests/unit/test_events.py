@@ -6,6 +6,7 @@ import shutil
 import signal
 import stat
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any, Never
@@ -2828,3 +2829,218 @@ class TestScriptHandlerPackageVariableSecretUris:
 
         assert result.success
         assert _FAKE_SECRET not in caplog.text
+
+
+@pytest.mark.unit
+class TestScriptHandlerConfigRepoPaths:
+    """``config_repo_paths`` resolves repo paths on the operator host before dispatch (#1957)."""
+
+    def _handler(
+        self,
+        tmp_path: Path,
+        outputs: list[dict[str, str]] | None = None,
+        names: list[str] | None = None,
+        script_content: str = "#!/bin/bash\necho hi\n",
+    ) -> ScriptHandler:
+        repo = tmp_path / "repo"
+        env_dir = repo / "envs" / "dev"
+        env_dir.mkdir(parents=True, exist_ok=True)
+        script = env_dir / "run.sh"
+        script.write_text(script_content)
+        script.chmod(script.stat().st_mode | stat.S_IEXEC)
+        config: dict[str, Any] = {"script": "run.sh"}
+        if names is not None:
+            config["config_repo_paths"] = names
+        if outputs is not None:
+            config["outputs"] = outputs
+        return ScriptHandler(config, config_base_dir=repo)
+
+    def _context(self, **variables: object) -> EventContext:
+        return EventContext(
+            event_type=EventType.AFTER_APPLY, environment="dev", package_variables=dict(variables)
+        )
+
+    def _jumphost_run(self, calls: list[list[str]]) -> Any:
+        def side_effect(cmd: Any, *_a: Any, **_k: Any) -> MagicMock:
+            calls.append(list(cmd))
+            return MagicMock(returncode=0, stdout=b"", stderr=b"")
+
+        return side_effect
+
+    def test_validate_config(self, tmp_path: Path) -> None:
+        assert self._handler(tmp_path, names=["a"]).validate_config() == []
+        bad = self._handler(tmp_path, names=["a"])
+        bad.config["config_repo_paths"] = "a"
+        assert any("config_repo_paths" in e for e in bad.validate_config())
+        bad.config["config_repo_paths"] = [""]
+        assert any("config_repo_paths" in e for e in bad.validate_config())
+
+    def test_relative_path_resolves_under_repo(self, tmp_path: Path) -> None:
+        handler = self._handler(tmp_path, names=["cert"])
+        resolved = handler._resolve_config_repo_paths({"cert": "envs/dev/certs/a.pem"})
+        assert resolved is not None
+        assert resolved["cert"] == str(
+            (tmp_path / "repo").resolve() / "envs" / "dev" / "certs" / "a.pem"
+        )
+
+    def test_absolute_in_repo_is_kept(self, tmp_path: Path) -> None:
+        handler = self._handler(tmp_path, names=["cert"])
+        inside = (tmp_path / "repo").resolve() / "envs" / "a.pem"
+        resolved = handler._resolve_config_repo_paths({"cert": str(inside)})
+        assert resolved is not None
+        assert resolved["cert"] == str(inside)
+
+    def test_empty_and_unnamed_variables_are_left_alone(self, tmp_path: Path) -> None:
+        handler = self._handler(tmp_path, names=["cert", "missing"])
+        variables = {"cert": "", "other": "/elsewhere/x"}
+        assert handler._resolve_config_repo_paths(variables) == variables
+        no_key = self._handler(tmp_path)
+        assert no_key._resolve_config_repo_paths({"cert": "/elsewhere/x"}) == {
+            "cert": "/elsewhere/x"
+        }
+
+    @pytest.mark.parametrize(
+        "value", ["../outside/a.pem", "envs/../../outside/a.pem", "~/outside/a.pem"]
+    )
+    def test_escape_fails_and_nothing_runs(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str
+    ) -> None:
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+        monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+        handler = self._handler(tmp_path, names=["cert"])
+        with patch("infrafoundry.core.events.handlers.script.subprocess.Popen") as popen:
+            result = handler.execute(self._context(cert=value))
+        assert not result.success
+        assert result.abort
+        assert result.reason is not None
+        assert "cert" in result.reason
+        assert "outside the config repo" in result.reason
+        popen.assert_not_called()
+
+    def test_absolute_outside_with_continue_on_error_does_not_abort(self, tmp_path: Path) -> None:
+        handler = self._handler(tmp_path, names=["cert"])
+        handler.config["continue_on_error"] = True
+        outside = tmp_path / "other" / "a.pem"
+        with patch("infrafoundry.core.events.handlers.script.subprocess.Popen") as popen:
+            result = handler.execute(self._context(cert=str(outside)))
+        assert not result.success
+        assert not result.abort
+        popen.assert_not_called()
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="symlinks need privileges on Windows")
+    def test_symlinked_repo_counts_as_inside(self, tmp_path: Path) -> None:
+        handler = self._handler(tmp_path, names=["cert"])
+        link = tmp_path / "link"
+        link.symlink_to(tmp_path / "repo")
+        handler.config_base_dir = link
+        resolved = handler._resolve_config_repo_paths({"cert": str(link / "envs" / "a.pem")})
+        assert resolved is not None
+        assert resolved["cert"] == str((tmp_path / "repo").resolve() / "envs" / "a.pem")
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="runs a POSIX shell script")
+    def test_script_sees_resolved_path(self, tmp_path: Path) -> None:
+        handler = self._handler(
+            tmp_path,
+            names=["cert"],
+            script_content='#!/bin/bash\nprintf %s "$INFRAFOUNDRY_VAR_cert" > "$OUT_FILE"\n',
+        )
+        out_file = tmp_path / "seen.txt"
+        handler.config["env"] = {"OUT_FILE": str(out_file)}
+        result = handler.execute(self._context(cert="envs/dev/a.pem"))
+        assert result.success
+        assert out_file.read_text() == str((tmp_path / "repo").resolve() / "envs" / "dev" / "a.pem")
+
+    def test_jumphost_outside_fails_before_any_subprocess(self, tmp_path: Path) -> None:
+        handler = self._handler(tmp_path, names=["cert"])
+        context = self._context(cert=str(tmp_path / "other" / "a.pem"), jumphost="jump@host")
+        with (
+            patch("infrafoundry.core.events.handlers.script.subprocess.run") as run,
+            patch("infrafoundry.core.events.handlers.script.subprocess.Popen") as popen,
+        ):
+            result = handler.execute(context)
+        assert not result.success
+        run.assert_not_called()
+        popen.assert_not_called()
+
+    def test_jumphost_stdin_json_carries_resolved_path(self, tmp_path: Path) -> None:
+        handler = self._handler(tmp_path, names=["cert"])
+        context = self._context(cert="envs/dev/a.pem", jumphost="jump@host")
+        fake = _make_fake_process(returncode=0)
+        with (
+            patch(
+                "infrafoundry.core.events.handlers.script.subprocess.run",
+                return_value=MagicMock(returncode=0, stdout="", stderr=""),
+            ),
+            patch("infrafoundry.core.events.handlers.script.subprocess.Popen", return_value=fake),
+        ):
+            result = handler.execute(context)
+        assert result.success
+        parsed = json.loads(fake.stdin.write.call_args[0][0])
+        assert parsed["cert"] == str((tmp_path / "repo").resolve() / "envs" / "dev" / "a.pem")
+
+    # -- outputs ---------------------------------------------------------
+
+    def test_relative_outputs_local_copy(self, tmp_path: Path) -> None:
+        repo = tmp_path / "repo"
+        (repo / "envs" / "dev").mkdir(parents=True)
+        (repo / "envs" / "dev" / "src.txt").write_text("payload")
+        handler = self._handler(
+            tmp_path,
+            names=["cert"],
+            outputs=[{"source": "envs/dev/src.txt", "dest": "envs/dev/certs/{{ cert_name }}"}],
+        )
+        result = handler.execute(self._context(cert="", cert_name="dst.txt"))
+        assert result.success
+        assert (repo / "envs" / "dev" / "certs" / "dst.txt").read_text() == "payload"
+
+    def test_relative_outputs_escape_warns_and_skips(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        warnings_file = tmp_path / "warnings.jsonl"
+        monkeypatch.setenv("INFRAFOUNDRY_WARNINGS_FILE", str(warnings_file))
+        src = tmp_path / "src.txt"
+        src.write_text("x")
+        handler = self._handler(
+            tmp_path,
+            names=["cert"],
+            outputs=[{"source": str(src), "dest": "../../../outside.txt"}],
+        )
+        result = handler.execute(self._context())
+        assert result.success
+        assert not (tmp_path / "outside.txt").exists()
+        assert "outside the config repo" in warnings_file.read_text()
+
+    def test_relative_outputs_without_key_still_warn(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        warnings_file = tmp_path / "warnings.jsonl"
+        monkeypatch.setenv("INFRAFOUNDRY_WARNINGS_FILE", str(warnings_file))
+        src = tmp_path / "src.txt"
+        src.write_text("x")
+        handler = self._handler(tmp_path, outputs=[{"source": str(src), "dest": "envs/dev/o.txt"}])
+        result = handler.execute(self._context())
+        assert result.success
+        assert "dest must be an absolute path" in warnings_file.read_text()
+
+    def test_relative_outputs_scp_uses_resolved_dest(self, tmp_path: Path) -> None:
+        repo = (tmp_path / "repo").resolve()
+        handler = self._handler(
+            tmp_path,
+            names=["cert"],
+            outputs=[{"source": "/tmp/remote/out.txt", "dest": "envs/dev/certs/out.txt"}],
+        )
+        calls: list[list[str]] = []
+        with (
+            patch(
+                "infrafoundry.core.events.handlers.script.subprocess.run",
+                side_effect=self._jumphost_run(calls),
+            ),
+            patch(
+                "infrafoundry.core.events.handlers.script.subprocess.Popen",
+                return_value=_make_fake_process(returncode=0),
+            ),
+        ):
+            result = handler.execute(self._context(cert="", jumphost="jump@host"))
+        assert result.success
+        scp = next(c for c in calls if c[0] == "scp")
+        assert scp[-1] == str(repo / "envs" / "dev" / "certs" / "out.txt")

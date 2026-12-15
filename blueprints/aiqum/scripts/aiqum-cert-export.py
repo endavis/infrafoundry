@@ -17,7 +17,6 @@ match between both copies shows the network path reaches the same AIQUM.
 Usage:
     aiqum-cert-export.py served-cert HOST PORT
     aiqum-cert-export.py export --pem-file F --host H [--port 443] --out PATH
-    aiqum-cert-export.py check-out --out PATH [--config-dir DIR] [--warnings-file F]
 """
 
 from __future__ import annotations
@@ -25,7 +24,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import hashlib
-import json
 import os
 import socket
 import ssl
@@ -133,63 +131,6 @@ def write_atomic(path: Path, text: str) -> None:
         raise
 
 
-def _append_warning(warnings_file: str, message: str) -> None:
-    """Append ``message`` as a JSON line to ``warnings_file`` when one is given."""
-    if not warnings_file:
-        return
-    line = json.dumps({"source": "aiqum-cert-export", "message": message})
-    with open(warnings_file, "a", encoding="utf-8") as fh:
-        fh.write(line + "\n")
-
-
-def check_out(out: Path, config_dir: str = "", warnings_file: str = "") -> None:
-    """Check the export path before the long install, so a bad one fails early.
-
-    The config repo root is two levels above the environment directory
-    (``<repo>/envs/<env>``). A path under it passes: the write creates its parents.
-    Outside it, a missing parent directory fails (it points at another machine's
-    config repo) and an existing one only warns.
-
-    Args:
-        out: Absolute export path.
-        config_dir: The environment config directory, or empty when unknown.
-        warnings_file: File to append a warning line to, or empty.
-
-    Raises:
-        ExportError: If the parent is not a directory or does not exist where
-            the path is outside the config repo or the repo is unknown.
-    """
-    parent = out.parent
-    if parent.exists() and not parent.is_dir():
-        raise ExportError(f"the parent of {out} exists and is not a directory")
-    repo_root: Path | None = None
-    if config_dir:
-        parents = Path(config_dir).resolve().parents
-        repo_root = parents[1] if len(parents) > 1 else None
-    inside = False
-    if repo_root is not None:
-        try:
-            out.resolve().relative_to(repo_root)
-            inside = True
-        except ValueError:
-            inside = False
-    if inside:
-        return
-    if not parent.exists():
-        raise ExportError(
-            f"aiqum_cert_export {out} is outside this config repo and its directory "
-            f"{parent} does not exist on this machine; update aiqum_cert_export and "
-            "provider_settings.aiqum.ca_bundle to a path under this config repo"
-        )
-    if repo_root is not None:
-        message = (
-            f"aiqum_cert_export {out} is outside the config repo {repo_root}; "
-            "the exported certificate will not be in the repo"
-        )
-        print(f"WARNING: {message}", file=sys.stderr)
-        _append_warning(warnings_file, message)
-
-
 def export(pem_text: str, host: str, port: int, out: Path) -> Path:
     """Write the served certificate to ``out`` when both copies match.
 
@@ -229,15 +170,8 @@ def main(argv: list[str] | None = None) -> int:
     exp.add_argument("--host", required=True)
     exp.add_argument("--port", type=int, default=443)
     exp.add_argument("--out", required=True)
-    chk = sub.add_parser("check-out", help="preflight the export path")
-    chk.add_argument("--out", required=True)
-    chk.add_argument("--config-dir", default="")
-    chk.add_argument("--warnings-file", default="")
     args = parser.parse_args(argv)
     try:
-        if args.command == "check-out":
-            check_out(resolve_out(args.out), args.config_dir, args.warnings_file)
-            return 0
         if args.command == "served-cert":
             sys.stdout.write(ssl.DER_cert_to_PEM_cert(fetch_der(args.host, args.port)))
             return 0
