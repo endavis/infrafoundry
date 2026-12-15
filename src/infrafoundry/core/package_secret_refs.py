@@ -12,9 +12,14 @@ resource, the ref and the package, never a secret value.
 from __future__ import annotations
 
 import re
+from typing import TYPE_CHECKING
 
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.secrets.secret_manager import SecretManager
+from infrafoundry.secrets.resolver import is_secret_uri
+
+if TYPE_CHECKING:
+    from infrafoundry.secrets.environment import SecretRefLookup
 
 #: Reserved prefix of a secret reference that names the owning package's ``secrets.yaml``.
 PACKAGE_REF_PREFIX = "package."
@@ -97,15 +102,18 @@ def package_ref_problem(resource: ResourceConfig, ref: str) -> str | None:
     return None
 
 
-def resolve_package_secret(resource: ResourceConfig, ref: str) -> str:
-    """Resolve a ``package.<key>`` reference from the resource's own package.
+def package_secret_raw(resource: ResourceConfig, ref: str) -> str:
+    """Return the raw value of a ``package.<key>`` reference, with no resolution.
+
+    The value may itself be a ``secret://<backend>/<key>`` URI; use
+    :func:`resolve_package_secret` to get the secret behind it.
 
     Args:
         resource: The resource that carries the reference.
         ref: A reference starting with ``package.``.
 
     Returns:
-        The secret value as a string.
+        The value as written in the package's ``secrets.yaml``.
 
     Raises:
         KeyError: If the reference cannot be resolved. The message never holds a value.
@@ -115,3 +123,32 @@ def resolve_package_secret(resource: ResourceConfig, ref: str) -> str:
         raise KeyError(problem)
     flat = SecretManager.flatten_dict(resource.package_secrets)
     return flat[package_ref_key(ref)]
+
+
+def resolve_package_secret(resource: ResourceConfig, ref: str, *, lookup: SecretRefLookup) -> str:
+    """Resolve a ``package.<key>`` reference from the resource's own package.
+
+    A value that is a ``secret://<backend>/<key>`` URI is resolved through ``lookup``.
+
+    Args:
+        resource: The resource that carries the reference.
+        ref: A reference starting with ``package.``.
+        lookup: The environment's secret lookup, used for URI values.
+
+    Returns:
+        The secret value as a string.
+
+    Raises:
+        KeyError: If the reference, or the URI behind it, cannot be resolved. The message
+            never holds a value.
+    """
+    raw = package_secret_raw(resource, ref)
+    if not is_secret_uri(raw):
+        return raw
+    try:
+        return lookup.lookup(raw)
+    except KeyError as exc:
+        raise KeyError(
+            f"Secret reference '{ref}' on {_describe(resource)}: '{raw}' did not resolve: "
+            f"{exc.args[0]}"
+        ) from None

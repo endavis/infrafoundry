@@ -10,7 +10,7 @@ from infrafoundry.core.config.models import EnvironmentConfig
 from infrafoundry.core.package_secret_refs import (
     is_package_ref,
     package_ref_problem,
-    resolve_package_secret,
+    package_secret_raw,
 )
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.secrets.secret_manager import SecretManager
@@ -42,6 +42,7 @@ from infrafoundry.providers.kubernetes.validators.context import (
 from infrafoundry.providers.kubernetes.validators.kubeconfig_validator import (
     KubeConnectionInfo,
 )
+from infrafoundry.secrets.resolver import is_secret_uri
 
 
 class KubernetesValidator:
@@ -329,7 +330,9 @@ class KubernetesValidator:
                 if is_package_ref(ref):
                     if package_ref_problem(resource, ref) is not None:
                         continue  # reported by validate_terraform_secrets_references
-                    value = resolve_package_secret(resource, ref)
+                    value = package_secret_raw(resource, ref)
+                    if is_secret_uri(value):
+                        continue  # resolved at apply time; plan-time validation is offline
                 elif ref in flat:
                     value = flat[ref]
                 else:

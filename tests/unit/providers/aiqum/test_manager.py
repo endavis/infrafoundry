@@ -217,6 +217,44 @@ def test_package_passwords_resolve_from_the_package_secrets(tmp_path: Path) -> N
     assert fake.added[0]["password"] == PASSWORD
 
 
+def test_a_package_password_that_is_a_secret_uri_sends_the_resolved_value(
+    tmp_path: Path,
+) -> None:
+    from unittest.mock import patch
+
+    fake = FakeAiqumService()
+    manager = AiqumManager(tmp_path, lambda _s: fake, probe=lambda _a, _p: True)
+    resource = source().model_copy(
+        update={
+            "package_path": "p",
+            "package_secrets": {"ontap_password": "secret://env_secrets/aiqum/cluster"},
+        }
+    )
+    env = _env_with({"aiqum": {"cluster": PASSWORD}})
+    with patch("infrafoundry.core.config.ConfigManager.load_environment", return_value=env):
+        result = manager.apply("test", manager.plan("test", [resource]))
+    assert result.success and fake.added[0]["password"] == PASSWORD
+
+
+def test_an_unresolvable_package_password_uri_fails_without_a_value(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    fake = FakeAiqumService()
+    manager = AiqumManager(tmp_path, lambda _s: fake, probe=lambda _a, _p: True)
+    resource = source().model_copy(
+        update={
+            "package_path": "p",
+            "package_secrets": {"ontap_password": "secret://env_secrets/aiqum/missing"},
+        }
+    )
+    env = _env_with({"aiqum": {"cluster": PASSWORD}})
+    with patch("infrafoundry.core.config.ConfigManager.load_environment", return_value=env):
+        result = manager.apply("test", manager.plan("test", [resource]))
+    assert not result.success and fake.writes == []
+    assert "package.ontap_password" in (result.error or "")
+    assert PASSWORD not in (result.error or "")
+
+
 def test_an_unresolvable_package_password_fails_without_a_value(tmp_path: Path) -> None:
     fake = FakeAiqumService()
     manager = AiqumManager(tmp_path, lambda _s: fake, probe=lambda _a, _p: True)

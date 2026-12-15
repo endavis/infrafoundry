@@ -547,3 +547,55 @@ class TestPackageSecretRefs:
         res = _pkg_resource("example-app", ["package.k"], {"k": "not-a-real-secret"})
         harness.build_terraform_env_vars("test", {}, resources=[res])
         assert "not-a-real-secret" not in caplog.text
+
+
+class TestPackageSecretUriValues:
+    """A ``secret://`` value in a package's secrets.yaml resolves in the bridge (#1949)."""
+
+    _VAR = "TF_VAR_package_kubernetes_example_app_admin_token"
+
+    def test_bridge_emits_the_resolved_value(self) -> None:
+        harness = _BridgeHarness(_make_env(secrets={"app": {"token": "resolved-1949"}}))
+        res = _pkg_resource(
+            "kubernetes/example-app",
+            ["package.admin_token"],
+            {"admin_token": "secret://env_secrets/app/token"},
+        )
+        result = harness.build_terraform_env_vars("test", {}, resources=[res])
+        assert result == {self._VAR: "resolved-1949"}
+
+    def test_unresolvable_uri_raises_naming_the_ref(self) -> None:
+        harness = _BridgeHarness(_make_env(secrets={"app": {"token": "resolved-1949"}}))
+        res = _pkg_resource(
+            "kubernetes/example-app",
+            ["package.admin_token"],
+            {"admin_token": "secret://env_secrets/app/missing"},
+        )
+        with pytest.raises(KeyError) as exc:
+            harness.build_terraform_env_vars("test", {}, resources=[res])
+        assert "package.admin_token" in str(exc.value.args[0])
+        assert "resolved-1949" not in str(exc.value.args[0])
+
+    def test_validator_errors_for_an_unconfigured_backend(self) -> None:
+        report = ValidationReport()
+        res = _pkg_resource(
+            "kubernetes/example-app",
+            ["package.admin_token"],
+            {"admin_token": "secret://nosuchbackend/item/field"},
+        )
+        validate_terraform_secrets_references("test", [res], _make_env(secrets={}), report)
+        assert [r.passed for r in report.results] == [False]
+        message = report.results[0].message
+        assert "package.admin_token" in message
+        assert "nosuchbackend" in message
+
+    def test_validator_passes_a_configured_backend_uri(self) -> None:
+        report = ValidationReport()
+        res = _pkg_resource(
+            "kubernetes/example-app",
+            ["package.admin_token"],
+            {"admin_token": "secret://env_secrets/app/token"},
+        )
+        env = _make_env(secrets={"app": {"token": "x"}})
+        validate_terraform_secrets_references("test", [res], env, report)
+        assert [r.passed for r in report.results] == [True]

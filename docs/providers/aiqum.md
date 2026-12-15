@@ -101,7 +101,7 @@ resources:
 | `address` | Required. The cluster's management address or host name, without scheme, path or port. Part of the identity. |
 | `name` | Optional. The name AIQUM shows for the data source. When set, an existing data source with this name also counts as a match. |
 | `username` | The ONTAP user AIQUM logs in as. Default `admin`. |
-| `password` | Required unless `absent`. A `secret://` reference or a `package.<key>` reference to the `secrets.yaml` of the package that defines the resource. Plaintext is rejected: resource config is written to the state database. |
+| `password` | Required unless `absent`. A `secret://` reference or a `package.<key>` reference to the `secrets.yaml` of the package that defines the resource; a package value that is itself a `secret://` URI resolves to the secret behind it. Plaintext is rejected: resource config is written to the state database. |
 | `port` | The cluster's HTTPS port. Default 443. |
 | `absent` | `true` deletes the data source. It may carry only `address` and `name`. |
 
