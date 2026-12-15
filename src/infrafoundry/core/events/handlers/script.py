@@ -230,7 +230,11 @@ class ScriptHandler(BaseHandler):
             failures (missing source, scp error, permission denied) are
             non-fatal and logged as warnings via
             ``INFRAFOUNDRY_WARNINGS_FILE``. An entry whose source and dest both
-            render empty is skipped silently, for optional outputs. See
+            render empty is skipped silently, for optional outputs. An entry
+            may set ``create_parent: false`` (default ``true``): the framework
+            then never creates the destination's parent directory, and a
+            missing parent fails the handler (before the script runs, and
+            again at copy-back) instead of being created. See
             ``docs/development/event-system.md`` for details.
         config_repo_paths: Optional list of package variable names holding a
             path into the operator's config repo. Before the script runs (and
@@ -357,6 +361,8 @@ class ScriptHandler(BaseHandler):
                         errors.append(f"outputs[{idx}] requires a non-empty 'source' string")
                     if not isinstance(dest, str) or not dest:
                         errors.append(f"outputs[{idx}] requires a non-empty 'dest' string")
+                    if "create_parent" in entry and not isinstance(entry["create_parent"], bool):
+                        errors.append(f"outputs[{idx}] 'create_parent' must be true or false")
 
         return errors
 
@@ -426,6 +432,16 @@ class ScriptHandler(BaseHandler):
         if repo_vars is not context.package_variables:
             context = dataclasses.replace(context, package_variables=repo_vars)
 
+        # Fail before the script runs when a create_parent: false output has no parent dir
+        parent_failure = self._check_output_parents(context, self._outputs_repo_root())
+        if parent_failure is not None:
+            return EventResult(
+                success=False,
+                abort=not self.config.get("continue_on_error", False),
+                reason=parent_failure,
+                handler_name=self.name,
+            )
+
         # Prepare environment
         try:
             env = self._prepare_environment(context, env_dir)
@@ -461,6 +477,72 @@ class ScriptHandler(BaseHandler):
         if jumphost and not os.environ.get("INFRAFOUNDRY_ON_JUMPHOST"):
             return self._execute_on_jumphost(script_path, env, context, jumphost)
         return self._execute_locally(script_path, working_dir, env, context)
+
+    @staticmethod
+    def _creates_parent(entry: dict[str, Any]) -> bool:
+        """Return whether an output entry lets the framework create its dest parent."""
+        return entry.get("create_parent", True) is not False
+
+    @staticmethod
+    def _missing_parent_message(dest: Path) -> str:
+        """Return the failure message for a ``create_parent: false`` dest without a parent."""
+        return (
+            f"output dest {dest}: parent directory {dest.parent} does not exist "
+            f"(create_parent: false; it is never created)"
+        )
+
+    def _render_output_dest(
+        self,
+        entry: dict[str, Any],
+        template_env: jinja2.Environment,
+        template_context: dict[str, Any],
+        repo_root: Path | None,
+    ) -> Path | None:
+        """Render an output entry's ``dest`` to an operator-side path, silently.
+
+        Args:
+            entry: One ``outputs`` entry.
+            template_env: Jinja2 environment.
+            template_context: Package variables.
+            repo_root: The resolved config repo root, or ``None``.
+
+        Returns:
+            The expanded destination, or ``None`` when it cannot be checked
+            (render error, empty, relative without a repo root, or escaping the
+            repo); copy-back reports those cases as warnings.
+        """
+        try:
+            rendered = template_env.from_string(entry.get("dest", "")).render(**template_context)
+            if not rendered.strip():
+                return None
+            if repo_root is not None:
+                rendered = self._resolve_output_in_repo(rendered, repo_root)
+        except (jinja2.TemplateError, ValueError):
+            return None
+        if not self._is_absolute_output_path(rendered):
+            return None
+        return Path(rendered).expanduser()
+
+    def _check_output_parents(self, context: EventContext, repo_root: Path | None) -> str | None:
+        """Check the parent of every ``create_parent: false`` output dest exists.
+
+        Args:
+            context: Event context; ``package_variables`` renders the dest.
+            repo_root: The resolved config repo root, or ``None``.
+
+        Returns:
+            A failure message for the first missing parent, else ``None``.
+        """
+        outputs = [e for e in (self.config.get("outputs") or []) if not self._creates_parent(e)]
+        if not outputs:
+            return None
+        template_env = create_jinja2_env(undefined=jinja2.Undefined)
+        template_context = dict(context.package_variables or {})
+        for entry in outputs:
+            dest = self._render_output_dest(entry, template_env, template_context, repo_root)
+            if dest is not None and not dest.parent.is_dir():
+                return self._missing_parent_message(dest)
+        return None
 
     def _outputs_repo_root(self) -> Path | None:
         """Return the repo root when relative outputs are enabled, else ``None``."""
@@ -602,7 +684,20 @@ class ScriptHandler(BaseHandler):
             if success:
                 outputs = self.config.get("outputs") or []
                 if outputs:
-                    self._process_outputs(outputs, context, repo_root=self._outputs_repo_root())
+                    output_errors = self._process_outputs(
+                        outputs, context, repo_root=self._outputs_repo_root()
+                    )
+                    if output_errors:
+                        return EventResult(
+                            success=False,
+                            abort=not self.config.get("continue_on_error", False),
+                            reason="; ".join(output_errors),
+                            stdout="\n".join(stdout_lines),
+                            stderr="\n".join(stderr_lines),
+                            duration_seconds=duration,
+                            data={"returncode": process.returncode},
+                            handler_name=self.name,
+                        )
             return EventResult(
                 success=success,
                 abort=not success and not self.config.get("continue_on_error", False),
@@ -778,6 +873,8 @@ class ScriptHandler(BaseHandler):
         stdout_lines: list[str] = []
         stderr_lines: list[str] = []
         success = False
+        output_errors: list[str] = []
+        result: EventResult
         try:
             try:
                 process = (
@@ -848,7 +945,7 @@ class ScriptHandler(BaseHandler):
             duration = time.monotonic() - start_time
 
             success = process.returncode == 0
-            return EventResult(
+            result = EventResult(
                 success=success,
                 abort=not success and not self.config.get("continue_on_error", False),
                 reason=None if success else f"Exit code: {process.returncode}",
@@ -877,7 +974,7 @@ class ScriptHandler(BaseHandler):
             if success:
                 outputs = self.config.get("outputs") or []
                 if outputs:
-                    self._process_outputs(
+                    output_errors = self._process_outputs(
                         outputs,
                         context,
                         jumphost=jumphost,
@@ -885,6 +982,14 @@ class ScriptHandler(BaseHandler):
                         repo_root=self._outputs_repo_root(),
                     )
             self._cleanup_remote(cleanup_cmd)
+        if output_errors:
+            return dataclasses.replace(
+                result,
+                success=False,
+                abort=not self.config.get("continue_on_error", False),
+                reason="; ".join(output_errors),
+            )
+        return result
 
     def _rsync_to_remote(
         self,
@@ -1095,17 +1200,19 @@ class ScriptHandler(BaseHandler):
         jumphost: str | None = None,
         ssh_opts: list[str] | None = None,
         repo_root: Path | None = None,
-    ) -> None:
+    ) -> list[str]:
         """Copy declared script outputs back to the operator's workstation.
 
         Runs after a script handler reports success. Each entry's ``source``
         and ``dest`` are Jinja2-rendered against the package variables, both
         must resolve to absolute paths, and the destination's parent
-        directory is created before the copy. When ``jumphost`` is provided
+        directory is created before the copy (unless the entry sets
+        ``create_parent: false``). When ``jumphost`` is provided
         the transport is ``scp`` (one invocation per entry); otherwise the
         copy is local (``shutil.copy2``). All failure modes — template
         errors, non-absolute paths, missing sources, scp non-zero, permission
-        issues — are non-fatal: they emit a warning via
+        issues — are non-fatal, except a missing parent of a
+        ``create_parent: false`` dest: they emit a warning via
         :func:`infrafoundry.core.warnings.emit_warning` and the loop
         continues to the next entry. An entry whose ``source`` and ``dest``
         both render empty (an optional output whose variable is unset) is
@@ -1125,9 +1232,15 @@ class ScriptHandler(BaseHandler):
                 ``config_repo_paths``. A relative ``source``/``dest`` is then
                 resolved against it (and must stay under it); otherwise
                 relative paths are skipped with a warning.
+
+        Returns:
+            Fatal error messages, one per ``create_parent: false`` entry whose
+            destination parent is missing (nothing is copied for it). Empty
+            when every entry was handled or only warned.
         """
+        errors: list[str] = []
         if not outputs:
-            return
+            return errors
 
         template_env = create_jinja2_env(undefined=jinja2.Undefined)
         template_context = dict(context.package_variables or {})
@@ -1178,13 +1291,20 @@ class ScriptHandler(BaseHandler):
             # on the jumphost, in which case ``scp`` will expand ~ against
             # the remote user's home for us.
             local_dest = Path(rendered_dest).expanduser()
-            try:
-                local_dest.parent.mkdir(parents=True, exist_ok=True)
-            except OSError as exc:
-                message = f"failed to create parent directory for {local_dest}: {exc}"
-                logger.debug(message)
-                emit_warning("script_handler_outputs", message)
-                continue
+            if not self._creates_parent(entry):
+                if not local_dest.parent.is_dir():
+                    message = self._missing_parent_message(local_dest)
+                    logger.debug(message)
+                    errors.append(message)
+                    continue
+            else:
+                try:
+                    local_dest.parent.mkdir(parents=True, exist_ok=True)
+                except OSError as exc:
+                    message = f"failed to create parent directory for {local_dest}: {exc}"
+                    logger.debug(message)
+                    emit_warning("script_handler_outputs", message)
+                    continue
 
             if jumphost is None:
                 self._process_output_local(rendered_source, local_dest)
@@ -1195,6 +1315,7 @@ class ScriptHandler(BaseHandler):
                     rendered_source,
                     local_dest,
                 )
+        return errors
 
     def _resolve_output_in_repo(self, value: str, repo_root: Path) -> str:
         """Resolve a relative output path against the repo root; leave other values alone.

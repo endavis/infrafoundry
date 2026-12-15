@@ -242,6 +242,11 @@ failure is only a warning, so a stale file would then fail the provider with an 
 certificate error. Every AIQUM rebuild generates a new certificate and rewrites that
 file, so it changes in the config repo each time.
 
+The directory that holds the certificate (for example `envs/<env>/certs/`) must already exist
+in the config repo. The output is declared with `create_parent: false`, so if the directory is
+missing the apply fails before the install instead of writing the certificate to a recreated
+stale path, which is what happens when the config repo has moved.
+
 Entries left behind by a destroy done before this existed must be removed once by hand:
 
 ```bash

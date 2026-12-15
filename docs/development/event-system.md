@@ -221,7 +221,8 @@ Contract:
 
 - `outputs:` is optional. Missing or empty means no pull-back (backwards
   compatible).
-- Each entry is a mapping with two required string keys:
+- Each entry is a mapping with two required string keys and one optional
+  boolean key:
   - `source`: path on the **execution host** (the jumphost during
     reexec, the operator's host for local execution).
   - `dest`: path on the **operator's workstation**.
@@ -242,9 +243,26 @@ Contract:
   - Jumphost execution: one `scp` per entry, run between the remote
     warnings fetch and the remote tmp-dir cleanup so the source file
     still exists when `scp` runs.
-- Parent directories of `dest` are created with `mkdir -p` automatically.
-- Failure modes — missing source after success, non-zero scp, permission
-  errors — are **non-fatal**. Each failure appends a warning to
+- `create_parent` (optional boolean, default `true`): by default the
+  parent directories of `dest` are created with `mkdir -p` automatically.
+  With `create_parent: false` the framework never creates them, and the
+  parent must already exist. The check runs on the operator host before
+  the script is dispatched, and again at copy-back in case the directory
+  was removed during the run. A missing parent fails the handler
+  (aborting unless `continue_on_error`) and nothing is created.
+  `infra doctor` reports it as FAIL. Use it for a destination inside the
+  config repo, so a moved or stale repo fails instead of silently
+  recreating the tree:
+
+  ```yaml
+  outputs:
+    - source: "{{ cert_export }}"
+      dest: "{{ cert_export }}"   # e.g. envs/<env>/certs/x.pem
+      create_parent: false
+  ```
+
+- Other failure modes — missing source after success, non-zero scp,
+  permission errors — are **non-fatal**. Each failure appends a warning to
   `INFRAFOUNDRY_WARNINGS_FILE` under the source tag
   `script_handler_outputs`, which surfaces in the apply summary panel.
 - `config_repo_paths: [<package variable>, ...]` is an opt-in key on the

@@ -434,7 +434,7 @@ def test_aiqum_cert_export_defaults_empty_and_declares_outputs(loader: PackageLo
     assert variables["aiqum_cert_export"] == ""
     handler = events["on_create"][0]
     # The loader renders the entry; unset renders empty, which ScriptHandler skips silently.
-    assert handler["outputs"] == [{"source": "", "dest": ""}]
+    assert handler["outputs"] == [{"source": "", "dest": "", "create_parent": False}]
 
 
 def test_aiqum_cert_export_renders_into_outputs(tmp_path: Path) -> None:
@@ -477,6 +477,7 @@ def test_aiqum_cert_export_renders_into_outputs(tmp_path: Path) -> None:
     assert entry == {
         "source": variables["aiqum_cert_export"],
         "dest": variables["aiqum_cert_export"],
+        "create_parent": False,
     }
 
 

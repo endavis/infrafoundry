@@ -124,5 +124,8 @@ events:
       outputs:
         - source: "{{ aiqum_cert_export }}"
           dest: "{{ aiqum_cert_export }}"
+          # #1960: the certificate's directory must already exist in the config repo; a moved
+          # repo fails instead of writing to a stray tree.
+          create_parent: false
       requires:
         - "{{ vm_name }}"
