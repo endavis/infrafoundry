@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797334014667,
+  "lastUpdate": 1797336177051,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -11936,6 +11936,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00001962560723501905",
             "extra": "mean: 101.35392772575416 usec\nrounds: 11401"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ec4737f5292a5bc55b5aeb2a53fffe7581d5bfca",
+          "message": "feat: install the current console agent and document stale installers (merges PR #1951, addresses #1948)\n\n* feat: install the current console agent and document stale installers\n\nFetch the latest NetApp Console agent installer with the service-account\ntoken when no mirror is configured: list active releases, request a signed\nURL, download the bundle, check the sha256 and verify the signature with\nopenssl against a pinned signing certificate (subject and issuer, plus an\noptional key fingerprint). The mirror inputs stay as a fallback and win when\nall three are set. Document that a stale installer fails agent registration\nwith a 401, and how to verify the bundle by hand.\n\nAddresses #1948\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\n* feat: pin NetApp's installer signing key by default for the console agent\n\nDefault console_agent_signing_key_sha256 to the SHA-256 of NetApp's current\ninstaller-signing public key, keeping the subject and issuer check. A key\nrotation fails closed with a message that names the input and says the key\nmay have been rotated. The README explains how to re-pin, and names the\nservice-manager log path for the stale-installer 401.\n\nAddresses #1948\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T12:02:15Z",
+          "tree_id": "440454bad8eded0825e5a8f0ee4524da27cd1ecd",
+          "url": "https://github.com/endavis/infrafoundry/commit/ec4737f5292a5bc55b5aeb2a53fffe7581d5bfca"
+        },
+        "date": 1797336176120,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 65.17547514186138,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0004299694744199925",
+            "extra": "mean: 15.34319462686529 msec\nrounds: 67"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10671.165824526084,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00000639352305283872",
+            "extra": "mean: 93.71047329258525 usec\nrounds: 11289"
           }
         ]
       }
