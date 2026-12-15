@@ -524,6 +524,49 @@ class TestStrictHostKeys:
         assert not Path(path).exists()
 
 
+def _strict_handler(dest: str) -> dict[str, Any]:
+    handler = _handler(dest)
+    handler["outputs"][0]["create_parent"] = False
+    return handler
+
+
+class TestCreateParentOutputChecks:
+    """``create_parent: false`` turns a missing parent into a FAIL (#1960)."""
+
+    def test_missing_parent_fails(self, tmp_path: Path) -> None:
+        dest = tmp_path / "missing" / "k.yaml"
+
+        checks = output_checks([_strict_handler(str(dest))], [_with_vars()])
+
+        check = checks[JUMP][0]
+        assert check.status is Status.FAIL
+        assert (
+            check.detail == f"parent directory {dest.parent} does not exist (create_parent: false)"
+        )
+
+    def test_existing_parent_is_ok(self, tmp_path: Path) -> None:
+        checks = output_checks([_strict_handler(str(tmp_path / "k.yaml"))], [_with_vars()])
+
+        assert checks[JUMP][0].status is Status.OK
+
+    def test_strict_and_lenient_entries_with_one_dest_are_both_reported(
+        self, tmp_path: Path
+    ) -> None:
+        dest = str(tmp_path / "missing" / "k.yaml")
+
+        checks = output_checks([_handler(dest), _strict_handler(dest)], [_with_vars()])
+
+        assert [c.status for c in checks[JUMP]] == [Status.OK, Status.FAIL]
+
+    def test_relative_repo_destination_with_missing_parent_fails(self, tmp_path: Path) -> None:
+        handler = _strict_handler("envs/test/certs/a.pem")
+        handler["config_repo_paths"] = ["cert"]
+
+        checks = output_checks([handler], [_with_vars()], repo_root=tmp_path)
+
+        assert checks[JUMP][0].status is Status.FAIL
+
+
 class TestRelativeOutputChecks:
     """A handler declaring ``config_repo_paths`` may use a repo-relative destination (#1957)."""
 

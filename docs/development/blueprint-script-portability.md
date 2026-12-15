@@ -161,7 +161,10 @@ is set) the rendered source to the rendered dest after the script
 reports success. All pull-back failures are non-fatal warnings, so
 missing or conditional outputs don't fail the handler. An entry whose
 source and dest both render empty (an optional output whose variable is
-unset) is skipped silently, so an optional output needs no condition.
+unset) is skipped silently, so an optional output needs no condition. The
+one exception to "non-fatal" is an entry with `create_parent: false`, whose
+missing parent directory fails the handler; see the
+[contract](event-system.md#declaring-script-outputs).
 
 See [Event System → Declaring script outputs](event-system.md#declaring-script-outputs)
 for the full schema and semantics.

@@ -310,7 +310,9 @@ def output_checks(
     """Check that each in-scope ``outputs:`` destination can be written.
 
     A destination that can't be written only warns during an apply, as
-    the script handler does, so these checks WARN rather than FAIL.
+    the script handler does, so these checks WARN rather than FAIL. An entry
+    with ``create_parent: false`` and a missing parent directory FAILs,
+    because the apply fails for it.
 
     Args:
         handlers: Package event handler configs (``get_package_events``).
@@ -326,7 +328,7 @@ def output_checks(
     by_name = {r.name: r for r in resources}
     template_env = create_jinja2_env(undefined=jinja2.StrictUndefined)
     result: dict[str, list[Check]] = {}
-    seen: set[tuple[str, str]] = set()
+    seen: set[tuple[str, str, bool]] = set()
     for handler in handlers:
         outputs = handler.get("outputs") or []
         owner = next((by_name[n] for n in handler.get("requires") or [] if n in by_name), None)
@@ -338,12 +340,15 @@ def output_checks(
             continue
         for entry in outputs:
             raw = str(entry.get("dest", ""))
-            if (jumphost, raw) in seen:
+            create_parent = entry.get("create_parent", True) is not False
+            if (jumphost, raw, create_parent) in seen:
                 continue
-            seen.add((jumphost, raw))
+            seen.add((jumphost, raw, create_parent))
             root = repo_root if handler.get("config_repo_paths") else None
             result.setdefault(jumphost, []).append(
-                _output_check(template_env, raw, pkg_vars, repo_root=root)
+                _output_check(
+                    template_env, raw, pkg_vars, repo_root=root, create_parent=create_parent
+                )
             )
     return result
 
@@ -354,6 +359,7 @@ def _output_check(
     pkg_vars: dict[str, Any],
     *,
     repo_root: Path | None = None,
+    create_parent: bool = True,
 ) -> Check:
     try:
         rendered = template_env.from_string(raw).render(**pkg_vars)
@@ -369,6 +375,12 @@ def _output_check(
         if os.access(dest, os.W_OK):
             return Check(name, Status.OK, "exists, writable")
         return Check(name, Status.WARN, "exists but is not writable")
+    if not create_parent and not dest.parent.is_dir():
+        return Check(
+            name,
+            Status.FAIL,
+            f"parent directory {dest.parent} does not exist (create_parent: false)",
+        )
     ancestor = dest.parent
     while not ancestor.exists():
         ancestor = ancestor.parent

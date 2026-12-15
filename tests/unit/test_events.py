@@ -1518,7 +1518,7 @@ class TestScriptHandlerOutputs:
     def _handler(
         self,
         tmp_path: Path,
-        outputs: list[dict[str, str]] | None = None,
+        outputs: list[dict[str, Any]] | None = None,
         script_content: str = "#!/bin/bash\necho hi\n",
     ) -> tuple[ScriptHandler, Path]:
         """Build a ScriptHandler with optional ``outputs`` config."""
@@ -1726,6 +1726,179 @@ class TestScriptHandlerOutputs:
         result = handler.execute(self._context())
         assert result.success is False
         assert not dst.exists()
+
+    # -- create_parent (#1960) ------------------------------------------
+
+    @pytest.mark.parametrize("value", [True, False])
+    def test_validate_config_accepts_bool_create_parent(self, tmp_path: Path, value: bool) -> None:
+        """``create_parent`` accepts true and false."""
+        handler, _ = self._handler(
+            tmp_path, outputs=[{"source": "/a", "dest": "/b", "create_parent": value}]
+        )
+        assert handler.validate_config() == []
+
+    @pytest.mark.parametrize("value", ["no", 0, None])
+    def test_validate_config_rejects_non_bool_create_parent(
+        self, tmp_path: Path, value: object
+    ) -> None:
+        """A non-boolean ``create_parent`` is a validation error."""
+        handler, _ = self._handler(
+            tmp_path, outputs=[{"source": "/a", "dest": "/b", "create_parent": value}]
+        )
+        assert any("outputs[0] 'create_parent'" in e for e in handler.validate_config())
+
+    def test_local_no_create_parent_fails_before_script_runs(self, tmp_path: Path) -> None:
+        """A missing parent fails before the script runs and nothing is created."""
+        marker = tmp_path / "ran.marker"
+        src = tmp_path / "src.txt"
+        src.write_text("payload")
+        dst = tmp_path / "missing" / "dst.txt"
+        handler, _ = self._handler(
+            tmp_path,
+            outputs=[{"source": str(src), "dest": str(dst), "create_parent": False}],
+            script_content=f"#!/bin/bash\ntouch {marker}\n",
+        )
+        result = handler.execute(self._context())
+        assert result.success is False
+        assert result.abort is True
+        assert str(dst) in (result.reason or "")
+        assert str(dst.parent) in (result.reason or "")
+        assert not marker.exists()
+        assert not dst.parent.exists()
+
+    def test_local_no_create_parent_continue_on_error_does_not_abort(self, tmp_path: Path) -> None:
+        """``continue_on_error`` turns the failure into a non-aborting one."""
+        dst = tmp_path / "missing" / "dst.txt"
+        handler, _ = self._handler(
+            tmp_path,
+            outputs=[{"source": str(tmp_path / "s"), "dest": str(dst), "create_parent": False}],
+        )
+        handler.config["continue_on_error"] = True
+        result = handler.execute(self._context())
+        assert result.success is False
+        assert result.abort is False
+
+    def test_local_no_create_parent_existing_parent_copies(self, tmp_path: Path) -> None:
+        """With the parent present the file is copied as usual."""
+        src = tmp_path / "src.txt"
+        src.write_text("payload")
+        dst = tmp_path / "there" / "dst.txt"
+        dst.parent.mkdir()
+        handler, _ = self._handler(
+            tmp_path,
+            outputs=[{"source": str(src), "dest": str(dst), "create_parent": False}],
+        )
+        result = handler.execute(self._context())
+        assert result.success
+        assert dst.read_text() == "payload"
+
+    def test_local_no_create_parent_parent_removed_by_script_fails(self, tmp_path: Path) -> None:
+        """A parent removed during the run fails at copy-back and is not recreated."""
+        src = tmp_path / "src.txt"
+        src.write_text("payload")
+        dst_dir = tmp_path / "there"
+        dst_dir.mkdir()
+        dst = dst_dir / "dst.txt"
+        handler, _ = self._handler(
+            tmp_path,
+            outputs=[{"source": str(src), "dest": str(dst), "create_parent": False}],
+            script_content=f"#!/bin/bash\nrm -rf {dst_dir}\n",
+        )
+        result = handler.execute(self._context())
+        assert result.success is False
+        assert result.abort is True
+        assert str(dst_dir) in (result.reason or "")
+        assert not dst_dir.exists()
+
+    def test_no_create_parent_empty_render_is_skipped(self, tmp_path: Path) -> None:
+        """An unset optional output (both empty) is not checked."""
+        handler, _ = self._handler(
+            tmp_path,
+            outputs=[
+                {
+                    "source": "{{ cert }}",
+                    "dest": "{{ cert }}",
+                    "create_parent": False,
+                }
+            ],
+        )
+        result = handler.execute(self._context(cert=""))
+        assert result.success
+
+    def test_remote_no_create_parent_fails_before_launch(self, tmp_path: Path) -> None:
+        """On a jumphost run the missing parent fails before ssh/rsync starts."""
+        dst = tmp_path / "missing" / "out.txt"
+        handler, _ = self._handler(
+            tmp_path,
+            outputs=[{"source": "/tmp/remote/out.txt", "dest": str(dst), "create_parent": False}],
+        )
+        scp_calls: list[list[str]] = []
+        with (
+            patch(
+                "infrafoundry.core.events.handlers.script.subprocess.run",
+                side_effect=self._jumphost_run_ok(scp_calls),
+            ),
+            patch("infrafoundry.core.events.handlers.script.subprocess.Popen") as popen,
+        ):
+            result = handler.execute(self._context(jumphost="jump@host"))
+        assert result.success is False
+        assert result.abort is True
+        popen.assert_not_called()
+        assert scp_calls == []
+        assert not dst.parent.exists()
+
+    def test_remote_no_create_parent_parent_gone_at_copy_back(self, tmp_path: Path) -> None:
+        """A parent that vanishes after the pre-check fails the run; cleanup still runs."""
+        dst = tmp_path / "missing" / "out.txt"
+        handler, _ = self._handler(
+            tmp_path,
+            outputs=[{"source": "/tmp/remote/out.txt", "dest": str(dst), "create_parent": False}],
+        )
+        calls: list[list[str]] = []
+
+        def run(cmd: Any, *_a: Any, **_k: Any) -> MagicMock:
+            calls.append(list(cmd))
+            return MagicMock(returncode=0, stdout=b"", stderr=b"")
+
+        with (
+            patch.object(ScriptHandler, "_check_output_parents", return_value=None),
+            patch(
+                "infrafoundry.core.events.handlers.script.subprocess.run",
+                side_effect=run,
+            ),
+            patch(
+                "infrafoundry.core.events.handlers.script.subprocess.Popen",
+                return_value=_make_fake_process(returncode=0),
+            ),
+        ):
+            result = handler.execute(self._context(jumphost="jump@host"))
+        assert result.success is False
+        assert result.abort is True
+        assert str(dst) in (result.reason or "")
+        assert not any(c[0] == "scp" for c in calls)
+        assert any(c[0] == "ssh" for c in calls)
+        assert not dst.parent.exists()
+
+    def test_remote_default_still_creates_parent(self, tmp_path: Path) -> None:
+        """Without ``create_parent`` a jumphost run still makes the parent directory."""
+        dst = tmp_path / "nested" / "out.txt"
+        handler, _ = self._handler(
+            tmp_path,
+            outputs=[{"source": "/tmp/remote/out.txt", "dest": str(dst)}],
+        )
+        with (
+            patch(
+                "infrafoundry.core.events.handlers.script.subprocess.run",
+                side_effect=self._jumphost_run_ok([]),
+            ),
+            patch(
+                "infrafoundry.core.events.handlers.script.subprocess.Popen",
+                return_value=_make_fake_process(returncode=0),
+            ),
+        ):
+            result = handler.execute(self._context(jumphost="jump@host"))
+        assert result.success
+        assert dst.parent.is_dir()
 
     # -- Jumphost (scp) paths -------------------------------------------
 
@@ -2838,7 +3011,7 @@ class TestScriptHandlerConfigRepoPaths:
     def _handler(
         self,
         tmp_path: Path,
-        outputs: list[dict[str, str]] | None = None,
+        outputs: list[dict[str, Any]] | None = None,
         names: list[str] | None = None,
         script_content: str = "#!/bin/bash\necho hi\n",
     ) -> ScriptHandler:
@@ -3021,6 +3194,26 @@ class TestScriptHandlerConfigRepoPaths:
         result = handler.execute(self._context())
         assert result.success
         assert "dest must be an absolute path" in warnings_file.read_text()
+
+    def test_relative_no_create_parent_checks_repo_resolved_dest(self, tmp_path: Path) -> None:
+        """A relative ``create_parent: false`` dest is checked against the repo root (#1960)."""
+        repo = tmp_path / "repo"
+        (repo / "envs" / "dev").mkdir(parents=True)
+        (repo / "envs" / "dev" / "src.txt").write_text("payload")
+        entry = {"source": "envs/dev/src.txt", "dest": "envs/dev/certs/dst.txt"}
+        handler = self._handler(
+            tmp_path, names=["cert"], outputs=[{**entry, "create_parent": False}]
+        )
+        failed = handler.execute(self._context(cert=""))
+        assert failed.success is False
+        assert failed.abort is True
+        assert str(repo.resolve() / "envs" / "dev" / "certs") in (failed.reason or "")
+        assert not (repo / "envs" / "dev" / "certs").exists()
+
+        (repo / "envs" / "dev" / "certs").mkdir()
+        ok = handler.execute(self._context(cert=""))
+        assert ok.success
+        assert (repo / "envs" / "dev" / "certs" / "dst.txt").read_text() == "payload"
 
     def test_relative_outputs_scp_uses_resolved_dest(self, tmp_path: Path) -> None:
         repo = (tmp_path / "repo").resolve()

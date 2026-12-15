@@ -176,3 +176,12 @@ holding paths into the operator's config repo. The framework resolves and checks
 them on the operator host before dispatch, and such a handler accepts
 config-repo-relative `outputs` paths. Handlers without the key are unchanged. See
 [Event System → Declaring script outputs](../development/event-system.md#declaring-script-outputs).
+
+## Update (#1960)
+
+Each `outputs` entry may set `create_parent` (boolean, default `true`). The default
+keeps the `mkdir -p` decision above. With `false` the framework never creates the
+destination's parent directory: a missing parent fails the handler before the script
+runs and again at copy-back, and `infra doctor` reports it as FAIL. The reason is that
+a stale config-repo destination was silently recreated (#1957). See
+[Event System → Declaring script outputs](../development/event-system.md#declaring-script-outputs).
