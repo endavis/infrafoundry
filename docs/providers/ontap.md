@@ -305,7 +305,7 @@ certificate:
 
 **What is never deleted.** Only `type: server` certificates of the same scope that follow the name scheme above and are not bound are removed. Trust anchors (`server_ca`), certificates you installed yourself, other SVMs' certificates and the certificate that is bound are never touched.
 
-**The client switch.** Once an installed, unexpired Let's Encrypt production certificate is recorded for a `cluster` target, every ONTAP client (plan, apply, doctor and the installer) validates the CA chain and that host name instead of `tls_fingerprint`, `ca_bundle` or `verify_ssl`. An `svm` certificate never changes the cluster client. A failed validation says to restore a working certificate on the console.
+**The client switch.** Once an installed, unexpired Let's Encrypt production certificate is recorded for a `cluster` target, every ONTAP client (plan, apply, doctor and the installer) validates the CA chain and that host name instead of `tls_fingerprint`, `ca_bundle` or `verify_ssl`. An `svm` certificate never changes the cluster client. A failed validation says to restore a working certificate on the console. After the device is rebuilt, see [Rebuilt target](acme.md#rebuilt-target).
 
 **Staging.** A Let's Encrypt staging certificate cannot be installed on ONTAP: its roots are not in the cluster's trust store, so the install fails before anything changes (see the chain note above). A custom directory whose chain ends at a root the cluster trusts installs, but cannot pass CA validation of the client, so the client does not switch and a configured `tls_fingerprint` goes stale. After such an install the installer logs a warning: re-pin `tls_fingerprint` to the new certificate's SHA-256 fingerprint before the next plan or apply.
 

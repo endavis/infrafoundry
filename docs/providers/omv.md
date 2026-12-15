@@ -36,7 +36,7 @@ provider_settings:
 
 A fresh OpenMediaVault web UI serves plain HTTP only, so the first install needs `api_url: http://...` with `allow_http: true`. The login and the private key then travel in plaintext: run it on a trusted network segment only. After the install, remove `allow_http` and switch `api_url` to `https://`.
 
-Once the NAS holds an installed, unexpired Let's Encrypt production certificate, the client always uses `https://<host>:<https_port>` and validates the CA chain and the certificate's host name, whatever `api_url` and `verify_ssl` say. The key never travels over HTTP again.
+Once the NAS holds an installed, unexpired Let's Encrypt production certificate, the client always uses `https://<host>:<https_port>` and validates the CA chain and the certificate's host name, whatever `api_url` and `verify_ssl` say. The key never travels over HTTP again. After the device is rebuilt, see [Rebuilt target](acme.md#rebuilt-target).
 
 ## Install target for certificates
 

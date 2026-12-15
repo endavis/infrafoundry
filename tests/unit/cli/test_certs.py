@@ -15,6 +15,7 @@ from click.testing import CliRunner, Result
 from infrafoundry.cli.commands.certs import _common, certs
 from infrafoundry.core.certs.install import CertificateTarget
 from infrafoundry.core.certs.models import CertificateInstallError
+from infrafoundry.core.certs.service import CertificateService
 from infrafoundry.core.config.models import EnvironmentConfig
 from infrafoundry.core.exceptions import LockAcquisitionError
 from infrafoundry.core.state.models import DeploymentStatus, ResourceState
@@ -317,3 +318,35 @@ def test_build_service_sets_the_environment_on_providers_that_have_it() -> None:
     orchestrator.providers = {"proxmox": with_env, "host": without_env}
     _common.build_service(orchestrator, "dev", MagicMock(), 30, record=False)
     with_env.set_environment.assert_called_once_with("dev")
+
+
+def test_target_rebuilt_without_names_is_a_usage_error() -> None:
+    result = Harness().run("issue", "--env", "dev", "--target-rebuilt")
+    assert result.exit_code == 2
+    assert "--target-rebuilt needs at least one certificate NAME" in result.output
+
+
+def test_target_rebuilt_passes_the_names_and_skips_the_served_check() -> None:
+    h = Harness()
+    with (
+        patch.object(CertificateService, "issue", return_value=[]) as issue_mock,
+        patch.object(CertificateService, "served_mismatches") as served,
+    ):
+        result = h.run("issue", "--env", "dev", "proxy-cert", "--target-rebuilt")
+    assert result.exit_code == 0, result.output
+    served.assert_not_called()
+    assert issue_mock.call_args.kwargs["target_rebuilt"] == ("proxy-cert",)
+    assert issue_mock.call_args.kwargs["reinstall"] == {}
+
+
+def test_target_rebuilt_installs_and_reminds_to_commit() -> None:
+    result = Harness().run("issue", "--env", "dev", "proxy-cert", "--target-rebuilt")
+    assert result.exit_code == 0, result.output
+    assert "proxy-cert:" in result.output
+    assert "Commit the config repo" in result.output
+
+
+def test_target_rebuilt_with_an_unknown_name_is_a_usage_error() -> None:
+    result = Harness().run("issue", "--env", "dev", "nope", "--target-rebuilt")
+    assert result.exit_code == 2
+    assert "no certificate named: nope" in result.output

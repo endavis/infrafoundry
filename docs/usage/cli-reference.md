@@ -63,7 +63,7 @@ InfraFoundry commands are organized into six domain groups plus two top-level ut
 | Install the vendor's latest QNAP switch firmware | `foundry provider qnap upgrade --env <env> [--yes]` |
 | Restore a restic backup into a Kubernetes workload's volume | `foundry provider kubernetes restore --env <env> --backup <name> [--snapshot <id>] [--dry-run] [--yes]` |
 | Show the state of the declared Let's Encrypt certificates | `foundry certs status --env <env>` |
-| Issue and install Let's Encrypt certificates | `foundry certs issue --env <env> [NAME...] [--force]` |
+| Issue and install Let's Encrypt certificates | `foundry certs issue --env <env> [NAME...] [--force] [--target-rebuilt]` |
 | Renew Let's Encrypt certificates unattended | `foundry certs renew --env <env> [NAME...] [--dry-run]` |
 | Generate JSON schemas for IDE | `foundry config schema export` |
 | Migrate existing infra to config | `foundry config migrate --env <env> --provider opnsense --component <comp>` |
@@ -1009,11 +1009,12 @@ Issue and install the certificates that are missing, due, issued for other names
 foundry certs issue --env prod
 foundry certs issue --env prod proxy-cert
 foundry certs issue --env prod --force
+foundry certs issue --env prod cluster1-cert --target-rebuilt
 ```
 
 **Arguments:** `NAME...` (certificate names; all when omitted)
 
-**Options:** `-e/--env TEXT` (required), `--force` (issue again even when current), `--lock-timeout INTEGER` (default: 0, fail fast)
+**Options:** `-e/--env TEXT` (required), `--force` (issue again even when current), `--target-rebuilt` (the target device was rebuilt: forget the recorded install and install with the configured trust; needs `NAME...`), `--lock-timeout INTEGER` (default: 0, fail fast)
 
 **Exit codes:** `0` ok, `1` a certificate failed, `2` usage error, `75` the environment lock is held.
 
