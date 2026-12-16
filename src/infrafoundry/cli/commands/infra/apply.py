@@ -4,6 +4,7 @@ from typing import Any
 
 import click
 
+from infrafoundry.core.config.host_key_scope import host_key_scope
 from infrafoundry.core.connect_address import connect_addresses
 from infrafoundry.core.deployment_executor import default_max_workers
 from infrafoundry.core.events.run_handler import HandlerSelectionError, RunHandler
@@ -18,6 +19,7 @@ from ._firewall import (
     DEVICE_HELP,
     FIREWALL_HELP,
     expand_provider_filter,
+    host_key_scope_for,
     resolve_connect_addresses,
 )
 
@@ -161,64 +163,68 @@ def apply(
     if run_handler and not package_name:
         raise click.UsageError("--run-handler requires --package")
 
-    resource_filter: list[str] | None = None
-    if package_name:
-        resource_filter = orchestrator.config_manager.resolve_package_filter(env, package_name)
-    elif resource:
-        resource_filter = list(resource)
-
-    provider_filter = expand_provider_filter(
-        orchestrator, env, provider, firewall, clusters=cluster, devices=device
-    )
-    overrides = resolve_connect_addresses(orchestrator, env, connect_address)
-    run_handlers: list[RunHandler] = []
-    if run_handler and package_name:
-        try:
-            run_handlers = orchestrator.resolve_run_handlers(env, package_name, run_handler)
-        except HandlerSelectionError as exc:
-            raise click.UsageError(f"--run-handler: {exc}") from exc
-
-    # If not auto-approve, ask for confirmation at InfraFoundry level
-    if not auto_approve:
+    with host_key_scope(
+        host_key_scope_for(provider, firewall, cluster, device, package_name, resource)
+    ):
+        resource_filter: list[str] | None = None
         if package_name:
-            resource_desc = f" (package: {package_name})"
+            resource_filter = orchestrator.config_manager.resolve_package_filter(env, package_name)
         elif resource:
-            resource_desc = f" (resources: {', '.join(resource)})"
-        elif provider or firewall or cluster or device:
-            resource_desc = f" (providers: {', '.join(provider_filter or [])})"
-        else:
-            resource_desc = ""
-        console.warning(f"About to apply infrastructure for environment: {env}{resource_desc}")
-        console.warning("This will make real changes to your infrastructure.")
-        if run_handlers:
-            labels = ", ".join(h.label for h in run_handlers)
-            console.warning(f"After the apply, runs handler(s): {labels}")
+            resource_filter = list(resource)
 
-        if not click.confirm("Do you want to continue?", default=False):
-            console.warning("Apply cancelled.")
-            return
-
-        # User confirmed, so pass auto_approve=True to Terraform
-        auto_approve = True
-
-    extra: dict[str, Any] = {}
-    if strict:
-        extra["strict"] = True
-    if run_handlers:
-        extra["run_handlers"] = run_handlers
-
-    with OperationTimer() as timer, connect_addresses(overrides):
-        orchestrator.apply(
-            env,
-            auto_approve=auto_approve,
-            resource_filter=resource_filter,
-            parallel=parallel,
-            max_workers=max_workers,
-            package_filter=package_name,
-            lock_timeout=lock_timeout,
-            lock_ttl=lock_ttl,
-            add_only=add_only,
-            provider_filter=provider_filter,
-            **extra,
+        provider_filter = expand_provider_filter(
+            orchestrator, env, provider, firewall, clusters=cluster, devices=device
         )
+        overrides = resolve_connect_addresses(orchestrator, env, connect_address)
+        run_handlers: list[RunHandler] = []
+        if run_handler and package_name:
+            try:
+                run_handlers = orchestrator.resolve_run_handlers(env, package_name, run_handler)
+            except HandlerSelectionError as exc:
+                raise click.UsageError(f"--run-handler: {exc}") from exc
+
+        # If not auto-approve, ask for confirmation at InfraFoundry level
+        if not auto_approve:
+            if package_name:
+                resource_desc = f" (package: {package_name})"
+            elif resource:
+                resource_desc = f" (resources: {', '.join(resource)})"
+            elif provider or firewall or cluster or device:
+                resource_desc = f" (providers: {', '.join(provider_filter or [])})"
+            else:
+                resource_desc = ""
+            console.warning(f"About to apply infrastructure for environment: {env}{resource_desc}")
+            console.warning("This will make real changes to your infrastructure.")
+            if run_handlers:
+                labels = ", ".join(h.label for h in run_handlers)
+                console.warning(f"After the apply, runs handler(s): {labels}")
+
+            if not click.confirm("Do you want to continue?", default=False):
+                console.warning("Apply cancelled.")
+                return
+
+            # User confirmed, so pass auto_approve=True to Terraform
+            auto_approve = True
+
+        extra: dict[str, Any] = {}
+        if strict:
+            extra["strict"] = True
+        if run_handlers:
+            extra["run_handlers"] = run_handlers
+
+        with OperationTimer() as timer, connect_addresses(overrides):
+            orchestrator.apply(
+                env,
+                auto_approve=auto_approve,
+                resource_filter=resource_filter,
+                parallel=parallel,
+                max_workers=max_workers,
+                package_filter=package_name,
+                lock_timeout=lock_timeout,
+                lock_ttl=lock_ttl,
+                add_only=add_only,
+                provider_filter=provider_filter,
+                **extra,
+            )
+
     console.success(f"Apply complete! ({timer.elapsed_str})")

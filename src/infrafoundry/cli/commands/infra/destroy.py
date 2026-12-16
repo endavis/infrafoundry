@@ -5,12 +5,19 @@ from typing import Any
 
 import click
 
+from infrafoundry.core.config.host_key_scope import host_key_scope
 from infrafoundry.core.orchestrator import Orchestrator
 
 from ...decorators import with_orchestrator
 from ...progress import OperationTimer
 from ...utils import console
-from ._firewall import CLUSTER_HELP, DEVICE_HELP, FIREWALL_HELP, expand_provider_filter
+from ._firewall import (
+    CLUSTER_HELP,
+    DEVICE_HELP,
+    FIREWALL_HELP,
+    expand_provider_filter,
+    host_key_scope_for,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -98,46 +105,51 @@ def destroy(
     ):
         raise click.UsageError("--package, --resource, and --provider are mutually exclusive")
 
-    resource_filter: list[str] | None = None
-    if package_name:
-        resource_filter = orchestrator.config_manager.resolve_package_filter(env, package_name)
-    elif resource:
-        resource_filter = list(resource)
-
-    provider_filter = expand_provider_filter(
-        orchestrator, env, provider, firewall, clusters=cluster, devices=device
-    )
-
-    if not auto_approve:
+    with host_key_scope(
+        host_key_scope_for(provider, firewall, cluster, device, package_name, resource)
+    ):
+        resource_filter: list[str] | None = None
         if package_name:
-            resource_desc = f" (package: {package_name})"
+            resource_filter = orchestrator.config_manager.resolve_package_filter(env, package_name)
         elif resource:
-            resource_desc = f" (resources: {', '.join(resource)})"
-        elif provider or firewall or cluster or device:
-            resource_desc = f" (providers: {', '.join(provider_filter or [])})"
-        else:
-            resource_desc = ""
-        console.warning(f"About to DESTROY infrastructure for environment: {env}{resource_desc}")
-        console.warning("This will permanently remove resources from your infrastructure.")
-        _print_tailnet_preview(orchestrator, env, resource_filter, provider_filter)
+            resource_filter = list(resource)
 
-        if not click.confirm("Are you sure you want to destroy?", default=False):
-            console.warning("Destroy cancelled.")
-            return
-
-        # User confirmed, so pass auto_approve=True to Terraform
-        auto_approve = True
-
-    with OperationTimer() as timer:
-        orchestrator.destroy(
-            env,
-            auto_approve=auto_approve,
-            resource_filter=resource_filter,
-            package_filter=package_name,
-            lock_timeout=lock_timeout,
-            lock_ttl=lock_ttl,
-            provider_filter=provider_filter,
+        provider_filter = expand_provider_filter(
+            orchestrator, env, provider, firewall, clusters=cluster, devices=device
         )
+
+        if not auto_approve:
+            if package_name:
+                resource_desc = f" (package: {package_name})"
+            elif resource:
+                resource_desc = f" (resources: {', '.join(resource)})"
+            elif provider or firewall or cluster or device:
+                resource_desc = f" (providers: {', '.join(provider_filter or [])})"
+            else:
+                resource_desc = ""
+            console.warning(
+                f"About to DESTROY infrastructure for environment: {env}{resource_desc}"
+            )
+            console.warning("This will permanently remove resources from your infrastructure.")
+            _print_tailnet_preview(orchestrator, env, resource_filter, provider_filter)
+
+            if not click.confirm("Are you sure you want to destroy?", default=False):
+                console.warning("Destroy cancelled.")
+                return
+
+            # User confirmed, so pass auto_approve=True to Terraform
+            auto_approve = True
+
+        with OperationTimer() as timer:
+            orchestrator.destroy(
+                env,
+                auto_approve=auto_approve,
+                resource_filter=resource_filter,
+                package_filter=package_name,
+                lock_timeout=lock_timeout,
+                lock_ttl=lock_ttl,
+                provider_filter=provider_filter,
+            )
     console.success(f"Destroy complete! ({timer.elapsed_str})")
 
 

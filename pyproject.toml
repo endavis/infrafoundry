@@ -430,6 +430,7 @@ pytest_add_cli_args_test_selection = [
     "tests/unit/test_cli_dependencies.py",
     "tests/unit/test_cli_deployed.py",
     "tests/unit/test_cli_destroy.py",
+    "tests/unit/test_cli_host_key_scope_1984.py",
     "tests/unit/test_cli_diff.py",
     "tests/unit/test_cli_doctor.py",
     "tests/unit/test_cli_drift.py",

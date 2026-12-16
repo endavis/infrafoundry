@@ -6,6 +6,7 @@ from typing import Any
 
 import click
 
+from infrafoundry.core.config.host_key_scope import host_key_scope
 from infrafoundry.core.jumphost_preflight import (
     JumphostReport,
     Status,
@@ -21,7 +22,13 @@ from infrafoundry.core.provider import ResourceConfig
 from ...decorators import with_orchestrator
 from ...output import output_data
 from ...utils import console
-from ._firewall import CLUSTER_HELP, DEVICE_HELP, FIREWALL_HELP, expand_provider_filter
+from ._firewall import (
+    CLUSTER_HELP,
+    DEVICE_HELP,
+    FIREWALL_HELP,
+    expand_provider_filter,
+    host_key_scope_for,
+)
 from ._secret_sources import (
     SecretSourceRow,
     SourceStatus,
@@ -160,57 +167,64 @@ def doctor(
         raise click.UsageError("--package, --resource, and --provider are mutually exclusive")
     if package_name and resource:
         raise click.UsageError("--package and --resource are mutually exclusive")
-    if package_name:
-        resource_filter: list[str] | None = orchestrator.config_manager.resolve_package_filter(
-            env, package_name
-        )
-    else:
-        resource_filter = list(resource) if resource else None
-
-    provider_filter = expand_provider_filter(
-        orchestrator, env, provider, firewall, clusters=cluster, devices=device
-    )
-    # Only pass the filter when set, so unfiltered calls keep their original signature.
-    extra: dict[str, list[str]] = {"provider_filter": provider_filter} if provider_filter else {}
-
-    as_json = output_format == "json"
-    # JSON mode keeps stdout for the one document; the text report goes to stderr.
-    text_out = contextlib.redirect_stdout(sys.stderr) if as_json else contextlib.nullcontext()
-    with text_out:
-        results = orchestrator.validate(
-            env_name=env,
-            resource_filter=resource_filter,
-            verbose=verbose,
-            **extra,
-        )
-
-        has_errors = any(r["errors"] > 0 for r in results.values())
-        if _jumphost_preflight(orchestrator, env, resource_filter, provider_filter):
-            has_errors = True
-        secret_rows: list[SecretSourceRow] | None = None
-        if resource_filter is not None:
-            scope = (
-                f"package {package_name}" if package_name else f"resource(s) {', '.join(resource)}"
+    with host_key_scope(
+        host_key_scope_for(provider, firewall, cluster, device, package_name, resource)
+    ):
+        if package_name:
+            resource_filter: list[str] | None = orchestrator.config_manager.resolve_package_filter(
+                env, package_name
             )
-            secret_rows = _secret_sources(orchestrator, env, resource_filter, scope)
-            if any(r.status is SourceStatus.UNRESOLVED for r in secret_rows):
+        else:
+            resource_filter = list(resource) if resource else None
+
+        provider_filter = expand_provider_filter(
+            orchestrator, env, provider, firewall, clusters=cluster, devices=device
+        )
+        # Only pass the filter when set, so unfiltered calls keep their original signature.
+        extra: dict[str, list[str]] = (
+            {"provider_filter": provider_filter} if provider_filter else {}
+        )
+
+        as_json = output_format == "json"
+        # JSON mode keeps stdout for the one document; the text report goes to stderr.
+        text_out = contextlib.redirect_stdout(sys.stderr) if as_json else contextlib.nullcontext()
+        with text_out:
+            results = orchestrator.validate(
+                env_name=env,
+                resource_filter=resource_filter,
+                verbose=verbose,
+                **extra,
+            )
+
+            has_errors = any(r["errors"] > 0 for r in results.values())
+            if _jumphost_preflight(orchestrator, env, resource_filter, provider_filter):
                 has_errors = True
-    if as_json:
-        data: dict[str, Any] = {
-            "environment": env,
-            "passed": not has_errors,
-            "providers": {
-                name: {"errors": r["errors"], "warnings": r["warnings"]}
-                for name, r in results.items()
-            },
-            "secret_sources": (
-                secret_sources_json(secret_rows, scope) if secret_rows is not None else None
-            ),
-        }
-        output_data(data, "json")
-    if has_errors:
-        sys.exit(1)
-    sys.exit(0)
+            secret_rows: list[SecretSourceRow] | None = None
+            if resource_filter is not None:
+                scope = (
+                    f"package {package_name}"
+                    if package_name
+                    else f"resource(s) {', '.join(resource)}"
+                )
+                secret_rows = _secret_sources(orchestrator, env, resource_filter, scope)
+                if any(r.status is SourceStatus.UNRESOLVED for r in secret_rows):
+                    has_errors = True
+        if as_json:
+            data: dict[str, Any] = {
+                "environment": env,
+                "passed": not has_errors,
+                "providers": {
+                    name: {"errors": r["errors"], "warnings": r["warnings"]}
+                    for name, r in results.items()
+                },
+                "secret_sources": (
+                    secret_sources_json(secret_rows, scope) if secret_rows is not None else None
+                ),
+            }
+            output_data(data, "json")
+        if has_errors:
+            sys.exit(1)
+        sys.exit(0)
 
 
 def _secret_sources(

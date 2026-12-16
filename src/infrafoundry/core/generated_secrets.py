@@ -37,6 +37,7 @@ from infrafoundry.core.certs.models import (
     CertificateStoreError,
 )
 from infrafoundry.core.certs.store import _KEY_RE, SecretsWriter
+from infrafoundry.core.config.host_key_scope import active_host_key_scope
 from infrafoundry.core.exceptions import InfraFoundryError, SecretError
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.ssh_host_keys import HOST_KEY_FIELD, HOST_KEYS_VARIABLE
@@ -528,18 +529,23 @@ def apply_generated_store(
 ) -> None:
     """Overlay the configured store's entries onto the certificate resources, in place.
 
-    Builds no backend for the ``sops`` store or when there is no certificate resource. A backend
-    failure raises, so a missing entry never looks like "never issued".
+    Builds no backend for the ``sops`` store or when there is no certificate resource. Under an
+    active host-key scope only the certificates it covers are overlaid, the others keep their SOPS
+    entries (#1984). A backend failure raises, so a missing entry never looks like "never issued".
 
     Raises:
         SecretError: If the store cannot be reached or read. The message carries no value.
     """
     if not uses_secret_backend(env_config):
         return
-    if not any(_is_certificate(r) for r in resources):
+    certs = [r for r in resources if _is_certificate(r)]
+    scope = active_host_key_scope()
+    if scope is not None:
+        certs = [r for r in certs if scope.covers_certificate(r)]
+    if not certs:
         return
     generated = build_generated_store(env_config, env, Path("."), SecretsWriter(), backend_factory)
-    generated.overlay(list(resources))
+    generated.overlay(certs)
 
 
 def _backend_store(

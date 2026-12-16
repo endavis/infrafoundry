@@ -16,6 +16,7 @@ from rich.table import Table
 
 from infrafoundry.cli.decorators import with_orchestrator
 from infrafoundry.cli.progress import stage_printer
+from infrafoundry.core.config.host_key_scope import HostKeyScope, host_key_scope
 from infrafoundry.core.config.models import EnvironmentConfig
 from infrafoundry.core.exceptions import InfraFoundryError
 from infrafoundry.core.provider import ResourceConfig
@@ -139,44 +140,49 @@ def restore(
     workload, DELETES the contents of the target directory, restores the snapshot and
     starts both again. A failure leaves them stopped and says so.
     """
-    resource, resources, env_config = _find_backup(orchestrator, env, backup, cluster)
-    try:
-        spec = restore_spec(resource, resources)
-    except RestoreSpecError as exc:
-        raise click.ClickException("Invalid restore settings:\n" + "\n".join(exc.errors)) from exc
-    say = stage_printer()
-    with orchestrator.environment_lock(env, timeout=lock_timeout):
+    with host_key_scope(HostKeyScope(providers=frozenset({BASE}))):
+        resource, resources, env_config = _find_backup(orchestrator, env, backup, cluster)
         try:
-            kube = _DEPS.connect(env_config, resource.provider)
-        except InfraFoundryError as exc:
-            raise click.ClickException(f"Cannot reach the cluster: {exc}") from exc
-        try:
-            restorer: Any = _DEPS.restorer(kube, spec, progress=say)
+            spec = restore_spec(resource, resources)
+        except RestoreSpecError as exc:
+            raise click.ClickException(
+                "Invalid restore settings:\n" + "\n".join(exc.errors)
+            ) from exc
+        say = stage_printer()
+        with orchestrator.environment_lock(env, timeout=lock_timeout):
             try:
-                snapshots = restorer.list_snapshots()
-                chosen = select_snapshot(snapshots, snapshot)
-                check_snapshot_path(chosen, spec.snapshot_path)
-            except RestoreError as exc:
-                raise _failure(exc) from exc
-            _print_snapshots(chosen, snapshots, spec)
-            if dry_run:
-                click.echo(f"Dry run: would restore {chosen.short_id}; nothing was changed.")
-                return
-            question = (
-                f"Restore snapshot {chosen.short_id} into claim {spec.claim}? "
-                f"The contents of {spec.target} are DELETED first, and "
-                f"{spec.workload_kind} {spec.workload_name} is stopped meanwhile."
+                kube = _DEPS.connect(env_config, resource.provider)
+            except InfraFoundryError as exc:
+                raise click.ClickException(f"Cannot reach the cluster: {exc}") from exc
+            try:
+                restorer: Any = _DEPS.restorer(kube, spec, progress=say)
+                try:
+                    snapshots = restorer.list_snapshots()
+                    chosen = select_snapshot(snapshots, snapshot)
+                    check_snapshot_path(chosen, spec.snapshot_path)
+                except RestoreError as exc:
+                    raise _failure(exc) from exc
+                _print_snapshots(chosen, snapshots, spec)
+                if dry_run:
+                    click.echo(f"Dry run: would restore {chosen.short_id}; nothing was changed.")
+                    return
+                question = (
+                    f"Restore snapshot {chosen.short_id} into claim {spec.claim}? "
+                    f"The contents of {spec.target} are DELETED first, and "
+                    f"{spec.workload_kind} {spec.workload_name} is stopped meanwhile."
+                )
+                if not yes and not click.confirm(question, default=False):
+                    click.echo("Aborted; nothing was changed.")
+                    return
+                try:
+                    outcome = restorer.restore(chosen)
+                except RestoreError as exc:
+                    raise _failure(exc) from exc
+            finally:
+                kube.close()
+        if outcome.replicas > 0:
+            say(f"Restored snapshot {chosen.short_id}; {spec.workload_name} is running again.")
+        else:
+            say(
+                f"Restored snapshot {chosen.short_id}; {spec.workload_name} was left at 0 replicas."
             )
-            if not yes and not click.confirm(question, default=False):
-                click.echo("Aborted; nothing was changed.")
-                return
-            try:
-                outcome = restorer.restore(chosen)
-            except RestoreError as exc:
-                raise _failure(exc) from exc
-        finally:
-            kube.close()
-    if outcome.replicas > 0:
-        say(f"Restored snapshot {chosen.short_id}; {spec.workload_name} is running again.")
-    else:
-        say(f"Restored snapshot {chosen.short_id}; {spec.workload_name} was left at 0 replicas.")
