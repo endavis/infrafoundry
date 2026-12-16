@@ -345,7 +345,7 @@ def test_registration_inputs_are_optional(loader: PackageLoader) -> None:
     """The example package loads without the registration inputs."""
     _r, _e, variables = loader.load_package(PACKAGE_DIR, provider="proxmox", env_name="dev")
     assert variables["console_client_secret"] == ""
-    assert variables["console_site"] == "default"
+    assert variables["console_site"] == ""
 
 
 def test_readme_uses_real_installer_name() -> None:

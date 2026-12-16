@@ -136,7 +136,7 @@ and mirror it.
 | `console_agent_signing_key_sha256` | `ada8718a7caedb42fabf69c2db84e60687c4787b68d08c03bb6416eb0c2470ab` | SHA-256 of the DER public key of the installer signing certificate; a Console download must be signed with that key. The default is NetApp's current key; empty disables the pin |
 | `console_account_id` | `""` | Console organization ID; empty: the only account the service account sees |
 | `console_company` | `""` | Company name sent at registration; empty: `vm_name` |
-| `console_site` | `default` | Site name sent at registration |
+| `console_site` | `""` | Agent name shown in the Console (sent as the registration site); empty: `vm_name` |
 | `cloud_init_snippets_storage` | `""` | Proxmox storage for the cloud-init snippet file; empty: provider default |
 | `extra_tags` | `[]` | Additional Proxmox tags |
 
@@ -268,6 +268,11 @@ reads the agent's certificate over SSH (`openssl` on the VM) and the helper trus
 exactly that certificate. The NetApp endpoints use normal verification. The
 secret is read from the environment, never passed on a command line or printed. A `User is not associated as admin` error
 means the service account lacks an admin role.
+
+The name the Console lists for the agent (`agent.name` in `agents-mgmt/list-connectors`)
+is the `site` field of the `setup-portal/init` body, which is `console_site`, or
+`vm_name` when that is empty. There is no rename call, so a change takes effect only at
+the next registration; already registered agents keep their name.
 
 ### Deregistration on destroy
 
