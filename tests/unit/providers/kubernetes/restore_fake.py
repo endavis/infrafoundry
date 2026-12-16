@@ -14,6 +14,7 @@ PACKAGE = "kubernetes/app"
 REPOSITORY = "s3:https://objectstorage.example.com/backup-bucket"
 SNAPSHOT_ID = "a1b2c3d4" + "0" * 56
 OLDER_ID = "e5f6a7b8" + "0" * 56
+NEW_ID = "c9d0e1f2" + "0" * 56
 
 
 def _resource(name: str, rtype: str, config: dict[str, Any]) -> ResourceConfig:
@@ -120,6 +121,25 @@ def make_snapshot(snap_id: str = SNAPSHOT_ID, **fields: Any) -> Snapshot:
     return Snapshot(**values)
 
 
+def cronjob_template() -> dict[str, Any]:
+    """Return a valid ``jobTemplate`` with one restic container."""
+    return {
+        "metadata": {"labels": {"tier": "backup"}},
+        "spec": {
+            "backoffLimit": 3,
+            "template": {
+                "metadata": {"labels": {"pod": "yes"}},
+                "spec": {
+                    "restartPolicy": "OnFailure",
+                    "containers": [
+                        {"name": "restic", "image": "restic/restic:0.17.0", "args": ["backup"]}
+                    ],
+                },
+            },
+        },
+    }
+
+
 class FakeClock:
     """Time that only moves when something sleeps."""
 
@@ -147,6 +167,10 @@ class FakeKube:
         self.restore_outcome = "succeeded"
         self.restore_log = "\n".join(f"line {i}" for i in range(100))
         self.snapshots_outcome = "succeeded"
+        self.backup_outcome = "succeeded"
+        self.backup_log = "\n".join(f"backup line {i}" for i in range(100))
+        self.backup_makes_snapshot = True
+        self.job_template: dict[str, Any] | None = cronjob_template()
         self.fail_on: set[str] = set()
         self.events: list[str] = []
         self.jobs: dict[str, dict[str, Any]] = {}
@@ -178,10 +202,10 @@ class FakeKube:
 
     def get_cronjob(self, namespace: str, name: str) -> dict[str, Any]:
         self._maybe_fail("get_cronjob")
-        return {
-            "spec": {"suspend": self.suspended},
-            "status": {"active": [{"name": "x"}] * self.active_jobs},
-        }
+        spec: dict[str, Any] = {"suspend": self.suspended}
+        if self.job_template is not None:
+            spec["jobTemplate"] = copy.deepcopy(self.job_template)
+        return {"spec": spec, "status": {"active": [{"name": "x"}] * self.active_jobs}}
 
     def suspend_cronjob(self, namespace: str, name: str, suspend: bool) -> None:
         self._maybe_fail("suspend_cronjob")
@@ -195,10 +219,16 @@ class FakeKube:
         self.jobs[name] = copy.deepcopy(manifest)
 
     def get_job(self, namespace: str, name: str) -> dict[str, Any]:
-        kind = "snapshots" if "-snapshots-" in name else "restore"
-        outcome = self.snapshots_outcome if kind == "snapshots" else self.restore_outcome
+        kind = name.rsplit("-", 2)[-2]
+        outcomes = {
+            "snapshots": self.snapshots_outcome,
+            "backup": self.backup_outcome,
+        }
+        outcome = outcomes.get(kind, self.restore_outcome)
         if outcome == "pending":
             return {"status": {"active": 1}}
+        if kind == "backup" and outcome == "succeeded" and self.backup_makes_snapshot:
+            self.snapshots_log = snapshot_json(OLDER_ID, SNAPSHOT_ID, NEW_ID)
         return {"status": {outcome: 1}}
 
     def delete_job(self, namespace: str, name: str) -> None:
@@ -217,7 +247,11 @@ class FakeKube:
         ]
 
     def job_logs(self, namespace: str, name: str, tail_lines: int | None = None) -> str:
-        text = self.snapshots_log if "-snapshots-" in name else self.restore_log
+        kind = name.rsplit("-", 2)[-2]
+        text = {
+            "snapshots": self.snapshots_log,
+            "backup": self.backup_log,
+        }.get(kind, self.restore_log)
         if tail_lines:
             return "\n".join(text.splitlines()[-tail_lines:])
         return text

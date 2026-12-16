@@ -366,6 +366,25 @@ workload stays at 0 and the command says so.
 
 Kubeconfigs that use `exec` authentication are not supported, as in validation.
 
+#### Running a backup now
+
+`foundry provider kubernetes backup --env lab --backup app-backup --yes` runs the backup
+CronJob once and prints the id of the snapshot it made. It reads the same `restore:` block
+as the restore, because the listing Job takes its image, credentials, host and tags from
+it. It holds the environment lock and reads no secret store. The workload keeps running.
+
+1. A read-only Job lists the snapshots. `--dry-run` stops here and prints the newest one.
+2. The command refuses while the CronJob has an active Job, or has no job template.
+3. It creates a Job from the CronJob's `jobTemplate`, as `kubectl create job
+   --from=cronjob/...` does, with `backoffLimit: 0` and the label
+   `infrafoundry/restore-kind: backup`, and waits up to `job_timeout`.
+4. It lists the snapshots again and reports the one that was not in the first list. If none
+   matches the host and tags filter, it fails at `find-snapshot` rather than guess.
+
+A failed Job is kept for inspection and the command shows the last 40 log lines. After a
+success it deletes the backup Jobs earlier failed runs kept. Use `--cluster` when the
+backup exists on several clusters.
+
 #### Redeploying a k3s cluster
 
 This runbook rebuilds a cluster from the `k3s-cluster` blueprint that runs stateful
@@ -382,8 +401,8 @@ The restore has a second trap: a nightly backup that runs on the new, empty volu
 become the newest snapshot, and the restore takes the newest by default.
 
 1. **Before.**
-    - Note the latest snapshot id:
-      `foundry provider kubernetes restore --env lab --backup app-backup --dry-run`.
+    - Run a backup and note the snapshot id it prints:
+      `foundry provider kubernetes backup --env lab --backup app-backup --yes`.
     - Export the application data from a client, where the application supports it.
     - Check that the backup repository (bucket, credentials) is not in the package you are
       about to destroy.
@@ -416,6 +435,22 @@ become the newest snapshot, and the restore takes the newest by default.
 
 The manual device checks in steps 2 and 3 are planned to be automated, see
 [#1776](https://github.com/endavis/infrafoundry/issues/1776).
+
+#### Moving a workload to another cluster
+
+`<source>` and `<target>` are cluster names from `provider_settings.kubernetes.clusters`.
+
+1. **Stop the workload.** Declare `replicas: 0` and apply it on the source cluster:
+   `foundry infra apply --env lab --provider kubernetes --cluster <source>`.
+2. **Back up.**
+   `foundry provider kubernetes backup --env lab --backup app-backup --cluster <source> --yes`
+   and note the snapshot id.
+3. **Move the package's resources** to the target cluster in the configuration and apply:
+   `foundry infra apply --env lab --provider kubernetes --cluster <target>`.
+4. **Restore.**
+   `foundry provider kubernetes restore --env lab --backup app-backup --cluster <target> --snapshot <id> --yes`.
+5. **Finish.** Restore the declared replicas, apply again and verify that the source
+   cluster no longer holds the resources.
 
 ### Manifests (Custom Resources)
 

@@ -2,6 +2,8 @@
 
 Both Jobs reuse the backup container's image and ``env``, so the repository and its
 credentials are declared once. ``backoffLimit`` is 0: a failed restore is never retried.
+The backup Job (#1986) is built from the backup CronJob's own ``jobTemplate``, the same as
+``kubectl create job --from=cronjob/...``.
 """
 
 from __future__ import annotations
@@ -11,7 +13,7 @@ import re
 import shlex
 from typing import Any
 
-from .spec import DEFAULT_EXCLUDE_XATTR, RestoreSpec
+from .spec import DEFAULT_EXCLUDE_XATTR, RestoreError, RestoreSpec
 
 MANAGED_LABEL = "app.kubernetes.io/managed-by"
 MANAGED_VALUE = "infrafoundry-restore"
@@ -176,3 +178,49 @@ def restore_job(
         "volumes": [{"name": "data", "persistentVolumeClaim": {"claimName": spec.claim}}],
     }
     return _job(spec, name, "restore", spec.job_timeout, pod)
+
+
+def backup_job(spec: RestoreSpec, name: str, cronjob: dict[str, Any]) -> dict[str, Any]:
+    """Build a one-off Job from the backup CronJob's ``jobTemplate``.
+
+    The template is copied, never changed in place. The Job gets ``backoffLimit`` 0 (a
+    failed backup is reported, not retried) and, when the template sets none, an
+    ``activeDeadlineSeconds`` of ``spec.job_timeout``. It has no ``ownerReferences``, so the
+    CronJob's history limit never garbage-collects a Job kept for inspection.
+
+    Args:
+        spec: The restore spec.
+        name: Job name.
+        cronjob: The live CronJob as the API returns it.
+
+    Returns:
+        A Job manifest.
+
+    Raises:
+        RestoreError: If the CronJob has no job template.
+    """
+    template = (cronjob.get("spec") or {}).get("jobTemplate")
+    if not isinstance(template, dict) or not isinstance(template.get("spec"), dict):
+        raise RestoreError("check-backup-idle", f"CronJob {spec.backup} has no job template")
+    template = copy.deepcopy(template)
+    labels = {
+        MANAGED_LABEL: MANAGED_VALUE,
+        "infrafoundry/backup": spec.backup[:63],
+        KIND_LABEL: "backup",
+    }
+    raw_meta = template.get("metadata")
+    meta: dict[str, Any] = {
+        **(raw_meta if isinstance(raw_meta, dict) else {}),
+        "name": name,
+        "namespace": spec.namespace,
+    }
+    meta["labels"] = {**(meta.get("labels") or {}), **labels}
+    job_spec = template["spec"]
+    job_spec["backoffLimit"] = 0
+    job_spec.setdefault("activeDeadlineSeconds", spec.job_timeout)
+    pod_template = job_spec.setdefault("template", {})
+    pod_meta = pod_template.get("metadata")
+    pod_meta = pod_meta if isinstance(pod_meta, dict) else {}
+    pod_meta["labels"] = {**(pod_meta.get("labels") or {}), **labels}
+    pod_template["metadata"] = pod_meta
+    return {"apiVersion": "batch/v1", "kind": "Job", "metadata": meta, "spec": job_spec}

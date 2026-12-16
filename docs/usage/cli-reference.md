@@ -62,6 +62,7 @@ InfraFoundry commands are organized into six domain groups plus two top-level ut
 | Install the latest MikroTik RouterOS of the declared channel | `foundry provider mikrotik upgrade --env <env> [--yes]` |
 | Install the vendor's latest QNAP switch firmware | `foundry provider qnap upgrade --env <env> [--yes]` |
 | Restore a restic backup into a Kubernetes workload's volume | `foundry provider kubernetes restore --env <env> --backup <name> [--snapshot <id>] [--dry-run] [--yes]` |
+| Run a Kubernetes workload's restic backup once | `foundry provider kubernetes backup --env <env> --backup <name> [--cluster <c>] [--dry-run] [--yes]` |
 | Show the state of the declared Let's Encrypt certificates | `foundry certs status --env <env>` |
 | Issue and install Let's Encrypt certificates | `foundry certs issue --env <env> [NAME...] [--force] [--target-rebuilt]` |
 | Renew Let's Encrypt certificates unattended | `foundry certs renew --env <env> [NAME...] [--dry-run]` |
@@ -464,6 +465,26 @@ resource name), `--cluster TEXT` (when the backup exists on several clusters),
 `--snapshot TEXT` (default: `latest`; an id or a unique prefix of at least four
 characters), `--dry-run` (list the snapshots and change nothing else), `-y/--yes` (do
 not ask before restoring), `--lock-timeout INTEGER` (default: 0, fail fast).
+
+### `provider kubernetes backup`
+
+Run a backup CronJob once and print the id of the snapshot it made. The backup is a
+`cronjobs` resource with a `restore:` block. Holds the environment lock and reads no
+secret store. A short read-only Job lists the snapshots; `--dry-run` stops there.
+Otherwise the command asks once, creates a Job from the CronJob's job template, waits for
+it and reports the new snapshot. The workload keeps running. A failure keeps the Job for
+inspection and shows the last log lines. See
+[Running a backup now](../providers/kubernetes.md#running-a-backup-now).
+
+```bash
+foundry provider kubernetes backup --env lab --backup app-backup --dry-run
+foundry provider kubernetes backup --env lab --backup app-backup --yes
+```
+
+**Options:** `-e/--env TEXT` (required), `--backup TEXT` (required, the cronjobs
+resource name), `--cluster TEXT` (when the backup exists on several clusters),
+`--dry-run` (list the snapshots and change nothing else), `-y/--yes` (do not ask before
+running the backup), `--lock-timeout INTEGER` (default: 0, fail fast).
 
 ### `provider proxmox dump`
 
