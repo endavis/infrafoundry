@@ -78,6 +78,30 @@ def test_failed_job_is_kept_with_a_log_tail() -> None:
     assert list(kube.jobs) == ["app-backup-backup-1"]
 
 
+def test_failed_job_error_carries_the_condition_message() -> None:
+    kube = FakeKube()
+    kube.backup_outcome = "failed"
+    kube.job_conditions = [
+        {"type": "Failed", "reason": "BackoffLimitExceeded", "message": "Job has reached the limit"}
+    ]
+    with pytest.raises(RestoreError) as err:
+        run(kube)
+    assert "Job has reached the limit" in err.value.reason
+    assert err.value.log_tail.endswith("backup line 99")
+
+
+def test_failed_job_without_a_readable_log_says_so() -> None:
+    kube = FakeKube()
+    kube.backup_outcome = "failed"
+    kube.logs_gone = True
+    kube.job_conditions = [{"type": "Failed", "message": "Job has reached the limit"}]
+    with pytest.raises(RestoreError) as err:
+        run(kube)
+    assert "the log could not be read" in err.value.reason
+    assert "Job has reached the limit" in err.value.reason
+    assert err.value.log_tail == ""
+
+
 def test_pending_job_times_out() -> None:
     kube = FakeKube()
     kube.backup_outcome = "pending"

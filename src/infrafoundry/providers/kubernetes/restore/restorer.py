@@ -19,7 +19,7 @@ from typing import Any
 
 from infrafoundry.core.exceptions import InfraFoundryError
 
-from .client import KubeOps
+from .client import KubeApiError, KubeOps
 from .jobs import (
     KIND_LABEL,
     MANAGED_LABEL,
@@ -90,6 +90,23 @@ class ResticRestorer:
                 raise RestoreError(step, f"timed out after {timeout}s waiting for {what}")
             self._sleep(POLL_SECONDS)
 
+    def _job_failure(self, step: str, name: str, status: dict[str, Any]) -> RestoreError:
+        """Build the error for a failed Job: its log tail, or why there is none (#1988)."""
+        reason = f"Job {name} failed (kept for inspection)"
+        for condition in status.get("conditions") or []:
+            if condition.get("type") == "Failed" and condition.get("message"):
+                reason += f": {condition['message']}"
+                break
+        try:
+            logs = self._kube.job_logs(self._spec.namespace, name, LOG_TAIL_LINES)
+        except KubeApiError as exc:
+            return RestoreError(step, f"{reason}; the log could not be read: {exc}")
+        if not logs.strip():
+            return RestoreError(
+                step, f"{reason}; the log could not be read: the Job has no pod or its log is empty"
+            )
+        return RestoreError(step, reason, _tail(logs))
+
     def _run_job(
         self, step: str, manifest: dict[str, Any], timeout: int, *, logs: bool = True
     ) -> str:
@@ -105,8 +122,7 @@ class ResticRestorer:
         def finished() -> bool:
             status = self._kube.get_job(spec.namespace, name).get("status") or {}
             if status.get("failed"):
-                logs = self._kube.job_logs(spec.namespace, name, LOG_TAIL_LINES)
-                raise RestoreError(step, f"Job {name} failed (kept for inspection)", _tail(logs))
+                raise self._job_failure(step, name, status)
             return bool(status.get("succeeded"))
 
         self._wait(step, f"Job {name}", finished, timeout + 30)

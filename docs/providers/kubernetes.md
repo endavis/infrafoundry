@@ -376,12 +376,14 @@ it. It holds the environment lock and reads no secret store. The workload keeps 
 1. A read-only Job lists the snapshots. `--dry-run` stops here and prints the newest one.
 2. The command refuses while the CronJob has an active Job, or has no job template.
 3. It creates a Job from the CronJob's `jobTemplate`, as `kubectl create job
-   --from=cronjob/...` does, with `backoffLimit: 0` and the label
+   --from=cronjob/...` does, with `backoffLimit: 0`, `restartPolicy: Never` (whatever the
+   template says, so a failed pod and its log stay readable) and the label
    `infrafoundry/restore-kind: backup`, and waits up to `job_timeout`.
 4. It lists the snapshots again and reports the one that was not in the first list. If none
    matches the host and tags filter, it fails at `find-snapshot` rather than guess.
 
-A failed Job is kept for inspection and the command shows the last 40 log lines. After a
+A failed Job is kept for inspection and the command shows the last 40 log lines. When the
+log cannot be read, the error says so and gives the Job's failure message. After a
 success it deletes the backup Jobs earlier failed runs kept. Use `--cluster` when the
 backup exists on several clusters.
 
