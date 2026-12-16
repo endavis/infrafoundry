@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797425327289,
+  "lastUpdate": 1797429461376,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -12316,6 +12316,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00001035182613008144",
             "extra": "mean: 161.06918077039492 usec\nrounds: 6594"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7eff26cc085963f3b87c070145bf18826ab837e0",
+          "message": "fix: give the console agent deregistration room to wait (merges PR #1968, addresses #1966)\n\nPR #1967 made the deregistration wait up to 300 s for a destroyed\nconnector's agent to go inactive, but the blueprint's on_destroy handler\nalso had a 300 s timeout, so the framework killed the script before it\ncould finish or report. Live, the agent stayed active for the whole five\nminutes.\n\nThe wait is now 15 minutes and the handler timeout 20 minutes. A new test\nloads the blueprint and checks the handler timeout outlasts the wait by at\nleast two minutes, so the two cannot drift apart again.\n\nAddresses #1966\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T13:56:53Z",
+          "tree_id": "f54e5646b100e47abc289e200eab51841818024d",
+          "url": "https://github.com/endavis/infrafoundry/commit/7eff26cc085963f3b87c070145bf18826ab837e0"
+        },
+        "date": 1797429460446,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 71.25937026158041,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0007119149816006552",
+            "extra": "mean: 14.033242173333537 msec\nrounds: 75"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10919.608240582374,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000010722543574549035",
+            "extra": "mean: 91.57837698641349 usec\nrounds: 12271"
           }
         ]
       }
