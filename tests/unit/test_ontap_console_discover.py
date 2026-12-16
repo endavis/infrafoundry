@@ -352,9 +352,12 @@ ADDRESS_VARS: dict[str, Any] = {
 }
 
 
-def _occm(agent_id: str, uri: str, status: str = "active") -> dict[str, Any]:
+def _occm(
+    agent_id: str, uri: str, status: str = "active", agent_status: str | None = None
+) -> dict[str, Any]:
+    """One listing entry; ``agent_status`` is the nested real status (default: the outer one)."""
     return {
-        "agent": {"agentId": agent_id, "status": "pending"},
+        "agent": {"agentId": agent_id, "status": agent_status or status},
         "status": status,
         "primaryCallbackUri": uri,
     }
@@ -397,6 +400,26 @@ def test_resolve_agent_one_active_match(fake: FakeConsole) -> None:
     cfg = disc.load_config(ADDRESS_VARS)
     assert disc.resolve_agent(cfg, TOKEN) == "agent-new2clients"
     assert _listing_calls(fake) == ["/agents-mgmt/list-connectors/acc-1"]
+
+
+def test_resolve_agent_nested_inactive_is_not_the_active_agent(fake: FakeConsole) -> None:
+    fake.connectors = {
+        "occms": [
+            _occm("agent-old1clients", "https://192.0.2.51", "active", "inactive"),
+            _occm("agent-gone2clients", "https://192.0.2.51", "active", "pending"),
+            _occm("agent-new3clients", "https://192.0.2.51", "active", "active"),
+        ]
+    }
+    cfg = disc.load_config(ADDRESS_VARS)
+    assert disc.resolve_agent(cfg, TOKEN) == "agent-new3clients"
+
+
+def test_resolve_agent_only_nested_inactive_raises(fake: FakeConsole) -> None:
+    fake.connectors = {
+        "occms": [_occm("agent-x1clients", "https://192.0.2.51", "active", "inactive")]
+    }
+    with pytest.raises(disc.DiscoveryError, match=r"agent-x1clients \(inactive\)"):
+        disc.resolve_agent(disc.load_config(ADDRESS_VARS), TOKEN)
 
 
 def test_resolve_agent_no_match_raises(fake: FakeConsole) -> None:

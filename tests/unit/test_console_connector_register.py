@@ -100,8 +100,11 @@ def _listing_for(state: FakeConsole) -> Any:
         flips = (
             state.inactive_from_list is not None and state.list_count >= state.inactive_from_list
         )
-        if flips and occm.get("status") == "active":
-            occm["status"] = "inactive"
+        if flips:
+            # The agent's own status is the real one; the outer status is flipped too.
+            for holder in (occm, occm.get("agent", {})):
+                if holder.get("status") == "active":
+                    holder["status"] = "inactive"
         kept.append(occm)
     listing["occms"] = kept
     return listing
@@ -505,9 +508,15 @@ def test_post_script_fetches_cert_over_ssh_and_passes_path() -> None:
 # --- deregistration on destroy (#1629) ---
 
 
-def _occm(agent_id: str, uri: str, status: str = "active") -> dict[str, Any]:
+def _occm(
+    agent_id: str, uri: str, status: str = "active", agent_status: str | None = None
+) -> dict[str, Any]:
+    """One listing entry. ``agent_status`` is the nested real status (default: same as outer).
+
+    Live, the outer ``status`` reads "active" for every agent and ``agent.status`` is the real one.
+    """
     return {
-        "agent": {"agentId": agent_id, "name": "default", "status": "pending"},
+        "agent": {"agentId": agent_id, "name": "default", "status": agent_status or status},
         "status": status,
         "primaryCallbackUri": uri,
     }
@@ -616,6 +625,40 @@ def test_deregister_waits_for_active_agent_to_go_inactive(fake: FakeConsole) -> 
     assert _delete_paths(fake) == ["/agents-mgmt/agent/agent-a1clients"]
     # The delete comes after the last list.
     assert fake.requests[-1][0] == "DELETE"
+
+
+def test_deregister_deletes_nested_inactive_agent_without_waiting(fake: FakeConsole) -> None:
+    fake.connectors = {
+        "occms": [_occm("agent-a1clients", "https://192.0.2.5", "active", "inactive")]
+    }
+    reg.deregister(reg.load_config(FULL_VARS))
+    assert _list_count(fake) == 1
+    assert _delete_paths(fake) == ["/agents-mgmt/agent/agent-a1clients"]
+
+
+def test_deregister_deletes_nested_pending_agent_without_waiting(fake: FakeConsole) -> None:
+    fake.connectors = {
+        "occms": [_occm("agent-a1clients", "https://192.0.2.5", "active", "pending")]
+    }
+    reg.deregister(reg.load_config(FULL_VARS))
+    assert _list_count(fake) == 1
+    assert _delete_paths(fake) == ["/agents-mgmt/agent/agent-a1clients"]
+
+
+def test_deregister_waits_on_nested_active_agent(fake: FakeConsole) -> None:
+    fake.connectors = {"occms": [_occm("agent-a1clients", "https://192.0.2.5", "active", "active")]}
+    fake.inactive_from_list = 3
+    reg.deregister(reg.load_config(FULL_VARS))
+    assert _list_count(fake) == 3
+    assert _delete_paths(fake) == ["/agents-mgmt/agent/agent-a1clients"]
+
+
+def test_deregister_fallback_deletes_nested_pending_agent(fake: FakeConsole) -> None:
+    fake.connectors = {
+        "occms": [_occm("agent-a1clients", "https://192.0.2.5", "active", "pending")]
+    }
+    reg.deregister(reg.load_config(REIP_VARS))
+    assert _delete_paths(fake) == ["/agents-mgmt/agent/agent-a1clients"]
 
 
 def test_deregister_does_not_wait_for_inactive_agent(fake: FakeConsole) -> None:

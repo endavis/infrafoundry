@@ -415,6 +415,9 @@ def agents_at_address(listing: Any, address: str) -> list[tuple[str, str]]:
     """Return ``(agent_id, status)`` for every listed agent whose callback host is address.
 
     Entries with no agent ID are skipped. The host is compared exactly, not as a substring.
+    The status is the agent's own (``agent.status``: active, inactive or pending); the outer
+    ``status`` reads "active" for every agent, even one whose VM is gone, so it is only the
+    fallback when the agent carries none.
     """
     wanted = address.strip().lower()
     found: list[tuple[str, str]] = []
@@ -425,7 +428,7 @@ def agents_at_address(listing: Any, address: str) -> list[tuple[str, str]]:
             continue
         if _callback_host(str(occm.get("primaryCallbackUri") or "")) != wanted:
             continue
-        status = str(occm.get("status") or agent.get("status") or "")
+        status = str(agent.get("status") or occm.get("status") or "")
         found.append((agent_id, status))
     return found
 
