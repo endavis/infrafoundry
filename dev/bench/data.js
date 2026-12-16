@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797421413914,
+  "lastUpdate": 1797425327289,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -12278,6 +12278,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000011497469456475901",
             "extra": "mean: 97.02103853309208 usec\nrounds: 11289"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "75427c0b8f118cb6d7dfa8402bfc1c35b3987616",
+          "message": "fix: wait for a destroyed connector's console agent to go inactive before deleting it (merges PR #1967, addresses #1966)\n\nThe console-connector destroy deregisters the agent seconds after Terraform\ndestroys its VM. The NetApp Console still lists the agent as active then\nand rejects the DELETE (\"Cannot delete agent in active state\"), and the\nfirst failure stopped the loop, so no agent was removed.\n\nderegister() now:\n- waits, bounded (300 s, re-reading the connector list every 15 s), for an\n  active agent at the configured address to go inactive, then deletes it;\n  an agent that disappears from the list meanwhile counts as removed;\n- tries every agent and raises one error at the end naming each failure\n  (DELETE error or wait timeout) and what was removed.\nThe deployed-address fallback (#1954) is unchanged: it never waits on or\ndeletes an active agent.\n\nAddresses #1966\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T12:47:44Z",
+          "tree_id": "b08a64526da481904e683447a792ea0c56c2db31",
+          "url": "https://github.com/endavis/infrafoundry/commit/75427c0b8f118cb6d7dfa8402bfc1c35b3987616"
+        },
+        "date": 1797425326295,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 44.67275034807241,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00024003075895257564",
+            "extra": "mean: 22.385010822221496 msec\nrounds: 45"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6208.512362309125,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00001035182613008144",
+            "extra": "mean: 161.06918077039492 usec\nrounds: 6594"
           }
         ]
       }
