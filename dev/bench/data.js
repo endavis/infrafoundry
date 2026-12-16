@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797460780864,
+  "lastUpdate": 1797461782534,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -12734,6 +12734,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000008085134809827834",
             "extra": "mean: 76.45335689217805 usec\nrounds: 14248"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cf1bc5559d830e2755e03def25fce61ff4ce2bdf",
+          "message": "fix: keep the failed pod and its log when a kubernetes backup Job fails (merges PR #1989, addresses #1988)\n\nThe backup Job copied the CronJob template's restartPolicy. With OnFailure\nand backoffLimit 0 the Job controller deleted the pod after the first\ncontainer exit, so no log survived. The Job now always runs with\nrestartPolicy Never, and a failure names the Job's failure condition and\nsays so when the log cannot be read.\n\nAddresses #1988\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T22:55:36Z",
+          "tree_id": "62237165828ffe9f6297edda82c5aa372f826c2c",
+          "url": "https://github.com/endavis/infrafoundry/commit/cf1bc5559d830e2755e03def25fce61ff4ce2bdf"
+        },
+        "date": 1797461781398,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 45.64478348547426,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0002681532688277521",
+            "extra": "mean: 21.90830854347758 msec\nrounds: 46"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 5762.406404267735,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000288932051790552",
+            "extra": "mean: 173.53861040751713 usec\nrounds: 6553"
           }
         ]
       }
