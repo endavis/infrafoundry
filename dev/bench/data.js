@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797429461376,
+  "lastUpdate": 1797435913844,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -12354,6 +12354,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000010722543574549035",
             "extra": "mean: 91.57837698641349 usec\nrounds: 12271"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "bf5ffc16dfab2e63cae23bdf6d33fa33eb4357a6",
+          "message": "fix: read the console agent's own status, not the listing entry's (merges PR #1970, addresses #1966)\n\nThe NetApp Console's list-connectors entries carry two status fields. The\nentry's outer `status` reads \"active\" for every agent, even one whose VM\nis gone; the agent's real state is `agent.status` (\"active\", \"pending\"\nafter its VM is destroyed, \"inactive\" once disconnected). Both\nagents_at_address() copies read the outer field first, so every agent\nlooked active: the connector destroy waited until it timed out, and the\nontap-cluster agent selection could count a dead agent as active.\n\nBoth copies now prefer `agent.status` and fall back to the outer field\nonly when the agent has none. The connector destroy deletes pending and\ninactive agents directly and waits only on active ones (the Console UI\ndeletes a pending agent with the same call). Parity cases cover the\nnested shape.\n\nAddresses #1966\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T15:44:34Z",
+          "tree_id": "25b5d4bebaad5ec4f270d168571f47cb9bfb63a8",
+          "url": "https://github.com/endavis/infrafoundry/commit/bf5ffc16dfab2e63cae23bdf6d33fa33eb4357a6"
+        },
+        "date": 1797435912629,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 85.68245609842202,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00050958168364478",
+            "extra": "mean: 11.671000640449856 msec\nrounds: 89"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 13546.026802671962,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000006794793872258109",
+            "extra": "mean: 73.82238456834807 usec\nrounds: 14723"
           }
         ]
       }
