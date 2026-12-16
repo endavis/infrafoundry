@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797461782534,
+  "lastUpdate": 1797462607323,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -12772,6 +12772,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.0000288932051790552",
             "extra": "mean: 173.53861040751713 usec\nrounds: 6553"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c57d121995a541533e396e05f36651a551bfe0fd",
+          "message": "fix: stop kubernetes restores leaving a stale restic lock (merges PR #1991, addresses #1990)\n\nThe restore script piped restic ls into grep -q, which exits on its first\nmatch; restic was killed by SIGPIPE before removing its repository lock, so\nthe next restic forget --prune failed. Both restic ls calls now run with\n--no-lock, like the snapshot-listing Job.\n\nAddresses #1990\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T23:09:11Z",
+          "tree_id": "2c2fd18a17eb2ea349f1bd25127e112e9cf58f44",
+          "url": "https://github.com/endavis/infrafoundry/commit/c57d121995a541533e396e05f36651a551bfe0fd"
+        },
+        "date": 1797462605982,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 81.41153002529151,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00043538688862705747",
+            "extra": "mean: 12.283272402439035 msec\nrounds: 82"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12912.299356850423,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00000494441324057102",
+            "extra": "mean: 77.44554028399791 usec\nrounds: 14013"
           }
         ]
       }
