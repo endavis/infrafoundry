@@ -241,7 +241,7 @@ def test_load_config_skip_partial_full() -> None:
         reg.load_config({"ip_address": "1.2.3.4", "console_client_id": "x"})
     cfg = reg.load_config(FULL_VARS)
     assert cfg.company == "agent1"
-    assert cfg.site == "default"
+    assert cfg.site == "agent1"
 
 
 def test_parse_setup_status() -> None:
@@ -266,7 +266,7 @@ def test_body_hint_and_redact() -> None:
     assert reg.build_register_body(cfg, "acc") == {
         "adminUser": {"email": "a@example.com"},
         "company": "agent1",
-        "site": "default",
+        "site": "agent1",
         "tenancyAccountId": "acc",
     }
     assert "admin role" in reg.explain_error("User is not associated as admin to x")
@@ -1343,3 +1343,18 @@ def test_post_script_runs_fetch_before_ssh_and_cleans_up() -> None:
     assert text.index("--fetch-installer") < text.index("--- Phase 1")
     assert "if ! FETCH_RESULT=$(python3" in text
     assert 'rm -rf "${INSTALLER_DIR}"' in text
+
+
+def test_site_explicit_console_site_wins_over_vm_name() -> None:
+    cfg = reg.load_config({**FULL_VARS, "console_site": "site1"})
+    assert cfg.site == "site1"
+
+
+def test_site_defaults_to_vm_name_when_console_site_empty() -> None:
+    cfg = reg.load_config({**FULL_VARS, "console_site": ""})
+    assert cfg.site == "agent1"
+
+
+def test_site_is_default_without_vm_name_or_console_site() -> None:
+    vars_ = {k: v for k, v in FULL_VARS.items() if k != "vm_name"}
+    assert reg.load_config(vars_).site == "default"

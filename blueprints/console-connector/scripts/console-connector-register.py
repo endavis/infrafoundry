@@ -102,7 +102,7 @@ class Config:
     admin_email: str
     account_id: str
     company: str
-    site: str
+    site: str  # the Console shows this as the agent's name
     deployed_ip: str = ""
 
 
@@ -145,7 +145,7 @@ def load_config(package_vars: dict[str, Any]) -> Config | None:
         admin_email=get("console_admin_email"),
         account_id=get("console_account_id"),
         company=get("console_company") or get("vm_name") or "infrafoundry",
-        site=get("console_site") or "default",
+        site=get("console_site") or get("vm_name") or "default",
     )
 
 
@@ -181,7 +181,10 @@ def choose_account(configured: str, accounts: list[dict[str, Any]]) -> str:
 
 
 def build_register_body(cfg: Config, account_id: str) -> dict[str, Any]:
-    """Build the setup-portal/init request body."""
+    """Build the setup-portal/init request body.
+
+    The Console shows ``site`` as the agent's name.
+    """
     return {
         "adminUser": {"email": cfg.admin_email},
         "company": cfg.company,

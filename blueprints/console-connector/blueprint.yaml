@@ -102,8 +102,8 @@ inputs:
     description: "Company name sent at registration; empty: vm_name"
     default: ""
   - name: console_site
-    description: "Site name sent at registration"
-    default: "default"
+    description: "Agent name in the Console (sent as the registration site); empty: vm_name"
+    default: ""
 
   # Extra Proxmox tags appended to the blueprint's default tags
   - name: cloud_init_snippets_storage
