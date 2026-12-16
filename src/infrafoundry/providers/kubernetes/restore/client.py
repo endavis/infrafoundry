@@ -69,6 +69,9 @@ class KubeOps(Protocol):
     def delete_job(self, namespace: str, name: str) -> None:
         """Delete a Job and its pods; a missing Job is not an error."""
 
+    def list_jobs(self, namespace: str, selector: str) -> list[dict[str, Any]]:
+        """Return the Jobs matching a label selector."""
+
     def job_logs(self, namespace: str, name: str, tail_lines: int | None = None) -> str:
         """Return the log of the Job's pod."""
 
@@ -184,6 +187,15 @@ class KubeApi:
     def get_job(self, namespace: str, name: str) -> dict[str, Any]:
         """Return the Job object."""
         return self._json("GET", f"/apis/batch/v1/namespaces/{namespace}/jobs/{name}")
+
+    def list_jobs(self, namespace: str, selector: str) -> list[dict[str, Any]]:
+        """Return the Jobs matching a label selector."""
+        data = self._json(
+            "GET",
+            f"/apis/batch/v1/namespaces/{namespace}/jobs",
+            params={"labelSelector": selector},
+        )
+        return [i for i in data.get("items", []) if isinstance(i, dict)]
 
     def delete_job(self, namespace: str, name: str) -> None:
         """Delete a Job with its pods; a missing Job is ignored."""

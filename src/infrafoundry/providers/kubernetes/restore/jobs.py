@@ -15,6 +15,7 @@ from .spec import DEFAULT_EXCLUDE_XATTR, RestoreSpec
 
 MANAGED_LABEL = "app.kubernetes.io/managed-by"
 MANAGED_VALUE = "infrafoundry-restore"
+KIND_LABEL = "infrafoundry/restore-kind"
 LISTING_DEADLINE = 300
 _NAME_MAX = 63
 # Kubernetes env field names written snake_case in config, camelCase in the API. Derived
@@ -53,8 +54,14 @@ def _api_env(entries: tuple[dict[str, Any], ...]) -> list[dict[str, Any]]:
     return [convert(copy.deepcopy(e)) for e in entries]
 
 
-def _job(spec: RestoreSpec, name: str, deadline: int, pod: dict[str, Any]) -> dict[str, Any]:
-    labels = {MANAGED_LABEL: MANAGED_VALUE, "infrafoundry/backup": spec.backup[:63]}
+def _job(
+    spec: RestoreSpec, name: str, kind: str, deadline: int, pod: dict[str, Any]
+) -> dict[str, Any]:
+    labels = {
+        MANAGED_LABEL: MANAGED_VALUE,
+        "infrafoundry/backup": spec.backup[:63],
+        KIND_LABEL: kind,
+    }
     return {
         "apiVersion": "batch/v1",
         "kind": "Job",
@@ -89,7 +96,7 @@ def snapshots_job(spec: RestoreSpec, name: str) -> dict[str, Any]:
         "args": args,
         "env": _api_env(spec.env),
     }
-    return _job(spec, name, LISTING_DEADLINE, {"containers": [container]})
+    return _job(spec, name, "snapshots", LISTING_DEADLINE, {"containers": [container]})
 
 
 def restore_script(spec: RestoreSpec, snapshot_id: str, rooted: str | None = None) -> str:
@@ -168,4 +175,4 @@ def restore_job(
         "containers": [container],
         "volumes": [{"name": "data", "persistentVolumeClaim": {"claimName": spec.claim}}],
     }
-    return _job(spec, name, spec.job_timeout, pod)
+    return _job(spec, name, "restore", spec.job_timeout, pod)

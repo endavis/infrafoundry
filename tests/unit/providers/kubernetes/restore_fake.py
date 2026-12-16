@@ -205,6 +205,17 @@ class FakeKube:
         self.events.append("delete:" + name.rsplit("-", 2)[-2])
         self.jobs.pop(name, None)
 
+    def list_jobs(self, namespace: str, selector: str) -> list[dict[str, Any]]:
+        self._maybe_fail("list_jobs")
+        wanted = dict(part.split("=", 1) for part in selector.split(",") if part)
+        return [
+            copy.deepcopy(job)
+            for job in self.jobs.values()
+            if all(
+                (job.get("metadata") or {}).get("labels", {}).get(k) == v for k, v in wanted.items()
+            )
+        ]
+
     def job_logs(self, namespace: str, name: str, tail_lines: int | None = None) -> str:
         text = self.snapshots_log if "-snapshots-" in name else self.restore_log
         if tail_lines:

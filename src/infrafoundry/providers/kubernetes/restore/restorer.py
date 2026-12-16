@@ -17,7 +17,7 @@ from typing import Any
 from infrafoundry.core.exceptions import InfraFoundryError
 
 from .client import KubeOps
-from .jobs import job_name, restore_job, snapshots_job
+from .jobs import KIND_LABEL, MANAGED_LABEL, MANAGED_VALUE, job_name, restore_job, snapshots_job
 from .snapshots import Snapshot, parse_snapshots, rooted_path
 from .spec import RestoreError, RestoreSpec
 
@@ -126,6 +126,32 @@ class ResticRestorer:
         """Delete the read-only listing Job even after a failure; it holds no data."""
         with contextlib.suppress(InfraFoundryError):
             self._kube.delete_job(self._spec.namespace, name)
+
+    def _remove_stale_restore_jobs(self, current: str) -> None:
+        """Delete the restore Jobs an earlier failed run kept, once this run has succeeded.
+
+        Listing Jobs and the current Job are left alone; a Job without the kind label is a
+        restore Job when its name starts with the restore prefix.
+        """
+        spec = self._spec
+        selector = f"{MANAGED_LABEL}={MANAGED_VALUE},infrafoundry/backup={spec.backup[:63]}"
+        prefix = job_name(spec.backup, "restore", "") + "-"
+        try:
+            jobs = self._kube.list_jobs(spec.namespace, selector)
+        except InfraFoundryError:
+            return
+        for job in jobs:
+            meta = job.get("metadata") or {}
+            name = str(meta.get("name") or "")
+            kind = (meta.get("labels") or {}).get(KIND_LABEL)
+            is_restore = kind == "restore" if kind else name.startswith(prefix)
+            if not name or name == current or not is_restore:
+                continue
+            try:
+                self._kube.delete_job(spec.namespace, name)
+            except InfraFoundryError:
+                continue
+            self._say(f"deleted the earlier restore Job {name}")
 
     def restore(self, snapshot: Snapshot) -> RestoreOutcome:
         """Restore a snapshot into the claim.
@@ -243,6 +269,7 @@ class ResticRestorer:
             rooted = rooted_path(snapshot, spec.snapshot_path)
             job = restore_job(spec, name, snapshot.id, rooted)
             self._run_job("restore-job", job, spec.job_timeout)
+            self._remove_stale_restore_jobs(name)
 
         step("restore-job", "starting the restore Job ...", run_restore)
         step(
