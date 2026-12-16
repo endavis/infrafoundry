@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797450089626,
+  "lastUpdate": 1797455077527,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -12582,6 +12582,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000012147694776409477",
             "extra": "mean: 107.5200590495677 usec\nrounds: 10669"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fccb44c56e7d35cf31294ccd0e478119ad4f1d93",
+          "message": "fix: skip the selinux xattr when restoring a restic backup (merges PR #1981, addresses #1980)\n\nOn SELinux-enforcing nodes restic restores the files, then cannot reset\nsecurity.selinux on them, counts each as an error and exits non-zero:\nthe restore Job fails and the workload stays at 0 replicas although\nthe data is on the volume.\n\nThe restore Job now always passes --exclude-xattr security.selinux (an\nSELinux label belongs to the host the file is restored on), and the\nrestore: block takes an optional exclude_xattrs list for more patterns,\neach quoted and not repeated.\n\nAddresses #1980\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T21:03:38Z",
+          "tree_id": "b8d7346a091d62f5ecba892cc90ee5b3769757b0",
+          "url": "https://github.com/endavis/infrafoundry/commit/fccb44c56e7d35cf31294ccd0e478119ad4f1d93"
+        },
+        "date": 1797455076265,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 43.16850607288397,
+            "unit": "iter/sec",
+            "range": "stddev: 0.002314221720805746",
+            "extra": "mean: 23.1650360638295 msec\nrounds: 47"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6344.367748906088,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000011180058606788588",
+            "extra": "mean: 157.62011906898405 usec\nrounds: 6702"
           }
         ]
       }
