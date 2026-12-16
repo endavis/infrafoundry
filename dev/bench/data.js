@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797443155959,
+  "lastUpdate": 1797447796753,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -12506,6 +12506,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.0000123104796820275",
             "extra": "mean: 81.9684242534918 usec\nrounds: 13895"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "47f1846e581669c9ae42999a334ea7275a2fa412",
+          "message": "fix: send opnsense radvd entries under the key the controller expects (merges PR #1977, addresses #1976)\n\nCreating a radvd entry failed with a bare {'result': 'failed'}: the add\nand set payloads wrapped the record as {\"entry\": {...}}, while the radvd\ncontroller reads and writes it under \"entries\" (getEntry returns its\nrecord under that key). OPNsense's addBase/setBase answer a bare failure,\nwith no validations, when the POST lacks the expected key. Existing\nentries had only ever been adopted, so the add path had not run live.\n\nThe wrapper key is now one constant, \"entries\", for add and set, and a\nfailed add or update puts the response's validations in the error.\n\nAddresses #1976\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T19:02:30Z",
+          "tree_id": "8da056d19c07836d0401edfd5bc5bae37f389a7b",
+          "url": "https://github.com/endavis/infrafoundry/commit/47f1846e581669c9ae42999a334ea7275a2fa412"
+        },
+        "date": 1797447795073,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 84.87427563536785,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0010221986380765055",
+            "extra": "mean: 11.782132955056303 msec\nrounds: 89"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12801.760452456376,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00000704930998774529",
+            "extra": "mean: 78.11425652853254 usec\nrounds: 13441"
           }
         ]
       }
