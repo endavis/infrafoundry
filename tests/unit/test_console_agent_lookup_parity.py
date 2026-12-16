@@ -38,6 +38,15 @@ def _occm(agent_id: str, uri: str, status: str = "active") -> dict[str, Any]:
     return {"agent": {"agentId": agent_id}, "status": status, "primaryCallbackUri": uri}
 
 
+def _nested(agent_id: str, uri: str, agent_status: str) -> dict[str, Any]:
+    """The live shape: outer status "active" for every agent, the real one under ``agent``."""
+    return {
+        "agent": {"agentId": agent_id, "status": agent_status},
+        "status": "active",
+        "primaryCallbackUri": uri,
+    }
+
+
 CASES: list[tuple[Any, str, list[tuple[str, str]]]] = [
     (
         {"occms": [_occm("agent-a1clients", "https://192.0.2.1:443/occm")]},
@@ -53,6 +62,21 @@ CASES: list[tuple[Any, str, list[tuple[str, str]]]] = [
         [_occm("agent-a1clients", "http://192.0.2.1/x", "inactive")],
         "192.0.2.1",
         [("agent-a1clients", "inactive")],
+    ),
+    (
+        {"occms": [_nested("agent-a1clients", "https://192.0.2.1", "inactive")]},
+        "192.0.2.1",
+        [("agent-a1clients", "inactive")],
+    ),
+    (
+        [_nested("agent-a1clients", "https://192.0.2.1", "pending")],
+        "192.0.2.1",
+        [("agent-a1clients", "pending")],
+    ),
+    (
+        [_nested("agent-a1clients", "https://192.0.2.1", "active")],
+        "192.0.2.1",
+        [("agent-a1clients", "active")],
     ),
     ({"occms": [_occm("agent-a1clients", "https://192.0.2.10")]}, "192.0.2.1", []),
     ({"occms": [_occm("", "https://192.0.2.1")]}, "192.0.2.1", []),
