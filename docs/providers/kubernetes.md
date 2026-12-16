@@ -327,6 +327,12 @@ stop, run the restore Job, scale back to the original replicas, wait until the w
 is ready and put the CronJob's `suspend` back to its previous value. The Job runs with
 `backoffLimit: 0`. The command holds the environment lock.
 
+A failed restore keeps its Job, with its pods, for inspection. After a later restore succeeds,
+the command deletes the restore Jobs of that backup it finds (the Job is labelled
+`infrafoundry/restore-kind: restore`; a Job without the label counts when its name starts with
+`<backup>-restore-`) and says so for each. Listing Jobs are never touched, and a deletion that
+fails does not fail the restore.
+
 **`--dry-run`** runs the snapshot-listing Job and nothing else: no replica change, no
 CronJob change, no restore Job and no access to the volume.
 
