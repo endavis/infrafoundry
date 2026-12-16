@@ -633,7 +633,9 @@ def extract_bundle(bundle: Path, dest: Path) -> str:
     """Extract the installer, its digest, signature and signing certificate from bundle.
 
     Only those four regular files are written, by name, flat into dest; nothing else in
-    the archive is extracted.
+    the archive is extracted. The files may sit in a top-level directory (the Console's
+    tar wraps them in one named like the installer); directory entries are skipped, while a
+    symlink, hardlink or other non-regular member with a matching name is rejected.
 
     Returns:
         The installer file name.
@@ -649,6 +651,8 @@ def extract_bundle(bundle: Path, dest: Path) -> str:
                     raise RegistrationError(f"bundle member has an unsafe path: {member.name!r}")
             by_name: dict[str, tarfile.TarInfo] = {}
             for member in members:
+                if member.isdir():
+                    continue
                 base = PurePosixPath(member.name).name
                 sidecar = base.endswith(SIDE_CAR_SUFFIXES)
                 if base != SIGNING_CERT_NAME and not (

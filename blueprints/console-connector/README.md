@@ -83,7 +83,8 @@ since the whole script then runs there; it needs `openssl`, Python 3 and HTTPS a
    credential: its query string is never printed or put on a command line.
 3. Download the `.tar.gz` bundle without credentials. It holds the installer, its `.sha256`,
    `.md5` and `.sig`, and `installer_signing.crt`. Only the installer, `.sha256`, `.sig` and
-   certificate are extracted, by name; the `.md5` is ignored.
+   certificate are extracted, by name; the `.md5` is ignored. The files may sit in a top-level
+   directory (named like the installer); directory entries are skipped.
 4. Check the SHA-256 against the bundled `.sha256`, check that the signing certificate has the
    NetApp subject (`C=US, ST=California, L=Sunnyvale, O=NetApp, Inc, CN=NetApp, Inc`) and the
    Entrust code-signing issuer (`C=US, O=Entrust, Inc., CN=Entrust Code Signing CA - OVCS2`),
