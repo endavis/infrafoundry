@@ -128,12 +128,13 @@ def restore_script(spec: RestoreSpec, snapshot_id: str, rooted: str | None = Non
     full_src = shlex.quote(f"{snapshot_id}:{spec.snapshot_path}")
     lines = [
         "set -eu",
-        f"if restic ls {sid} {full} | grep -q '^/'; then src={full_src}",
+        f"if restic ls {sid} {full} --no-lock | grep -q '^/'; then src={full_src}",
     ]
     if rooted is not None and rooted != spec.snapshot_path:
         rooted_src = shlex.quote(f"{snapshot_id}:{rooted}")
+        rooted_q = shlex.quote(rooted)
         lines.append(
-            f"elif restic ls {sid} {shlex.quote(rooted)} | grep -q '^/'; then src={rooted_src}"
+            f"elif restic ls {sid} {rooted_q} --no-lock | grep -q '^/'; then src={rooted_src}"
         )
         missing = f"{spec.snapshot_path} or {rooted}"
     else:

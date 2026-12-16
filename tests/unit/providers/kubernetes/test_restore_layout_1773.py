@@ -51,9 +51,11 @@ def test_rooted_path_uses_the_first_matching_held_path() -> None:
 def test_script_with_rooted_tries_both_layouts_before_deleting() -> None:
     script = restore_script(spec_for(), SNAPSHOT_ID, "/sub")
     lines = script.splitlines()
-    assert lines[1].startswith(f"if restic ls {SNAPSHOT_ID} /tmp/snap | grep -q '^/'; then ")
+    assert lines[1].startswith(
+        f"if restic ls {SNAPSHOT_ID} /tmp/snap --no-lock | grep -q '^/'; then "
+    )
     assert lines[1].endswith(f"src={SNAPSHOT_ID}:/tmp/snap")
-    assert lines[2].startswith(f"elif restic ls {SNAPSHOT_ID} /sub | grep -q '^/'; then ")
+    assert lines[2].startswith(f"elif restic ls {SNAPSHOT_ID} /sub --no-lock | grep -q '^/'; then ")
     assert lines[2].endswith(f"src={SNAPSHOT_ID}:/sub")
     assert "exit 1; fi" in lines[3]
     assert "/tmp/snap or /sub" in lines[3]
@@ -131,3 +133,11 @@ def test_shell_full_layout_restores_from_the_full_path(tmp_path: Path) -> None:
     code, calls = _run(tmp_path, {"/tmp/snap": "/tmp/snap/a\\n"}, script)
     assert code == 0
     assert f"restic restore {SNAPSHOT_ID}:/tmp/snap --target /data" in calls
+
+
+def test_every_restic_ls_in_the_script_takes_no_lock() -> None:
+    """A piped `restic ls` exits early and would leave a stale lock (#1990)."""
+    script = restore_script(spec_for(), SNAPSHOT_ID, "/sub")
+    ls_calls = script.split("restic ls")[1:]
+    assert len(ls_calls) == 2
+    assert all(call.split("|")[0].endswith(" --no-lock ") for call in ls_calls)
