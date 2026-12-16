@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import click
 
+from infrafoundry.core.config.host_key_scope import HostKeyScope
 from infrafoundry.core.connect_address import parse_connect_addresses
 from infrafoundry.core.orchestrator import Orchestrator
 from infrafoundry.core.provider_instances import (
@@ -55,6 +56,46 @@ CONNECT_ADDRESS_HELP = (
     "the new address; this option overrides only where the connection goes, for this run. "
     "See docs/guides/renumbering.md."
 )
+
+
+def host_key_scope_for(
+    providers: tuple[str, ...],
+    firewalls: tuple[str, ...],
+    clusters: tuple[str, ...] = (),
+    devices: tuple[str, ...] = (),
+    package: str | None = None,
+    resources: tuple[str, ...] = (),
+) -> HostKeyScope | None:
+    """Build the host-key scope for a command's filters (#1984).
+
+    Built from the raw CLI values, before :func:`expand_provider_filter`, which itself loads
+    resources.
+
+    Args:
+        providers: ``--provider`` values.
+        firewalls: ``--firewall`` values; select ``opnsense``.
+        clusters: ``--cluster`` values; select ``kubernetes``.
+        devices: ``--device`` values; select ``openwrt``.
+        package: ``--package`` value.
+        resources: ``--resource`` values.
+
+    Returns:
+        The scope, or ``None`` when no filter is set (every package is in scope).
+    """
+    selected = set(providers)
+    if firewalls:
+        selected.add(BASE)
+    if clusters:
+        selected.add(CLUSTER_BASE)
+    if devices:
+        selected.add(OPENWRT_BASE)
+    if not (selected or package or resources):
+        return None
+    return HostKeyScope(
+        providers=frozenset(selected),
+        packages=frozenset({package} if package else ()),
+        resources=frozenset(resources),
+    )
 
 
 def resolve_connect_addresses(

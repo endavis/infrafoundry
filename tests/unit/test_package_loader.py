@@ -8,6 +8,7 @@ import pytest
 import yaml
 
 from infrafoundry.core.config.blueprint_resolver import BlueprintResolver
+from infrafoundry.core.config.host_key_scope import HostKeyScope, host_key_scope
 from infrafoundry.core.config.inventory_generator import GENERATED_INVENTORY_FILENAME
 from infrafoundry.core.config.package_loader import PackageLoader
 from infrafoundry.core.exceptions import InvalidConfigurationError
@@ -1735,6 +1736,46 @@ class TestSshHostKeys:
         loader.load_package(pkg_dir, "proxmox", "dev")
 
         assert calls == []
+
+    def _scoped_overlay_calls(self, temp_dir: Path, scope: HostKeyScope | None) -> list[str]:
+        calls: list[str] = []
+
+        def overlay(env: str, resources: list[Any], secrets: dict[str, Any] | None) -> Any:
+            calls.append(env)
+            return secrets
+
+        loader = PackageLoader(temp_dir, host_key_overlay=overlay)
+        pkg_dir = _create_package(
+            temp_dir,
+            "dev",
+            "proxmox",
+            "example-app",
+            {"name": "example-app", "resources": ["vm.yaml"]},
+            {"vm.yaml": self._VM, "secrets.yaml": self._secrets()},
+        )
+        with host_key_scope(scope):
+            _r, _e, variables = loader.load_package(pkg_dir, "proxmox", "dev")
+        assert variables["ssh_known_hosts"].startswith(f"node-1,192.0.2.10 {_HOST_KEY_PUBLIC}")
+        return calls
+
+    def test_overlay_skipped_for_a_package_outside_the_scope(self, temp_dir: Path) -> None:
+        scope = HostKeyScope(providers=frozenset({"kubernetes"}))
+        assert self._scoped_overlay_calls(temp_dir, scope) == []
+
+    def test_overlay_runs_for_a_package_inside_the_provider_scope(self, temp_dir: Path) -> None:
+        scope = HostKeyScope(providers=frozenset({"proxmox"}))
+        assert self._scoped_overlay_calls(temp_dir, scope) == ["dev"]
+
+    def test_overlay_runs_without_a_scope(self, temp_dir: Path) -> None:
+        assert self._scoped_overlay_calls(temp_dir, None) == ["dev"]
+
+    def test_overlay_runs_for_a_package_named_in_the_scope(self, temp_dir: Path) -> None:
+        scope = HostKeyScope(packages=frozenset({"example-app"}))
+        assert self._scoped_overlay_calls(temp_dir, scope) == ["dev"]
+
+    def test_overlay_runs_for_a_resource_named_in_the_scope(self, temp_dir: Path) -> None:
+        scope = HostKeyScope(resources=frozenset({"node-2"}))
+        assert self._scoped_overlay_calls(temp_dir, scope) == ["dev"]
 
     @staticmethod
     def _dropbear_pair() -> tuple[str, str]:

@@ -13,6 +13,7 @@ import pytest
 import yaml
 
 from infrafoundry.core.config.config_manager import ConfigManager
+from infrafoundry.core.config.host_key_scope import HostKeyScope, host_key_scope
 from infrafoundry.core.exceptions import SecretError
 from infrafoundry.core.generated_secrets import entry_to_fields
 from infrafoundry.core.secrets.provider import SecretProvider
@@ -131,6 +132,49 @@ def test_a_backend_failure_fails_closed(
         manager(tmp_path, BW_SETTINGS).get_all_resources_all_providers("prod")
 
 
+# --- certificate scope (#1984) ---
+
+
+def _scoped_cert_load(tmp_path: Path, scope: HostKeyScope) -> Any:
+    with loaded(), host_key_scope(scope):
+        return manager(tmp_path, BW_SETTINGS).get_all_resources_all_providers("prod")
+
+
+def test_a_scope_away_from_a_certificate_reads_no_vault_entry(
+    tmp_path: Path, stub: StubBw, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("STUB_BW_FAIL", "list")
+    vault_item(stub, "if/prod/acme-certificate/proxy-cert", ENTRY)
+    resources = _scoped_cert_load(tmp_path, HostKeyScope(providers=frozenset({"kubernetes"})))
+    assert cert_entry(resources) == {"sha256": "from-sops"}
+    assert stub.calls() == []
+
+
+@pytest.mark.parametrize(
+    "scope",
+    [
+        HostKeyScope(providers=frozenset({"host"})),
+        HostKeyScope(providers=frozenset({"acme"})),
+        HostKeyScope(packages=frozenset({"proxy"})),
+        HostKeyScope(resources=frozenset({"proxy-cert"})),
+    ],
+    ids=["target-provider", "acme-provider", "package-name", "resource-name"],
+)
+def test_a_scope_covering_a_certificate_overlays_it(
+    tmp_path: Path, stub: StubBw, scope: HostKeyScope
+) -> None:
+    vault_item(stub, "if/prod/acme-certificate/proxy-cert", ENTRY)
+    assert cert_entry(_scoped_cert_load(tmp_path, scope)) == ENTRY
+
+
+def test_a_scope_on_another_instance_of_the_target_provider_overlays(
+    tmp_path: Path, stub: StubBw
+) -> None:
+    vault_item(stub, "if/prod/acme-certificate/proxy-cert", ENTRY)
+    scope = HostKeyScope(providers=frozenset({"host@cluster1"}))
+    assert cert_entry(_scoped_cert_load(tmp_path, scope)) == ENTRY
+
+
 # --- SSH host keys (#1868) ---
 
 HK_PUBLIC = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExampleExampleEx"
@@ -209,6 +253,33 @@ def test_no_bw_call_without_ssh_host_key_resources_or_setting(tmp_path: Path, st
 def test_no_bw_call_for_host_keys_without_the_setting(tmp_path: Path, stub: StubBw) -> None:
     host_key_manager(tmp_path, "name: prod\n").get_all_resources("prod", "proxmox")
     assert stub.calls() == []
+
+
+def test_a_scoped_load_never_reads_the_vault_for_out_of_scope_packages(
+    tmp_path: Path, stub: StubBw, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1984: a command scoped away from the package must not need the vault."""
+    monkeypatch.setenv("STUB_BW_FAIL", "list")
+    manager_ = host_key_manager(tmp_path, BW_SETTINGS)
+
+    with host_key_scope(HostKeyScope(providers=frozenset({"kubernetes"}))):
+        resources = manager_.get_all_resources_all_providers("prod")
+
+    vm = next(r for r in resources if r.name == "vm-01")
+    assert (vm.package_secrets or {})["ssh_host_keys"]["vm-01"]["ed25519_public"] == HK_SOPS_PUBLIC
+    assert stub.calls() == []
+
+
+def test_a_scoped_load_is_not_reused_by_an_unscoped_one(tmp_path: Path, stub: StubBw) -> None:
+    manager_ = host_key_manager(tmp_path, BW_SETTINGS)
+    with host_key_scope(HostKeyScope(providers=frozenset({"kubernetes"}))):
+        manager_.get_all_resources_all_providers("prod")
+    assert stub.calls() == []
+
+    manager_.get_all_resources_all_providers("prod")
+
+    assert manager_.cache_stats()["resources_misses"] == 2
+    assert stub.calls() != []
 
 
 def test_a_backend_failure_while_loading_host_keys_fails_closed(

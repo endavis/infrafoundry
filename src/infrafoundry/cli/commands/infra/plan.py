@@ -2,6 +2,7 @@
 
 import click
 
+from infrafoundry.core.config.host_key_scope import host_key_scope
 from infrafoundry.core.connect_address import connect_addresses
 from infrafoundry.core.orchestrator import Orchestrator
 
@@ -14,6 +15,7 @@ from ._firewall import (
     DEVICE_HELP,
     FIREWALL_HELP,
     expand_provider_filter,
+    host_key_scope_for,
     resolve_connect_addresses,
 )
 
@@ -121,29 +123,32 @@ def plan(
     ):
         raise click.UsageError("--package, --resource, and --provider are mutually exclusive")
 
-    resource_filter: list[str] | None = None
-    if package_name:
-        resource_filter = orchestrator.config_manager.resolve_package_filter(env, package_name)
-    elif resource:
-        resource_filter = list(resource)
+    with host_key_scope(
+        host_key_scope_for(provider, firewall, cluster, device, package_name, resource)
+    ):
+        resource_filter: list[str] | None = None
+        if package_name:
+            resource_filter = orchestrator.config_manager.resolve_package_filter(env, package_name)
+        elif resource:
+            resource_filter = list(resource)
 
-    provider_filter = expand_provider_filter(
-        orchestrator, env, provider, firewall, clusters=cluster, devices=device
-    )
-    overrides = resolve_connect_addresses(orchestrator, env, connect_address)
-
-    with OperationTimer() as timer, connect_addresses(overrides):
-        orchestrator.plan(
-            env,
-            dry_run=dry_run,
-            resource_filter=resource_filter,
-            enforce_policies=enforce_policies,
-            package_filter=package_name,
-            add_only=add_only,
-            provider_filter=provider_filter,
-            verbose=verbose,
-            **({"strict": True} if strict else {}),
+        provider_filter = expand_provider_filter(
+            orchestrator, env, provider, firewall, clusters=cluster, devices=device
         )
+        overrides = resolve_connect_addresses(orchestrator, env, connect_address)
+
+        with OperationTimer() as timer, connect_addresses(overrides):
+            orchestrator.plan(
+                env,
+                dry_run=dry_run,
+                resource_filter=resource_filter,
+                enforce_policies=enforce_policies,
+                package_filter=package_name,
+                add_only=add_only,
+                provider_filter=provider_filter,
+                verbose=verbose,
+                **({"strict": True} if strict else {}),
+            )
 
     if dry_run:
         console.info(f"Dry run complete. No files generated. ({timer.elapsed_str})")

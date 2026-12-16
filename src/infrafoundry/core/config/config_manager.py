@@ -11,6 +11,7 @@ import yaml
 from infrafoundry.core.base_manager import PathBasedManager
 from infrafoundry.core.config.blueprint_resolver import BlueprintResolver
 from infrafoundry.core.config.deprecated_settings import NOTIFICATIONS_DEPRECATION
+from infrafoundry.core.config.host_key_scope import HostKeyScope, active_host_key_scope
 from infrafoundry.core.config.models import EnvironmentConfig, IaCTool, PackageManifest
 from infrafoundry.core.config.package_loader import PackageLoader
 from infrafoundry.core.config.provider_centric_loader import ProviderCentricLoader
@@ -90,8 +91,11 @@ class ConfigManager(PathBasedManager):
         # key includes INFRAFOUNDRY_IAC_TOOL because that variable is read on
         # every load and changes the result. There is no mtime invalidation.
         self._env_cache: dict[tuple[str, str | None], EnvironmentConfig] = {}
+        # Keyed by the active host-key scope too, so a load under a narrow scope is never
+        # reused by a wider one (#1984).
         self._resources_cache: dict[
-            str, tuple[list[ResourceConfig], dict[str, list[dict[str, Any]]]]
+            tuple[str, HostKeyScope | None],
+            tuple[list[ResourceConfig], dict[str, list[dict[str, Any]]]],
         ] = {}
         self._cache_counters: dict[str, int] = {
             "environment_hits": 0,
@@ -314,7 +318,8 @@ class ConfigManager(PathBasedManager):
         """Merge host keys from the configured ``secret_store`` into a package's secrets.
 
         Called by the package loader before it derives anything from the secrets, so the
-        known-hosts values carry the vault's keys (#1868).
+        known-hosts values carry the vault's keys (#1868). The loader calls it only for
+        packages inside the active host-key scope (#1984).
 
         Raises:
             SecretError: If the configured backend cannot be read.
@@ -360,7 +365,8 @@ class ConfigManager(PathBasedManager):
             DuplicateResourceNameError: If duplicate resource names are found; the
                 message names each location with its resource type
         """
-        cached_entry = self._resources_cache.get(env_name)
+        cache_key = (env_name, active_host_key_scope())
+        cached_entry = self._resources_cache.get(cache_key)
         if cached_entry is not None:
             cached_resources, cached_events = cached_entry
             self._cache_counters["resources_hits"] += 1
@@ -518,7 +524,7 @@ class ConfigManager(PathBasedManager):
             )
 
         self._apply_generated_store(env_name, all_resources)
-        self._resources_cache[env_name] = (
+        self._resources_cache[cache_key] = (
             all_resources,
             copy.deepcopy(self.provider_centric._pending_package_events),
         )
@@ -547,9 +553,10 @@ class ConfigManager(PathBasedManager):
         Returns:
             Deep copies of the package's handler configs, keyed by event name as declared.
         """
-        if env_name not in self._resources_cache:
+        cache_key = (env_name, active_host_key_scope())
+        if cache_key not in self._resources_cache:
             self.get_all_resources_all_providers(env_name)
-        _resources, events = self._resources_cache[env_name]
+        _resources, events = self._resources_cache[cache_key]
         result: dict[str, list[dict[str, Any]]] = {}
         for event_name, handlers in copy.deepcopy(events).items():
             mine = [h for h in handlers if h.get("_package") == package_name]

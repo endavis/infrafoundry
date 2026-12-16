@@ -25,6 +25,7 @@ import yaml
 
 from infrafoundry.core.certs.models import CERTS_VARIABLE
 from infrafoundry.core.config.filters import create_jinja2_env
+from infrafoundry.core.config.host_key_scope import active_host_key_scope
 from infrafoundry.core.config.inventory_generator import InventoryGenerator
 from infrafoundry.core.config.manifest_utils import extract_inventory_block
 from infrafoundry.core.config.models import PackageManifest
@@ -343,13 +344,27 @@ class PackageLoader:
                 Defaults to ``SopsSecretProvider`` when ``None``.
             host_key_overlay: Called as ``(env, resources, package_secrets)`` when a resource
                 sets ``ssh_host_key``; returns the package secrets with host keys from a
-                secret backend merged in (#1868). Runs before anything is derived from them.
+                secret backend merged in (#1868). Runs before anything is derived from them,
+                and only for packages inside the active host-key scope (#1984).
         """
         self.base_dir = base_dir
         self._host_key_overlay = host_key_overlay
         self._blueprint_resolver = blueprint_resolver
         self._secret_provider = secret_provider or SopsSecretProvider()
         self._inventory_generator = InventoryGenerator()
+
+    @staticmethod
+    def _in_host_key_scope(
+        package_name: str, providers: set[str], resources: list[ResourceConfig]
+    ) -> bool:
+        """Return whether the package is inside the active host-key scope (#1984)."""
+        scope = active_host_key_scope()
+        if scope is None or scope.covers(package_name, providers, [r.name for r in resources]):
+            return True
+        logger.debug(
+            "Host-key overlay skipped for package '%s': outside the command's scope", package_name
+        )
+        return False
 
     def discover_packages(self, env_name: str, provider: str) -> list[Path]:
         """Find subdirectories of a provider directory that contain a manifest.
@@ -569,7 +584,12 @@ class PackageLoader:
             parsed = self._parse_resources_from_data(data, resource_file, effective_provider)
             resources.extend(parsed)
 
-        if self._host_key_overlay and any(HOST_KEY_FIELD in r.config for r in resources):
+        package_providers = {effective_provider} | {r.provider for r in resources if r.provider}
+        if (
+            self._host_key_overlay
+            and any(HOST_KEY_FIELD in r.config for r in resources)
+            and self._in_host_key_scope(manifest.name, package_providers, resources)
+        ):
             package_secrets = self._host_key_overlay(env_name, resources, package_secrets)
 
         package_path = self._package_path(package_dir, env_name)
@@ -633,7 +653,7 @@ class PackageLoader:
         self._tag_handler_scope(
             events,
             resources=resources,
-            providers={effective_provider} | {r.provider for r in resources if r.provider},
+            providers=package_providers,
         )
 
         # Rewrite resource-level event script paths and tag them with the
