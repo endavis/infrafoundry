@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797441558378,
+  "lastUpdate": 1797443155959,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -12468,6 +12468,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000007285692722629103",
             "extra": "mean: 78.22666878420931 usec\nrounds: 13695"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "712073281be363fc287a5f3ccb88be1992adae65",
+          "message": "feat: rerun a package's event handler with infra apply --run-handler (merges PR #1975, addresses #1974)\n\nA package's on_create and on_update handlers run only when an apply\ncreates or updates its resources. A step that depends on something\noutside the package, such as adding a cluster to the NetApp Console\nthrough a replaced Console agent, could not be rerun without recreating\nthe package.\n\n`foundry infra apply -p <package> --run-handler <name>` (repeatable)\nruns the named handler of that package after the apply, whether or not\nanything changed, with the context an apply gives it: resolved package\nvariables and secrets, config-repo paths, jumphost, the package's\nresources as targets and the apply's deployment ID.\n\n- Only on_create and on_update handlers can be run; `<event>:<name>`\n  picks one when a name is under both. An unknown, ambiguous or\n  non-runnable name fails before the lock and the plan, listing the\n  valid names.\n- `requires` does not gate a forced run, and the on_create ledger is\n  left alone.\n- A failure with continue_on_error false fails the apply.\n- The CLI previews the handlers before the confirmation prompt.\n\nAddresses #1974\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T17:45:03Z",
+          "tree_id": "8e8132555651cde1a55b08575a9b94f71e99ca2a",
+          "url": "https://github.com/endavis/infrafoundry/commit/712073281be363fc287a5f3ccb88be1992adae65"
+        },
+        "date": 1797443154706,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 83.79490509859356,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00012760187989076848",
+            "extra": "mean: 11.933899785713635 msec\nrounds: 84"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12199.819736773828,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000123104796820275",
+            "extra": "mean: 81.9684242534918 usec\nrounds: 13895"
           }
         ]
       }
