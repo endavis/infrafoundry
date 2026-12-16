@@ -4,6 +4,7 @@ No real network: HTTP calls go to an in-process fake server through patched
 module constants.
 """
 
+import copy
 import hashlib
 import importlib.util
 import io
@@ -69,12 +70,40 @@ class FakeConsole:
         self.requests: list[tuple[str, str, str, dict[str, Any]]] = []
         self.connectors: Any = {"occms": []}
         self.delete_status = 204
+        self.delete_fail_ids: set[str] = set()
+        self.list_count = 0
+        # From this listing on, agents reported active are reported inactive (None: never).
+        self.inactive_from_list: int | None = 2
+        # From this listing on, the agents in ``vanish_ids`` are no longer listed.
+        self.vanish_from_list: int | None = None
+        self.vanish_ids: set[str] = set()
         self.releases: Any = {"items": []}
         self.sign_response: Any = {}
         self.bundle = b""
         self.headers: list[dict[str, str]] = []
         self.download_auth: list[str] = []
         self.download_status = 200
+
+
+def _listing_for(state: FakeConsole) -> Any:
+    """Return the connector listing as the Console serves it at this poll."""
+    listing = copy.deepcopy(state.connectors)
+    if not isinstance(listing, dict):
+        return listing
+    kept: list[dict[str, Any]] = []
+    for occm in listing.get("occms", []):
+        agent_id = str(occm.get("agent", {}).get("agentId", ""))
+        vanished = state.vanish_from_list is not None and state.list_count >= state.vanish_from_list
+        if vanished and agent_id in state.vanish_ids:
+            continue
+        flips = (
+            state.inactive_from_list is not None and state.list_count >= state.inactive_from_list
+        )
+        if flips and occm.get("status") == "active":
+            occm["status"] = "inactive"
+        kept.append(occm)
+    listing["occms"] = kept
+    return listing
 
 
 @pytest.fixture
@@ -115,7 +144,8 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeConsole]:
                 self._reply(200, state.accounts)
             elif method == "GET" and self.path.startswith("/agents-mgmt/list-connectors/"):
                 if self.path == "/agents-mgmt/list-connectors/acc-1":
-                    self._reply(200, state.connectors)
+                    state.list_count += 1
+                    self._reply(200, _listing_for(state))
                 else:
                     self._reply(404, {})
             elif method == "DELETE" and self.path.startswith("/agents-mgmt/agent/"):
@@ -127,6 +157,8 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeConsole]:
                             "'X-Tenancy-Account-Id'"
                         },
                     )
+                elif self.path.rsplit("/", 1)[-1] in state.delete_fail_ids:
+                    self._reply(403, {"message": "forbidden for this token"})
                 elif state.delete_status == 204:
                     self.send_response(204)
                     self.end_headers()
@@ -191,6 +223,9 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeConsole]:
     monkeypatch.setattr(reg, "SIGNED_URL_SCHEME", "http")
     monkeypatch.setattr(reg, "pinned_context", lambda pem: None)
     state.base = base  # type: ignore[attr-defined]
+    clock = [0.0]
+    monkeypatch.setattr(reg, "_monotonic", lambda: clock[0])
+    monkeypatch.setattr(reg, "_sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
     yield state
     server.shutdown()
     server.server_close()
@@ -510,6 +545,7 @@ def test_deregister_happy_path(fake: FakeConsole) -> None:
         ("POST", "/oauth/token"),
         ("GET", "/tenancy/account"),
         ("GET", "/agents-mgmt/list-connectors/acc-1"),
+        ("GET", "/agents-mgmt/list-connectors/acc-1"),
         ("DELETE", "/agents-mgmt/agent/agent-a1clients"),
     ]
     assert fake.requests[-1][2] == f"Bearer {TOKEN}"
@@ -564,6 +600,87 @@ def test_deregister_refused_names_agent(
     assert "agent-a1clients" in out.err
     for secret in (SECRET, "cid", TOKEN):
         assert secret not in out.out + out.err.replace("agent-a1clients", "")
+
+
+def _list_count(fake: FakeConsole) -> int:
+    return len([r for r in fake.requests if r[0] == "GET" and "list-connectors" in r[1]])
+
+
+def test_deregister_waits_for_active_agent_to_go_inactive(fake: FakeConsole) -> None:
+    fake.connectors = {"occms": [_occm("agent-a1clients", "https://192.0.2.5", "active")]}
+    fake.inactive_from_list = 4
+    msg = reg.deregister(reg.load_config(FULL_VARS))
+    assert "agent-a1clients" in msg
+    assert _list_count(fake) == 4
+    assert _delete_paths(fake) == ["/agents-mgmt/agent/agent-a1clients"]
+    # The delete comes after the last list.
+    assert fake.requests[-1][0] == "DELETE"
+
+
+def test_deregister_does_not_wait_for_inactive_agent(fake: FakeConsole) -> None:
+    fake.connectors = {"occms": [_occm("agent-a1clients", "https://192.0.2.5", "inactive")]}
+    reg.deregister(reg.load_config(FULL_VARS))
+    assert _list_count(fake) == 1
+
+
+def test_deregister_wait_timeout_names_agent_and_tries_the_rest(fake: FakeConsole) -> None:
+    fake.connectors = {
+        "occms": [
+            _occm("agent-a1clients", "https://192.0.2.5", "active"),
+            _occm("agent-b2clients", "https://192.0.2.5", "inactive"),
+        ]
+    }
+    fake.inactive_from_list = None
+    with pytest.raises(reg.RegistrationError) as err:
+        reg.deregister(reg.load_config(FULL_VARS))
+    text = str(err.value)
+    assert "agent-a1clients" in text
+    assert "still active" in text
+    assert "Agents > Manage agents" in text
+    assert "agent-b2clients" in text  # reported as removed
+    assert _delete_paths(fake) == ["/agents-mgmt/agent/agent-b2clients"]
+    assert _list_count(fake) <= 1 + int(
+        reg.AGENT_INACTIVE_TIMEOUT / reg.AGENT_INACTIVE_POLL_INTERVAL
+    )
+    for secret in (SECRET, TOKEN):
+        assert secret not in text
+
+
+def test_deregister_one_failed_delete_does_not_stop_the_others(fake: FakeConsole) -> None:
+    fake.connectors = {
+        "occms": [
+            _occm("agent-a1clients", "https://192.0.2.5", "inactive"),
+            _occm("agent-b2clients", "https://192.0.2.5", "inactive"),
+            _occm("agent-c3clients", "https://192.0.2.5", "inactive"),
+        ]
+    }
+    fake.delete_fail_ids = {"agent-a1clients", "agent-b2clients"}
+    with pytest.raises(reg.RegistrationError) as err:
+        reg.deregister(reg.load_config(FULL_VARS))
+    text = str(err.value)
+    assert text.count("Agents > Manage agents") == 2
+    assert "Remove agent agent-a1clients" in text
+    assert "Remove agent agent-b2clients" in text
+    assert len(_delete_paths(fake)) == 3
+    assert "removed Console agent(s): agent-c3clients" in text
+
+
+def test_deregister_agent_vanishing_while_waiting_counts_as_removed(fake: FakeConsole) -> None:
+    fake.connectors = {"occms": [_occm("agent-a1clients", "https://192.0.2.5", "active")]}
+    fake.inactive_from_list = None
+    fake.vanish_from_list = 2
+    fake.vanish_ids = {"agent-a1clients"}
+    msg = reg.deregister(reg.load_config(FULL_VARS))
+    assert "agent-a1clients" in msg
+    assert "already gone" in msg
+    assert _delete_paths(fake) == []
+
+
+def test_deregister_fallback_never_waits_on_an_active_agent(fake: FakeConsole) -> None:
+    fake.connectors = {"occms": [_occm("agent-a1clients", "https://192.0.2.5", "active")]}
+    reg.deregister(reg.load_config(REIP_VARS))
+    assert _list_count(fake) == 1
+    assert _delete_paths(fake) == []
 
 
 def test_main_remove_skips_without_inputs(
