@@ -68,6 +68,11 @@ providers:
       - name: vlan_tag
         default: 10
 
+      # --- Cloud-init ---
+      - name: cloud_init_snippets_storage
+        description: "Proxmox storage for the cloud-init snippet file; empty: provider default"
+        default: ""
+
       # --- SSH access ---
       - name: jumphost
         default: ""
