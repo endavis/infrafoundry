@@ -300,11 +300,18 @@ Terraform. Offline validation reports problems as `kubernetes_restore_<name>`.
       tags: [nightly]
       job_timeout: 3600                         # optional, seconds
       wait_timeout: 600                         # optional, seconds
+      exclude_xattrs: []                        # optional: extra xattr patterns restic skips
 ```
 
 The claim, the workload and the secrets the `env` reads must be declared in the same
 package as the cronjob. The workload must mount the claim. A `StatefulSet` is accepted
 only when a `manifests` resource in the package declares it.
+
+The restore Job runs `restic restore` with `--exclude-xattr security.selinux`, because restic
+cannot reset that attribute on SELinux-enforcing nodes and fails the restore. Files get the
+label the node's policy assigns. `exclude_xattrs` lists further patterns, each passed as one
+more `--exclude-xattr`; it must be a list of non-empty strings, and `security.selinux` is
+always excluded.
 
 ```bash
 foundry provider kubernetes restore --env lab --backup app-backup --dry-run
