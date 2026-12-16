@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797455077527,
+  "lastUpdate": 1797457961356,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -12620,6 +12620,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000011180058606788588",
             "extra": "mean: 157.62011906898405 usec\nrounds: 6702"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "51f6ea7838bc6e48d9ebb9eaa1e17530b8def91b",
+          "message": "fix: delete restore jobs kept from failed runs after a successful restore (merges PR #1983, addresses #1982)\n\nA failed restore Job is kept for inspection, and nothing removed it\nlater: its pod still mounted the workload's claim, so deleting the\nworkload's resources hung on the PVC's pvc-protection finalizer and\nthen on the namespace.\n\nEvery Job the restore builds now carries an infrafoundry/restore-kind\nlabel (restore or snapshots), and the client can list Jobs by selector.\nAfter a restore succeeds, the restorer deletes the earlier restore Jobs\nof the same backup (kind restore, or for Jobs without the label a name\nwith the restore prefix), skipping the current one; a deletion error\nnever fails the restore. A failed restore still keeps its Job.\n\nAddresses #1982\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T21:51:45Z",
+          "tree_id": "ea1410ae52b6ed0022c3afdd117906e3868446ab",
+          "url": "https://github.com/endavis/infrafoundry/commit/51f6ea7838bc6e48d9ebb9eaa1e17530b8def91b"
+        },
+        "date": 1797457960176,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 45.89647820444504,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00044219700098550787",
+            "extra": "mean: 21.788164127659602 msec\nrounds: 47"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 5891.5808933224125,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000021979513211896802",
+            "extra": "mean: 169.7337298947065 usec\nrounds: 6553"
           }
         ]
       }
