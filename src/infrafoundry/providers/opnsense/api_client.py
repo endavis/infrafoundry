@@ -1014,7 +1014,7 @@ class RadvdClient:
         """Create a new radvd entry.
 
         Args:
-            payload: Wire payload wrapped under ``"entry"``.
+            payload: Wire payload wrapped under ``"entries"``.
 
         Returns:
             API response (typically ``{"result": "saved", "uuid": "..."}``).
@@ -1028,7 +1028,7 @@ class RadvdClient:
 
         Args:
             uuid: Entry UUID.
-            payload: Wire payload wrapped under ``"entry"``.
+            payload: Wire payload wrapped under ``"entries"``.
 
         Returns:
             API response (typically ``{"result": "saved"}``).

@@ -43,6 +43,13 @@ from .base import BaseComponentManager
 logger = logging.getLogger(__name__)
 
 
+def _validations_suffix(response: Any) -> str:
+    """Return ``"; validations: ..."`` when a failed response carries validations."""
+    if isinstance(response, dict) and response.get("validations"):
+        return f"; validations: {response['validations']}"
+    return ""
+
+
 class _RadvdDiff:
     """Plan-shape adapter for radvd's hybrid singleton/list diff.
 
@@ -174,7 +181,8 @@ class RadvdManager(BaseComponentManager):
             response = service.add_record(payload)
             if isinstance(response, dict) and response.get("result") == "failed":
                 raise InvalidConfigurationError(
-                    f"Failed to create radvd entry for interface {interface_name!r}: {response}"
+                    f"Failed to create radvd entry for interface {interface_name!r}: "
+                    f"{response}{_validations_suffix(response)}"
                 )
             outcomes.append(
                 ResourceOutcome(
@@ -197,7 +205,8 @@ class RadvdManager(BaseComponentManager):
             response = service.set_record(uuid, payload)
             if isinstance(response, dict) and response.get("result") == "failed":
                 raise InvalidConfigurationError(
-                    f"Failed to update radvd entry for interface {interface_name!r}: {response}"
+                    f"Failed to update radvd entry for interface {interface_name!r}: "
+                    f"{response}{_validations_suffix(response)}"
                 )
             outcomes.append(
                 ResourceOutcome(
