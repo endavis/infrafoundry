@@ -4,7 +4,7 @@ import getpass
 import logging
 import os
 import socket
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,6 +25,7 @@ from infrafoundry.core.dependencies import DependencyGraph
 from infrafoundry.core.deployment_executor import DeploymentExecutor, default_max_workers
 from infrafoundry.core.drift_detector import DriftDetector
 from infrafoundry.core.events import EventManager
+from infrafoundry.core.events.run_handler import RunHandler, select_run_handlers
 from infrafoundry.core.exceptions import ProviderFilterError, ResourceFilterError
 from infrafoundry.core.execution_planner import ExecutionPlanner
 from infrafoundry.core.health.event_notify import EventNotifier
@@ -795,6 +796,25 @@ class Orchestrator:
             **({"strict": True} if strict else {}),
         )
 
+    def resolve_run_handlers(
+        self, env_name: str, package_name: str, names: Sequence[str]
+    ) -> list[RunHandler]:
+        """Resolve ``--run-handler`` names to a package's handlers (#1974).
+
+        Args:
+            env_name: Environment name.
+            package_name: Package whose handlers may be selected.
+            names: Requested handler names, bare or ``<event>:<name>``.
+
+        Returns:
+            The handlers to pass to :meth:`apply` as ``run_handlers``.
+
+        Raises:
+            HandlerSelectionError: If a name cannot be selected.
+        """
+        events = self.config_manager.get_package_handler_configs(env_name, package_name)
+        return select_run_handlers(events, package_name, names)
+
     def apply(
         self,
         env_name: str,
@@ -809,6 +829,7 @@ class Orchestrator:
         provider_filter: list[str] | None = None,
         *,
         strict: bool = False,
+        run_handlers: Sequence[RunHandler] = (),
     ) -> dict[str, Any]:
         """Apply infrastructure changes.
 
@@ -834,6 +855,8 @@ class Orchestrator:
                 ``ProviderFilterError`` if any name is unknown.
             strict: If True, a transient instance that is offline fails the
                 run instead of being skipped (#1753).
+            run_handlers: Package event handlers to run after the apply whether or
+                not anything changed (#1974), from :meth:`resolve_run_handlers`.
 
         Returns:
             Dict with apply results per provider
@@ -868,6 +891,8 @@ class Orchestrator:
                 extra["skip_providers"] = skipped
             if planned:
                 extra["planned_deletes"] = planned
+            if run_handlers:
+                extra["run_handlers"] = list(run_handlers)
             return self.apply_orchestrator.apply(
                 env_name=env_name,
                 resource_filter=resource_filter,

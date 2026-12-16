@@ -553,6 +553,7 @@ pytest_add_cli_args_test_selection = [
     "tests/unit/test_blueprint_guest_address_inputs.py",
     "tests/unit/test_connect_address.py",
     "tests/unit/test_secrets.py",
+    "tests/unit/test_run_handler.py",
     "tests/unit/test_secrets_rotation.py",
     "tests/unit/test_security_file_utils.py",
     "tests/unit/test_security_scanner.py",

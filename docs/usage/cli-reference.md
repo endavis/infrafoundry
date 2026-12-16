@@ -573,9 +573,10 @@ foundry infra apply --env dev --parallel --max-workers 8
 INFRAFOUNDRY_MAX_WORKERS=8 foundry infra apply --env dev --parallel
 foundry infra apply --env dev --lock-timeout 300 --lock-ttl 1800
 foundry infra apply --env dev --add-only
+foundry infra apply --env dev --package cluster1 --run-handler cluster1-setup
 ```
 
-**Options:** `-e/--env TEXT` (required), `--auto-approve`, `-r/--resource TEXT` (repeatable), `-p/--package TEXT`, `-P/--provider TEXT` (repeatable), `--parallel`, `--max-workers INTEGER` (default: CPU count; env `INFRAFOUNDRY_MAX_WORKERS`), `--lock-timeout INTEGER` (default: 0), `--lock-ttl INTEGER` (default: 600), `--add-only`, `--device TEXT` (repeatable; one OpenWrt device, `openwrt` for the primary and `openwrt@<name>` for the others; mutually exclusive with `-p` and `-r`)
+**Options:** `-e/--env TEXT` (required), `--auto-approve`, `-r/--resource TEXT` (repeatable), `-p/--package TEXT`, `-P/--provider TEXT` (repeatable), `--run-handler TEXT` (repeatable; requires `-p`), `--parallel`, `--max-workers INTEGER` (default: CPU count; env `INFRAFOUNDRY_MAX_WORKERS`), `--lock-timeout INTEGER` (default: 0), `--lock-ttl INTEGER` (default: 600), `--add-only`, `--device TEXT` (repeatable; one OpenWrt device, `openwrt` for the primary and `openwrt@<name>` for the others; mutually exclusive with `-p` and `-r`)
 
 **Validation:** apply plans first, so it runs the same offline provider validation as `infra plan` and stops on errors before it changes anything ([IF-VALIDATION-007](../reference/errors.md#if-validation-007-configuration-validation-failed); see [Validation during plan and apply](validation.md#validation-during-plan-and-apply)).
 
@@ -588,6 +589,15 @@ foundry infra apply --env dev --add-only
 **`-P/--provider`:** Same semantics as `infra plan --provider` — limit the operation to one or more providers. Mutually exclusive with `--package` and `--resource`.
 
 **Lock options:** `--lock-timeout` sets how long to wait for an existing lock before failing. `--lock-ttl` sets how long the lock is valid before considered stale (auto-extended every `ttl / 3` while running).
+
+**`--run-handler`:** Runs the named event handlers of the `-p/--package` package after the apply, whether or not anything changed. They get the context an apply gives them: the package's resolved variables (including `secret://` values), config-repo paths, the jumphost and the warnings file. Without `-p` the command exits with code 2.
+
+- A bare name is looked up across the package's `on_create` and `on_update` handlers. When a name is declared under both, write `<event>:<name>` (for example `on_update:setup`). An unknown, ambiguous or unnamed handler, or one declared under another event, exits with code 2 before anything is changed, and the message lists the valid names.
+- The handler's own `requires` does not gate the run, because you named it. The handler runs after the package's apply succeeded, so those resources exist.
+- A forced run does not write to the `on_create` ledger. If the same apply also fires the handler, it runs twice.
+- Without `--auto-approve` the confirmation prompt first shows `After the apply, runs handler(s): ...`. `infra plan` and `infra destroy` do not take the option.
+
+See [Running a package handler on demand](../development/event-system.md#running-a-package-handler-on-demand).
 
 ### `infra destroy`
 

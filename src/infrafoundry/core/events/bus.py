@@ -23,6 +23,28 @@ if TYPE_CHECKING:
     from infrafoundry.core.config.models import EnvironmentConfig
 
 
+# Lifecycle shorthand names mapped to EventType values.
+LIFECYCLE_ALIASES: dict[str, str] = {
+    "on_create": EventType.RESOURCE_CREATED.value,
+    "on_destroying": EventType.RESOURCE_DELETING.value,
+    "on_destroy": EventType.RESOURCE_DELETED.value,
+    "on_update": EventType.RESOURCE_UPDATED.value,
+}
+
+
+def resolve_event_key(event_name: str) -> str:
+    """Normalise an event key the way :meth:`UnifiedEventBus.load_config` does.
+
+    Args:
+        event_name: Event key from a config (any case, ``on_*`` aliases allowed).
+
+    Returns:
+        The lower-case key with a lifecycle alias replaced by its EventType value.
+    """
+    lowered = event_name.lower()
+    return LIFECYCLE_ALIASES.get(lowered, lowered)
+
+
 class EventAbortedError(Exception):
     """Raised when an event handler aborts the workflow."""
 
@@ -174,6 +196,38 @@ class UnifiedEventBus(BaseManager):
 
         else:
             raise ValueError(f"Unknown handler type: {handler_type}")
+
+    def run_handler(
+        self,
+        event_type: EventType,
+        handler_config: dict[str, Any],
+        context: EventContext,
+    ) -> EventResult:
+        """Run one configured handler on demand and print its result.
+
+        Unlike :meth:`emit` this does not check the handler's scope (``requires``,
+        ``resources``, package, resource or provider filters): the caller named the
+        handler, so it runs.
+
+        Args:
+            event_type: Event the handler is declared under (for logging).
+            handler_config: Handler configuration dict with a ``type`` field.
+            context: Event context the handler runs with.
+
+        Returns:
+            The handler's result.
+
+        Raises:
+            ValueError: If the handler type is unknown or its config is invalid.
+        """
+        handler = self._create_handler(handler_config)
+        errors = handler.validate_config()
+        if errors:
+            raise ValueError(f"Invalid handler config: {', '.join(errors)}")
+        self._log_debug(f"Running {handler.name} on demand for {event_type.value}")
+        result = self._execute_handler(handler, context, [])
+        self._print_handler_result(handler, result)
+        return result
 
     def subscribe(
         self,
@@ -415,16 +469,8 @@ class UnifiedEventBus(BaseManager):
                 ],
             }
         """
-        # Map lifecycle shorthand names to EventType values
-        lifecycle_aliases: dict[str, str] = {
-            "on_create": EventType.RESOURCE_CREATED.value,
-            "on_destroying": EventType.RESOURCE_DELETING.value,
-            "on_destroy": EventType.RESOURCE_DELETED.value,
-            "on_update": EventType.RESOURCE_UPDATED.value,
-        }
-
         for event_name, handlers in events_config.items():
-            resolved_name = lifecycle_aliases.get(event_name.lower(), event_name.lower())
+            resolved_name = resolve_event_key(event_name)
             try:
                 event_type = EventType(resolved_name)
             except ValueError:

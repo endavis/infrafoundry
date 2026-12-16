@@ -1,9 +1,12 @@
 """Apply infrastructure changes command."""
 
+from typing import Any
+
 import click
 
 from infrafoundry.core.connect_address import connect_addresses
 from infrafoundry.core.deployment_executor import default_max_workers
+from infrafoundry.core.events.run_handler import HandlerSelectionError, RunHandler
 from infrafoundry.core.orchestrator import Orchestrator
 
 from ...decorators import with_orchestrator
@@ -116,6 +119,17 @@ from ._firewall import (
     multiple=True,
     help=CONNECT_ADDRESS_HELP,
 )
+@click.option(
+    "--run-handler",
+    "run_handler",
+    multiple=True,
+    help=(
+        "After the apply, run this on_create or on_update event handler of the --package "
+        "package, whether or not anything changed (can be used multiple times). Use "
+        "<event>:<name> (for example on_update:setup) when a name is declared under both. "
+        "Requires --package."
+    ),
+)
 @with_orchestrator("Apply failed")
 def apply(
     _ctx: click.Context,
@@ -135,6 +149,7 @@ def apply(
     lock_ttl: int,
     add_only: bool,
     strict: bool,
+    run_handler: tuple[str, ...],
 ) -> None:
     """Apply infrastructure changes."""
     if (
@@ -142,6 +157,9 @@ def apply(
         > 1
     ):
         raise click.UsageError("--package, --resource, and --provider are mutually exclusive")
+
+    if run_handler and not package_name:
+        raise click.UsageError("--run-handler requires --package")
 
     resource_filter: list[str] | None = None
     if package_name:
@@ -153,6 +171,12 @@ def apply(
         orchestrator, env, provider, firewall, clusters=cluster, devices=device
     )
     overrides = resolve_connect_addresses(orchestrator, env, connect_address)
+    run_handlers: list[RunHandler] = []
+    if run_handler and package_name:
+        try:
+            run_handlers = orchestrator.resolve_run_handlers(env, package_name, run_handler)
+        except HandlerSelectionError as exc:
+            raise click.UsageError(f"--run-handler: {exc}") from exc
 
     # If not auto-approve, ask for confirmation at InfraFoundry level
     if not auto_approve:
@@ -166,6 +190,9 @@ def apply(
             resource_desc = ""
         console.warning(f"About to apply infrastructure for environment: {env}{resource_desc}")
         console.warning("This will make real changes to your infrastructure.")
+        if run_handlers:
+            labels = ", ".join(h.label for h in run_handlers)
+            console.warning(f"After the apply, runs handler(s): {labels}")
 
         if not click.confirm("Do you want to continue?", default=False):
             console.warning("Apply cancelled.")
@@ -173,6 +200,12 @@ def apply(
 
         # User confirmed, so pass auto_approve=True to Terraform
         auto_approve = True
+
+    extra: dict[str, Any] = {}
+    if strict:
+        extra["strict"] = True
+    if run_handlers:
+        extra["run_handlers"] = run_handlers
 
     with OperationTimer() as timer, connect_addresses(overrides):
         orchestrator.apply(
@@ -186,6 +219,6 @@ def apply(
             lock_ttl=lock_ttl,
             add_only=add_only,
             provider_filter=provider_filter,
-            **({"strict": True} if strict else {}),
+            **extra,
         )
     console.success(f"Apply complete! ({timer.elapsed_str})")
