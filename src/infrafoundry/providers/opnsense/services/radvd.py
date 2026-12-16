@@ -100,6 +100,10 @@ from .base import BaseService
 logger = logging.getLogger(__name__)
 
 
+# Top-level key the OPNsense radvd controller reads the record from on
+# ``addEntry`` / ``setEntry`` (and returns it under on ``getEntry``).
+WIRE_RECORD_KEY = "entries"
+
 # Operator-facing snake_case -> wire CamelCase/lowercase translation.
 # Public so the manager and validator can introspect when needed.
 WIRE_FIELD_MAP: dict[str, str] = {
@@ -299,8 +303,10 @@ class RadvdService(BaseService):
     ) -> dict[str, Any]:
         """Translate an operator field map into the wire add/set payload.
 
-        The OPNsense radvd controller wraps the inner record under
-        ``{"entry": {...}}`` for both ``addEntry`` and ``setEntry`` calls.
+        The OPNsense radvd controller reads the inner record from
+        ``{"entries": {...}}`` (``WIRE_RECORD_KEY``) for both ``addEntry`` and
+        ``setEntry`` calls; a payload under any other key is answered with a
+        bare ``{"result": "failed"}``.
         Multi-select list fields are joined with newlines per OPNsense
         convention; empty values pass through verbatim.
 
@@ -317,7 +323,7 @@ class RadvdService(BaseService):
                 continue
             wire_key = WIRE_FIELD_MAP.get(op_key, op_key)
             entry[wire_key] = _value_to_wire(value)
-        return {"entry": entry}
+        return {WIRE_RECORD_KEY: entry}
 
     # ------------------------------------------------------------------
     # UUID lookups

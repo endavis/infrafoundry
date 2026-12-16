@@ -34,6 +34,9 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import pytest
+
+from infrafoundry.core.exceptions import InvalidConfigurationError
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.validation import ValidationLevel, ValidationReport
 from infrafoundry.providers.opnsense.components.radvd import RadvdManager
@@ -448,3 +451,56 @@ class TestValidator:
         )
         assert not _failures(report, "radvd_opt99_interface")
         assert _passes(report, "radvd_opt99_interface")
+
+
+class TestRadvdWireWrapper:
+    """The add/set payload wraps the record under ``entries`` (#1976)."""
+
+    def test_wire_payload_wrapper_key_is_entries(self) -> None:
+        payload = RadvdService.wire_payload_for_interface("opt1", {"mode": "managed"})
+        assert list(payload) == ["entries"]
+        assert payload["entries"]["interface"] == "opt1"
+
+    def test_add_and_set_send_entries_wrapper(self, tmp_path: Path) -> None:
+        manager = RadvdManager(tmp_path)
+        live = _live_with(("opt1", _opt1_record()))
+        service = _make_service_mock(live=live)
+        desired_yaml = {
+            "opt1": _opt1_record() | {"priority": "high"},
+            "opt2": _opt2_record(),
+        }
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = service
+            manager.apply("test-env", [_resource(desired_yaml)])
+
+        (add_payload,) = [c.args[0] for c in service.add_record.call_args_list]
+        (set_payload,) = [c.args[1] for c in service.set_record.call_args_list]
+        assert list(add_payload) == ["entries"]
+        assert list(set_payload) == ["entries"]
+
+    def test_failed_add_surfaces_validations(self, tmp_path: Path) -> None:
+        manager = RadvdManager(tmp_path)
+        service = _make_service_mock(live={})
+        service.add_record.return_value = {
+            "result": "failed",
+            "validations": {"entries.interface": "Option not in list."},
+        }
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = service
+            with pytest.raises(InvalidConfigurationError, match=r"validations.*Option not in list"):
+                manager.apply("test-env", [_resource({"opt2": _opt2_record()})])
+
+    def test_failed_set_surfaces_validations(self, tmp_path: Path) -> None:
+        manager = RadvdManager(tmp_path)
+        live = _live_with(("opt1", _opt1_record()))
+        service = _make_service_mock(live=live)
+        service.set_record.return_value = {
+            "result": "failed",
+            "validations": {"entries.mode": "Invalid mode."},
+        }
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = service
+            with pytest.raises(InvalidConfigurationError, match=r"validations.*Invalid mode"):
+                manager.apply(
+                    "test-env", [_resource({"opt1": _opt1_record() | {"priority": "high"}})]
+                )
