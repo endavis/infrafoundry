@@ -835,8 +835,12 @@ def _bundle(
     cert: Path | None = None,
     extra: list[tarfile.TarInfo] | None = None,
     skip: str = "",
+    top_dir: str = "",
 ) -> bytes:
-    """Build a .tar.gz bundle laid out like the Console's."""
+    """Build a .tar.gz bundle laid out like the Console's.
+
+    top_dir: wrap the files in this directory and add its directory entry, as tar does.
+    """
     work = tmp_path / "bundle-src"
     work.mkdir(exist_ok=True)
     signed = work / "signed"
@@ -856,11 +860,17 @@ def _bundle(
         "installer_signing.crt": (cert or signer["cert"]).read_bytes(),
     }
     buf = io.BytesIO()
+    folder = top_dir or f"{INSTALLER}.77"
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        if top_dir:
+            entry = tarfile.TarInfo(top_dir)
+            entry.type = tarfile.DIRTYPE
+            entry.mode = 0o755
+            tar.addfile(entry)
         for name, data in files.items():
             if name == skip:
                 continue
-            info = tarfile.TarInfo(f"{INSTALLER}.77/{name}")
+            info = tarfile.TarInfo(f"{folder}/{name}")
             info.size = len(data)
             tar.addfile(info, io.BytesIO(data))
         for info in extra or []:
@@ -884,6 +894,31 @@ def test_extract_bundle_extracts_four_members_and_ignores_md5(
     assert sorted(p.name for p in out.iterdir()) == sorted(
         [INSTALLER, f"{INSTALLER}.sha256", f"{INSTALLER}.sig", "installer_signing.crt"]
     )
+
+
+def test_extract_bundle_skips_a_top_level_directory_entry(
+    tmp_path: Path, signer: dict[str, Path]
+) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    data = _bundle(tmp_path, signer, top_dir=INSTALLER)
+    assert reg.extract_bundle(_write(tmp_path, data), out) == INSTALLER
+    assert sorted(p.name for p in out.iterdir()) == sorted(
+        [INSTALLER, f"{INSTALLER}.sha256", f"{INSTALLER}.sig", "installer_signing.crt"]
+    )
+
+
+def test_extract_bundle_in_a_directory_still_rejects_symlink_installer(
+    tmp_path: Path, signer: dict[str, Path]
+) -> None:
+    link = tarfile.TarInfo(f"{INSTALLER}/{INSTALLER}")
+    link.type = tarfile.SYMTYPE
+    link.linkname = "/etc/passwd"
+    out = tmp_path / "out"
+    out.mkdir()
+    data = _bundle(tmp_path, signer, top_dir=INSTALLER, skip=INSTALLER, extra=[link])
+    with pytest.raises(reg.RegistrationError, match="not a regular file"):
+        reg.extract_bundle(_write(tmp_path, data), out)
 
 
 @pytest.mark.parametrize(
