@@ -11,7 +11,7 @@ exits 0; with only some set it fails and names the missing ones.
 With ``--remove`` the script instead deregisters the agent from the Console (used by
 the blueprint's ``on_destroy`` event, #1629): it lists the Console's agents, picks every
 one whose callback address host equals ``ip_address`` and deletes it; an agent still listed
-as active is waited on, up to five minutes, until the Console reports it inactive (#1966), and
+as active is waited on, up to 15 minutes, until the Console reports it inactive (#1966), and
 every agent is tried before the failures are reported together. When none matches and
 the package was deployed at another address (``deployed_inputs.ip_address``, recorded at
 deploy time, #1954), it deletes the agents at that address that are not active; an active
@@ -79,7 +79,7 @@ TIMEOUT = 30
 PORTAL_POLL_INTERVAL = 2.0
 PORTAL_POLL_TIMEOUT = 60.0
 AGENT_INACTIVE_POLL_INTERVAL = 15.0
-AGENT_INACTIVE_TIMEOUT = 300.0
+AGENT_INACTIVE_TIMEOUT = 900.0
 
 ADMIN_HINT = (
     "The service account needs an admin role (e.g. Organization admin) on the "
