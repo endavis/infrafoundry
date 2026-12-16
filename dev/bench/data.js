@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797417530391,
+  "lastUpdate": 1797421413914,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -12240,6 +12240,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000012293958554903941",
             "extra": "mean: 159.90518362424191 usec\nrounds: 6644"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "52ed27d3f7e3269220dfd33287fa3490e611f3bc",
+          "message": "fix: send the tenancy account header when deregistering a console agent (merges PR #1965, addresses #1963)\n\nThe console-connector destroy's agent DELETE carried only the bearer token,\nand the NetApp Console rejected it with HTTP 400 (\"missing required HTTP\nheader 'X-Tenancy-Account-Id'\"). The destroy then aborted after the VM was\ngone and left the agent in the Console.\n\nderegister() now passes the account resolve_account() already returns to\nthe DELETE as X-Tenancy-Account-Id. The test fake Console rejects an agent\nDELETE without that header, so every deregister test checks it.\n\nAddresses #1963\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T11:42:48Z",
+          "tree_id": "596558948ad7fe6e8e3ba8fa7838125da0bfac88",
+          "url": "https://github.com/endavis/infrafoundry/commit/52ed27d3f7e3269220dfd33287fa3490e611f3bc"
+        },
+        "date": 1797421412567,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 65.65094567629839,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0006613332937319288",
+            "extra": "mean: 15.232073044776028 msec\nrounds: 67"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10307.042834414913,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000011497469456475901",
+            "extra": "mean: 97.02103853309208 usec\nrounds: 11289"
           }
         ]
       }
