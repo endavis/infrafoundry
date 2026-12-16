@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797447796753,
+  "lastUpdate": 1797450089626,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -12544,6 +12544,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00000704930998774529",
             "extra": "mean: 78.11425652853254 usec\nrounds: 13441"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "81c2bf8be08ff854a5577ddad832c610871a377f",
+          "message": "feat: let the k3s-cluster proxmox provider set the cloud-init snippet storage (merges PR #1979, addresses #1978)\n\nThe Proxmox VMs of the k3s-cluster blueprint never set\ncloud_init_snippets_storage, so their cloud-init snippet files always\nwent to the provider default datastore (stor01). A Proxmox cluster\nwithout that storage could not use the blueprint.\n\nAdd the cloud_init_snippets_storage input (default \"\", the provider\ndefault), as service-vm has it, and render it on the server and every\nagent VM only when it is set. README gains the input.\n\nAddresses #1978\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T19:40:44Z",
+          "tree_id": "a8fdeb1b3ca4a753c5bc06bee7e34c6dbfc69020",
+          "url": "https://github.com/endavis/infrafoundry/commit/81c2bf8be08ff854a5577ddad832c610871a377f"
+        },
+        "date": 1797450088470,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 61.974987727741635,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0004692231286114053",
+            "extra": "mean: 16.13554171875009 msec\nrounds: 64"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 9300.590130247148,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000012147694776409477",
+            "extra": "mean: 107.5200590495677 usec\nrounds: 10669"
           }
         ]
       }
