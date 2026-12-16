@@ -436,13 +436,17 @@ def _warn(message: str) -> None:
         handle.write(record)
 
 
-def _delete_agent(agent_id: str, token: str) -> None:
-    """Delete one Console agent; a refusal names the agent ID."""
+def _delete_agent(agent_id: str, token: str, account: str) -> None:
+    """Delete one Console agent; a refusal names the agent ID.
+
+    The DELETE needs the ``X-Tenancy-Account-Id`` header, else the Console answers 400 (#1963).
+    """
     try:
         _request(
             f"{AGENT_MGMT_URL}/{urllib.parse.quote(agent_id, safe='')}",
             method="DELETE",
             token=token,
+            extra_headers={"X-Tenancy-Account-Id": account},
         )
     except RegistrationError as exc:
         raise RegistrationError(
@@ -484,7 +488,7 @@ def deregister(cfg: Config) -> str:
                 else:
                     to_delete.append(agent_id)
     for agent_id in to_delete:
-        _delete_agent(agent_id, token)
+        _delete_agent(agent_id, token, account)
         removed.append(agent_id)
     if removed:
         return "removed Console agent(s): " + ", ".join(removed)
