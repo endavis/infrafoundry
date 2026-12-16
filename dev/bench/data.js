@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797435913844,
+  "lastUpdate": 1797439200586,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -12392,6 +12392,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000006794793872258109",
             "extra": "mean: 73.82238456834807 usec\nrounds: 14723"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e88555f112fa625eea7c672f6a4bbfc2dcb180b8",
+          "message": "feat: name the console agent after its vm instead of default (merges PR #1971, addresses #1969)\n\nThe NetApp Console lists an agent under the `site` field of the\nsetup-portal/init registration body. `console_site` defaulted to\n\"default\", so every agent the blueprint registered was named\n\"default\" and agents could not be told apart.\n\n`console_site` now defaults to empty, which means `vm_name` (then\n\"default\" when there is none). An explicit `console_site` still wins.\nThe README documents the field, and that the Console has no rename\ncall, so a new name takes effect only at the next registration.\n\nAddresses #1969\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T16:39:13Z",
+          "tree_id": "21e6513f709bed93772f5d92436feeb5f3fe0d97",
+          "url": "https://github.com/endavis/infrafoundry/commit/e88555f112fa625eea7c672f6a4bbfc2dcb180b8"
+        },
+        "date": 1797439199131,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 46.848031684482024,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00022474639265923358",
+            "extra": "mean: 21.345613978724334 msec\nrounds: 47"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6259.195956855139,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000015444088716677803",
+            "extra": "mean: 159.76492937639844 usec\nrounds: 6655"
           }
         ]
       }
