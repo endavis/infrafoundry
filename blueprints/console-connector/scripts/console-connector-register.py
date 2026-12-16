@@ -10,7 +10,9 @@ exits 0; with only some set it fails and names the missing ones.
 
 With ``--remove`` the script instead deregisters the agent from the Console (used by
 the blueprint's ``on_destroy`` event, #1629): it lists the Console's agents, picks every
-one whose callback address host equals ``ip_address`` and deletes it. When none matches and
+one whose callback address host equals ``ip_address`` and deletes it; an agent still listed
+as active is waited on, up to five minutes, until the Console reports it inactive (#1966), and
+every agent is tried before the failures are reported together. When none matches and
 the package was deployed at another address (``deployed_inputs.ip_address``, recorded at
 deploy time, #1954), it deletes the agents at that address that are not active; an active
 agent there is left alone. When nothing is removed it says which addresses it searched and
@@ -76,6 +78,8 @@ CHUNK = 1024 * 1024
 TIMEOUT = 30
 PORTAL_POLL_INTERVAL = 2.0
 PORTAL_POLL_TIMEOUT = 60.0
+AGENT_INACTIVE_POLL_INTERVAL = 15.0
+AGENT_INACTIVE_TIMEOUT = 300.0
 
 ADMIN_HINT = (
     "The service account needs an admin role (e.g. Organization admin) on the "
@@ -455,6 +459,44 @@ def _delete_agent(agent_id: str, token: str, account: str) -> None:
         ) from None
 
 
+def _sleep(seconds: float) -> None:
+    """Sleep; a seam the tests replace so the wait for an inactive agent runs instantly."""
+    time.sleep(seconds)
+
+
+def _monotonic() -> float:
+    """Read the monotonic clock; a seam the tests replace together with ``_sleep``."""
+    return time.monotonic()
+
+
+def _wait_inactive(agent_id: str, address: str, token: str, account: str) -> bool:
+    """Wait until the Console no longer lists an agent as active.
+
+    The Console still reports an agent active for a while after its VM is gone, and refuses
+    to delete it then (#1966). The connector list is re-read every
+    ``AGENT_INACTIVE_POLL_INTERVAL`` seconds, for at most ``AGENT_INACTIVE_TIMEOUT``.
+
+    Returns:
+        True when the agent is still listed (now not active), False when it left the list.
+
+    Raises:
+        RegistrationError: If the agent is still active when the wait runs out.
+    """
+    url = f"{CONNECTORS_URL}/{urllib.parse.quote(account, safe='')}"
+    deadline = _monotonic() + AGENT_INACTIVE_TIMEOUT
+    while _monotonic() < deadline:
+        _sleep(AGENT_INACTIVE_POLL_INTERVAL)
+        current = dict(agents_at_address(_request(url, token=token), address))
+        if agent_id not in current:
+            return False
+        if current[agent_id].strip().lower() != "active":
+            return True
+    raise RegistrationError(
+        f"agent {agent_id} is still active after {AGENT_INACTIVE_TIMEOUT:.0f} s. Remove it in "
+        "the NetApp Console under Agents > Manage agents"
+    )
+
+
 def deregister(cfg: Config) -> str:
     """Remove the Console agents registered for this package.
 
@@ -463,11 +505,16 @@ def deregister(cfg: Config) -> str:
     the hook runs after the VM is gone, so an active agent at the old address belongs to
     something else and is left alone (#1954).
 
+    An agent at ``cfg.ip`` that is still listed as active is waited on (the Console has not yet
+    noticed its VM is gone) until it is inactive, then deleted; one that leaves the list while
+    waiting counts as removed. Every agent is tried; failures are collected and raised together.
+
     Returns:
         A one-line result message.
 
     Raises:
-        RegistrationError: On any failure; a refused DELETE names the agent ID.
+        RegistrationError: On any failure; each failed agent is named with the hint to remove it
+            under Agents > Manage agents.
     """
     token = fetch_token(cfg)
     account = resolve_account(cfg, token)
@@ -476,8 +523,10 @@ def deregister(cfg: Config) -> str:
     removed: list[str] = []
     skipped: list[str] = []
     searched = [cfg.ip]
+    to_wait: set[str] = set()
     if matches:
         to_delete = [agent_id for agent_id, _status in matches]
+        to_wait = {a for a, status in matches if status.strip().lower() == "active"}
     else:
         to_delete = []
         if cfg.deployed_ip and cfg.deployed_ip != cfg.ip:
@@ -487,11 +536,28 @@ def deregister(cfg: Config) -> str:
                     skipped.append(agent_id)
                 else:
                     to_delete.append(agent_id)
+    failures: list[str] = []
+    vanished: list[str] = []
     for agent_id in to_delete:
-        _delete_agent(agent_id, token, account)
+        try:
+            if agent_id in to_wait and not _wait_inactive(agent_id, cfg.ip, token, account):
+                vanished.append(agent_id)
+                continue
+            _delete_agent(agent_id, token, account)
+        except RegistrationError as exc:
+            failures.append(redact(str(exc), [token]))
+            continue
         removed.append(agent_id)
-    if removed:
-        return "removed Console agent(s): " + ", ".join(removed)
+    done = removed + vanished
+    summary = ""
+    if done:
+        summary = "removed Console agent(s): " + ", ".join(done)
+        if vanished:
+            summary += f" (already gone from the Console, nothing to delete: {', '.join(vanished)})"
+    if failures:
+        raise RegistrationError("; ".join(failures) + (f". {summary}" if summary else ""))
+    if summary:
+        return summary
     where = " or ".join(searched)
     message = f"no Console agent registered at {where}; nothing to do"
     if skipped:
