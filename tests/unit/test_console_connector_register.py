@@ -119,7 +119,15 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeConsole]:
                 else:
                     self._reply(404, {})
             elif method == "DELETE" and self.path.startswith("/agents-mgmt/agent/"):
-                if state.delete_status == 204:
+                if self.headers.get("X-Tenancy-Account-Id") != "acc-1":
+                    self._reply(
+                        400,
+                        {
+                            "message": "Request is missing required HTTP header "
+                            "'X-Tenancy-Account-Id'"
+                        },
+                    )
+                elif state.delete_status == 204:
                     self.send_response(204)
                     self.end_headers()
                 else:
@@ -505,6 +513,12 @@ def test_deregister_happy_path(fake: FakeConsole) -> None:
         ("DELETE", "/agents-mgmt/agent/agent-a1clients"),
     ]
     assert fake.requests[-1][2] == f"Bearer {TOKEN}"
+
+
+def test_deregister_delete_sends_tenancy_header(fake: FakeConsole) -> None:
+    fake.connectors = {"occms": [_occm("agent-a1clients", "https://192.0.2.5:443")]}
+    reg.deregister(reg.load_config(FULL_VARS))
+    assert fake.headers[-1]["x-tenancy-account-id"] == "acc-1"
 
 
 def test_deregister_removes_all_at_address_only(fake: FakeConsole) -> None:
