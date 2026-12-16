@@ -148,6 +148,12 @@ variables:
       ip: "192.0.2.71"
 ```
 
+Optional Proxmox input:
+
+| Input | Default | Meaning |
+| :--- | :--- | :--- |
+| `cloud_init_snippets_storage` | `""` | Proxmox storage that holds the cloud-init snippet file of the server and every agent; empty uses the provider default |
+
 #### SSH host keys (Proxmox and OCI)
 
 The Proxmox and OCI post-apply scripts check each node against a pinned SSH host key
