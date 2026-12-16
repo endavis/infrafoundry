@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797373873741,
+  "lastUpdate": 1797417530391,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -12202,6 +12202,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00001071472024866975",
             "extra": "mean: 78.24720599150378 usec\nrounds: 14287"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9a10ae29229acbe3c897e50e1a53426c691d8346",
+          "message": "fix: skip the top-level directory of the console agent bundle (merges PR #1964, addresses #1948)\n\nThe live test of the latest-installer download stopped with \"bundle member\nnetapp-console-agent-<version> is not a regular file\". The real NetApp\nbundle wraps its files in a top-level directory named like the installer;\nthat directory entry matched the installer name and was rejected by the\nregular-file check.\n\nextract_bundle() now skips directory members before the candidate checks.\nSymlinks, hardlinks and other non-regular members with a matching name are\nstill rejected, the unsafe-path check still covers every member, and files\nare still extracted flat by name.\n\nAddresses #1948\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T10:38:04Z",
+          "tree_id": "08b0a9b5513670a65c6de26bfc95d049bf966d2b",
+          "url": "https://github.com/endavis/infrafoundry/commit/9a10ae29229acbe3c897e50e1a53426c691d8346"
+        },
+        "date": 1797417529184,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 40.114684366165356,
+            "unit": "iter/sec",
+            "range": "stddev: 0.004078286595298267",
+            "extra": "mean: 24.9285271914902 msec\nrounds: 47"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6253.705960839147,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000012293958554903941",
+            "extra": "mean: 159.90518362424191 usec\nrounds: 6644"
           }
         ]
       }
