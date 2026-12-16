@@ -184,7 +184,8 @@ def backup_job(spec: RestoreSpec, name: str, cronjob: dict[str, Any]) -> dict[st
     """Build a one-off Job from the backup CronJob's ``jobTemplate``.
 
     The template is copied, never changed in place. The Job gets ``backoffLimit`` 0 (a
-    failed backup is reported, not retried) and, when the template sets none, an
+    failed backup is reported, not retried), pods with ``restartPolicy: Never`` (a failed
+    pod stays readable) and, when the template sets none, an
     ``activeDeadlineSeconds`` of ``spec.job_timeout``. It has no ``ownerReferences``, so the
     CronJob's history limit never garbage-collects a Job kept for inspection.
 
@@ -219,6 +220,13 @@ def backup_job(spec: RestoreSpec, name: str, cronjob: dict[str, Any]) -> dict[st
     job_spec["backoffLimit"] = 0
     job_spec.setdefault("activeDeadlineSeconds", spec.job_timeout)
     pod_template = job_spec.setdefault("template", {})
+    # OnFailure restarts the container in place; with backoffLimit 0 the first exit then
+    # makes the Job controller delete the pod and its log (#1988). Never keeps the pod.
+    pod_spec = pod_template.get("spec")
+    if not isinstance(pod_spec, dict):
+        pod_spec = {}
+        pod_template["spec"] = pod_spec
+    pod_spec["restartPolicy"] = "Never"
     pod_meta = pod_template.get("metadata")
     pod_meta = pod_meta if isinstance(pod_meta, dict) else {}
     pod_meta["labels"] = {**(pod_meta.get("labels") or {}), **labels}

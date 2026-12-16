@@ -171,6 +171,8 @@ class FakeKube:
         self.backup_log = "\n".join(f"backup line {i}" for i in range(100))
         self.backup_makes_snapshot = True
         self.job_template: dict[str, Any] | None = cronjob_template()
+        self.job_conditions: list[dict[str, Any]] = []
+        self.logs_gone = False
         self.fail_on: set[str] = set()
         self.events: list[str] = []
         self.jobs: dict[str, dict[str, Any]] = {}
@@ -229,7 +231,10 @@ class FakeKube:
             return {"status": {"active": 1}}
         if kind == "backup" and outcome == "succeeded" and self.backup_makes_snapshot:
             self.snapshots_log = snapshot_json(OLDER_ID, SNAPSHOT_ID, NEW_ID)
-        return {"status": {outcome: 1}}
+        status: dict[str, Any] = {outcome: 1}
+        if outcome == "failed" and self.job_conditions:
+            status["conditions"] = self.job_conditions
+        return {"status": status}
 
     def delete_job(self, namespace: str, name: str) -> None:
         self.events.append("delete:" + name.rsplit("-", 2)[-2])
@@ -247,6 +252,8 @@ class FakeKube:
         ]
 
     def job_logs(self, namespace: str, name: str, tail_lines: int | None = None) -> str:
+        if self.logs_gone:
+            return ""
         kind = name.rsplit("-", 2)[-2]
         text = {
             "snapshots": self.snapshots_log,

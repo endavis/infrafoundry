@@ -24,7 +24,8 @@ def build(template: dict[str, Any] | None = None) -> tuple[dict[str, Any], dict[
 
 def test_containers_are_copied_unchanged() -> None:
     _, job = build()
-    assert job["spec"]["template"]["spec"] == cronjob_template()["spec"]["template"]["spec"]
+    template_pod = cronjob_template()["spec"]["template"]["spec"]
+    assert job["spec"]["template"]["spec"]["containers"] == template_pod["containers"]
     assert job["kind"] == "Job" and job["apiVersion"] == "batch/v1"
 
 
@@ -83,3 +84,29 @@ def test_missing_template_is_an_error(cronjob: dict[str, Any]) -> None:
     with pytest.raises(RestoreError, match="no job template") as err:
         backup_job(spec, "n", cronjob)
     assert err.value.step == "check-backup-idle"
+
+
+def test_restart_policy_is_never_even_when_the_template_says_on_failure() -> None:
+    template = cronjob_template()
+    template["spec"]["template"]["spec"]["restartPolicy"] = "OnFailure"
+    cronjob, job = build(template)
+    assert job["spec"]["template"]["spec"]["restartPolicy"] == "Never"
+    assert (
+        cronjob["spec"]["jobTemplate"]["spec"]["template"]["spec"]["restartPolicy"] == "OnFailure"
+    )
+
+
+def test_restart_policy_is_set_when_the_template_has_none() -> None:
+    template = cronjob_template()
+    template["spec"]["template"]["spec"].pop("restartPolicy", None)
+    _, job = build(template)
+    assert job["spec"]["template"]["spec"]["restartPolicy"] == "Never"
+
+
+def test_restore_and_listing_jobs_already_use_restart_policy_never() -> None:
+    from infrafoundry.providers.kubernetes.restore.jobs import restore_job, snapshots_job
+
+    resources = backup_resources()
+    spec = restore_spec(resources[0], resources)
+    for job in (snapshots_job(spec, "a-snapshots-1"), restore_job(spec, "a-restore-1", "abc")):
+        assert job["spec"]["template"]["spec"]["restartPolicy"] == "Never"
