@@ -83,7 +83,7 @@ def test_restore_job_mounts_the_claim_read_write_with_a_deadline() -> None:
 def test_script_cleans_before_restoring_then_chowns() -> None:
     lines = restore_script(spec_for(), SNAPSHOT_ID).splitlines()
     assert lines[0] == "set -eu"
-    assert lines[1].startswith(f"if restic ls {SNAPSHOT_ID} /tmp/snap | grep -q")
+    assert lines[1].startswith(f"if restic ls {SNAPSHOT_ID} /tmp/snap --no-lock | grep -q")
     assert lines[1].endswith(f"src={SNAPSHOT_ID}:/tmp/snap")
     assert lines[-4].startswith("else ") and lines[-4].endswith("exit 1; fi")
     assert lines[-3] == "find /data -mindepth 1 -delete"

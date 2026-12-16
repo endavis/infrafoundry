@@ -343,7 +343,8 @@ CronJob change, no restore Job and no access to the volume.
     snapshot holds files at `snapshot_path`, either stored under the full path
     (`restic backup /tmp/snap`) or at the snapshot root (`cd /tmp/snap && restic backup .`,
     which restic records as `/tmp/snap` but stores at the root). It exits before emptying
-    `target` when it finds neither.
+    `target` when it finds neither. Those `restic ls` checks run with `--no-lock`: they
+    are piped and exit early, and a lock left behind would block the next `restic forget`.
 
 **Failure.** From the suspend step on nothing is rolled back: the workload stays at 0
 replicas (or as it was) and the CronJob stays suspended, because starting an application
