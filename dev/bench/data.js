@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797439200586,
+  "lastUpdate": 1797441558378,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -12430,6 +12430,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000015444088716677803",
             "extra": "mean: 159.76492937639844 usec\nrounds: 6655"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "93430e8a20ba254269b1c366e8df26b191137879",
+          "message": "docs: fix the scoped-apply example flag in the renumbering guide (merges PR #1973, addresses #1972)\n\nThe \"re-plan after every phase\" section gave `--provider fw-b` as its\nscoped-apply example, but fw-b is a firewall name; `--provider` takes a\nprovider name. Use `--firewall fw-b`, the scoping a renumbering phase\nuses, and say the full plan runs with no scoping flag at all.\n\nAddresses #1972\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T17:18:32Z",
+          "tree_id": "90eb892ebed1a96c5eecff64e562f34d539c2ec7",
+          "url": "https://github.com/endavis/infrafoundry/commit/93430e8a20ba254269b1c366e8df26b191137879"
+        },
+        "date": 1797441556656,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 87.23986746712876,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0016568971040184976",
+            "extra": "mean: 11.462649234041898 msec\nrounds: 94"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12783.364235520896,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000007285692722629103",
+            "extra": "mean: 78.22666878420931 usec\nrounds: 13695"
           }
         ]
       }
