@@ -1,6 +1,6 @@
 """Tests for the unified event bus."""
 
-from typing import Any
+from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -522,3 +522,48 @@ class TestEventContextTargetResources:
         callback.assert_called_once()
         event = callback.call_args[0][0]
         assert event.context.target_resources == ["res-a"]
+
+
+class TestRunHandlerOnDemand:
+    """``UnifiedEventBus.run_handler`` runs one handler, bypassing scope (#1974)."""
+
+    def _patched_bus(self, result: EventResult) -> tuple[UnifiedEventBus, MagicMock]:
+        bus = UnifiedEventBus()
+        bus.console = MagicMock()
+        handler_fn = MagicMock(return_value=result)
+        return bus, handler_fn
+
+    def test_runs_despite_unmet_requires_and_prints_result(self) -> None:
+        bus, fn = self._patched_bus(EventResult(success=True))
+        ctx = EventContext(EventType.RESOURCE_CREATED, "dev", target_resources=["a"])
+        with patch("importlib.import_module") as mock_import:
+            mock_import.return_value = MagicMock(handle=fn)
+            result = bus.run_handler(
+                EventType.RESOURCE_CREATED,
+                {"type": "python", "module": "m", "name": "h", "requires": ["missing"]},
+                ctx,
+            )
+        assert result.success
+        fn.assert_called_once()
+        assert "✓" in str(cast(MagicMock, bus.console.print).call_args_list)
+
+    def test_failure_is_returned_and_printed(self) -> None:
+        bus, fn = self._patched_bus(EventResult(success=False, reason="boom", abort=True))
+        ctx = EventContext(EventType.RESOURCE_CREATED, "dev")
+        with patch("importlib.import_module") as mock_import:
+            mock_import.return_value = MagicMock(handle=fn)
+            result = bus.run_handler(
+                EventType.RESOURCE_CREATED, {"type": "python", "module": "m"}, ctx
+            )
+        assert not result.success
+        assert result.abort
+        assert "✗" in str(cast(MagicMock, bus.console.print).call_args_list)
+
+    def test_invalid_config_raises(self) -> None:
+        bus = UnifiedEventBus()
+        with pytest.raises(ValueError, match="Invalid handler config"):
+            bus.run_handler(
+                EventType.RESOURCE_CREATED,
+                {"type": "script"},
+                EventContext(EventType.RESOURCE_CREATED, "dev"),
+            )

@@ -7,7 +7,7 @@ import os
 import tempfile
 import traceback
 import warnings
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,6 +25,8 @@ from infrafoundry.core.config.models import EnvironmentConfig, IaCTool
 from infrafoundry.core.deployment_executor import default_max_workers, primary_outcomes
 from infrafoundry.core.drift_detector import DriftDetector
 from infrafoundry.core.events import EventAbortedError, EventManager, EventType
+from infrafoundry.core.events.context import EventContext
+from infrafoundry.core.events.run_handler import RunHandler
 from infrafoundry.core.exceptions import (
     ConfigValidationError,
     InfraFoundryError,
@@ -1520,6 +1522,7 @@ class ApplyOrchestrator(HookExecutionMixin):
         provider_filter: list[str] | None = None,
         skip_providers: Collection[str] = (),
         planned_deletes: Mapping[str, Collection[str]] | None = None,
+        run_handlers: Sequence[RunHandler] = (),
     ) -> dict[str, Any]:
         """Apply infrastructure across providers.
 
@@ -1535,6 +1538,8 @@ class ApplyOrchestrator(HookExecutionMixin):
             skip_providers: Provider ids to leave out (offline transient instances, #1753).
             planned_deletes: Resource names per provider id the plan deletes or replaces.
                 Their tailnet devices are removed just before the providers apply (#1771).
+            run_handlers: Package handlers to run after the ``after_apply`` hooks, whether
+                or not anything changed (#1974).
         """
         apply_metadata: ApplyDeploymentMetadata = {
             "resource_filter": resource_filter,
@@ -1663,6 +1668,15 @@ class ApplyOrchestrator(HookExecutionMixin):
             # Execute environment-level after_apply hooks
             self._execute_env_hooks(env_name, "after_apply", env_config)
 
+            if run_handlers:
+                self._run_requested_handlers(
+                    env_name,
+                    deployment_id,
+                    run_handlers,
+                    resources_by_provider,
+                    package_filter,
+                )
+
             self.state_manager.update_deployment_status(deployment_id, DeploymentStatus.COMPLETED)
             self._emit_workflow_event(
                 EventType.AFTER_APPLY,
@@ -1706,6 +1720,54 @@ class ApplyOrchestrator(HookExecutionMixin):
                 os.environ[infra_warnings.ENV_VAR] = prior_warnings_env
 
         return results
+
+    def _run_requested_handlers(
+        self,
+        env_name: str,
+        deployment_id: int,
+        run_handlers: Sequence[RunHandler],
+        resources_by_provider: dict[str, list[ResourceConfig]],
+        package_filter: str | None,
+    ) -> None:
+        """Run the handlers named with ``--run-handler`` once per package-variables group.
+
+        Each handler gets the context an apply gives it: the package's resolved variables
+        and its resource names as targets. ``requires`` does not gate a forced run.
+
+        Raises:
+            EventAbortedError: If a handler fails with ``abort`` set.
+        """
+        for handler in run_handlers:
+            package_resources = handler.config.get("_package_resources")
+            package_providers = handler.config.get("_package_providers")
+            members = [
+                r
+                for pid, rs in resources_by_provider.items()
+                if package_providers is None or pid in package_providers
+                for r in rs
+                if package_resources is None or r.name in package_resources
+            ]
+            if not members:
+                self.console.print(
+                    f"[yellow]Handler {escape(handler.label)}: no resources of its package "
+                    "are in this apply; skipped[/yellow]"
+                )
+                continue
+            self.console.print(f"\n[bold]Running handler {escape(handler.label)}...[/bold]")
+            groups = group_by_package_variables((r.name, r.package_variables) for r in members)
+            for names, group_vars in groups:
+                context = EventContext(
+                    event_type=handler.event_type,
+                    environment=env_name,
+                    data={"action": "run-handler", "resources": names},
+                    deployment_id=deployment_id,
+                    target_resources=names,
+                    package_variables=group_vars,
+                    package_filter=package_filter,
+                )
+                result = self.event_manager.run_handler(handler.event_type, handler.config, context)
+                if not result.success and result.abort:
+                    raise EventAbortedError(handler.event_type, result)
 
     def _store_rollback_snapshot(
         self,

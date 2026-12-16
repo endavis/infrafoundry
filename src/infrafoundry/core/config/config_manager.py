@@ -535,6 +535,28 @@ class ConfigManager(PathBasedManager):
         """
         return self.provider_centric.get_package_events()
 
+    def get_package_handler_configs(
+        self, env_name: str, package_name: str
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Return a package's package-level event handlers without draining the buffer.
+
+        Args:
+            env_name: Environment name.
+            package_name: Package whose handlers to return.
+
+        Returns:
+            Deep copies of the package's handler configs, keyed by event name as declared.
+        """
+        if env_name not in self._resources_cache:
+            self.get_all_resources_all_providers(env_name)
+        _resources, events = self._resources_cache[env_name]
+        result: dict[str, list[dict[str, Any]]] = {}
+        for event_name, handlers in copy.deepcopy(events).items():
+            mine = [h for h in handlers if h.get("_package") == package_name]
+            if mine:
+                result[event_name] = mine
+        return result
+
     def list_environments(self) -> list[str]:
         """List all available environments.
 

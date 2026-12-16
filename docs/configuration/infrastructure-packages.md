@@ -427,6 +427,10 @@ which ScriptHandler resolves as `envs/dev/proxmox/ontap-cluster/scripts/cluster-
 
 Non-script handlers (webhook, python) are passed through unchanged.
 
+To run one of a package's `on_create` or `on_update` handlers again without recreating
+anything, use `foundry infra apply -p <package> --run-handler <name>`; see
+[Running a package handler on demand](../development/event-system.md#running-a-package-handler-on-demand).
+
 ### Scope
 
 A package's handlers run only when the operation's scope includes the package.

@@ -168,7 +168,7 @@ Key commands (`foundry` via `uv run foundry ...`):
 **Infra group (`infra`):**
 - `infra doctor --env <name>` – validate infrastructure against provider APIs. Supports `--provider/-P <name>` (repeatable) to scope to specific provider(s).
 - `infra plan --env <name>` – generate files only (use `--dry-run` when applicable). Supports `--provider/-P <name>` (repeatable) to scope to specific provider(s). Supports `--connect-address <provider-id>=<ip>` (repeatable) to reach a device being renumbered at its current address.
-- `infra apply --env <name>` – generate and execute Terraform/Ansible. Supports `--provider/-P <name>` (repeatable) to scope to specific provider(s). Supports `--connect-address <provider-id>=<ip>` (repeatable) to reach a device being renumbered at its current address.
+- `infra apply --env <name>` – generate and execute Terraform/Ansible. Supports `--provider/-P <name>` (repeatable) to scope to specific provider(s). Supports `--connect-address <provider-id>=<ip>` (repeatable) to reach a device being renumbered at its current address. With `-p <package>`, `--run-handler <name>` (repeatable) reruns that package's named `on_create`/`on_update` handler after the apply.
 - `infra destroy --env <name>` – tear down infrastructure. Supports `--provider/-P <name>` (repeatable) to scope to specific provider(s).
 - `infra drift <detect|remediate|history>` – detect and remediate drift
 - `infra deployed --env <name>` – show deployment status and resources

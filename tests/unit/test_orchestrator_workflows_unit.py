@@ -20,6 +20,7 @@ from infrafoundry.core.events import (
     UnifiedEventBus,
 )
 from infrafoundry.core.events.handlers.python import PythonHandler
+from infrafoundry.core.events.run_handler import RunHandler
 from infrafoundry.core.exceptions import FilteredDestroyRefusedError, ProviderFilterError
 from infrafoundry.core.orchestrator_workflows import (
     ApplyOrchestrator,
@@ -4488,3 +4489,167 @@ def test_plan_orchestrator_warns_about_a_changed_first_boot_address() -> None:
         console.export_text()
     )
     state_manager.get_managed_resources.assert_called_once_with("dev", "proxmox")
+
+
+def _run_handler_orchestrator(
+    console: Console,
+    *,
+    run_result: EventResult | None = None,
+    parallel_calls: MagicMock | None = None,
+) -> tuple[ApplyOrchestrator, MagicMock, MagicMock]:
+    """ApplyOrchestrator over two providers where ``pkg`` owns vm1 (proxmox) only."""
+    state_manager = MagicMock()
+    state_manager.create_deployment.return_value = 77
+    event_manager = MagicMock()
+    vm1 = _resource("vm1", provider="proxmox")
+    vm1.package_variables = {"v": 1}
+    vm2 = _resource("vm2", provider="proxmox")
+    vm2.package_variables = {"v": 2}
+    other = _resource("fw1", provider="opnsense", type_="firewall_rule")
+    by_provider = {"proxmox": [vm1, vm2], "opnsense": [other]}
+    order: list[str] = []
+
+    def run_handler(*args: Any, **kwargs: Any) -> EventResult:
+        order.append("handler")
+        return run_result or EventResult(success=True)
+
+    event_manager.run_handler.side_effect = run_handler
+
+    def apply_serial(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        order.append("apply")
+        return {}
+
+    state_manager.update_deployment_status.side_effect = lambda *a, **k: order.append("status")
+    orchestrator = ApplyOrchestrator(
+        console,
+        state_manager,
+        event_manager,
+        lambda env: ([vm1, vm2, other], by_provider),
+        apply_serial=apply_serial,
+        apply_parallel=parallel_calls or MagicMock(side_effect=apply_serial),
+        get_current_user=lambda: "tester",
+    )
+    state_manager.order = order
+    return orchestrator, state_manager, event_manager
+
+
+def _forced() -> RunHandler:
+    return RunHandler(
+        "on_create",
+        EventType.RESOURCE_CREATED,
+        {
+            "name": "setup",
+            "type": "script",
+            "script": "s.sh",
+            "_package": "pkg",
+            "_package_resources": ["vm1", "vm2"],
+            "_package_providers": ["proxmox"],
+        },
+    )
+
+
+def test_apply_run_handlers_run_after_apply_before_completed(console: Console) -> None:
+    orchestrator, state_manager, event_manager = _run_handler_orchestrator(console)
+
+    orchestrator.apply(
+        env_name="dev",
+        resource_filter=None,
+        auto_approve=True,
+        parallel=False,
+        max_workers=1,
+        package_filter="pkg",
+        run_handlers=[_forced()],
+    )
+
+    # One run per package-variables group, with the group's resources and variables.
+    contexts = [c.args[2] for c in event_manager.run_handler.call_args_list]
+    assert [(c.target_resources, c.package_variables) for c in contexts] == [
+        (["vm1"], {"v": 1}),
+        (["vm2"], {"v": 2}),
+    ]
+    assert all(c.deployment_id == 77 and c.package_filter == "pkg" for c in contexts)
+    assert event_manager.run_handler.call_args_list[0].args[0] is EventType.RESOURCE_CREATED
+    order = state_manager.order
+    assert order.index("apply") < order.index("handler") < order.index("status")
+    state_manager.update_deployment_status.assert_called_with(77, DeploymentStatus.COMPLETED)
+
+
+def test_apply_run_handlers_abort_marks_failed(console: Console) -> None:
+    orchestrator, state_manager, _em = _run_handler_orchestrator(
+        console, run_result=EventResult(success=False, reason="boom", abort=True)
+    )
+
+    with pytest.raises(EventAbortedError):
+        orchestrator.apply(
+            env_name="dev",
+            resource_filter=None,
+            auto_approve=True,
+            parallel=False,
+            max_workers=1,
+            run_handlers=[_forced()],
+        )
+
+    status_args = state_manager.update_deployment_status.call_args.args
+    assert status_args[1] is DeploymentStatus.FAILED
+
+
+def test_apply_run_handlers_non_aborting_failure_completes(console: Console) -> None:
+    orchestrator, state_manager, _em = _run_handler_orchestrator(
+        console, run_result=EventResult(success=False, reason="soft", abort=False)
+    )
+
+    orchestrator.apply(
+        env_name="dev",
+        resource_filter=None,
+        auto_approve=True,
+        parallel=False,
+        max_workers=1,
+        run_handlers=[_forced()],
+    )
+
+    state_manager.update_deployment_status.assert_called_with(77, DeploymentStatus.COMPLETED)
+
+
+def test_apply_without_run_handlers_runs_none(console: Console) -> None:
+    orchestrator, _sm, event_manager = _run_handler_orchestrator(console)
+
+    orchestrator.apply(
+        env_name="dev", resource_filter=None, auto_approve=True, parallel=False, max_workers=1
+    )
+
+    event_manager.run_handler.assert_not_called()
+
+
+def test_apply_run_handlers_also_run_on_parallel_path(console: Console) -> None:
+    orchestrator, _sm, event_manager = _run_handler_orchestrator(console)
+
+    orchestrator.apply(
+        env_name="dev",
+        resource_filter=None,
+        auto_approve=True,
+        parallel=True,
+        max_workers=2,
+        run_handlers=[_forced()],
+    )
+
+    assert event_manager.run_handler.call_count == 2
+
+
+def test_apply_run_handlers_skipped_when_package_not_in_apply(console: Console) -> None:
+    orchestrator, _sm, event_manager = _run_handler_orchestrator(console)
+    handler = RunHandler(
+        "on_create",
+        EventType.RESOURCE_CREATED,
+        {"name": "setup", "_package_resources": ["gone"], "_package_providers": ["proxmox"]},
+    )
+
+    orchestrator.apply(
+        env_name="dev",
+        resource_filter=None,
+        auto_approve=True,
+        parallel=False,
+        max_workers=1,
+        run_handlers=[handler],
+    )
+
+    event_manager.run_handler.assert_not_called()

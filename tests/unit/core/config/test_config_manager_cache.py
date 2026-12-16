@@ -231,6 +231,21 @@ class TestResourcesCache:
         cm.get_all_resources_all_providers("dev")
         assert cm.get_package_events() == first
 
+    def test_get_package_handler_configs_filters_and_keeps_buffer(self, temp_dir: Path) -> None:
+        _write_env(temp_dir, "dev")
+        _write_package(temp_dir, "dev")
+        cm = ConfigManager(base_dir=temp_dir)
+
+        configs = cm.get_package_handler_configs("dev", "my-pkg")
+        assert [h["_package"] for h in configs["AFTER_APPLY"]] == ["my-pkg"]
+        assert cm.get_package_handler_configs("dev", "other-pkg") == {}
+
+        # Returned configs are copies and the pending buffer is not drained.
+        configs["AFTER_APPLY"][0]["name"] = "changed"
+        assert "name" not in cm.get_package_handler_configs("dev", "my-pkg")["AFTER_APPLY"][0]
+        cm.get_all_resources_all_providers("dev")
+        assert "AFTER_APPLY" in cm.get_package_events()
+
 
 @pytest.mark.unit
 class TestCacheApi:

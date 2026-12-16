@@ -474,6 +474,28 @@ correctly from the environment directory.
 See the [Infrastructure Packages guide](../configuration/infrastructure-packages.md)
 for full details on package structure and configuration.
 
+### Running a package handler on demand
+
+`foundry infra apply --env dev -p cluster1 --run-handler cluster1-setup` runs the named
+handler of package `cluster1` after the apply, whether or not anything changed. Repeat the
+option for more handlers. It needs `-p`; `infra plan` and `infra destroy` do not take it.
+
+- **Which handlers:** named `on_create` and `on_update` handlers of that package. Destroy
+  handlers would clean up a live package, and `before_apply` and `after_apply` already run on
+  every in-scope apply. Write `on_update:cluster1-setup` when a name is declared under both
+  events. Resource-level events are not selectable.
+- **Context:** the same as an apply gives the handler: the package's resolved variables,
+  secrets, config-repo paths, the jumphost and the warnings file. The handler runs once per
+  package-variables group, with `INFRAFOUNDRY_TARGET_RESOURCES` set to the package's resources.
+- **Scope checks are bypassed:** `requires` does not gate the run. The handler runs after the
+  package's own apply succeeded, so its resources exist.
+- **Placement:** after the environment's `after_apply` hooks and before the deployment is
+  marked completed, so it is recorded under the apply's deployment. A handler that fails with
+  `abort` fails the deployment and emits `APPLY_FAILED`. With `continue_on_error: true` the
+  apply completes.
+- **Ledger:** a forced run does not write to the `on_create` ledger. If the same apply also
+  fired the handler, it runs twice.
+
 ## Related Documentation
 
 - [Infrastructure Packages](../configuration/infrastructure-packages.md)
