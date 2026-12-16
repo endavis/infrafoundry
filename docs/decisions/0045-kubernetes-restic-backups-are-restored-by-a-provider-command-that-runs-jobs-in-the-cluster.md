@@ -25,6 +25,7 @@ Issue #1749 asks for a way to restore a restic backup of a Kubernetes workload f
 - **The target directory is emptied before `restic restore`**, because after a redeploy the application has already written files and `restic restore` does not delete extra ones. The confirmation prompt says the contents are deleted.
 - **Sequence:** list snapshots, choose (`latest` or `--snapshot`), confirm, check that no backup runs, suspend the CronJob, scale the workload to 0, wait for the pods to stop, restore, scale back to the original replicas, wait for readiness, restore the original `suspend` value. The run holds the environment lock.
 - **Failure policy:** from the suspend step on, a failure rolls nothing back. The workload stays at 0 replicas (or as it was) and the CronJob stays suspended, because starting an application on a half-restored volume is worse. The command exits non-zero naming the step, the state left and the last 40 log lines. A failed restore Job is kept for inspection. A later `infra apply` reverts replicas and `suspend` to the declared values.
+- **`foundry provider kubernetes backup --env <env> --backup <name>`** (#1986) runs the backup CronJob once, as the counterpart of the restore. It creates a Job from the CronJob's `jobTemplate` (`backoffLimit: 0`), waits for it and reports the new snapshot, found by comparing the listing Job's output before and after. It needs the same `restore:` block, holds the environment lock, never stops the workload and keeps a failed Job for inspection like the restore. `--dry-run` runs only the listing Job.
 - **Registration** follows ADR-0005: a `kubernetes` entry point with a `cli_registration` hook.
 
 ## Rationale
@@ -40,9 +41,11 @@ Alternatives rejected:
 ## Related Issues
 
 - Issue #1749: restore restic backups of Kubernetes workloads
+- Issue #1986: run a Kubernetes workload backup on demand
 
 ## Related Documentation
 
 - [Kubernetes provider: restoring a restic backup](../providers/kubernetes.md#restoring-a-restic-backup)
 - [CLI reference: provider kubernetes restore](../usage/cli-reference.md#provider-kubernetes-restore)
+- [CLI reference: provider kubernetes backup](../usage/cli-reference.md#provider-kubernetes-backup)
 - [ADR-0005: Provider CLI Extensibility](0005-provider-cli-extensibility.md)

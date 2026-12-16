@@ -1,5 +1,8 @@
 """The restore sequence (#1749, ADR-0045).
 
+Also runs a backup on demand (#1986): a Job built from the backup CronJob's template, with the
+new snapshot found by comparing the repository's listing before and after.
+
 Lists snapshots with a short read-only Job, then stops the backup CronJob and the workload,
 restores with a Job that mounts the claim, and starts everything again. From the first
 change on, a failure leaves the cluster as it is and says so: nothing is rolled back,
@@ -17,7 +20,15 @@ from typing import Any
 from infrafoundry.core.exceptions import InfraFoundryError
 
 from .client import KubeOps
-from .jobs import KIND_LABEL, MANAGED_LABEL, MANAGED_VALUE, job_name, restore_job, snapshots_job
+from .jobs import (
+    KIND_LABEL,
+    MANAGED_LABEL,
+    MANAGED_VALUE,
+    backup_job,
+    job_name,
+    restore_job,
+    snapshots_job,
+)
 from .snapshots import Snapshot, parse_snapshots, rooted_path
 from .spec import RestoreError, RestoreSpec
 
@@ -79,10 +90,13 @@ class ResticRestorer:
                 raise RestoreError(step, f"timed out after {timeout}s waiting for {what}")
             self._sleep(POLL_SECONDS)
 
-    def _run_job(self, step: str, manifest: dict[str, Any], timeout: int) -> str:
+    def _run_job(
+        self, step: str, manifest: dict[str, Any], timeout: int, *, logs: bool = True
+    ) -> str:
         """Create a Job, wait for it and return its full log.
 
-        The Job is deleted on success and kept on failure so it can be inspected.
+        The Job is deleted on success and kept on failure so it can be inspected. With
+        ``logs=False`` the log is not fetched and ``""`` is returned.
         """
         spec = self._spec
         name = str(manifest["metadata"]["name"])
@@ -96,9 +110,9 @@ class ResticRestorer:
             return bool(status.get("succeeded"))
 
         self._wait(step, f"Job {name}", finished, timeout + 30)
-        logs = self._kube.job_logs(spec.namespace, name)
+        text = self._kube.job_logs(spec.namespace, name) if logs else ""
         self._kube.delete_job(spec.namespace, name)
-        return logs
+        return text
 
     def list_snapshots(self) -> list[Snapshot]:
         """List the repository's snapshots (host and tag filtered) with a read-only Job.
@@ -127,15 +141,15 @@ class ResticRestorer:
         with contextlib.suppress(InfraFoundryError):
             self._kube.delete_job(self._spec.namespace, name)
 
-    def _remove_stale_restore_jobs(self, current: str) -> None:
-        """Delete the restore Jobs an earlier failed run kept, once this run has succeeded.
+    def _remove_stale_jobs(self, kind: str, current: str) -> None:
+        """Delete the ``kind`` Jobs an earlier failed run kept, once this run has succeeded.
 
-        Listing Jobs and the current Job are left alone; a Job without the kind label is a
-        restore Job when its name starts with the restore prefix.
+        Other kinds and the current Job are left alone; a Job without the kind label is of
+        this kind when its name starts with the kind's prefix.
         """
         spec = self._spec
         selector = f"{MANAGED_LABEL}={MANAGED_VALUE},infrafoundry/backup={spec.backup[:63]}"
-        prefix = job_name(spec.backup, "restore", "") + "-"
+        prefix = job_name(spec.backup, kind, "") + "-"
         try:
             jobs = self._kube.list_jobs(spec.namespace, selector)
         except InfraFoundryError:
@@ -143,15 +157,73 @@ class ResticRestorer:
         for job in jobs:
             meta = job.get("metadata") or {}
             name = str(meta.get("name") or "")
-            kind = (meta.get("labels") or {}).get(KIND_LABEL)
-            is_restore = kind == "restore" if kind else name.startswith(prefix)
-            if not name or name == current or not is_restore:
+            kind_label = (meta.get("labels") or {}).get(KIND_LABEL)
+            is_kind = kind_label == kind if kind_label else name.startswith(prefix)
+            if not name or name == current or not is_kind:
                 continue
             try:
                 self._kube.delete_job(spec.namespace, name)
             except InfraFoundryError:
                 continue
-            self._say(f"deleted the earlier restore Job {name}")
+            self._say(f"deleted the earlier {kind} Job {name}")
+
+    def run_backup(self, known: list[Snapshot]) -> Snapshot:
+        """Run the backup CronJob once and return the snapshot it made.
+
+        The workload and the CronJob are not changed. The new snapshot is the newest one
+        that is not in ``known``.
+
+        Args:
+            known: The snapshots listed before the backup.
+
+        Returns:
+            The new snapshot.
+
+        Raises:
+            RestoreError: At the failing step; ``state`` says what the cluster was left in.
+        """
+        spec = self._spec
+        state = "the workload and the CronJob were not changed"
+        before = {snap.id for snap in known}
+        name = job_name(spec.backup, "backup", self._stamp())
+
+        def wrap(step: str, action: Callable[[], Any]) -> Any:
+            try:
+                return action()
+            except InfraFoundryError as exc:
+                error = exc if isinstance(exc, RestoreError) else RestoreError(step, str(exc))
+                error.state = state
+                if error is not exc:
+                    raise error from exc
+                raise
+
+        def build() -> dict[str, Any]:
+            self._say(f"checking that backup {spec.backup} is idle ...")
+            cronjob = self._kube.get_cronjob(spec.namespace, spec.backup)
+            if (cronjob.get("status") or {}).get("active"):
+                raise RestoreError("check-backup-idle", f"backup {spec.backup} is running now")
+            return backup_job(spec, name, cronjob)
+
+        def run() -> None:
+            self._say(f"running backup with Job {name} ...")
+            self._run_job("backup-job", manifest, spec.job_timeout, logs=False)
+            self._remove_stale_jobs("backup", name)
+
+        manifest: dict[str, Any] = wrap("check-backup-idle", build)
+        wrap("backup-job", run)
+
+        def find() -> Snapshot:
+            new = [s for s in self.list_snapshots() if s.id not in before]
+            if not new:
+                raise RestoreError(
+                    "find-snapshot",
+                    "the backup Job succeeded but no new snapshot matches the restore "
+                    "block's host/tags filter",
+                )
+            return new[-1]
+
+        found: Snapshot = wrap("find-snapshot", find)
+        return found
 
     def restore(self, snapshot: Snapshot) -> RestoreOutcome:
         """Restore a snapshot into the claim.
@@ -269,7 +341,7 @@ class ResticRestorer:
             rooted = rooted_path(snapshot, spec.snapshot_path)
             job = restore_job(spec, name, snapshot.id, rooted)
             self._run_job("restore-job", job, spec.job_timeout)
-            self._remove_stale_restore_jobs(name)
+            self._remove_stale_jobs("restore", name)
 
         step("restore-job", "starting the restore Job ...", run_restore)
         step(
