@@ -23,6 +23,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+import yaml
 
 SCRIPT = (
     Path(__file__).resolve().parents[2]
@@ -644,6 +645,14 @@ def test_deregister_wait_timeout_names_agent_and_tries_the_rest(fake: FakeConsol
     )
     for secret in (SECRET, TOKEN):
         assert secret not in text
+
+
+def test_deregister_handler_timeout_outlasts_the_inactive_wait() -> None:
+    """The on_destroy handler must outlast the script's wait, or it is killed unreported (#1966)."""
+    manifest = yaml.safe_load((SCRIPT.parents[1] / "blueprint.yaml").read_text())
+    handlers = {h["name"]: h for h in manifest["events"]["on_destroy"]}
+    timeout = handlers["console-connector-deregister"]["timeout"]
+    assert timeout >= reg.AGENT_INACTIVE_TIMEOUT + 120
 
 
 def test_deregister_one_failed_delete_does_not_stop_the_others(fake: FakeConsole) -> None:

@@ -131,7 +131,7 @@ events:
       name: console-connector-deregister
       script: scripts/console-connector-destroy.sh
       description: "Remove the agent from the NetApp Console (when service account inputs are set)"
-      timeout: 300
+      timeout: 1200
       continue_on_error: false
       requires:
         - "{{ vm_name }}"
