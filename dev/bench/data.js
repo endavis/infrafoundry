@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797457961356,
+  "lastUpdate": 1797459759478,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -12658,6 +12658,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000021979513211896802",
             "extra": "mean: 169.7337298947065 usec\nrounds: 6553"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fafae0148bb162b02ed5b6a1518748788f664c11",
+          "message": "fix: read secret-store host keys and certificates only for packages in scope (merges PR #1985, addresses #1984)\n\nA scoped command (-P, --cluster, --firewall, --device, -p, -r) and\nprovider kubernetes restore now set a process-wide scope. Resource loading\noverlays vault SSH host keys and ACME certificate entries only for packages\nthe scope covers, so a command that touches none of them never contacts the\nsecret store. Unscoped commands behave as before.\n\nAddresses #1984\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T22:21:27Z",
+          "tree_id": "d22c51228109d1a802f240b303f49dbb91f2f721",
+          "url": "https://github.com/endavis/infrafoundry/commit/fafae0148bb162b02ed5b6a1518748788f664c11"
+        },
+        "date": 1797459758209,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 83.11730650626794,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00009337205489983369",
+            "extra": "mean: 12.031188714285264 msec\nrounds: 84"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 13278.441959457088,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000005172543153682673",
+            "extra": "mean: 75.31004036868846 usec\nrounds: 14318"
           }
         ]
       }
