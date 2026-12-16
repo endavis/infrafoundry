@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797459759478,
+  "lastUpdate": 1797460780864,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -12696,6 +12696,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000005172543153682673",
             "extra": "mean: 75.31004036868846 usec\nrounds: 14318"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3df8366fb0d2a85c7057447b42a0f18c300f0892",
+          "message": "feat: run a kubernetes workload backup on demand with provider kubernetes backup (merges PR #1987, addresses #1986)\n\nRuns a backup CronJob once as a one-off Job built from its job template,\nwaits for it and prints the id of the new snapshot, found by comparing the\nsnapshot list before and after. Never reads the secret store; supports\n--cluster, --dry-run and --yes. A failed Job is kept with its log tail;\na success deletes it and earlier kept backup Jobs. Docs add a runbook for\nmoving a workload to another cluster.\n\nAddresses #1986\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T22:38:58Z",
+          "tree_id": "c964036a0e739452b7123bdb966ddf5de182df83",
+          "url": "https://github.com/endavis/infrafoundry/commit/3df8366fb0d2a85c7057447b42a0f18c300f0892"
+        },
+        "date": 1797460779865,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 96.38330243591224,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000571528494328426",
+            "extra": "mean: 10.37524109183669 msec\nrounds: 98"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 13079.87040268614,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000008085134809827834",
+            "extra": "mean: 76.45335689217805 usec\nrounds: 14248"
           }
         ]
       }
