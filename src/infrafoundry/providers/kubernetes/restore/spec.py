@@ -21,6 +21,7 @@ WORKLOAD_KINDS: tuple[str, ...] = ("Deployment", "StatefulSet")
 REQUIRED_ENV: tuple[str, ...] = ("RESTIC_REPOSITORY", "RESTIC_PASSWORD")
 DEFAULT_JOB_TIMEOUT = 3600
 DEFAULT_WAIT_TIMEOUT = 600
+DEFAULT_EXCLUDE_XATTR = "security.selinux"
 _SECRET_VALUE_FIELDS: tuple[str, ...] = (
     "string_data",
     "data",
@@ -79,6 +80,8 @@ class RestoreSpec:
         tags: Snapshot tag filter.
         job_timeout: Seconds the restore Job may run.
         wait_timeout: Seconds to wait for each cluster state change.
+        exclude_xattrs: Extra extended-attribute patterns ``restic restore`` skips, on top of
+            ``security.selinux`` (always skipped).
         declared_replicas: Replicas the workload declares (default 1), or ``None`` when the
             declaration is not an integer. A rerun after a failed restore scales back to it.
         declared_suspend: ``suspend`` the backup CronJob declares (default ``False``), or
@@ -99,6 +102,7 @@ class RestoreSpec:
     tags: tuple[str, ...] = ()
     job_timeout: int = DEFAULT_JOB_TIMEOUT
     wait_timeout: int = DEFAULT_WAIT_TIMEOUT
+    exclude_xattrs: tuple[str, ...] = ()
     declared_replicas: int | None = None
     declared_suspend: bool | None = None
 
@@ -272,6 +276,10 @@ def _build(
     if not isinstance(tags, list) or not all(isinstance(t, str) and t for t in tags):
         errors.append(f"{prefix}tags must be a list of strings")
         tags = []
+    xattrs = block.get("exclude_xattrs", [])
+    if not isinstance(xattrs, list) or not all(isinstance(x, str) and x for x in xattrs):
+        errors.append(f"{prefix}exclude_xattrs must be a list of non-empty strings")
+        xattrs = []
     timeouts: dict[str, int] = {}
     for key, default in (
         ("job_timeout", DEFAULT_JOB_TIMEOUT),
@@ -329,6 +337,7 @@ def _build(
         tags=tuple(tags),
         job_timeout=timeouts["job_timeout"],
         wait_timeout=timeouts["wait_timeout"],
+        exclude_xattrs=tuple(xattrs),
         declared_replicas=_declared_replicas(kind, wname, siblings),
         declared_suspend=suspend if isinstance(suspend, bool) else None,
     )

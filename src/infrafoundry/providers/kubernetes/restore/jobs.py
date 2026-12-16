@@ -11,7 +11,7 @@ import re
 import shlex
 from typing import Any
 
-from .spec import RestoreSpec
+from .spec import DEFAULT_EXCLUDE_XATTR, RestoreSpec
 
 MANAGED_LABEL = "app.kubernetes.io/managed-by"
 MANAGED_VALUE = "infrafoundry-restore"
@@ -100,7 +100,9 @@ def restore_script(spec: RestoreSpec, snapshot_id: str, rooted: str | None = Non
     restic backup .``, which restic records as ``/tmp/snap`` but stores at the root). It
     exits before touching the volume when it finds neither. The target is then emptied:
     ``restic restore`` does not delete files it did not write. Every interpolated value
-    goes through :func:`shlex.quote`.
+    goes through :func:`shlex.quote`. The restore skips the ``security.selinux`` extended
+    attribute (and any ``exclude_xattrs`` of the spec): restic cannot reset it on SELinux-enforcing
+    nodes and fails the restore.
 
     Args:
         spec: The restore spec.
@@ -128,10 +130,13 @@ def restore_script(spec: RestoreSpec, snapshot_id: str, rooted: str | None = Non
     else:
         missing = spec.snapshot_path
     message = shlex.quote(f"snapshot {snapshot_id} holds no files under {missing}")
+    patterns = [DEFAULT_EXCLUDE_XATTR]
+    patterns += [p for p in spec.exclude_xattrs if p not in patterns]
+    excludes = "".join(f" --exclude-xattr {shlex.quote(p)}" for p in patterns)
     lines += [
         f"else echo {message} >&2; exit 1; fi",
         f"find {target} -mindepth 1 -delete",
-        f'restic restore "$src" --target {target}',
+        f'restic restore "$src" --target {target}{excludes}',
     ]
     if spec.owner is not None:
         lines.append(f"chown -R {spec.owner[0]}:{spec.owner[1]} {target}")

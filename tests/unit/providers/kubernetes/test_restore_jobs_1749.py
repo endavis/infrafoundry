@@ -87,7 +87,7 @@ def test_script_cleans_before_restoring_then_chowns() -> None:
     assert lines[1].endswith(f"src={SNAPSHOT_ID}:/tmp/snap")
     assert lines[-4].startswith("else ") and lines[-4].endswith("exit 1; fi")
     assert lines[-3] == "find /data -mindepth 1 -delete"
-    assert lines[-2] == 'restic restore "$src" --target /data'
+    assert lines[-2] == ('restic restore "$src" --target /data --exclude-xattr security.selinux')
     assert lines[-1] == "chown -R 1000:1000 /data"
 
 
