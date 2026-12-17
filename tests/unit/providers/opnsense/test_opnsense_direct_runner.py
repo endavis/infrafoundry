@@ -1416,6 +1416,41 @@ class TestSiblingResourceThreading:
         assert passed_siblings[0].name == "lan-dhcp"
         assert passed_siblings[0].type == "kea.dhcp4.subnets"
 
+    def test_dispatch_passes_interface_assignments_to_kea_subnet_manager(
+        self, provider_with_env: MagicMock
+    ) -> None:
+        """The kea DHCPv4 subnet manager gets only interfaces.assignments as siblings (#2001)."""
+        from infrafoundry.core.provider import ResourceConfig
+        from infrafoundry.providers.opnsense.components.kea_dhcp4_subnet import (
+            KeaDHCPv4SubnetManager,
+        )
+
+        assignment = ResourceConfig(
+            name="opt1",
+            type="interfaces.assignments",
+            provider="opnsense",
+            config={"device": "vtnet1", "ipv4": {"type": "static", "address": "192.0.2.1"}},
+        )
+        all_resources = [_kea_subnet("lan-dhcp", subnet="192.0.2.0/24"), assignment]
+        manager_instance = MagicMock()
+        manager_instance.plan.return_value = MagicMock(
+            adds=[], updates=[], deletes=[], locked=[], is_empty=True
+        )
+        manager_cls = MagicMock(return_value=manager_instance)
+        manager_cls.SIBLING_RESOURCE_TYPE = KeaDHCPv4SubnetManager.SIBLING_RESOURCE_TYPE
+        provider_with_env.get_direct_api_resource_types.return_value = {
+            "kea.dhcp4.subnets": manager_cls,
+        }
+
+        with patch.object(
+            OPNsenseDirectRunner, "_load_provider_resources", return_value=all_resources
+        ):
+            OPNsenseDirectRunner().plan(provider_with_env)
+
+        passed = manager_instance.plan.call_args.kwargs["sibling_resources"]
+        assert [r.name for r in passed] == ["opt1"]
+        assert passed[0].type == "interfaces.assignments"
+
     def test_dispatch_does_not_pass_sibling_resources_when_manager_does_not_opt_in(
         self, provider_with_env: MagicMock
     ) -> None:

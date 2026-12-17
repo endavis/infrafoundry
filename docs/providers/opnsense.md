@@ -159,6 +159,28 @@ opnsense:
           description: keeps its live addresses
 ```
 
+### Kea DHCPv4 subnet options
+
+A subnet write through the API does not run OPNsense's auto-collect, so a `kea.dhcp4.subnets` entry with `auto_collect: true` would be added with empty router and DNS options (#2001). InfraFoundry fills them instead:
+
+- With `auto_collect: true`, a `routers` or `dns_servers` the entry leaves out is set to the static IPv4 address of the subnet's interface. An option the entry sets is kept.
+- The interface is the one named by `interface:`, or else the one whose static network contains the subnet CIDR.
+- The address comes from `interfaces.assignments` when it declares a static `ipv4`, so a renumbered interface gets its new address. When the assignment is not declared or leaves `ipv4` unmanaged, it is read from the live interface.
+- When the address is not static or not known, the options stay empty and the plan warns. Set `routers` and `dns_servers` explicitly.
+- The first plan after upgrading shows an update for a subnet an earlier API add left with empty options.
+
+```yaml
+opnsense:
+  kea:
+    dhcp4:
+      subnets:
+        - name: lab
+          config:
+            subnet: 192.0.2.0/24
+            interface: opt1
+            auto_collect: true   # routers and DNS servers become 192.0.2.1 (opt1's static address)
+```
+
 ### Changing the management address
 
 An update that changes only the static IPv4 or IPv6 address or prefix of an interface goes through the controller's `setAddress` action (#1903, #1908). It works on `lan`, `wan` and `optN`, writes only `ipaddr`/`subnet` or only `ipaddrv6`/`subnetv6` (one stack per call), and keeps every other field. Any other update still uses `setItem`.
@@ -423,7 +445,7 @@ The check tests connectivity to the API (`validate_connectivity`), that referenc
 
 `source_net`, `destination_net` and `target` in firewall and NAT rules accept `<iface>` and `<iface>ip` for every managed or live interface assignment, such as `opt1` and `opt1ip`. `infra doctor` also reads the box's rule network options (`firewall/filter/listNetworkSelectOptions`) to accept the keywords the installed version offers, such as `lo0`, and falls back to the built-in set when that read fails. A keyword for an interface that is not assigned still warns.
 
-`infra doctor` also warns when a `kea.dhcp4.subnets` entry sets `auto_collect: true` together with `routers`, `dns_servers` or `ntp_servers`. Saving the Kea DHCPv4 settings re-runs auto-collect and overwrites those values; set `auto_collect: false` to keep them. See [Kea DHCPv4 high availability](../development/opnsense-resource-coverage.md#kea-dhcpv4-high-availability-1392).
+`infra doctor` also warns when a `kea.dhcp4.subnets` entry sets `auto_collect: true` together with `routers`, `dns_servers` or `ntp_servers`. Saving the Kea DHCPv4 settings re-runs auto-collect and overwrites those values; set `auto_collect: false` to keep them. A subnet with `auto_collect: true` and no `routers` or `dns_servers` gets the interface address, see [Kea DHCPv4 subnet options](#kea-dhcpv4-subnet-options). See [Kea DHCPv4 high availability](../development/opnsense-resource-coverage.md#kea-dhcpv4-high-availability-1392).
 
 `infra plan`, `infra apply` and `infra doctor` warn when a CARP `vhid` is reused on more than one interface, and fail when a CARP virtual IP lies outside the static subnet of its interface in config (or outside the subnet of an `ipalias` virtual IP on that interface). The subnet check is skipped when the interface address is not static in config, and for `ipalias` and `proxyarp` virtual IPs.
 
