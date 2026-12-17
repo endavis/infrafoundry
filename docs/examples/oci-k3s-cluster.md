@@ -283,7 +283,8 @@ ansible_vars:
 **Cause:** the kubelet copies the node's `resolv.conf` into pods, and on a Tailscale node that
 points at the Tailscale resolver and tailnet search domains. The blueprint's `k3s-dns` role
 fixes this on the next apply; see the blueprint README's "Cluster DNS" section. To skip it, set
-`k3s_dns_nameservers: []`.
+`k3s_dns_nameservers: []`. To give pods no search domain beyond the cluster's own, set
+`k3s_pod_dns_search: none`.
 
 ### DNS Resolution Failures from Worker Pods
 

@@ -495,7 +495,11 @@ def test_node_second_run_changes_nothing_and_never_restarts(tmp_path: Path) -> N
 def test_pve_handler_is_wired_after_apply_with_continue_on_error() -> None:
     """The Proxmox handler is an after_apply script with continue_on_error and 4 env keys."""
     blueprint = yaml.safe_load((BLUEPRINT / "blueprint.yaml").read_text())
-    (handler,) = blueprint["providers"]["proxmox"]["events"]["after_apply"]
+    (handler,) = [
+        h
+        for h in blueprint["providers"]["proxmox"]["events"]["after_apply"]
+        if h["name"] == "k3s-kubeconfig-mode"
+    ]
 
     assert handler["script"] == "scripts/proxmox/k3s-kubeconfig-mode.sh"
     assert handler["continue_on_error"] is True

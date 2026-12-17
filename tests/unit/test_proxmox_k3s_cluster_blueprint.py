@@ -543,7 +543,7 @@ def test_k3s_kubeconfig_mode_handler_env_renders_for_the_example(loader: Package
     _resources, events, variables = loader.load_package(
         PACKAGE_DIR, provider="proxmox", env_name="dev"
     )
-    (handler,) = events["after_apply"]
+    (handler,) = [h for h in events["after_apply"] if h["name"] == "k3s-kubeconfig-mode"]
     env = create_jinja2_env(undefined=jinja2.StrictUndefined)
 
     rendered = {k: env.from_string(v).render(**variables) for k, v in handler["env"].items()}

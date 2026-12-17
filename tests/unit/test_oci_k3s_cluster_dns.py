@@ -93,13 +93,14 @@ def test_oci_dns_defaults(loader: PackageLoader) -> None:
     assert variables["k3s_dns_search"] == []
 
 
-def test_proxmox_blueprint_is_not_wired() -> None:
-    """The Proxmox variant has no DNS inputs and no k3s-dns handler."""
+def test_proxmox_blueprint_wires_the_pod_dns_handler() -> None:
+    """The Proxmox variant has no OCI DNS inputs but does wire its own k3s-dns handler (#1994)."""
     blueprint = yaml.safe_load((BLUEPRINT / "blueprint.yaml").read_text())
     proxmox = blueprint["providers"]["proxmox"]
 
     assert "k3s_dns_nameservers" not in {i["name"] for i in proxmox["inputs"]}
-    assert "k3s-dns" not in {h["name"] for h in proxmox["events"].get("after_apply", [])}
+    handler = next(h for h in proxmox["events"]["after_apply"] if h["name"] == "k3s-dns")
+    assert handler["script"] == "scripts/proxmox/k3s-dns.sh"
 
 
 def test_after_apply_env_for_the_example_package(loader: PackageLoader) -> None:
@@ -118,6 +119,7 @@ def test_after_apply_env_for_the_example_package(loader: PackageLoader) -> None:
         "K3S_DNS_NAMESERVERS": "169.254.169.254",
         "K3S_DNS_SEARCH": "",
         "K3S_VCN_DNS_LABEL": "k3svcn",
+        "K3S_POD_DNS_SEARCH": "default",
     }
 
 
@@ -140,6 +142,7 @@ def test_after_apply_env_for_an_override_package(tmp_path: Path) -> None:
         "K3S_DNS_NAMESERVERS": "192.0.2.53,192.0.2.54",
         "K3S_DNS_SEARCH": "a.example.net,b.example.net",
         "K3S_VCN_DNS_LABEL": "lbl",
+        "K3S_POD_DNS_SEARCH": "default",
     }
 
 
@@ -467,6 +470,62 @@ def test_post_terraform_without_dns_keys_disables_the_step(tmp_path: Path) -> No
 
     assert json.loads((record / "extra_vars.json").read_text()) == {
         "k3s_dns_nameservers": [],
+        "k3s_dns_search": [],
+    }
+
+
+def test_dns_script_none_forces_an_empty_search_list(tmp_path: Path) -> None:
+    """k3s_pod_dns_search none drops the derived VCN domain (#1994)."""
+    env = {**_BASE_ENV, "K3S_VCN_DNS_LABEL": "lbl", "K3S_POD_DNS_SEARCH": "none"}
+    result, record = _run_dns(tmp_path, env)
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads((record / "extra_vars.json").read_text()) == {
+        "k3s_dns_nameservers": ["169.254.169.254"],
+        "k3s_dns_search": [],
+    }
+
+
+def test_dns_script_none_wins_over_an_explicit_search(tmp_path: Path) -> None:
+    """none overrides an explicit K3S_DNS_SEARCH."""
+    env = {**_BASE_ENV, "K3S_DNS_SEARCH": "a.example.net", "K3S_POD_DNS_SEARCH": "none"}
+    result, record = _run_dns(tmp_path, env)
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads((record / "extra_vars.json").read_text())["k3s_dns_search"] == []
+
+
+def test_dns_script_none_without_nameservers_fails(tmp_path: Path) -> None:
+    """none with the step disabled warns and exits non-zero without running ansible."""
+    env = {**_BASE_ENV, "K3S_DNS_NAMESERVERS": "", "K3S_POD_DNS_SEARCH": "none"}
+    result, record = _run_dns(tmp_path, env)
+
+    assert result.returncode != 0
+    assert not (record / "args").exists()
+    assert "needs k3s_dns_nameservers" in (tmp_path / "warnings.jsonl").read_text()
+
+
+def test_dns_script_rejects_an_invalid_pod_dns_search(tmp_path: Path) -> None:
+    """Only default or none are accepted."""
+    result, record = _run_dns(tmp_path, {**_BASE_ENV, "K3S_POD_DNS_SEARCH": "inherit"})
+
+    assert result.returncode != 0
+    assert not (record / "args").exists()
+
+
+def test_post_terraform_none_passes_an_empty_search(tmp_path: Path) -> None:
+    """k3s_pod_dns_search: none in the package vars reaches the playbook extra vars."""
+    record = _run_post(
+        tmp_path,
+        {
+            "k3s_dns_nameservers": ["192.0.2.53"],
+            "vcn_dns_label": "lbl",
+            "k3s_pod_dns_search": "none",
+        },
+    )
+
+    assert json.loads((record / "extra_vars.json").read_text()) == {
+        "k3s_dns_nameservers": ["192.0.2.53"],
         "k3s_dns_search": [],
     }
 

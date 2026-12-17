@@ -17,6 +17,9 @@ inputs:
     description: "Re-fetch the kubeconfig from the server node on the next plan or apply, replacing the local file (false = fetch only when it is missing)"
     type: boolean
     default: false
+  - name: k3s_pod_dns_search
+    description: "Pod resolv.conf search list: default (provider behaviour) or none (cluster domains only; drops the node's LAN search domain)"
+    default: "default"
 
 providers:
   # =====================================================================
@@ -153,6 +156,20 @@ providers:
             K3S_SERVER_IP: "{{ server_ip }}"
             K3S_JUMPHOST: "{{ jumphost }}"
             K3S_KNOWN_HOSTS: "{{ ssh_known_hosts }}"
+        - type: script
+          name: k3s-dns
+          script: scripts/proxmox/k3s-dns.sh
+          description: "Give pods a resolv.conf without the node's LAN search domain (k3s_pod_dns_search: none; idempotent, never reinstalls k3s)"
+          timeout: 900
+          continue_on_error: true
+          env:
+            K3S_SERVER_NAME: "{{ server_name }}"
+            K3S_SERVER_IP: "{{ server_ip }}"
+            K3S_JUMPHOST: "{{ jumphost }}"
+            K3S_KNOWN_HOSTS: "{{ ssh_known_hosts }}"
+            K3S_AGENT_NAMES: "{{ agents | map(attribute='name') | join(',') }}"
+            K3S_AGENT_IPS: "{{ agents | map(attribute='ip') | join(',') }}"
+            K3S_POD_DNS_SEARCH: "{{ k3s_pod_dns_search }}"
 
   # =====================================================================
   # OCI — ARM Always-Free-Tier (1 control + N workers) with Tailscale
@@ -339,6 +356,7 @@ providers:
             K3S_DNS_NAMESERVERS: "{{ k3s_dns_nameservers | join(',') }}"
             K3S_DNS_SEARCH: "{{ k3s_dns_search | join(',') }}"
             K3S_VCN_DNS_LABEL: "{{ vcn_dns_label }}"
+            K3S_POD_DNS_SEARCH: "{{ k3s_pod_dns_search }}"
         - type: script
           name: verify-cluster
           script: scripts/oci/verify-cluster.sh
