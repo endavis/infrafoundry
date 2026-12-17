@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797522924435,
+  "lastUpdate": 1797524342968,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -12924,6 +12924,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000016885184942904265",
             "extra": "mean: 99.03902925215631 usec\nrounds: 11247"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "552e7c4ce69a100d16251343b0f9967b6cdd331d",
+          "message": "docs: update the k3s redeploy and workload-move runbooks (merges PR #1999, addresses #1998)\n\nRedeploy runbook: regenerate public-only host keys before re-applying the\ncluster, make \"Why the order matters\" match step 2 on the operator's own\ndevice, replace the stale #1776 note, and explain a destroy waiting on a\nPVC.\n\nMove runbook: add a pod DNS check on the target cluster that links\nk3s_pod_dns_search.\n\nBackup section: add a troubleshooting note on stale restic locks.\n\nAddresses #1998\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T16:18:17Z",
+          "tree_id": "deb15ec9b04ca8d04dd81af4222a585650aa5d18",
+          "url": "https://github.com/endavis/infrafoundry/commit/552e7c4ce69a100d16251343b0f9967b6cdd331d"
+        },
+        "date": 1797524341850,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 59.827391394811954,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0011103970942363873",
+            "extra": "mean: 16.7147518333336 msec\nrounds: 66"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 9540.70924723864,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000017390355615465485",
+            "extra": "mean: 104.81401058201509 usec\nrounds: 12096"
           }
         ]
       }
