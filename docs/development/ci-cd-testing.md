@@ -803,6 +803,30 @@ mutmut does not run all of `tests/`. It copies `src/`, `tests/`, `pyproject.toml
 
 The **mutation score** is the percentage of mutants killed out of the mutants that were tested; mutants mutmut reports as `not checked` are left out of the count. A higher score indicates a more thorough test suite. There is no enforced threshold -- use the score as a guide to identify areas that need better test coverage.
 
+### Accepting Equivalent Mutants
+
+A survivor the `mutation-triage` skill judges equivalent (no input tells it from the original) is recorded in `.config/mutation-accepted.toml`, so the tracking issue stops listing it (endavis/pyproject-template#1398). The file ships with only a commented-out example; add entries above or below it. With no entry, or no file, every survivor counts.
+
+```toml
+[[accepted]]
+module = "infrafoundry.example"
+function = "xǁExporterǁexport"
+reason = "Python's codec lookup is case-insensitive, so UTF-8 and utf-8 open the same codec."
+diff = '''
+-        with self.path.open("a", encoding="utf-8") as handle:
++        with self.path.open("a", encoding="UTF-8") as handle:
+'''
+```
+
+- `module` and `function` are the mutant's name without the trailing `__mutmut_N`. For a method, `function` is `xǁClassǁmethod`.
+- `diff` holds the `-` and `+` lines of `uv run mutmut show <name>`. Each line is compared with its prefix kept and the surrounding whitespace stripped, in order. The `---`, `+++` and `@@` lines are ignored. The match uses the diff and not the mutant's number, because mutmut renumbers a function's mutants when its code changes. An entry therefore keeps matching its mutant when the function is edited elsewhere, and stops matching it when the mutated line itself changes.
+- `reason` is required and may not be blank. An entry without one, or with a missing, empty or wrongly typed field, or a `diff` with no changed line, makes `tools/mutation_issue.py` exit 1 with a message naming the file and the entry, before it calls `gh`.
+- An entry that matches no survivor is stale. It never keeps the issue open. It is listed in the issue body, in the closing comment and in a `::warning::` line of the `report` job's log. Remove or fix it.
+- The score still counts an accepted survivor as not killed. The issue names how many survivors are accepted, beside the score and in a bullet of its own.
+- A survivor with no diff in the artifact, for instance because `mutmut show` failed for it, is never accepted. The issue says how many survivors could not be checked.
+
+`# pragma: no mutate` is the other way to silence a mutant, and it silences every mutant on that line. Use it only when all of them are equivalent. The allowlist accepts one mutant and keeps its reason and diff in one reviewable file.
+
 ### CI Schedule
 
 Mutation testing runs weekly in CI (Sunday midnight UTC) via the `.github/workflows/mutation.yml` workflow. It is informational: it does not block merges, and surviving mutants do not fail it. A run that cannot test the mutants at all does fail, and its **Mutation results** step prints mutmut's log. Until endavis/pyproject-template#873 the workflow ignored mutmut's exit code, and it stayed green through months of runs that checked no mutant.
@@ -811,9 +835,9 @@ The **Mutation results** step lists the mutants the tests did not kill, counts t
 
 One job could not test every mutant within its time limit, so the run is split into 8 shards (#1786). `tools/mutation_shards.py` gives each matrix job the mutmut patterns of its share of the package, balanced by source size, and each job has its own 180-minute limit for the `Run mutmut` step. A `merge` job then combines the shards' results into one log, step summary and score. A shard that fails does not stop the others.
 
-Each shard uploads its results as the `mutation-results-<n>` artifact, and the `merge` job uploads the combined listing as `mutation-results`. The file inside both is `mutmut-results.txt`, with 90-day retention. It lists every mutant with its status, killed ones included. You can also trigger the workflow manually from the Actions tab using the `workflow_dispatch` event.
+Each shard uploads its results as the `mutation-results-<n>` artifact, and the `merge` job uploads the combined listing as `mutation-results`. Both hold `mutmut-results.txt`, which lists every mutant with its status, killed ones included, and `mutmut-diffs.txt`, the `mutmut show` output of each `survived` and `no tests` mutant, gathered by each shard's **Gather survivor diffs** step and concatenated by `merge`. Both artifacts have 90-day retention. You can also trigger the workflow manually from the Actions tab using the `workflow_dispatch` event.
 
-After a successful run, the `report` job runs `tools/mutation_issue.py` on the downloaded artifact (#1352). It keeps one open issue titled `🧬 Surviving mutants from the weekly mutation run`, labeled `automated` and `needs-triage`, that lists the mutants with status `survived` or `no tests`, with the score, the run URL and the date. Later runs update that issue and comment on it. A run with no such mutant comments on it and closes it, and does nothing when none is open. An empty or missing results file changes nothing. A run whose `mutate` job failed skips `report`. Triage the listed mutants with the `mutation-triage` skill. `issues: write` is granted to `report` only.
+After a successful run, the `report` job runs `tools/mutation_issue.py` on the downloaded artifact (#1352). It keeps one open issue titled `🧬 Surviving mutants from the weekly mutation run`, labeled `automated` and `needs-triage`, that lists the mutants with status `survived` or `no tests`, with the score, the run URL and the date. Later runs update that issue and comment on it. The `report` job runs the script with `uv run --no-project`, so it installs no dependency and runs no project code. A survivor listed in `.config/mutation-accepted.toml` does not count as such a mutant (see [Accepting Equivalent Mutants](#accepting-equivalent-mutants)). A run whose only survivors are accepted ones comments on the issue and closes it, as does a run with no survivor, and both do nothing when no issue is open. An empty or missing results file changes nothing. A run whose `mutate` job failed skips `report`. Triage the listed mutants with the `mutation-triage` skill. `issues: write` is granted to `report` only.
 
 ## Benchmark Tracking
 

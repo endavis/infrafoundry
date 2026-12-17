@@ -54,7 +54,12 @@ from tools.doit.github import (
     task_repo_labels_sync,
     task_repo_publish_setup,
 )
-from tools.doit.templates import get_issue_template, get_required_sections
+from tools.doit.templates import (
+    ISSUE_TYPE_TO_FILE,
+    get_issue_template,
+    get_pr_template_body,
+    get_required_sections,
+)
 
 
 class TestExtractLinkedIssues:
@@ -3548,3 +3553,99 @@ class TestDeleteRemoteBranch:
         _delete_remote_branch("feat/1-x", console)
 
         assert "Reference does not exist" in console.file.getvalue()  # type: ignore[attr-defined]
+
+
+class TestPrintTemplate:
+    """`--print-template` prints the body skeleton and files nothing (#1384)."""
+
+    @pytest.mark.parametrize("issue_type", sorted(ISSUE_TYPE_TO_FILE))
+    def test_issue_prints_the_skeleton_without_gh(
+        self,
+        issue_type: str,
+        mock_subprocess: MagicMock,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _issue_action()(type=issue_type, print_template=True)
+
+        out = capsys.readouterr().out
+        assert out == get_issue_template(issue_type).skeleton
+        assert "# Lines starting with #" not in out
+        assert "Creating" not in out
+        mock_subprocess.assert_not_called()
+
+    def test_skeleton_sections_parse_to_the_required_names(self) -> None:
+        template = get_issue_template("feat")
+
+        sections = _parse_markdown_sections(template.skeleton)
+
+        assert set(template.required_sections) <= set(sections)
+
+    def test_comment_only_section_counts_as_empty(self) -> None:
+        console = Console(file=io.StringIO(), soft_wrap=True)
+
+        assert (
+            _validate_issue_content({"Problem": "<!-- Required: x\ny -->"}, "feat", console)
+            is False
+        )
+
+    def test_invalid_type_exits_1(self, capsys: pytest.CaptureFixture[str]) -> None:
+        with pytest.raises(SystemExit) as exc:
+            _issue_action()(type="not-a-type", print_template=True)
+
+        assert exc.value.code == 1
+        assert capsys.readouterr().out.strip() != ""
+
+    def test_renamed_type_still_refused(self) -> None:
+        with pytest.raises(SystemExit) as exc:
+            _issue_action()(type="feature", print_template=True)
+
+        assert exc.value.code == 1
+
+    def test_upstream_prints_the_fetched_skeleton(
+        self, mock_subprocess: MagicMock, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        TestIssueUpstream._register(mock_subprocess)
+
+        _issue_action()(type="fix", print_template=True, upstream=True)
+
+        out = capsys.readouterr().out
+        assert "## Bug Description" in out
+        assert "<!-- Required -->" in out
+        called = [c.args[0] for c in mock_subprocess.call_args_list]
+        assert [c[:3] for c in called] == [["gh", "api", "-H"]]
+
+    def test_upstream_works_inside_the_template_repo(
+        self, mock_subprocess: MagicMock, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        TestIssueUpstream._register(mock_subprocess, slug="endavis/pyproject-template")
+
+        _issue_action()(type="fix", print_template=True, upstream=True)
+
+        assert "## Bug Description" in capsys.readouterr().out
+
+    def test_pr_prints_the_raw_template_without_git(
+        self, mock_subprocess: MagicMock, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        _pr_action()(print_template=True)
+
+        out = capsys.readouterr().out
+        assert out == get_pr_template_body()
+        assert "# Lines starting with #" not in out
+        assert "Creating" not in out
+        mock_subprocess.assert_not_called()
+
+    def test_pr_missing_template_exits_1(self, capsys: pytest.CaptureFixture[str]) -> None:
+        with (
+            patch.object(github_mod, "get_pr_template_body", side_effect=FileNotFoundError("x")),
+            pytest.raises(SystemExit) as exc,
+        ):
+            _pr_action()(print_template=True)
+
+        assert exc.value.code == 1
+        assert "Template error" in capsys.readouterr().out
+
+    def test_flags_are_registered(self) -> None:
+        for task in (task_issue_create, task_pr_create):
+            params = {p["name"]: p for p in task()["params"]}
+            assert params["print_template"]["long"] == "print-template"
+            assert params["print_template"]["default"] is False

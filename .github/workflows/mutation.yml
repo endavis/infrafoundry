@@ -168,12 +168,33 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # The diff of each of this shard's mutants not killed, for
+      # tools/mutation_issue.py to match against .config/mutation-accepted.toml
+      # (#2003). A failing `mutmut show` leaves that mutant without a diff, so it
+      # is never accepted.
+      - name: Gather survivor diffs
+        if: always()
+        run: |
+          mkdir -p tmp
+          : > tmp/mutmut-diffs.txt
+          if [ ! -f tmp/mutmut-results.txt ]; then
+            exit 0
+          fi
+          sed -nE 's/^[[:space:]]*(.*): (survived|no tests)$/\1/p' tmp/mutmut-results.txt > tmp/mutmut-survivors.txt
+          while read -r name; do
+            if ! uv run mutmut show "$name" >> tmp/mutmut-diffs.txt; then
+              echo "::warning::mutmut show failed for ${name}"
+            fi
+          done < tmp/mutmut-survivors.txt
+
       - name: Upload mutation results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutation-results-${{ strategy.job-index }}
-          path: tmp/mutmut-results.txt
+          path: |
+            tmp/mutmut-results.txt
+            tmp/mutmut-diffs.txt
           retention-days: 90
 
   merge:
@@ -193,11 +214,16 @@ jobs:
         run: |
           mkdir -p tmp
           : > tmp/mutmut-results.txt
+          : > tmp/mutmut-diffs.txt
           shards=0
           for f in tmp/shards/*/mutmut-results.txt; do
             [ -f "$f" ] || continue
             cat "$f" >> tmp/mutmut-results.txt
             shards=$((shards + 1))
+          done
+          for f in tmp/shards/*/mutmut-diffs.txt; do
+            [ -f "$f" ] || continue
+            cat "$f" >> tmp/mutmut-diffs.txt
           done
           echo "Combined the results of ${shards} shards."
           # The block below repeats the Mutation results step of the mutate job.
@@ -240,13 +266,17 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutation-results
-          path: tmp/mutmut-results.txt
+          path: |
+            tmp/mutmut-results.txt
+            tmp/mutmut-diffs.txt
           retention-days: 90
 
   # Its own job so `issues: write` never reaches `mutate`, which runs project
   # code. It runs only after a successful run: a failed mutmut run leaves the
   # tracking issue alone (#1352). It reads the combined artifact the `merge`
-  # job uploads, so it needs every shard and the merge to succeed (#1807).
+  # job uploads, so it needs every shard and the merge to succeed (#1807). It
+  # runs the script with `uv run --no-project`, so it installs no dependency
+  # and runs no project code (#2003).
   report:
     name: Report surviving mutants
     needs: [mutate, merge]
@@ -264,10 +294,15 @@ jobs:
           name: mutation-results
           path: tmp
 
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "latest"
+          enable-cache: true
+
       - name: Open, update or close the surviving-mutants issue
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           OWNER: ${{ github.repository_owner }}
-        run: python3 tools/mutation_issue.py tmp/mutmut-results.txt --run-url "${RUN_URL}" --owner "${OWNER}"
+        run: uv run --no-project python tools/mutation_issue.py tmp/mutmut-results.txt --diffs tmp/mutmut-diffs.txt --accepted .config/mutation-accepted.toml --run-url "${RUN_URL}" --owner "${OWNER}"

@@ -21,6 +21,7 @@ from tools.doit.templates import (
     get_issue_labels,
     get_issue_template,
     get_pr_template,
+    get_pr_template_body,
     get_required_sections,
     parse_issue_template,
 )
@@ -415,3 +416,63 @@ class TestParseIssueTemplate:
     def test_non_mapping_is_rejected(self) -> None:
         with pytest.raises(ValueError, match="not a YAML mapping"):
             parse_issue_template("- a\n- b\n", "bug")
+
+
+class TestSkeleton:
+    """`IssueTemplate.skeleton` and `get_pr_template_body` back `--print-template` (#1384)."""
+
+    YAML = (
+        "body:\n"
+        "  - type: markdown\n"
+        "    attributes: {value: intro}\n"
+        "  - type: textarea\n"
+        "    id: problem\n"
+        "    attributes: {label: P, description: Why, placeholder: Say it}\n"
+        "    validations: {required: true}\n"
+        "  - type: dropdown\n"
+        "    id: doc-type\n"
+        "    attributes: {label: T, options: [a, b]}\n"
+    )
+
+    def test_skeleton_has_sections_without_editor_header(self) -> None:
+        skeleton = parse_issue_template(self.YAML, "feat").skeleton
+
+        assert skeleton == (
+            "## Problem\n<!-- Required: Why -->\nSay it\n\n"
+            "## Documentation Type\n<!-- Optional -->\na / b\n"
+        )
+
+    def test_editor_template_is_header_plus_skeleton(self) -> None:
+        template = parse_issue_template(self.YAML, "feat")
+
+        assert template.editor_template.endswith(template.skeleton)
+        assert template.editor_template.startswith("# Lines starting with #")
+        assert template.required_sections == ["Problem"]
+
+    @pytest.mark.parametrize("issue_type", sorted(ISSUE_TYPE_TO_FILE))
+    def test_real_skeleton_lists_every_section(self, issue_type: str) -> None:
+        template = get_issue_template(issue_type)
+
+        assert template.skeleton
+        for name in template.required_sections:
+            assert f"## {name}" in template.skeleton
+
+    def test_pr_body_is_raw_and_get_pr_template_adds_header(self) -> None:
+        body = get_pr_template_body()
+
+        assert "# Lines starting with #" not in body
+        assert get_pr_template() == get_pr_template().split("\n\n", 1)[0] + "\n\n" + body
+
+    def test_pr_body_missing_raises(self) -> None:
+        clear_template_cache()
+        with (
+            patch("tools.doit.templates._get_github_dir", return_value=Path("/nonexistent")),
+            pytest.raises(FileNotFoundError),
+        ):
+            get_pr_template_body()
+
+    def test_clear_cache_clears_pr_body(self) -> None:
+        get_pr_template_body()
+        clear_template_cache()
+
+        assert get_pr_template_body.cache_info().currsize == 0
