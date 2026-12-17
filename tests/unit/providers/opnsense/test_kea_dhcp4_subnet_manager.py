@@ -27,6 +27,9 @@ from infrafoundry.providers.opnsense.components.kea_dhcp4_subnet import (
     KeaDHCPv4SubnetManager,
     _build_subnet_payload,
 )
+from infrafoundry.providers.opnsense.services.interface_assignment import (
+    LiveInterfaceAssignment,
+)
 
 # ---------------------------------------------------------------------------
 # Helpers / fixtures
@@ -44,6 +47,9 @@ def _subnet(name: str, *, subnet: str = "192.0.2.0/24", **overrides: Any) -> Res
 
 
 SERVICE_PATH = "infrafoundry.providers.opnsense.components.kea_dhcp4_subnet.KeaDHCPService"
+IFACE_SERVICE_PATH = (
+    "infrafoundry.providers.opnsense.components.kea_dhcp4_subnet.InterfaceAssignmentService"
+)
 
 
 def _make_service_mock(
@@ -671,3 +677,271 @@ class TestDropNonRoundTripSubnet4Fields:
         _drop_non_round_trip_subnet4_fields(current, desired)
         assert current == {"interface": "opt1"}
         assert desired == {"interface": "lan"}
+
+
+# ---------------------------------------------------------------------------
+# auto_collect fill (#2001)
+# ---------------------------------------------------------------------------
+
+
+def _assignment(name: str, ipv4: dict[str, Any] | None = None) -> ResourceConfig:
+    config: dict[str, Any] = {"device": "vtnet1"}
+    if ipv4 is not None:
+        config["ipv4"] = ipv4
+    return ResourceConfig(
+        name=name, type="interfaces.assignments", provider="opnsense", config=config
+    )
+
+
+def _static(address: str, prefix: int = 24) -> dict[str, Any]:
+    return {"type": "static", "address": address, "subnet": prefix}
+
+
+def _live_row(name: str, ipaddr: str, subnet: str = "24") -> LiveInterfaceAssignment:
+    return LiveInterfaceAssignment(
+        identifier=name,
+        device="vtnet1",
+        description="",
+        is_physical=True,
+        ipv4={"ipaddr": ipaddr, "subnet": subnet},
+        ipv6={},
+        macaddr="02:00:00:00:00:01",
+        mtu=0,
+    )
+
+
+def _auto_subnet(name: str = "lan", **overrides: Any) -> ResourceConfig:
+    return _subnet(name, auto_collect=True, **overrides)
+
+
+_FILLED = {"routers": "192.0.2.1", "domain_name_servers": "192.0.2.1"}
+
+
+def _plan(
+    tmp_path: Path,
+    resources: list[ResourceConfig],
+    siblings: list[ResourceConfig] | None,
+    *,
+    service: MagicMock | None = None,
+    live: list[LiveInterfaceAssignment] | Exception | None = None,
+) -> tuple[Any, MagicMock]:
+    """Plan with both services mocked; returns the diff and the iface service class mock."""
+    kea = service or _make_service_mock(existing=[])
+    with patch(SERVICE_PATH) as svc_cls, patch(IFACE_SERVICE_PATH) as iface_cls:
+        svc_cls.from_environment.return_value = kea
+        iface = iface_cls.from_environment.return_value
+        if isinstance(live, Exception):
+            iface.list.side_effect = live
+        else:
+            iface.list.return_value = live or []
+        diff = KeaDHCPv4SubnetManager(tmp_path).plan(
+            "test-env", resources, sibling_resources=siblings
+        )
+    return diff, iface_cls
+
+
+class TestAutoCollectFill:
+    """An auto_collect subnet gets routers and DNS from its interface address (#2001)."""
+
+    def test_add_fills_options_from_config(self, tmp_path: Path) -> None:
+        diff, iface_cls = _plan(
+            tmp_path, [_auto_subnet()], [_assignment("opt1", _static("192.0.2.1"))]
+        )
+        assert diff.adds[0]["option_data"] == _FILLED
+        assert diff.adds[0]["option_data_autocollect"] == "1"
+        assert diff.warnings == []
+        iface_cls.from_environment.assert_not_called()
+
+    def test_match_by_cidr_without_interface(self, tmp_path: Path) -> None:
+        resource = ResourceConfig(
+            name="guest",
+            type="kea.dhcp4.subnets",
+            provider="opnsense",
+            config={"subnet": "198.51.100.0/24", "auto_collect": True},
+        )
+        siblings = [
+            _assignment("opt1", _static("192.0.2.1")),
+            _assignment("opt2", _static("198.51.100.1")),
+        ]
+        diff, _ = _plan(tmp_path, [resource], siblings)
+        assert diff.adds[0]["option_data"]["routers"] == "198.51.100.1"
+
+    def test_ambiguous_cidr_match_warns(self, tmp_path: Path) -> None:
+        resource = ResourceConfig(
+            name="guest",
+            type="kea.dhcp4.subnets",
+            provider="opnsense",
+            config={"subnet": "192.0.2.0/25", "auto_collect": True},
+        )
+        siblings = [
+            _assignment("opt1", _static("192.0.2.1")),
+            _assignment("opt2", _static("192.0.2.2")),
+        ]
+        diff, _ = _plan(tmp_path, [resource], siblings)
+        assert "option_data" not in diff.adds[0]
+        assert len(diff.warnings) == 1
+        assert "guest" in diff.warnings[0]
+
+    def test_explicit_routers_kept(self, tmp_path: Path) -> None:
+        diff, _ = _plan(
+            tmp_path,
+            [_auto_subnet(routers=["192.0.2.254"])],
+            [_assignment("opt1", _static("192.0.2.1"))],
+        )
+        assert diff.adds[0]["option_data"] == {
+            "routers": "192.0.2.254",
+            "domain_name_servers": "192.0.2.1",
+        }
+
+    def test_no_fill_without_auto_collect(self, tmp_path: Path) -> None:
+        for resource in (_subnet("a"), _subnet("b", auto_collect=False)):
+            diff, iface_cls = _plan(
+                tmp_path, [resource], [_assignment("opt1", _static("192.0.2.1"))]
+            )
+            assert "option_data" not in diff.adds[0]
+            iface_cls.from_environment.assert_not_called()
+
+    def test_apply_renumber_adds_filled_and_deletes_old(self, tmp_path: Path) -> None:
+        kea = _make_service_mock(existing=[{"subnet": "198.51.100.0/24", "uuid": "old"}])
+        with patch(SERVICE_PATH) as svc_cls, patch(IFACE_SERVICE_PATH) as iface_cls:
+            svc_cls.from_environment.return_value = kea
+            KeaDHCPv4SubnetManager(tmp_path).apply(
+                "test-env",
+                [_auto_subnet()],
+                sibling_resources=[_assignment("opt1", _static("192.0.2.1"))],
+                managed_sibling_resources=[],
+                managed_resources=[_subnet("old", subnet="198.51.100.0/24")],
+            )
+        assert kea.add_dhcpv4_subnet.call_args.args[0]["option_data"] == _FILLED
+        kea.delete_dhcpv4_subnet.assert_called_once_with("old")
+        iface_cls.from_environment.assert_not_called()
+
+    def test_existing_filled_subnet_is_not_drift(self, tmp_path: Path) -> None:
+        kea = _make_service_mock(
+            existing=[{"subnet": "192.0.2.0/24", "uuid": "u1"}],
+            get_responses={
+                "u1": {
+                    "subnet4": {
+                        "subnet": "192.0.2.0/24",
+                        "description": "lan desc",
+                        "option_data_autocollect": "1",
+                        "option_data": {
+                            "routers": _selected("192.0.2.1"),
+                            "domain_name_servers": _selected("192.0.2.1"),
+                        },
+                    }
+                }
+            },
+        )
+        diff, _ = _plan(
+            tmp_path, [_auto_subnet()], [_assignment("opt1", _static("192.0.2.1"))], service=kea
+        )
+        assert diff.updates == []
+
+    def test_existing_empty_subnet_is_repaired(self, tmp_path: Path) -> None:
+        empty = {"": {"value": "", "selected": 1}}
+        kea = _make_service_mock(
+            existing=[{"subnet": "192.0.2.0/24", "uuid": "u1"}],
+            get_responses={
+                "u1": {
+                    "subnet4": {
+                        "subnet": "192.0.2.0/24",
+                        "description": "lan desc",
+                        "option_data_autocollect": "1",
+                        "option_data": {"routers": empty, "domain_name_servers": empty},
+                    }
+                }
+            },
+        )
+        diff, _ = _plan(
+            tmp_path, [_auto_subnet()], [_assignment("opt1", _static("192.0.2.1"))], service=kea
+        )
+        assert len(diff.updates) == 1
+        assert diff.updates[0][1]["option_data"] == _FILLED
+
+    def test_dhcp_config_warns_without_live_lookup(self, tmp_path: Path) -> None:
+        diff, iface_cls = _plan(tmp_path, [_auto_subnet()], [_assignment("opt1", {"type": "dhcp"})])
+        assert "option_data" not in diff.adds[0]
+        assert len(diff.warnings) == 1
+        assert "'lan'" in diff.warnings[0]
+        iface_cls.from_environment.assert_not_called()
+
+    def test_live_fallback_reads_once(self, tmp_path: Path) -> None:
+        resources = [
+            _auto_subnet("a"),
+            _auto_subnet("b", subnet="198.51.100.0/24", interface="opt2"),
+        ]
+        live = [_live_row("opt1", "192.0.2.1"), _live_row("opt2", "198.51.100.1")]
+        diff, iface_cls = _plan(tmp_path, resources, [], live=live)
+        assert diff.adds[0]["option_data"]["routers"] == "192.0.2.1"
+        assert diff.adds[1]["option_data"]["routers"] == "198.51.100.1"
+        iface_cls.from_environment.return_value.list.assert_called_once()
+
+    def test_unmanaged_ipv4_block_uses_live(self, tmp_path: Path) -> None:
+        diff, _ = _plan(
+            tmp_path,
+            [_auto_subnet()],
+            [_assignment("opt1")],
+            live=[_live_row("opt1", "192.0.2.1")],
+        )
+        assert diff.adds[0]["option_data"] == _FILLED
+
+    def test_live_dhcp_or_error_warns_and_does_not_fail(self, tmp_path: Path) -> None:
+        for live in ([_live_row("opt1", "dhcp")], RuntimeError("api down")):
+            diff, _ = _plan(tmp_path, [_auto_subnet()], [], live=live)
+            assert "option_data" not in diff.adds[0]
+            assert len(diff.warnings) == 1
+
+    def test_address_outside_subnet_warns(self, tmp_path: Path) -> None:
+        diff, _ = _plan(tmp_path, [_auto_subnet()], [_assignment("opt1", _static("198.51.100.1"))])
+        assert "option_data" not in diff.adds[0]
+        assert len(diff.warnings) == 1
+
+    def test_unresolvable_existing_filled_subnet_does_not_warn(self, tmp_path: Path) -> None:
+        kea = _make_service_mock(
+            existing=[{"subnet": "192.0.2.0/24", "uuid": "u1"}],
+            get_responses={
+                "u1": {
+                    "subnet4": {
+                        "subnet": "192.0.2.0/24",
+                        "description": "lan desc",
+                        "option_data_autocollect": "1",
+                        "option_data": {
+                            "routers": _selected("192.0.2.1"),
+                            "domain_name_servers": _selected("192.0.2.1"),
+                        },
+                    }
+                }
+            },
+        )
+        diff, _ = _plan(tmp_path, [_auto_subnet()], [], service=kea, live=[])
+        assert diff.warnings == []
+        assert diff.updates == []
+
+    def test_deletes_only_does_no_lookup(self, tmp_path: Path) -> None:
+        kea = _make_service_mock(existing=[])
+        with patch(SERVICE_PATH) as svc_cls, patch(IFACE_SERVICE_PATH) as iface_cls:
+            svc_cls.from_environment.return_value = kea
+            KeaDHCPv4SubnetManager(tmp_path).apply(
+                "test-env", [_auto_subnet()], deletes_only=True, sibling_resources=[]
+            )
+        iface_cls.from_environment.assert_not_called()
+        kea.add_dhcpv4_subnet.assert_not_called()
+
+    def test_destroy_and_get_resource_ids_accept_sibling_resources(self, tmp_path: Path) -> None:
+        manager = KeaDHCPv4SubnetManager(tmp_path)
+        kea = _make_service_mock(existing=[])
+        kea.search_dhcpv4_reservations.return_value = []
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = kea
+            manager.destroy("test-env", [_auto_subnet()], sibling_resources=[])
+            assert (
+                manager.get_resource_ids("test-env", [_auto_subnet()], sibling_resources=[]) == {}
+            )
+
+    def test_plan_accepts_managed_sibling_resources(self, tmp_path: Path) -> None:
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = _make_service_mock(existing=[])
+            KeaDHCPv4SubnetManager(tmp_path).plan(
+                "test-env", [_subnet("a")], managed_sibling_resources=[]
+            )

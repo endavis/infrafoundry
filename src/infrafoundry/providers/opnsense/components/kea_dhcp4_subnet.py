@@ -15,6 +15,9 @@ Mirrors :mod:`.kea_dhcp6_subnet` line-for-line; differences are flagged inline:
   ``domain_name``), as in DHCPv6; only ``option_data_autocollect`` is flat.
   Flat ``option_data_*`` option keys are ignored by OPNsense 26.1 (#1165).
   An option the YAML does not set is left to OPNsense and not diffed.
+- With ``auto_collect: true``, ``routers`` and ``dns_servers`` the YAML leaves out are
+  filled with the static IPv4 address of the subnet's interface, the value OPNsense's
+  auto-collect writes on a GUI save; an API write alone leaves them empty (#2001).
 - The ``add`` API response does not include the new UUID; the manager
   re-runs ``search_dhcpv4_subnets`` after each create to recover it.
 
@@ -31,12 +34,19 @@ Reconfigure semantics:
 
 from __future__ import annotations
 
+import ipaddress
 import logging
-from typing import Any, ClassVar
+from collections.abc import Callable
+from typing import Any, ClassVar, Final, Literal
 
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.types import ResourceOutcome
 
+from ..services.interface_assignment import (
+    InterfaceAssignmentService,
+    LiveInterfaceAssignment,
+    _project_live_ipv4,
+)
 from ..services.kea_dhcp import (
     KeaDHCPService,
     _build_desired_subnet4_fields,
@@ -118,6 +128,10 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
     #: subnet deletes would orphan a reservation (#1264).
     DEPENDENT_RESOURCE_TYPE: ClassVar[str | None] = "kea.dhcp4.reservations"
 
+    #: Resource type threaded in as ``sibling_resources``, to find the interface address an
+    #: ``auto_collect`` subnet's routers and DNS servers are filled with (#2001).
+    SIBLING_RESOURCE_TYPE: ClassVar[str | None] = "interfaces.assignments"
+
     # ------------------------------------------------------------------
     # Plan / apply / destroy
     # ------------------------------------------------------------------
@@ -131,6 +145,8 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
         managed_resources: list[ResourceConfig] | None = None,
         dependent_resources: list[ResourceConfig] | None = None,
         managed_dependent_resources: list[ResourceConfig] | None = None,
+        sibling_resources: list[ResourceConfig] | None = None,
+        managed_sibling_resources: list[ResourceConfig] | None = None,
         provider_name: str = "opnsense",
     ) -> _Diff:
         """Compute the add/update/delete diff for the given subnets.
@@ -145,11 +161,15 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
             dependent_resources: ``kea.dhcp4.reservations`` in YAML, used to predict which
                 subnet deletes a reservation would block (#1264).
             managed_dependent_resources: Managed reservation rows, as for ``managed_resources``.
+            sibling_resources: ``interfaces.assignments`` in YAML, the config source of the
+                interface address ``auto_collect`` subnets are filled with (#2001).
+            managed_sibling_resources: Managed ``interfaces.assignments`` rows; ignored.
             provider_name: Provider identifier (defaults to ``opnsense``).
 
         Returns:
             ``_Diff`` describing what apply would do.
         """
+        del managed_sibling_resources
         service = KeaDHCPService.from_environment(env_name, provider_name, self.config_dir)
         return self._compute_diff(
             service,
@@ -159,6 +179,7 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
             managed_subnets=managed_resources,
             dependent_resources=dependent_resources,
             managed_dependent_resources=managed_dependent_resources,
+            address_resolver=self._address_resolver(env_name, provider_name, sibling_resources),
         )
 
     def apply(
@@ -172,6 +193,8 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
         managed_resources: list[ResourceConfig] | None = None,
         dependent_resources: list[ResourceConfig] | None = None,
         managed_dependent_resources: list[ResourceConfig] | None = None,
+        sibling_resources: list[ResourceConfig] | None = None,
+        managed_sibling_resources: list[ResourceConfig] | None = None,
         provider_name: str = "opnsense",
     ) -> dict[str, Any]:
         """Apply the diff: add / update / delete DHCPv4 subnets.
@@ -196,6 +219,9 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
             dependent_resources: ``kea.dhcp4.reservations`` in YAML, used to predict which
                 subnet deletes a reservation would block (#1264).
             managed_dependent_resources: Managed reservation rows, as for ``managed_resources``.
+            sibling_resources: ``interfaces.assignments`` in YAML, the config source of the
+                interface address ``auto_collect`` subnets are filled with (#2001).
+            managed_sibling_resources: Managed ``interfaces.assignments`` rows; ignored.
             provider_name: Provider identifier (defaults to ``opnsense``).
 
         Returns:
@@ -203,6 +229,7 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
             ``resources_deleted`` counts and a ``resource_outcomes`` list.
         """
         del auto_approve  # diff engine is the gate; flag accepted for protocol shape
+        del managed_sibling_resources
         service = KeaDHCPService.from_environment(env_name, provider_name, self.config_dir)
 
         # Ensure DHCPv4 service is enabled with the required interfaces before
@@ -225,6 +252,7 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
             dependent_resources=dependent_resources,
             managed_dependent_resources=managed_dependent_resources,
             deletes_only=deletes_only,
+            address_resolver=self._address_resolver(env_name, provider_name, sibling_resources),
         )
         for _, blocked_cidr, _ in diff.blocked:
             # Keep the row managed so the next run retries the delete and warns again.
@@ -295,6 +323,7 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
         resources: list[ResourceConfig],
         *,
         auto_approve: bool = True,
+        sibling_resources: list[ResourceConfig] | None = None,
         provider_name: str = "opnsense",
     ) -> dict[str, Any]:
         """Delete every live subnet whose ``subnet`` CIDR is in ``resources``.
@@ -307,12 +336,13 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
             env_name: Active environment name.
             resources: DHCPv4 subnet ``ResourceConfig`` entries to destroy.
             auto_approve: Currently a no-op.
+            sibling_resources: Accepted and ignored.
             provider_name: Provider identifier (defaults to ``opnsense``).
 
         Returns:
             Dict with ``resources_destroyed`` and ``locked_skipped`` counts.
         """
-        del auto_approve
+        del auto_approve, sibling_resources
         service = KeaDHCPService.from_environment(env_name, provider_name, self.config_dir)
 
         existing = service.search_dhcpv4_subnets()
@@ -357,6 +387,7 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
         env_name: str,
         resources: list[ResourceConfig],
         *,
+        sibling_resources: list[ResourceConfig] | None = None,
         provider_name: str = "opnsense",
     ) -> dict[str, str]:
         """Return ``{resource_name: opnsense_uuid}`` for live DHCPv4 subnets.
@@ -367,12 +398,14 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
         Args:
             env_name: Active environment name.
             resources: DHCPv4 subnet ``ResourceConfig`` entries.
+            sibling_resources: Accepted and ignored.
             provider_name: Provider identifier (defaults to ``opnsense``).
 
         Returns:
             Mapping from operator-facing resource name to OPNsense UUID.
             Resources without a matching live record are omitted.
         """
+        del sibling_resources
         service = KeaDHCPService.from_environment(env_name, provider_name, self.config_dir)
         existing = service.search_dhcpv4_subnets()
         existing_by_subnet = {str(s.get("subnet", "")): str(s.get("uuid", "")) for s in existing}
@@ -389,6 +422,21 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
     # Internal helpers
     # ------------------------------------------------------------------
 
+    def _address_resolver(
+        self,
+        env_name: str,
+        provider_name: str,
+        sibling_resources: list[ResourceConfig] | None,
+    ) -> _InterfaceAddressResolver:
+        """Build the resolver for one plan/apply call; the live read is lazy."""
+
+        def _live() -> list[LiveInterfaceAssignment]:
+            return InterfaceAssignmentService.from_environment(
+                env_name, provider_name, self.config_dir
+            ).list()
+
+        return _InterfaceAddressResolver(sibling_resources or [], _live)
+
     @staticmethod
     def _compute_diff(
         service: KeaDHCPService,
@@ -400,6 +448,7 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
         dependent_resources: list[ResourceConfig] | None = None,
         managed_dependent_resources: list[ResourceConfig] | None = None,
         deletes_only: bool = False,
+        address_resolver: _InterfaceAddressResolver | None = None,
     ) -> _Diff:
         """Compute the add/update/delete diff against live state.
 
@@ -415,6 +464,9 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
         the reservation phase has run, so any live reservation on the subnet blocks it;
         otherwise the reservations apply will delete are predicted from
         ``dependent_resources`` and ``managed_dependent_resources``.
+
+        With ``address_resolver``, an ``auto_collect`` subnet's missing ``routers`` and
+        ``dns_servers`` are filled with the interface address (#2001).
         """
         existing = service.search_dhcpv4_subnets()
         existing_by_subnet = {str(s.get("subnet", "")): str(s.get("uuid", "")) for s in existing}
@@ -422,6 +474,7 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
         adds: list[dict[str, Any]] = []
         updates: list[tuple[str, dict[str, Any]]] = []
         seen_subnets: set[str] = set()
+        fill_warnings: list[str] = []
 
         for resource in resources:
             subnet_data = _build_subnet_payload(resource)
@@ -431,9 +484,26 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
                 continue
 
             existing_uuid = existing_by_subnet.get(subnet_address)
+            current_fields: dict[str, str] | None = None
             if existing_uuid:
-                current = service.get_dhcpv4_subnet(existing_uuid)
-                current_fields = _extract_subnet4_fields(current)
+                current_fields = _extract_subnet4_fields(service.get_dhcpv4_subnet(existing_uuid))
+            if address_resolver is not None:
+                unfilled = _fill_auto_collected_options(resource, subnet_data, address_resolver)
+                if unfilled is not None:
+                    live_empty = [
+                        wire
+                        for wire in unfilled.wire_keys
+                        if current_fields is None or not current_fields.get(f"option_data.{wire}")
+                    ]
+                    if live_empty:
+                        fill_warnings.append(
+                            f"kea subnet '{resource.name}' ({subnet_address}): auto_collect is "
+                            f"on but the static address of its interface is not known "
+                            f"({unfilled.reason}); routers and dns_servers stay empty. "
+                            f"Set routers and dns_servers explicitly."
+                        )
+
+            if existing_uuid and current_fields is not None:
                 desired_fields = _build_desired_subnet4_fields(subnet_data)
                 _drop_non_round_trip_subnet4_fields(current_fields, desired_fields)
                 if current_fields != desired_fields:
@@ -458,7 +528,7 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
                 deletes.append((uuid, subnet_address))
 
         blocked: list[tuple[str, str, list[str]]] = []
-        warnings: list[str] = []
+        warnings: list[str] = list(fill_warnings)
         if deletes:
             live_reservations = service.search_dhcpv4_reservations()
             candidate_uuids = {uuid for uuid, _ in deletes}
@@ -477,7 +547,10 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
                     cidr_to_uuid={c: u for c, u in existing_by_subnet.items() if c and u},
                     applied_name_to_cidr=_build_subnet_name_to_cidr(managed_subnets),
                 )
-            deletes, blocked, warnings = split_blocked_deletes(deletes, kept, "kea.dhcp4.subnets")
+            deletes, blocked, delete_warnings = split_blocked_deletes(
+                deletes, kept, "kea.dhcp4.subnets"
+            )
+            warnings.extend(delete_warnings)
 
         return _Diff(
             adds=adds,
@@ -555,3 +628,177 @@ def _build_subnet_payload(resource: ResourceConfig) -> dict[str, Any]:
         subnet_data["option_data"] = option_data
 
     return subnet_data
+
+
+# (YAML key, option_data wire key) of the options OPNsense auto-collect fills with the
+# interface address.
+_AUTO_COLLECT_FILLED: tuple[tuple[str, str], ...] = (
+    ("routers", "routers"),
+    ("dns_servers", "domain_name_servers"),
+)
+
+_NOT_STATIC: Final = "not-static"
+_ConfigAddress = ipaddress.IPv4Interface | Literal["not-static"] | None
+
+
+class _Unfilled:
+    """Why an ``auto_collect`` subnet's options could not be filled, and which."""
+
+    def __init__(self, reason: str, wire_keys: list[str]) -> None:
+        self.reason = reason
+        self.wire_keys = wire_keys
+
+
+def _config_ipv4(assignment: ResourceConfig) -> _ConfigAddress:
+    """Return the declared IPv4 of an interface assignment.
+
+    Mirrors ``VirtualIPTopologyValidator._interface_network``. ``None`` means the YAML
+    leaves the IPv4 block unmanaged; ``"not-static"`` means it is declared but not static
+    (or malformed), so no address is known.
+    """
+    config: Any = assignment.config  # YAML may hold a non-mapping; guard below
+    block = config.get("ipv4") if isinstance(config, dict) else None
+    if block is None:
+        return None
+    if not isinstance(block, dict) or block.get("type") != "static":
+        return _NOT_STATIC
+    address = block.get("address")
+    subnet = block.get("subnet")
+    if not isinstance(address, str) or subnet is None or isinstance(subnet, bool):
+        return _NOT_STATIC
+    try:
+        iface = ipaddress.ip_interface(f"{address}/{subnet}")
+    except ValueError:
+        return _NOT_STATIC
+    if not isinstance(iface, ipaddress.IPv4Interface):
+        return _NOT_STATIC
+    return iface
+
+
+class _InterfaceAddressResolver:
+    """Find the static IPv4 address of the interface a Kea subnet is served on (#2001).
+
+    The ``interfaces.assignments`` YAML is read first, since it holds the address the box
+    has after the apply (renumbering); the live box is read only for an interface the YAML
+    leaves unmanaged, once per resolver.
+    """
+
+    def __init__(
+        self,
+        assignments: list[ResourceConfig],
+        live_rows: Callable[[], list[LiveInterfaceAssignment]],
+    ) -> None:
+        self._config = {a.name: _config_ipv4(a) for a in assignments}
+        self._live_rows = live_rows
+        self._live: dict[str, ipaddress.IPv4Interface | None] | None = None
+        self._live_error: Exception | None = None
+
+    def _live_addresses(self) -> dict[str, ipaddress.IPv4Interface | None]:
+        """Return the live static address per interface, ``None`` when not static."""
+        if self._live_error is not None:
+            raise self._live_error
+        if self._live is None:
+            live: dict[str, ipaddress.IPv4Interface | None] = {}
+            try:
+                rows = self._live_rows()
+            except Exception as exc:
+                self._live_error = exc
+                raise
+            for row in rows:
+                try:
+                    mode, address, prefix = _project_live_ipv4(row)
+                except ValueError:
+                    live[row.identifier] = None
+                    continue
+                live[row.identifier] = (
+                    ipaddress.IPv4Interface(f"{address}/{prefix}")
+                    if mode == "static" and address and prefix is not None
+                    else None
+                )
+            self._live = live
+        return self._live
+
+    def _by_name(self, name: str) -> tuple[ipaddress.IPv4Interface | None, str]:
+        declared = self._config.get(name)
+        if isinstance(declared, ipaddress.IPv4Interface):
+            return declared, ""
+        if declared == _NOT_STATIC:
+            return None, f"interface '{name}' is not declared with a static IPv4 address"
+        try:
+            found = self._live_addresses().get(name)
+        except Exception as exc:
+            return None, f"live interfaces could not be read: {exc}"
+        if found is None:
+            return None, f"interface '{name}' has no static IPv4 address"
+        return found, ""
+
+    def _by_network(
+        self, network: ipaddress.IPv4Network
+    ) -> tuple[ipaddress.IPv4Interface | None, str]:
+        def matches(candidates: list[ipaddress.IPv4Interface]) -> list[ipaddress.IPv4Interface]:
+            return [c for c in candidates if network.subnet_of(c.network)]
+
+        found = matches(
+            [a for a in self._config.values() if isinstance(a, ipaddress.IPv4Interface)]
+        )
+        if not found:
+            try:
+                live = [a for a in self._live_addresses().values() if a is not None]
+            except Exception as exc:
+                return None, f"live interfaces could not be read: {exc}"
+            found = matches(live)
+        if len(found) > 1:
+            return None, "more than one interface contains the subnet; set interface"
+        if not found:
+            return None, "no interface with a static IPv4 address contains the subnet"
+        return found[0], ""
+
+    def resolve(self, resource: ResourceConfig) -> tuple[str | None, str]:
+        """Return ``(address, reason)``; ``address`` is None when it is not known."""
+        try:
+            network = ipaddress.IPv4Network(str(resource.config.get("subnet")), strict=False)
+        except ValueError:
+            return None, "the subnet is not an IPv4 CIDR"
+        name = resource.config.get("interface")
+        if name:
+            iface, reason = self._by_name(str(name))
+        else:
+            iface, reason = self._by_network(network)
+        if iface is None:
+            return None, reason
+        if iface.ip not in network:
+            return None, f"the interface address is outside {network}"
+        return str(iface.ip), ""
+
+
+def _fill_auto_collected_options(
+    resource: ResourceConfig,
+    subnet_data: dict[str, Any],
+    resolver: _InterfaceAddressResolver,
+) -> _Unfilled | None:
+    """Fill the options an ``auto_collect`` subnet leaves out with the interface address.
+
+    OPNsense auto-collect writes the interface address into ``routers`` and
+    ``domain_name_servers`` on a GUI save, but not on an API write (#2001). Mutates
+    ``subnet_data["option_data"]``; an option the YAML sets is kept.
+
+    Returns:
+        ``None`` when nothing was missing or everything was filled, else an ``_Unfilled``
+        naming the options left empty and why.
+    """
+    if resource.config.get("auto_collect") is not True:
+        return None
+    missing = [
+        (yaml_key, wire_key)
+        for yaml_key, wire_key in _AUTO_COLLECT_FILLED
+        if yaml_key not in resource.config
+    ]
+    if not missing:
+        return None
+    address, reason = resolver.resolve(resource)
+    if address is None:
+        return _Unfilled(reason, [wire for _, wire in missing])
+    option_data: dict[str, str] = subnet_data.setdefault("option_data", {})
+    for _, wire_key in missing:
+        option_data[wire_key] = address
+    return None
