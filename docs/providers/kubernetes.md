@@ -422,15 +422,24 @@ become the newest snapshot, and the restore takes the newest by default.
     - Export the application data from a client, where the application supports it.
     - Check that the backup repository (bucket, credentials) is not in the package you are
       about to destroy.
+    - List the operator's hostname (tag `tag:k8s-operator`) and each ingress proxy's hostname
+      (tag `tag:k8s` by default) in the cluster package's `ts_cleanup_devices`, then apply the
+      package so the list is recorded. The operator cannot log out its own device when its
+      release is removed. See the [`k3s-cluster` blueprint
+      README](https://github.com/endavis/infrafoundry/blob/main/blueprints/k3s-cluster/README.md)
+      and [Removing devices the instance hosts](tailscale.md#removing-devices-the-instance-hosts).
 2. **Destroy the Kubernetes workloads first.**
    `foundry infra destroy --env lab --provider kubernetes --cluster <cluster>` destroys the
    workloads of that cluster only. Then confirm in the tailnet admin console (or
-   `tailscale status`) that the operator removed its devices: the operator itself and each
-   ingress proxy. Do not continue while any is listed.
+   `tailscale status`) that the operator removed the devices of its ingress proxies. Do not
+   continue while any proxy is listed. The operator's own device may stay offline: its release
+   is removed with it, so it cannot log out. That is fine, because step 3 removes it.
 3. **Destroy the cluster package only.**
    `foundry infra destroy --env lab --package <cluster-package>`. Never destroy the whole
-   provider when backup buckets share it. Confirm the node devices are gone: ephemeral
-   nodes drop out by themselves, others must be removed.
+   provider when backup buckets share it. The destroy output reports
+   `Removed tailnet device '<name>'` for each device in `ts_cleanup_devices`; confirm that none
+   of them is still listed afterwards. Confirm the node devices are gone too: ephemeral nodes
+   drop out by themselves, others must be removed.
 4. **Apply the cluster, then the workloads.**
    `foundry infra apply --env lab --package <cluster-package>`, then
    `foundry infra apply --env lab --provider kubernetes --cluster <cluster>`. The workloads
