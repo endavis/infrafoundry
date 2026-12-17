@@ -202,6 +202,9 @@ class FakeKube:
             return ["app-0"]
         return [] if self.replicas == 0 else ["app-0"]
 
+    def list_pod_objects(self, namespace: str) -> list[dict[str, Any]]:
+        return []
+
     def get_cronjob(self, namespace: str, name: str) -> dict[str, Any]:
         self._maybe_fail("get_cronjob")
         spec: dict[str, Any] = {"suspend": self.suspended}

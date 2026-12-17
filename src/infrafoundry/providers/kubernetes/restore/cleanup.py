@@ -9,6 +9,7 @@ labelled are removed; a hand-made Job still blocks the destroy, on purpose.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from typing import Any
 
 from infrafoundry.core.exceptions import InfraFoundryError
 from infrafoundry.core.provider import ResourceConfig
@@ -76,3 +77,83 @@ def delete_kept_jobs(
             deleted.append(f"{namespace}/{name}")
             say(f"deleted the kept {labels[KIND_LABEL]} Job {namespace}/{name}")
     return deleted
+
+
+def destroyed_claims(resources: Iterable[ResourceConfig]) -> dict[str, set[str]]:
+    """Return the claim names a destroy of ``resources`` removes, per namespace.
+
+    Args:
+        resources: The resources the destroy covers.
+
+    Returns:
+        Namespace to the names of its persistentvolumeclaims resources.
+    """
+    claims: dict[str, set[str]] = {}
+    for resource in resources:
+        if resource.type in _CLAIM_TYPES:
+            namespace = str(resource.config.get("namespace", "default"))
+            name = str(resource.config.get("name", resource.name))
+            claims.setdefault(namespace, set()).add(name)
+    return claims
+
+
+def _owning_jobs(pod: dict[str, Any]) -> set[str]:
+    """Return the Job names a pod belongs to (``job-name`` label, owner references)."""
+    meta = pod.get("metadata") or {}
+    owners = {
+        str(ref.get("name"))
+        for ref in meta.get("ownerReferences") or []
+        if ref.get("kind") == "Job"
+    }
+    job_name = (meta.get("labels") or {}).get("job-name")
+    if job_name:
+        owners.add(str(job_name))
+    return owners
+
+
+def warn_pods_using_claims(
+    kube: KubeOps,
+    claims: dict[str, set[str]],
+    deleted_jobs: Iterable[str],
+    say: Callable[[str], None],
+) -> list[str]:
+    """Name the pods that still mount a claim being destroyed; nothing is deleted.
+
+    Pods of the Jobs in ``deleted_jobs`` are going away and are not named. A namespace
+    that cannot be listed is reported through ``say`` and skipped.
+
+    Args:
+        kube: Client for the cluster being destroyed.
+        claims: Claim names being destroyed, per namespace.
+        deleted_jobs: ``<namespace>/<job>`` of the Jobs just deleted.
+        say: Receives one warning per claim and pod pair, and per failure.
+
+    Returns:
+        ``<namespace>/<claim>/<pod>`` of each pair warned about.
+    """
+    gone = set(deleted_jobs)
+    found: list[str] = []
+    for namespace in sorted(claims):
+        try:
+            pods = kube.list_pod_objects(namespace)
+        except InfraFoundryError as exc:
+            say(f"could not list pods in namespace {namespace}: {exc}")
+            continue
+        for pod in pods:
+            pod_name = str((pod.get("metadata") or {}).get("name") or "")
+            if not pod_name or any(f"{namespace}/{job}" in gone for job in _owning_jobs(pod)):
+                continue
+            volumes = (pod.get("spec") or {}).get("volumes") or []
+            used = {
+                str(v["persistentVolumeClaim"].get("claimName"))
+                for v in volumes
+                if v.get("persistentVolumeClaim")
+            }
+            for claim in sorted(used & claims[namespace]):
+                found.append(f"{namespace}/{claim}/{pod_name}")
+                say(
+                    f"PVC '{claim}' in namespace '{namespace}' is still used by pod "
+                    f"'{pod_name}' (not created by InfraFoundry); the destroy will wait "
+                    "until it is deleted."
+                )
+    return found

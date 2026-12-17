@@ -12,7 +12,9 @@ from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.providers.kubernetes import KubernetesProvider
 from infrafoundry.providers.kubernetes.restore.cleanup import (
     delete_kept_jobs,
+    destroyed_claims,
     destroyed_namespaces,
+    warn_pods_using_claims,
 )
 from infrafoundry.providers.kubernetes.restore.client import KubeApiError
 from infrafoundry.providers.kubernetes.restore.jobs import KIND_LABEL, MANAGED_LABEL, MANAGED_VALUE
@@ -37,6 +39,13 @@ class Cluster:
         self.deleted: list[tuple[str, str]] = []
         self.fail_list: set[str] = set()
         self.fail_delete: set[str] = set()
+        self.pods: dict[str, list[dict[str, Any]]] = {}
+        self.fail_pods: set[str] = set()
+
+    def list_pod_objects(self, namespace: str) -> list[dict[str, Any]]:
+        if namespace in self.fail_pods:
+            raise KubeApiError("nope")
+        return self.pods.get(namespace, [])
 
     def list_jobs(self, namespace: str, selector: str) -> list[dict[str, Any]]:
         if namespace in self.fail_list:
@@ -123,3 +132,96 @@ def test_provider_hook_does_nothing_without_claims_or_config(tmp_path: Path) -> 
         claims = [_res("c", "persistentvolumeclaims", {})]
         assert provider.prepare_destroy(claims, None) == []
     connect.assert_not_called()
+
+
+def _pod(name: str, claims: list[str], labels: dict[str, str] | None = None) -> dict[str, Any]:
+    return {
+        "metadata": {"name": name, "labels": labels or {}},
+        "spec": {
+            "volumes": [{"persistentVolumeClaim": {"claimName": c}} for c in claims]
+            + [{"emptyDir": {}}]
+        },
+    }
+
+
+def test_destroyed_claims_per_namespace() -> None:
+    resources = [
+        _res("data", "persistentvolumeclaims", {"namespace": "app"}),
+        _res("x", "persistentvolumeclaims", {"namespace": "app", "name": "named"}),
+        _res("d", "persistentvolumeclaims", {}),
+        _res("ns", "namespaces", {"name": "app"}),
+    ]
+    assert destroyed_claims(resources) == {"app": {"data", "named"}, "default": {"d"}}
+
+
+def test_pods_mounting_destroyed_claims_are_named_and_nothing_is_deleted() -> None:
+    cluster = Cluster({})
+    cluster.pods = {
+        "app": [
+            _pod("manual-x", ["data"]),
+            _pod("other-claim", ["keep"]),
+            _pod("no-volume", []),
+        ],
+        "elsewhere": [_pod("far", ["data"])],
+    }
+    lines: list[str] = []
+    found = warn_pods_using_claims(cluster, {"app": {"data"}}, [], lines.append)  # type: ignore[arg-type]
+    assert found == ["app/data/manual-x"]
+    assert lines == [
+        "PVC 'data' in namespace 'app' is still used by pod 'manual-x' "
+        "(not created by InfraFoundry); the destroy will wait until it is deleted."
+    ]
+    assert cluster.deleted == []
+
+
+def test_pods_of_deleted_jobs_are_not_named() -> None:
+    cluster = Cluster({})
+    by_label = _pod("j1-abc", ["data"], {"job-name": "j1"})
+    by_owner = _pod("j2-abc", ["data"])
+    by_owner["metadata"]["ownerReferences"] = [{"kind": "Job", "name": "j2"}]
+    other_job = _pod("j3-abc", ["data"], {"job-name": "j3"})
+    cluster.pods = {"app": [by_label, by_owner, other_job]}
+    lines: list[str] = []
+    found = warn_pods_using_claims(
+        cluster,  # type: ignore[arg-type]
+        {"app": {"data"}},
+        ["app/j1", "app/j2"],
+        lines.append,
+    )
+    assert found == ["app/data/j3-abc"]
+
+
+def test_pod_list_failure_is_reported_and_other_namespaces_go_on() -> None:
+    cluster = Cluster({})
+    cluster.fail_pods = {"a"}
+    cluster.pods = {"b": [_pod("p", ["data"])]}
+    lines: list[str] = []
+    found = warn_pods_using_claims(cluster, {"a": {"data"}, "b": {"data"}}, [], lines.append)  # type: ignore[arg-type]
+    assert found == ["b/data/p"]
+    assert any("could not list pods in namespace a" in line for line in lines)
+
+
+def test_provider_hook_warns_about_foreign_pods_and_survives_list_failure(tmp_path: Path) -> None:
+    provider = KubernetesProvider(tmp_path, tmp_path, cluster="cluster1")
+    cluster = Cluster({"app": [_job("app-backup-restore-1")]})
+    cluster.pods = {
+        "app": [
+            _pod("manual-x", ["data"]),
+            _pod("app-backup-restore-1-z", ["data"], {"job-name": "app-backup-restore-1"}),
+        ]
+    }
+    resources = [_res("data", "persistentvolumeclaims", {"namespace": "app"})]
+    with patch(
+        "infrafoundry.providers.kubernetes.restore.client.connect",
+        return_value=MagicMock(wraps=cluster),
+    ):
+        lines = provider.prepare_destroy(resources, MagicMock())
+    assert len(lines) == 2
+    assert "pod 'manual-x'" in lines[1]
+    cluster.fail_pods = {"app"}
+    with patch(
+        "infrafoundry.providers.kubernetes.restore.client.connect",
+        return_value=MagicMock(wraps=cluster),
+    ):
+        lines = provider.prepare_destroy(resources, MagicMock())
+    assert any("could not list pods" in line for line in lines)

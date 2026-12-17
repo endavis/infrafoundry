@@ -181,11 +181,14 @@ class KubernetesProvider(
 
         A kept Job's pod still mounts its claim, so the claim never finishes deleting.
         Only this cluster's Jobs InfraFoundry labelled, in the namespaces of the
-        namespace and claim resources being destroyed, are deleted.
+        namespace and claim resources being destroyed, are deleted. Any other pod that
+        still mounts a claim being destroyed is named in a warning and left alone.
         """
         from infrafoundry.providers.kubernetes.restore.cleanup import (
             delete_kept_jobs,
+            destroyed_claims,
             destroyed_namespaces,
+            warn_pods_using_claims,
         )
         from infrafoundry.providers.kubernetes.restore.client import connect
 
@@ -195,7 +198,8 @@ class KubernetesProvider(
         lines: list[str] = []
         kube = connect(env_config, self.name)
         try:
-            delete_kept_jobs(kube, namespaces, lines.append)
+            deleted = delete_kept_jobs(kube, namespaces, lines.append)
+            warn_pods_using_claims(kube, destroyed_claims(resources), deleted, lines.append)
         finally:
             kube.close()
         return lines
