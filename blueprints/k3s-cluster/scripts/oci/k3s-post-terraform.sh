@@ -91,7 +91,8 @@ def j(k):
     return ",".join(x) if isinstance(x, list) else str(x)
 print("export K3S_DNS_NAMESERVERS=" + shlex.quote(j("k3s_dns_nameservers")))
 print("export K3S_DNS_SEARCH=" + shlex.quote(j("k3s_dns_search")))
-print("export K3S_VCN_DNS_LABEL=" + shlex.quote(str(v.get("vcn_dns_label") or "")))' <<< "${INFRAFOUNDRY_PACKAGE_VARS}")"
+print("export K3S_VCN_DNS_LABEL=" + shlex.quote(str(v.get("vcn_dns_label") or "")))
+print("export K3S_POD_DNS_SEARCH=" + shlex.quote(str(v.get("k3s_pod_dns_search") or "default")))' <<< "${INFRAFOUNDRY_PACKAGE_VARS}")"
 DNS_VARS_FILE="$(mktemp -t k3s-dns-vars-XXXXXX.json)"
 trap 'rm -f "${INVENTORY_FILE}" "${DNS_VARS_FILE}"; k3s_ssh_cleanup' EXIT
 write_k3s_dns_extra_vars "${DNS_VARS_FILE}"

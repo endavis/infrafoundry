@@ -101,6 +101,7 @@ only) on every later apply, so existing clusters are fixed on their next apply.
 | :--- | :--- | :--- |
 | `k3s_dns_nameservers` | `["169.254.169.254"]` | 1 to 3 resolvers (the OCI VCN resolver); `[]` turns the step off |
 | `k3s_dns_search` | `[]` | Cluster-wide search domains; `[]` derives `<vcn_dns_label>.oraclevcn.com` |
+| `k3s_pod_dns_search` | `default` | Both providers. `default` keeps each provider's behaviour; `none` gives pods only the cluster search domains (no LAN or derived search domain) |
 
 The search list is one cluster-wide list because the kubelet passes it into every pod.
 
@@ -110,8 +111,25 @@ The search list is one cluster-wide list because the kubelet passes it into ever
 - The after_apply handler runs on the operator host, not the jumphost, and does not fail the
   apply (`continue_on_error`). On a jumphost setup the create-time import does the work.
 - Pods no longer resolve `*.ts.net` names, since the Tailscale resolver is out of the path.
-- The Proxmox variant is not wired: it installs k3s with an SSH script, not these roles, and
-  has no known platform resolver. The role is provider-neutral, so it can be wired in later.
+- On OCI, `k3s_pod_dns_search: none` needs `k3s_dns_nameservers` set; with `[]` the step is off and
+  the handler fails with a warning.
+
+**Proxmox.** The pods inherit the node's search domains (for example a LAN domain), which can
+break name lookups in musl-based pods. Set `k3s_pod_dns_search: none` to fix it. The
+`k3s-dns` after_apply handler (`scripts/proxmox/k3s-dns.sh`) pipes `k3s-dns-node.sh` to the
+server and then each agent as root. It writes the same `resolv.conf` and
+`50-infrafoundry-dns.yaml` drop-in as the OCI role, with the node's own nameservers (loopback
+ones dropped, falling back to `/run/systemd/resolve/resolv.conf`) and no `search` line. A node
+restarts its `k3s` or `k3s-agent` unit only when a file changed; the handler waits for the API
+server (server) or the node to be Ready (agent), then restarts CoreDNS. It runs on every apply,
+so `infra apply -p <package>` fixes an existing cluster without a rebuild, and with `default` it
+makes no connection.
+
+- Existing pods keep their old `/etc/resolv.conf` until recreated: CronJob pods pick it up on
+  their next run, Deployments need `kubectl rollout restart`.
+- Switching back to `default` does not remove the drop-in from the nodes.
+- If `k3s_server_args` sets `--resolv-conf`, the step fails with an error, because command-line
+  flags override the drop-in.
 
 #### Tailscale SSH
 
@@ -270,6 +288,8 @@ k3s-cluster/
       k3s-post-terraform.sh
       k3s-kubeconfig-mode.sh  # after_apply: owner-only node kubeconfig
       k3s-kubeconfig-mode-node.sh  # piped to the server node as root
+      k3s-dns.sh           # after_apply: pod DNS without the node's search domain
+      k3s-dns-node.sh      # piped to each node as root
       k3s-kubeconfig-fetch.sh  # before_plan/before_apply: fetch a missing kubeconfig
       k3s-lib.sh           # shared ssh helpers, sourced
     oci/
@@ -294,5 +314,6 @@ The OCI variant takes an optional `compartment` input (a compartment resource na
 OCID; default empty). When set, the VCN, subnets and instances use it; when empty they use
 `compartment_ocid` from the provider settings.
 
-Shared defaults (`cluster_name`, `k3s_version`, `k3s_server_args`, `kubeconfig_refresh`) are at the
+Shared defaults (`cluster_name`, `k3s_version`, `k3s_server_args`, `kubeconfig_refresh`,
+`k3s_pod_dns_search`) are at the
 top level and apply to both providers.

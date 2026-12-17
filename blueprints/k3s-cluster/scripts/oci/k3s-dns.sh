@@ -10,7 +10,7 @@
 # passes everything through its env: block:
 #   K3S_CONTROL_NAME, K3S_WORKER_NAMES (comma-separated), K3S_TAILNET,
 #   K3S_DNS_NAMESERVERS (comma-separated), K3S_DNS_SEARCH (comma-separated),
-#   K3S_VCN_DNS_LABEL, K3S_KNOWN_HOSTS (the pinned SSH host keys, ";"-separated)
+#   K3S_VCN_DNS_LABEL, K3S_POD_DNS_SEARCH (default|none), K3S_KNOWN_HOSTS (the pinned SSH host keys, ";"-separated)
 #
 # The handler runs on the operator host (never a jumphost) and has
 # continue_on_error, so a failure is appended to INFRAFOUNDRY_WARNINGS_FILE and
@@ -21,6 +21,15 @@ set -euo pipefail
 BLUEPRINT_DIR="${INFRAFOUNDRY_BLUEPRINT_DIR:-$(cd "$(dirname "$0")/../.." && pwd)}"
 # shellcheck source=k3s-lib.sh
 source "${BLUEPRINT_DIR}/scripts/oci/k3s-lib.sh"
+
+if [ -z "${K3S_DNS_NAMESERVERS:-}" ] && [ "${K3S_POD_DNS_SEARCH:-default}" = "none" ]; then
+    echo "ERROR: k3s_pod_dns_search: none needs k3s_dns_nameservers on OCI" >&2
+    if [ -n "${INFRAFOUNDRY_WARNINGS_FILE:-}" ]; then
+        printf '{"source": "k3s-dns", "message": "%s"}\n' \
+            "k3s_pod_dns_search: none needs k3s_dns_nameservers on OCI" >> "${INFRAFOUNDRY_WARNINGS_FILE}"
+    fi
+    exit 1
+fi
 
 if [ -z "${K3S_DNS_NAMESERVERS:-}" ]; then
     echo "k3s cluster DNS isolation is disabled (k3s_dns_nameservers is empty)"

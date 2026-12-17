@@ -109,7 +109,8 @@ write_k3s_inventory() {
 
 # write_k3s_dns_extra_vars OUTFILE: write the ansible extra vars (JSON) for the
 # k3s-dns role from K3S_DNS_NAMESERVERS and K3S_DNS_SEARCH (comma-separated) and
-# K3S_VCN_DNS_LABEL. An empty search list defaults to <label>.oraclevcn.com.
+# K3S_VCN_DNS_LABEL. An empty search list defaults to <label>.oraclevcn.com,
+# unless K3S_POD_DNS_SEARCH=none, which forces an empty list.
 # Nameservers must be IP addresses and search domains plain hostnames, so
 # nothing can inject lines into resolv.conf. Exits non-zero on invalid input.
 write_k3s_dns_extra_vars() {
@@ -128,6 +129,13 @@ def items(name: str) -> list[str]:
 servers = items("K3S_DNS_NAMESERVERS")
 search = items("K3S_DNS_SEARCH")
 label = os.environ.get("K3S_VCN_DNS_LABEL", "").strip()
+pod_search = os.environ.get("K3S_POD_DNS_SEARCH", "").strip() or "default"
+if pod_search not in ("default", "none"):
+    sys.exit(f"ERROR: invalid k3s_pod_dns_search: {pod_search!r} (default or none)")
+if pod_search == "none":
+    if not servers:
+        sys.exit("ERROR: k3s_pod_dns_search: none needs k3s_dns_nameservers on OCI")
+    search = []
 
 try:
     servers = [str(ipaddress.ip_address(s)) for s in servers]
@@ -135,7 +143,7 @@ except ValueError as exc:
     sys.exit(f"ERROR: invalid k3s_dns_nameservers entry: {exc}")
 if len(servers) > 3:
     sys.exit("ERROR: k3s_dns_nameservers takes at most 3 entries")
-if servers and not search and label:
+if servers and not search and label and pod_search == "default":
     search = [f"{label}.oraclevcn.com"]
 for domain in search:
     if not re.fullmatch(r"[A-Za-z0-9.-]+", domain):
