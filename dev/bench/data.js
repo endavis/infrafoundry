@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797524342968,
+  "lastUpdate": 1797536021628,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -12962,6 +12962,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000017390355615465485",
             "extra": "mean: 104.81401058201509 usec\nrounds: 12096"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "206a4145c1fd74645493f43f761d446d830910c6",
+          "message": "fix: fill kea auto_collect subnets' router and dns from the interface address (merges PR #2002, addresses #2001)\n\nA Kea DHCPv4 subnet added through the API with auto_collect: true kept\nempty router and DNS options, because OPNsense fills them only on a GUI\nsave. Clients got leases with no default route.\n\nThe subnet manager now reads interfaces.assignments as sibling resources.\nFor an auto_collect subnet that leaves routers or dns_servers out, it\nfills them with the static IPv4 address of the subnet's interface. The\ninterface is the one named by `interface:`, or else the one whose static\nnetwork contains the subnet. The address comes from config, or from the\nlive interface when config leaves the interface unmanaged. When the\naddress is unknown, not static, or outside the subnet, the options stay\nempty and the plan warns. A subnet left empty by an earlier add is\nrepaired by one update, and a filled one shows no drift.\n\nAddresses #2001\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T19:32:51Z",
+          "tree_id": "7cd8344c0f8adfa0d02b20b3206c66fa5513467a",
+          "url": "https://github.com/endavis/infrafoundry/commit/206a4145c1fd74645493f43f761d446d830910c6"
+        },
+        "date": 1797536020519,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 45.913610099076905,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0002603900310527167",
+            "extra": "mean: 21.78003423913087 msec\nrounds: 46"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6251.322971740156,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000011141830894062679",
+            "extra": "mean: 159.96613909097613 usec\nrounds: 6600"
           }
         ]
       }
