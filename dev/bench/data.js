@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797536021628,
+  "lastUpdate": 1797538577894,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -13000,6 +13000,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000011141830894062679",
             "extra": "mean: 159.96613909097613 usec\nrounds: 6600"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "87c71533313505d2312a5eae970988abb4adb205",
+          "message": "chore: synchronize with pyproject-template e543f1d (merges PR #2004, addresses #2003)\n\nSyncs the following template improvements:\n- endavis/pyproject-template#1388 (--print-template on doit issue_create and pr_create)\n- endavis/pyproject-template#1389 (create-issue skill)\n- endavis/pyproject-template#1390 (create-pr skill)\n- endavis/pyproject-template#1392 (drop the raw issue-creation example from CONTRIBUTING.md)\n- endavis/pyproject-template#1393 (isolate the click context per test in tests/conftest.py)\n- endavis/pyproject-template#1394 (block name-based and broadcast process kills in the hook)\n- endavis/pyproject-template#1397 (extra doit naming targets from pyproject.toml)\n- endavis/pyproject-template#1399, #1401 (accepted equivalent mutants)\n- dev and security dependency floor bumps\n\nLocal adaptations:\n- infra moves from NAMING_TARGETS in tools/doit/naming.py to\n  [tool.pyproject-template.doit-naming].extra-targets; naming.py now\n  matches upstream.\n- mutation.yml gathers survivor diffs in each shard and the merge job\n  combines them for the report job.\n\nSkipped: the full-matrix all_os change (ci.yml and its tests; CI is\nLinux-only, ADR-0001) and codeql.yml (already current).\n\nAddresses #2003\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfWMQqDGXKm9wb7GeF\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T20:15:16Z",
+          "tree_id": "fc1f2ac8415832422f5585f6b9d56beb253277d0",
+          "url": "https://github.com/endavis/infrafoundry/commit/87c71533313505d2312a5eae970988abb4adb205"
+        },
+        "date": 1797538575926,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 44.45083657983881,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0023903590077381087",
+            "extra": "mean: 22.49676444680372 msec\nrounds: 47"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6362.6645462097795,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000010762291325179795",
+            "extra": "mean: 157.1668587487764 usec\nrounds: 6676"
           }
         ]
       }
