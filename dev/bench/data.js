@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797504182141,
+  "lastUpdate": 1797522526654,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -12848,6 +12848,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000007103991246689483",
             "extra": "mean: 93.64510389611459 usec\nrounds: 11319"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a58d407dde3469e26f1b2fa3a8020c50ae7fc088",
+          "message": "fix: delete kept backup and restore jobs when destroying a kubernetes workload (merges PR #1996, addresses #1992)\n\n* fix: delete kept backup and restore jobs when destroying a kubernetes workload\n\nA failed backup or restore keeps its Job for inspection. Its pod holds the\nPVC protection finalizer, so a destroy hung on the PVC. Add an optional\nProviderBase.prepare_destroy hook, called per provider batch before the\nrunner destroy, and implement it for kubernetes: delete the Jobs labelled\ninfrafoundry/restore-kind in the namespaces being destroyed. Unlabelled Jobs\nare left alone and failures only warn.\n\nAddresses #1992\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\n* fix: name the pods still mounting a pvc a kubernetes destroy waits on\n\nAfter deleting the Jobs InfraFoundry kept, prepare_destroy now lists the\npods in the destroyed namespaces that mount a PVC being destroyed and warns\nwith each PVC and pod, so a hand-made pod holding the claim is named instead\nof the destroy silently waiting. Nothing is deleted; list failures only warn.\n\nAddresses #1992\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T15:47:58Z",
+          "tree_id": "cfe899c424e3e7c7b8d06ddf8c35a7412b846152",
+          "url": "https://github.com/endavis/infrafoundry/commit/a58d407dde3469e26f1b2fa3a8020c50ae7fc088"
+        },
+        "date": 1797522525693,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 71.72994532617875,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0010048200378864499",
+            "extra": "mean: 13.941178896103764 msec\nrounds: 77"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 11678.16880969978,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000008361981042927796",
+            "extra": "mean: 85.62986340541757 usec\nrounds: 13185"
           }
         ]
       }
