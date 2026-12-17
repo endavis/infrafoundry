@@ -66,6 +66,7 @@ def guests_by_mac(client: ProxmoxClient, macs: Collection[str]) -> dict[str, Gue
     """
     wanted = {_normalize(m) for m in macs}
     found: dict[str, Guest] = {}
+    unreadable = 0
     resources = client.get_json("cluster/resources", params={"type": "vm"}).get("data", [])
     for entry in resources:
         if entry.get("status") != "running" or entry.get("template"):
@@ -77,13 +78,17 @@ def guests_by_mac(client: ProxmoxClient, macs: Collection[str]) -> dict[str, Gue
             continue
         try:
             config = client.get_json(f"nodes/{node}/{kind}/{vmid}/config").get("data", {})
-        except APIError as exc:
-            logger.warning("could not read the config of %s %s: %s", kind, vmid, exc.message)
+        except APIError:
+            # Counted, not logged per guest: values read through the authenticated client
+            # stay out of the log. A MAC on an unreadable guest is reported as not found.
+            unreadable += 1
             continue
         for mac in _config_macs(config) & wanted:
             found.setdefault(
                 mac, Guest(node, kind, int(vmid), str(entry.get("name", "") or vmid), mac)
             )
+    if unreadable:
+        logger.warning("could not read the config of %d running guest(s)", unreadable)
     return found
 
 

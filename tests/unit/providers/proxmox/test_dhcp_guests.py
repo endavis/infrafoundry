@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
+
+import pytest
 
 from infrafoundry.core.exceptions import APIError
 from infrafoundry.providers.proxmox.dhcp_guests import Guest, guests_by_mac, reboot_guests
@@ -92,3 +95,23 @@ def test_provider_hook_without_credentials_returns_a_skip_line(tmp_path: Path) -
     assert outcome.restarted == set()
     assert "skipped" in outcome.lines[0]
     assert provider.restart_dhcp_guests([MAC_Q], None).restarted == set()
+
+
+def test_guests_by_mac_counts_unreadable_configs(caplog: pytest.LogCaptureFixture) -> None:
+    """An unreadable guest config is skipped and logged as a count, never per guest."""
+
+    def get_json(endpoint: str, **_: Any) -> dict[str, Any]:
+        if endpoint == "cluster/resources":
+            return {"data": [_vm(100, "qemu"), _vm(101, "lxc")]}
+        if endpoint == "nodes/pve1/qemu/100/config":
+            raise APIError("secret-bearing detail")
+        return {"data": {"net0": f"name=eth0,hwaddr={MAC_L}"}}
+
+    client = MagicMock()
+    client.get_json = MagicMock(side_effect=get_json)
+    with caplog.at_level(logging.WARNING):
+        found = guests_by_mac(client, [MAC_Q, MAC_L])
+    assert set(found) == {MAC_L}
+    assert "could not read the config of 1 running guest(s)" in caplog.text
+    assert "secret-bearing detail" not in caplog.text
+    assert "100" not in caplog.text
