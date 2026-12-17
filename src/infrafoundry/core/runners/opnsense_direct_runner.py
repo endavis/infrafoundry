@@ -34,6 +34,10 @@ adds, in reverse table order, so a child type such as reservations is deleted wh
 parent subnet is still live (#1264, #1269). Interface assignments delete before their
 VLAN (#1271). The forward pass then adds and updates only. ``destroy`` uses the same order.
 
+A manager that reports ``moved_dhcp_clients`` (a renumbered Kea DHCPv4 subnet) or declares
+``DHCP_LEASE_CHECK`` has both folded into the ``ApplyResult``; the orchestrator's DHCP client
+step reads them (#2000).
+
 A manager that declares ``CUTOVER`` (interface assignments) may change the address the run
 connects through. ``apply`` asks it first (``find_cutover``, before any write, so a wrong
 invocation fails with nothing changed), runs the delete phase and the forward pass without
@@ -61,7 +65,7 @@ from infrafoundry.core.exceptions import UnsupportedVersionError
 from infrafoundry.core.managed_set import ManagedResources, ReleasedResource
 from infrafoundry.core.provider import ProviderBase, ResourceConfig
 from infrafoundry.core.provider_instances import split_provider_id
-from infrafoundry.core.result_types import ApplyResult, DestroyResult, PlanResult
+from infrafoundry.core.result_types import ApplyResult, DestroyResult, MovedDhcpClient, PlanResult
 from infrafoundry.core.runners.base_runner import BaseRunner
 from infrafoundry.core.types import ResourceOutcome
 
@@ -90,6 +94,8 @@ class _ApplyTotals:
     outcomes: list[ResourceOutcome] = field(default_factory=list)
     released: list[ReleasedResource] = field(default_factory=list)
     hook_keys: set[str] = field(default_factory=set)
+    moved_dhcp_clients: list[MovedDhcpClient] = field(default_factory=list)
+    dhcp_lease_check: bool = False
 
 
 class OPNsenseDirectRunner(BaseRunner):
@@ -1094,6 +1100,10 @@ class OPNsenseDirectRunner(BaseRunner):
         applied["resource_outcomes_summary"] = [o.to_dict() for o in totals.outcomes]
         if totals.released:
             applied["released_resources"] = totals.released
+        if totals.moved_dhcp_clients:
+            applied["moved_dhcp_clients"] = totals.moved_dhcp_clients
+        if totals.dhcp_lease_check:
+            applied["dhcp_lease_check"] = True
         return applied
 
     def _apply_one(
@@ -1209,6 +1219,11 @@ class OPNsenseDirectRunner(BaseRunner):
             hook_key = getattr(manager_cls, "FINALIZATION_HOOK", None)
             if isinstance(hook_key, str) and hook_key:
                 totals.hook_keys.add(hook_key)
+            if getattr(manager_cls, "DHCP_LEASE_CHECK", False) is True:
+                totals.dhcp_lease_check = True
+        moved = result.get("moved_dhcp_clients")
+        if isinstance(moved, list):
+            totals.moved_dhcp_clients.extend(moved)
 
         label = self._label(provider)
         self._log_apply_progress(

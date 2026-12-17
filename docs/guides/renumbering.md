@@ -27,6 +27,7 @@ The value is `<provider-id>=<ip>`: `opnsense` for the primary, `opnsense@<name>`
 - **MikroTik (#1913):** the REST connection goes to the address you pass. The run releases the override at the first step that touches the management path, waits for the device to answer at the configured `api_url`, and runs the remaining steps there. Set `api_url` to the new address first; see [Changing the management address](../providers/mikrotik.md#changing-the-management-address). Routes (`ip.route`, #1926) fit around it: the new address and route are created at the old address, and the old route (`absent: true`) and old address are deleted at the new address, for example a default route through `198.51.100.1` replacing one through `192.0.2.1`.
 - **AIQUM (#1914):** the connection goes to the address you pass, for every call of the run. AIQUM's REST API has no endpoint for the appliance's own network settings, so re-addressing AIQUM is a redeploy at the new address; then set `provider_settings.aiqum.host`. The certificate is checked against the configured host name, not the override IP. The plan prints a note while the override is active; see [Changing the address](../providers/aiqum.md#changing-the-address).
 - **ONTAP (#1915):** the REST connection goes to the address you pass. The cluster management LIF update (`network.ip.management_interface` with `role: cluster`) runs last; the run then releases the override and waits for the cluster to show the new address at the configured `host`. Node management LIFs run before it. Routes (`network.ip.route`, #1923) fit around it: the new routes are created after the node LIFs and before the cluster LIF, and the old ones (`absent: true`) are deleted last, at the new address, for example a default route through `198.51.100.254` replacing one through `192.0.2.254`. NTP servers (`cluster.ntp.server`, #1927) move in the same run and are created and deleted after the route deletes. Export-policy rules (`protocols.nfs.export_policy.rule`, #1931) move in the same run after the NTP steps (updates, creates, then deletes), so the new client subnet is allowed before the old one is removed. Set `host` to the new address first, for example `--connect-address ontap=192.0.2.1`; see [Changing the management address](../providers/ontap.md#changing-the-management-address).
+- **Kea DHCPv4 subnets (#2000):** a subnet whose CIDR changes lists its live leases and reservations in the plan, can reboot the Proxmox guests that held them, and is checked after the apply. See [DHCP hosts on a renumbered subnet](#dhcp-hosts-on-a-renumbered-subnet) and [ADR-0058](../decisions/0058-dhcp-clients-of-a-renumbered-subnet-are-listed-in-the-plan-and-moved-by-an-opt-in-guest-restart.md).
 - Any other provider id is refused with an error that names this feature; nothing is ignored silently.
 
 What `--connect-address` does today: it connects to the device at its current address while the configuration holds the new one. Use it to apply firewall, DHCP and DNS changes to a device before its interface moves to the new address.
@@ -70,6 +71,24 @@ A destroy-time handler that looks something up by address would miss it after th
 
 - A deployment recorded before this change has no recorded value; one apply records it. Until then the connector destroy says so and writes a warning to remove the agent in the Console under Agents > Manage agents.
 - An `infra apply` between the configuration change and the destroy records the new address, the same way the first-boot warning above stops after an apply.
+
+## DHCP hosts on a renumbered subnet
+
+Changing the CIDR of a `kea.dhcp4.subnets` entry deletes the old subnet and adds the new one on the same `interface`. A host that held a lease on the old subnet keeps that address until it rebinds, which takes up to the old subnet's `valid_lifetime` (4000 seconds when the subnet leaves it unset). Until then it does not use its reservation in the new subnet.
+
+- **The plan lists the clients.** For each such pair, `infra plan` and `infra apply` print the active leases (`<mac> <address> <hostname>`) and the reservations on the old subnet, and the lifetime within which they rebind. Nothing is configured for this; it is always on.
+- **Reboot the guests (opt-in).** Set `restart_guests_on_renumber: true` on the new subnet entry. After every provider has applied, InfraFoundry reboots the running Proxmox guests whose NIC MAC held a lease on the old subnet, then polls the leases until each one holds its reservation, for at most 300 seconds. The plan names every MAC affected before you apply. The key is not sent to OPNsense. The API token needs `VM.Audit` and `VM.PowerMgmt`, see [Proxmox provider](../providers/proxmox.md#restarting-guests-after-a-dhcp-renumber).
+- **Hosts that are not Proxmox guests** (physical hosts, other hypervisors) take the new address when their lease runs out. To bound that, lower the lifetime first:
+    1. Apply a change that sets the subnet's `valid_lifetime` to a short value, for example `300`.
+    2. Wait one old lifetime, so every client has renewed into the short lease.
+    3. Renumber the subnet, keeping the short `valid_lifetime`.
+    4. Restore the lifetime in a later apply.
+
+    A client only takes the short lease when it renews its current one, so this cannot be done in a single apply.
+- **The apply checks the leases.** After an apply that changed Kea DHCPv4 subnets or reservations, the active leases are compared with the reservations. A warning in the end-of-run panel names a reserved MAC that holds only other addresses, and a MAC from a renumbered subnet that has no lease at its reservation yet. The check only warns; it never reboots a host on a subnet that did not change.
+- **One reconfigure per apply.** Every Kea write only edits the configuration. Kea is reconfigured once, at the end of the apply, so it keeps serving its old configuration until then.
+
+DHCPv6 is not covered.
 
 ## Re-plan after every phase
 

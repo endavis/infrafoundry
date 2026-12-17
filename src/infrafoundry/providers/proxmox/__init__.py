@@ -5,6 +5,7 @@ import ipaddress
 import logging
 import os
 import shlex
+from collections.abc import Collection
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, ClassVar, cast, override
 
@@ -44,6 +45,7 @@ from .validators.context import ProxmoxConfigContext
 from .validators.sdn_config_validator import sdn_id
 
 if TYPE_CHECKING:
+    from infrafoundry.core.dhcp_clients import DhcpGuestRestart
     from infrafoundry.providers.plugin_type import ProviderMetadata
 
     from .api_client import ProxmoxClient
@@ -950,6 +952,37 @@ class ProxmoxProvider(
         settings = resolve_settings("proxmox", settings, self._PROXMOX_TFVARS_MAPPING)
         settings = resolve_secret_settings(env_config, settings) or {}
         return ProxmoxClient.from_provider_settings(cast(ProxmoxProviderSettings, settings))
+
+    @override
+    def restart_dhcp_guests(
+        self, macs: Collection[str], env_config: EnvironmentConfig | None
+    ) -> "DhcpGuestRestart":
+        """Reboot the running guests whose NIC MAC is in ``macs`` (#2000, ADR-0058).
+
+        Args:
+            macs: Lowercase, colon-separated client MACs.
+            env_config: The environment configuration, or None when not loaded.
+
+        Returns:
+            The MACs whose guest was rebooted and the lines to print.
+        """
+        from infrafoundry.core.dhcp_clients import DhcpGuestRestart
+        from infrafoundry.secrets.environment import resolved_provider_settings
+
+        from .api_client import ProxmoxClient
+        from .dhcp_guests import guests_by_mac, reboot_guests
+
+        settings = resolved_provider_settings(env_config, self.name) if env_config else None
+        client = ProxmoxClient.from_provider_settings(cast(ProxmoxProviderSettings, settings or {}))
+        if client is None:
+            return DhcpGuestRestart(
+                lines=["DHCP guest restart skipped: no Proxmox API credentials in the config"]
+            )
+        guests = guests_by_mac(client, macs)
+        outcome = reboot_guests(client, guests.values())
+        for mac in sorted(set(macs) - set(guests)):
+            outcome.lines.append(f"No running Proxmox guest holds {mac}")
+        return outcome
 
     def generate_proxmox_corosync(self, resources: list[ResourceConfig]) -> None:
         """Dispatch hook for ``ProxmoxCorosyncRunner``; the runner works from the API and SSH."""

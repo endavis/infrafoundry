@@ -175,3 +175,11 @@ class TestProviderPlanNotes:
     def test_base_default_is_empty(self, tmp_path: Path) -> None:
         provider = StubProviderImplementation("stub", tmp_path, tmp_path)
         assert provider.get_plan_notes([]) == []
+
+    def test_dhcp_hooks_default_to_empty(self, tmp_path: Path) -> None:
+        """The optional DHCP client hooks (#2000) are no-ops unless a provider overrides them."""
+        provider = StubProviderImplementation("stub", tmp_path, tmp_path)
+        restart = provider.restart_dhcp_guests(["02:00:00:00:00:01"], None)
+        assert restart.restarted == set()
+        assert restart.lines == []
+        assert provider.dhcp_lease_mismatches("dev", ["02:00:00:00:00:01"]) == {}

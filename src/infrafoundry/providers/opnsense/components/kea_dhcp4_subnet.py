@@ -18,6 +18,11 @@ Mirrors :mod:`.kea_dhcp6_subnet` line-for-line; differences are flagged inline:
 - With ``auto_collect: true``, ``routers`` and ``dns_servers`` the YAML leaves out are
   filled with the static IPv4 address of the subnet's interface, the value OPNsense's
   auto-collect writes on a GUI save; an API write alone leaves them empty (#2001).
+- A subnet whose CIDR changes is a delete plus an add on the same ``interface``. The pair is
+  reported with its live leases and reservations in the plan warnings, and the leases of the
+  deleted subnet are returned as ``moved_dhcp_clients`` so the orchestrator can restart the
+  guests (``restart_guests_on_renumber``, never sent to the box) and check the new leases
+  (#2000, ADR-0058).
 - The ``add`` API response does not include the new UUID; the manager
   re-runs ``search_dhcpv4_subnets`` after each create to recover it.
 
@@ -36,10 +41,13 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any, ClassVar, Final, Literal
 
 from infrafoundry.core.provider import ResourceConfig
+from infrafoundry.core.result_types import MovedDhcpClient
 from infrafoundry.core.types import ResourceOutcome
 
 from ..services.interface_assignment import (
@@ -55,11 +63,26 @@ from ..services.kea_dhcp import (
     _log_field_diff,
 )
 from ._kea_blockers import live_reservations_by_subnet, split_blocked_deletes
+from ._kea_leases import Lease, active_leases, on_network, renumber_warning
 from ._managed import subnet_cidr_keys
 from .base import BaseComponentManager
 from .kea_dhcp4_reservation import _build_subnet_name_to_cidr, reservations_kept_on_subnets
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class _Renumber:
+    """A live subnet deleted while another subnet on the same interface is added (#2000)."""
+
+    uuid: str
+    interface: str
+    old_cidr: str
+    new_cidr: str
+    restart: bool
+    valid_lifetime: int | None
+    leases: list[Lease]
+    reservations: list[dict[str, Any]]
 
 
 class _Diff:
@@ -83,6 +106,7 @@ class _Diff:
         unmanaged: list[tuple[str, str]] | None = None,
         blocked: list[tuple[str, str, list[str]]] | None = None,
         warnings: list[str] | None = None,
+        renumbered: list[_Renumber] | None = None,
     ) -> None:
         self.adds: list[dict[str, Any]] = adds or []
         self.updates: list[tuple[str, dict[str, Any]]] = updates or []
@@ -92,6 +116,8 @@ class _Diff:
         # subnet: (uuid, cidr, descriptors). ``is_empty`` ignores them (#1264).
         self.blocked: list[tuple[str, str, list[str]]] = blocked or []
         self.warnings: list[str] = warnings or []
+        # Deleted or blocked subnets that a new subnet on the same interface replaces.
+        self.renumbered: list[_Renumber] = renumbered or []
         self.locked: list[Any] = []
 
     @property
@@ -127,6 +153,9 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
     #: ``dependent_resources`` / ``managed_dependent_resources``, to predict which
     #: subnet deletes would orphan a reservation (#1264).
     DEPENDENT_RESOURCE_TYPE: ClassVar[str | None] = "kea.dhcp4.reservations"
+
+    #: A mutation here makes the runner ask for the post-apply lease check (#2000).
+    DHCP_LEASE_CHECK: ClassVar[bool] = True
 
     #: Resource type threaded in as ``sibling_resources``, to find the interface address an
     #: ``auto_collect`` subnet's routers and DNS servers are filled with (#2001).
@@ -307,6 +336,21 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
             )
             deleted += 1
 
+        deleted_uuids = {uuid for uuid, _ in diff.deletes}
+        moved: list[MovedDhcpClient] = [
+            MovedDhcpClient(
+                mac=lease.mac,
+                address=lease.address,
+                hostname=lease.hostname,
+                subnet=pair.old_cidr,
+                new_subnet=pair.new_cidr,
+                interface=pair.interface,
+                restart=pair.restart,
+            )
+            for pair in diff.renumbered
+            if pair.uuid in deleted_uuids
+            for lease in pair.leases
+        ]
         return {
             "success": True,
             "resources_created": created,
@@ -315,6 +359,7 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
             "resource_outcomes": outcomes,
             "unresolved_managed": sorted(unresolved_managed),
             "warnings": list(diff.warnings),
+            "moved_dhcp_clients": moved,
         }
 
     def destroy(
@@ -475,15 +520,18 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
         updates: list[tuple[str, dict[str, Any]]] = []
         seen_subnets: set[str] = set()
         fill_warnings: list[str] = []
+        new_by_interface: dict[str, tuple[str, ResourceConfig]] = {}
 
         for resource in resources:
             subnet_data = _build_subnet_payload(resource)
             subnet_address = str(subnet_data["subnet"])
             seen_subnets.add(subnet_address)
+            existing_uuid = existing_by_subnet.get(subnet_address)
+            if not existing_uuid and subnet_data.get("interface"):
+                new_by_interface[str(subnet_data["interface"])] = (subnet_address, resource)
             if deletes_only:
                 continue
 
-            existing_uuid = existing_by_subnet.get(subnet_address)
             current_fields: dict[str, str] | None = None
             if existing_uuid:
                 current_fields = _extract_subnet4_fields(service.get_dhcpv4_subnet(existing_uuid))
@@ -529,6 +577,7 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
 
         blocked: list[tuple[str, str, list[str]]] = []
         warnings: list[str] = list(fill_warnings)
+        live_reservations: list[dict[str, Any]] | None = None
         if deletes:
             live_reservations = service.search_dhcpv4_reservations()
             candidate_uuids = {uuid for uuid, _ in deletes}
@@ -552,6 +601,25 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
             )
             warnings.extend(delete_warnings)
 
+        renumbered = _find_renumbered(
+            service,
+            [*deletes, *((uuid, cidr) for uuid, cidr, _ in blocked)],
+            new_by_interface,
+            live_reservations,
+        )
+        warnings.extend(
+            renumber_warning(
+                pair.interface,
+                pair.old_cidr,
+                pair.new_cidr,
+                pair.leases,
+                pair.reservations,
+                pair.valid_lifetime,
+                pair.restart,
+            )
+            for pair in renumbered
+        )
+
         return _Diff(
             adds=adds,
             updates=updates,
@@ -559,7 +627,68 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
             unmanaged=unmanaged,
             blocked=blocked,
             warnings=warnings,
+            renumbered=renumbered,
         )
+
+
+def _find_renumbered(
+    service: KeaDHCPService,
+    old_subnets: list[tuple[str, str]],
+    new_by_interface: dict[str, tuple[str, ResourceConfig]],
+    live_reservations: list[dict[str, Any]] | None,
+) -> list[_Renumber]:
+    """Pair each subnet that goes away with the new subnet on its interface (#2000).
+
+    The leases and reservations are read once, and only when there is a pair.
+
+    Args:
+        service: The Kea service.
+        old_subnets: ``(uuid, cidr)`` of the live subnets that are deleted or blocked.
+        new_by_interface: Interface to ``(cidr, resource)`` of the subnets to add.
+        live_reservations: The live reservations when already read, else None.
+
+    Returns:
+        One ``_Renumber`` per pair, with the leases and reservations on the old network.
+    """
+    if not old_subnets or not new_by_interface:
+        return []
+    pairs: list[tuple[str, str, str, str, ResourceConfig, int | None]] = []
+    for uuid, old_cidr in old_subnets:
+        fields = _extract_subnet4_fields(service.get_dhcpv4_subnet(uuid))
+        interface = fields.get("interface", "")
+        match = new_by_interface.get(interface)
+        if not interface or match is None:
+            continue
+        lifetime = fields.get("valid_lifetime", "")
+        pairs.append(
+            (
+                uuid,
+                interface,
+                old_cidr,
+                match[0],
+                match[1],
+                int(lifetime) if lifetime.isdigit() else None,
+            )
+        )
+    if not pairs:
+        return []
+    leases = active_leases(service.search_dhcpv4_leases(), time.time())
+    reservations = (
+        live_reservations if live_reservations is not None else service.search_dhcpv4_reservations()
+    )
+    return [
+        _Renumber(
+            uuid=uuid,
+            interface=interface,
+            old_cidr=old_cidr,
+            new_cidr=new_cidr,
+            restart=bool(resource.config.get("restart_guests_on_renumber")),
+            valid_lifetime=lifetime,
+            leases=on_network(leases, old_cidr, "address"),
+            reservations=on_network(reservations, old_cidr, "ip_address"),
+        )
+        for uuid, interface, old_cidr, new_cidr, resource, lifetime in pairs
+    ]
 
 
 # (YAML key, option_data wire key) for the comma-joined list options.

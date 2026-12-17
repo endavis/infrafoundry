@@ -583,6 +583,14 @@ class KeaDHCPService(BaseService):
         """
         return self.kea_client.search_dhcp4_subnets()
 
+    def search_dhcpv4_leases(self) -> list[dict[str, Any]]:
+        """Search the live DHCPv4 leases (#2000).
+
+        Returns:
+            Lease rows with address, hwaddr, hostname and expire.
+        """
+        return self.kea_client.search_dhcp4_leases()
+
     def get_dhcpv4_subnet(self, uuid: str) -> dict[str, Any]:
         """Get a single DHCPv4 subnet by UUID.
 

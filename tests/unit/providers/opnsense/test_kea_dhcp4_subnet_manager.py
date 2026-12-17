@@ -19,7 +19,7 @@ Coverage:
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 from infrafoundry.core.provider import ResourceConfig
@@ -945,3 +945,129 @@ class TestAutoCollectFill:
             KeaDHCPv4SubnetManager(tmp_path).plan(
                 "test-env", [_subnet("a")], managed_sibling_resources=[]
             )
+
+
+_FAR_FUTURE = "4102444800"  # year 2100, so the lease is always active
+_OLD = "192.0.2.0/24"
+_NEW = "198.51.100.0/24"
+_MAC = "02:00:00:00:00:01"
+
+
+def _renumber_service(*, interface: str = "opt1", lifetime: str = "") -> MagicMock:
+    """A box with ``_OLD`` live on ``opt1``, one lease and one reservation on it."""
+    service = _make_service_mock(
+        existing=[{"subnet": _OLD, "uuid": "u-old"}],
+        get_responses={
+            "u-old": {
+                "subnet4": {"subnet": _OLD, "interface": interface, "valid_lifetime": lifetime}
+            }
+        },
+    )
+    service.search_dhcpv4_leases.return_value = [
+        {"hwaddr": _MAC, "address": "192.0.2.50", "hostname": "host-a", "expire": _FAR_FUTURE},
+        {"hwaddr": "02:00:00:00:00:09", "address": "203.0.113.5", "expire": _FAR_FUTURE},
+    ]
+    service.search_dhcpv4_reservations.return_value = [
+        {"hw_address": _MAC, "ip_address": "192.0.2.9", "subnet": "u-old", "uuid": "r1"}
+    ]
+    return service
+
+
+class TestRenumberedSubnet:
+    """A CIDR change on one interface lists the live clients and reports them (#2000)."""
+
+    def _plan(self, tmp_path: Path, service: MagicMock, new: ResourceConfig) -> Any:
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = service
+            return KeaDHCPv4SubnetManager(tmp_path).plan(
+                "test-env", [new], managed_resources=[_subnet("old", subnet=_OLD)]
+            )
+
+    def test_lease_check_flag_is_declared(self) -> None:
+        assert KeaDHCPv4SubnetManager.DHCP_LEASE_CHECK is True
+
+    def test_plan_pairs_delete_and_add_and_warns(self, tmp_path: Path) -> None:
+        diff = self._plan(tmp_path, _renumber_service(), _subnet("new", subnet=_NEW))
+        assert len(diff.adds) == 1
+        assert [c for _, c in diff.deletes] == [_OLD]
+        (pair,) = diff.renumbered
+        assert (pair.old_cidr, pair.new_cidr, pair.interface) == (_OLD, _NEW, "opt1")
+        assert pair.restart is False
+        assert [lease.mac for lease in pair.leases] == [_MAC]
+        text = "\n".join(diff.warnings)
+        assert f"{_MAC} 192.0.2.50 host-a" in text
+        assert "192.0.2.9" in text
+        assert "4000 s" in text
+
+    def test_warning_uses_the_live_valid_lifetime(self, tmp_path: Path) -> None:
+        diff = self._plan(tmp_path, _renumber_service(lifetime="300"), _subnet("n", subnet=_NEW))
+        assert "300 s" in "\n".join(diff.warnings)
+
+    def test_restart_flag_is_reported_and_never_sent(self, tmp_path: Path) -> None:
+        new = _subnet("new", subnet=_NEW, restart_guests_on_renumber=True)
+        diff = self._plan(tmp_path, _renumber_service(), new)
+        assert diff.renumbered[0].restart is True
+        assert "will be rebooted" in "\n".join(diff.warnings)
+        assert "restart_guests_on_renumber" not in _build_subnet_payload(new)
+        assert "restart_guests_on_renumber" not in diff.adds[0]
+
+    def test_different_interface_is_not_a_pair_and_reads_no_leases(self, tmp_path: Path) -> None:
+        service = _renumber_service()
+        diff = self._plan(tmp_path, service, _subnet("new", subnet=_NEW, interface="opt2"))
+        assert diff.renumbered == []
+        service.search_dhcpv4_leases.assert_not_called()
+
+    def test_plain_delete_reads_no_leases(self, tmp_path: Path) -> None:
+        service = _renumber_service()
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = service
+            diff = KeaDHCPv4SubnetManager(tmp_path).plan("test-env", [])
+        assert diff.renumbered == []
+        service.search_dhcpv4_leases.assert_not_called()
+
+    def test_apply_reads_leases_before_deleting_and_returns_the_moved_clients(
+        self, tmp_path: Path
+    ) -> None:
+        service = _renumber_service()
+        # The reservation phase ran first, so none is left to block the delete.
+        service.search_dhcpv4_reservations.return_value = []
+        calls: list[str] = []
+        leases = service.search_dhcpv4_leases.return_value
+
+        def search_leases() -> list[dict[str, Any]]:
+            calls.append("leases")
+            return cast("list[dict[str, Any]]", leases)
+
+        def delete_subnet(uuid: str) -> None:
+            calls.append("delete")
+
+        service.search_dhcpv4_leases.side_effect = search_leases
+        service.delete_dhcpv4_subnet.side_effect = delete_subnet
+        new = _subnet("new", subnet=_NEW, restart_guests_on_renumber=True)
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = service
+            result = KeaDHCPv4SubnetManager(tmp_path).apply(
+                "test-env",
+                [new],
+                deletes_only=True,
+                managed_resources=[_subnet("old", subnet=_OLD)],
+            )
+        assert calls == ["leases", "delete"]
+        assert result["moved_dhcp_clients"] == [
+            {
+                "mac": _MAC,
+                "address": "192.0.2.50",
+                "hostname": "host-a",
+                "subnet": _OLD,
+                "new_subnet": _NEW,
+                "interface": "opt1",
+                "restart": True,
+            }
+        ]
+
+    def test_apply_without_a_pair_returns_no_moved_clients(self, tmp_path: Path) -> None:
+        service = _make_service_mock(existing=[])
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = service
+            result = KeaDHCPv4SubnetManager(tmp_path).apply("test-env", [_subnet("a")])
+        assert result["moved_dhcp_clients"] == []

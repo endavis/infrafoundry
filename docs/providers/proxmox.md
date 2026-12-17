@@ -607,6 +607,10 @@ corosync:
 
 See [ADR-0049](../decisions/0049-proxmox-corosync-links-are-managed-additively-by-a-direct-runner-that-edits-corosyncconf-over-ssh.md) for the decision.
 
+## Restarting guests after a DHCP renumber
+
+When a Kea DHCPv4 subnet is renumbered and the new entry sets `restart_guests_on_renumber: true`, the apply reboots the running guests whose `net<N>` MAC held a lease on the old subnet (#2000, [ADR-0058](../decisions/0058-dhcp-clients-of-a-renumbered-subnet-are-listed-in-the-plan-and-moved-by-an-opt-in-guest-restart.md)). QEMU guests and containers are matched, stopped guests and templates are not. The API token needs `VM.Audit` (to read the guest configuration) and `VM.PowerMgmt` (to reboot). A guest that cannot be rebooted is reported and does not fail the apply. See [DHCP hosts on a renumbered subnet](../guides/renumbering.md#dhcp-hosts-on-a-renumbered-subnet).
+
 ## Provider CLI
 
 The Proxmox provider ships two CLI subcommands under the top-level

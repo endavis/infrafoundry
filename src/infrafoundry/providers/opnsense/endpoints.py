@@ -390,6 +390,7 @@ KEA_DHCPV4_SET = Endpoint("POST", "kea/dhcpv4/set")
 KEA_DHCPV6_GET = Endpoint("GET", "kea/dhcpv6/get")
 KEA_DHCPV6_SET = Endpoint("POST", "kea/dhcpv6/set")
 KEA_RECONFIGURE = Endpoint("POST", "kea/service/reconfigure")
+KEA_LEASES4_SEARCH = Endpoint("GET", "kea/leases4/search")
 
 # --- firewall rules, NAT, categories --------------------------------------------------
 FILTER = _rules("firewall/filter")
@@ -650,11 +651,16 @@ RESOURCE_TYPE_ENDPOINTS: dict[str, tuple[Endpoint, ...]] = {
     "unbound.forwards": (*UNBOUND_FORWARD.all(), UNBOUND_RECONFIGURE),
     "unbound.advanced": (UNBOUND_SETTINGS_GET, UNBOUND_SETTINGS_SET, UNBOUND_RECONFIGURE),
     "unbound.settings": (UNBOUND_SETTINGS_GET, UNBOUND_SETTINGS_SET, UNBOUND_RECONFIGURE),
-    "kea.dhcp4.subnets": (*KEA_CRUD[("dhcpv4", "Subnet")].all(), *_KEA_V4),
+    "kea.dhcp4.subnets": (
+        *KEA_CRUD[("dhcpv4", "Subnet")].all(),
+        *_KEA_V4,
+        KEA_LEASES4_SEARCH,
+    ),
     "kea.dhcp4.reservations": (
         *KEA_CRUD[("dhcpv4", "Reservation")].all(),
         KEA_CRUD[("dhcpv4", "Subnet")].search,
         *_KEA_V4,
+        KEA_LEASES4_SEARCH,
     ),
     "kea.dhcp4.ha": _KEA_V4,
     "kea.dhcp4.ha_peers": (*KEA_CRUD[("dhcpv4", "Peer")].all(), KEA_RECONFIGURE),

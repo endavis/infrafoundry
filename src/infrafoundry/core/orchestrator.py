@@ -206,6 +206,7 @@ class Orchestrator:
             hook_manager=self.hook_manager,
             load_environment=self.config_manager.load_environment,
             find_managed_only_providers=self._find_managed_only_providers,
+            get_providers=self._get_providers,
         )
         self.destroy_orchestrator = DestroyOrchestrator(
             console=self.console,
