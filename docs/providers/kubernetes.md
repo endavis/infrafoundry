@@ -401,6 +401,12 @@ log cannot be read, the error says so and gives the Job's failure message. After
 success it deletes the backup Jobs earlier failed runs kept. Use `--cluster` when the
 backup exists on several clusters.
 
+**`repository is already locked`.** A restore or backup that was interrupted can leave a restic
+lock in the repository, and later backups then fail with this message. The restore's own
+listing no longer leaves one (`--no-lock`). To clear a stale lock on every run, start the
+CronJob's command with `restic unlock` before `restic backup`; `restic unlock` removes only
+stale locks, not those of a running process.
+
 #### Redeploying a k3s cluster
 
 This runbook rebuilds a cluster from the `k3s-cluster` blueprint that runs stateful
@@ -410,8 +416,9 @@ names and the data. It uses the restore above. `<cluster>` is the cluster name f
 cluster. Commands use the `lab` environment.
 
 **Why the order matters.** The operator deletes the tailnet devices of its ingress proxies
-(and its own) only while it is running. If the cluster package is destroyed first, the
-operator never gets to remove them and they stay in the tailnet. The rebuilt devices then
+only while it is running. If the cluster package is destroyed first, the operator never gets
+to remove them and they stay in the tailnet. Its own device is the exception: it is removed
+together with its release and cannot log out, so `ts_cleanup_devices` removes it in step 3. The rebuilt devices then
 register as `<name>-1`, which breaks every application configured with its tailnet URL.
 The restore has a second trap: a nightly backup that runs on the new, empty volume can
 become the newest snapshot, and the restore takes the newest by default.
@@ -430,7 +437,10 @@ become the newest snapshot, and the restore takes the newest by default.
       and [Removing devices the instance hosts](tailscale.md#removing-devices-the-instance-hosts).
 2. **Destroy the Kubernetes workloads first.**
    `foundry infra destroy --env lab --provider kubernetes --cluster <cluster>` destroys the
-   workloads of that cluster only. Then confirm in the tailnet admin console (or
+   workloads of that cluster only. It deletes the backup and restore Jobs InfraFoundry kept in
+   those namespaces first. If it then waits on a PersistentVolumeClaim (`Still destroying...`),
+   a pod it did not create still mounts the claim: the destroy prints a warning naming each such
+   pod before Terraform runs. Delete those pods by hand. Then confirm in the tailnet admin console (or
    `tailscale status`) that the operator removed the devices of its ingress proxies. Do not
    continue while any proxy is listed. The operator's own device may stay offline: its release
    is removed with it, so it cannot log out. That is fine, because step 3 removes it.
@@ -441,7 +451,12 @@ become the newest snapshot, and the restore takes the newest by default.
    of them is still listed afterwards. Confirm the node devices are gone too: ephemeral nodes
    drop out by themselves, others must be removed.
 4. **Apply the cluster, then the workloads.**
-   `foundry infra apply --env lab --package <cluster-package>`, then
+   A node pinned while it already existed has only its public host key recorded, and
+   `infra plan` and `infra apply` stop before creating it again. Run
+   `foundry secrets host-keys --env lab --regenerate <node-name>` once for each such node
+   first. See [SSH host keys](https://github.com/endavis/infrafoundry/blob/main/blueprints/k3s-cluster/README.md#ssh-host-keys-proxmox-and-oci)
+   in the blueprint README and [`secrets host-keys`](../usage/cli-reference.md#secrets-host-keys).
+   Then run `foundry infra apply --env lab --package <cluster-package>`, then
    `foundry infra apply --env lab --provider kubernetes --cluster <cluster>`. The workloads
    come up with an empty volume and the operator registers its devices under the old names.
 5. **Restore straight away, with a snapshot id.**
@@ -458,8 +473,9 @@ become the newest snapshot, and the restore takes the newest by default.
     fail or wait; retry later. The cluster is down until it succeeds, so plan the rebuild for
     a window where that is acceptable.
 
-The manual device checks in steps 2 and 3 are planned to be automated, see
-[#1776](https://github.com/endavis/infrafoundry/issues/1776).
+Removing the devices the operator cannot remove itself is automated by `ts_cleanup_devices`
+([#1776](https://github.com/endavis/infrafoundry/issues/1776)); the checks in steps 2 and 3
+confirm that it worked.
 
 #### Moving a workload to another cluster
 
@@ -470,11 +486,17 @@ The manual device checks in steps 2 and 3 are planned to be automated, see
 2. **Back up.**
    `foundry provider kubernetes backup --env lab --backup app-backup --cluster <source> --yes`
    and note the snapshot id.
-3. **Move the package's resources** to the target cluster in the configuration and apply:
+3. **Check pod DNS on the target.** A pod on the target cluster must resolve an external
+   name, for example
+   `kubectl run dnstest --rm -it --restart=Never --image=alpine -- nslookup example.com`.
+   musl-based images (Alpine) fail when the nodes pass a LAN search
+   domain into the pods. Set `k3s_pod_dns_search: none` on the cluster package and apply it,
+   see [Cluster DNS](https://github.com/endavis/infrafoundry/blob/main/blueprints/k3s-cluster/README.md#cluster-dns).
+4. **Move the package's resources** to the target cluster in the configuration and apply:
    `foundry infra apply --env lab --provider kubernetes --cluster <target>`.
-4. **Restore.**
+5. **Restore.**
    `foundry provider kubernetes restore --env lab --backup app-backup --cluster <target> --snapshot <id> --yes`.
-5. **Finish.** Restore the declared replicas, apply again and verify that the source
+6. **Finish.** Restore the declared replicas, apply again and verify that the source
    cluster no longer holds the resources.
 
 ### Manifests (Custom Resources)
