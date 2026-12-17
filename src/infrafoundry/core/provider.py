@@ -203,6 +203,24 @@ class ProviderBase(ABC):
         """
         return []
 
+    def prepare_destroy(
+        self, resources: list[ResourceConfig], env_config: EnvironmentConfig | None
+    ) -> list[str]:
+        """Clear what would block this provider's destroy (#1992).
+
+        Optional hook. Called once per provider batch, just before the runners
+        destroy. Best effort: the orchestrator reports an exception as a warning
+        and goes on.
+
+        Args:
+            resources: The resources this destroy covers (already filtered)
+            env_config: The environment configuration, or None when not loaded
+
+        Returns:
+            Plain-text lines to print about what was done; empty by default
+        """
+        return []
+
     def get_plan_notes(self, resources: list[ResourceConfig]) -> list[str]:
         """Return extra lines to show after this provider's plan.
 

@@ -1988,6 +1988,16 @@ class DestroyOrchestrator(HookExecutionMixin):
                     deployment_id, env_name, provider_name, resources, package_filter
                 )
 
+                # Best effort: clear what would block the destroy (#1992).
+                try:
+                    for line in provider.prepare_destroy(resources, env_config):
+                        self.console.print(f"  {line}", markup=False)
+                except Exception as exc:
+                    self.console.print(
+                        f"  [yellow]Warning: could not prepare {provider_name} for "
+                        f"destroy: {exc}[/yellow]"
+                    )
+
                 provider_results: dict[str, Any] = {}
                 all_outcomes: list[ResourceOutcome] = []
                 active_iac = env_config.iac_tool.value if env_config else IaCTool.TERRAFORM.value

@@ -133,6 +133,14 @@ class TestStateAddressesKeptOnDestroy:
         assert provider.get_state_addresses_kept_on_destroy([res]) == []
 
 
+class TestPrepareDestroy:
+    """Optional prepare_destroy hook (#1992)."""
+
+    def test_base_default_is_empty(self, tmp_path: Path) -> None:
+        provider = StubProviderImplementation("stub", tmp_path, tmp_path)
+        assert provider.prepare_destroy([], None) == []
+
+
 class TestProviderPlanNotes:
     """provider_plan_notes guards the optional get_plan_notes hook (#1374)."""
 

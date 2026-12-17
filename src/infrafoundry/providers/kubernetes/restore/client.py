@@ -54,6 +54,9 @@ class KubeOps(Protocol):
     def list_pods(self, namespace: str, selector: str) -> list[str]:
         """Return the names of the pods matching a label selector."""
 
+    def list_pod_objects(self, namespace: str) -> list[dict[str, Any]]:
+        """Return every pod object in a namespace."""
+
     def get_cronjob(self, namespace: str, name: str) -> dict[str, Any]:
         """Return the CronJob object."""
 
@@ -166,6 +169,11 @@ class KubeApi:
             "GET", f"/api/v1/namespaces/{namespace}/pods", params={"labelSelector": selector}
         )
         return [str(i["metadata"]["name"]) for i in data.get("items", [])]
+
+    def list_pod_objects(self, namespace: str) -> list[dict[str, Any]]:
+        """Return every pod object in a namespace."""
+        data = self._json("GET", f"/api/v1/namespaces/{namespace}/pods")
+        return [dict(i) for i in data.get("items", [])]
 
     def get_cronjob(self, namespace: str, name: str) -> dict[str, Any]:
         """Return the CronJob object."""

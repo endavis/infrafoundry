@@ -333,6 +333,19 @@ the command deletes the restore Jobs of that backup it finds (the Job is labelle
 `<backup>-restore-`) and says so for each. Listing Jobs are never touched, and a deletion that
 fails does not fail the restore.
 
+A `foundry infra destroy` of the kubernetes provider deletes the Jobs carrying the
+`infrafoundry/restore-kind` label (backup, restore and listing Jobs) in the namespaces of the
+namespace and claim resources it destroys, before Terraform runs, so a kept Job's pod does not
+hold the claim in `Terminating`. Only this cluster is touched, a Job without the label (made by
+hand) is left alone and still blocks the claim, and a connection or API failure prints a warning
+and does not stop the destroy.
+
+After that cleanup the destroy lists the pods in those namespaces that still mount a claim it is
+destroying, and prints one warning per claim and pod (`PVC 'data' in namespace 'app' is still
+used by pod 'manual-x' (not created by InfraFoundry); the destroy will wait until it is
+deleted.`). Pods of the Jobs it just deleted are not named, nothing is deleted, and a pod
+listing failure prints a message and does not stop the destroy.
+
 **`--dry-run`** runs the snapshot-listing Job and nothing else: no replica change, no
 CronJob change, no restore Job and no access to the volume.
 
