@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797522526654,
+  "lastUpdate": 1797522924435,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -12886,6 +12886,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000008361981042927796",
             "extra": "mean: 85.62986340541757 usec\nrounds: 13185"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "898c920a993cd88043b312b1a2be7b43f2b0d252",
+          "message": "docs: list the operator in ts_cleanup_devices in the k3s redeploy runbook (merges PR #1997, addresses #1993)\n\nThe operator is removed with its Helm release, so it cannot log out its own\ntailnet device. Tell the runbook to list the operator and each ingress proxy\nin ts_cleanup_devices before the destroy, expect only the proxy devices to\ngo at step 2, and confirm the cleanup output at step 3. Cross-link the\ntailscale provider docs and the k3s-cluster blueprint README.\n\nAddresses #1993\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T15:54:22Z",
+          "tree_id": "b6356be79c5123359b168d321c094b01cc7b1945",
+          "url": "https://github.com/endavis/infrafoundry/commit/898c920a993cd88043b312b1a2be7b43f2b0d252"
+        },
+        "date": 1797522923358,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 65.36861895596135,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00020080803149356933",
+            "extra": "mean: 15.297860287880598 msec\nrounds: 66"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10097.029499895141,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000016885184942904265",
+            "extra": "mean: 99.03902925215631 usec\nrounds: 11247"
           }
         ]
       }
