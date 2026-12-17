@@ -186,7 +186,7 @@ A subnet whose `subnet` CIDR changes is a delete plus an add on the same `interf
 | Key | Default | Meaning |
 |-----|---------|---------|
 | `valid_lifetime` | Kea default, 4000 s | The old subnet's value is the time its clients keep the old address. |
-| `restart_guests_on_renumber` | `false` | On the new subnet entry: reboot the Proxmox guests that held a lease on the old subnet and wait up to 300 s for their reservations. Not sent to the box. |
+| `restart_guests_on_renumber` | `false` | On the new subnet entry: reboot the Proxmox guests that held a lease on the old subnet and have a Kea reservation (pool-only clients are not restarted), and wait up to 300 s for their reservations. Not sent to the box. |
 
 After an apply that changed Kea DHCPv4 subnets or reservations, the active leases are compared with the reservations and a mismatch is reported in the warnings panel. See [DHCP hosts on a renumbered subnet](../guides/renumbering.md#dhcp-hosts-on-a-renumbered-subnet).
 

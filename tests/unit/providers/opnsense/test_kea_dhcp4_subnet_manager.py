@@ -1062,6 +1062,7 @@ class TestRenumberedSubnet:
                 "new_subnet": _NEW,
                 "interface": "opt1",
                 "restart": True,
+                "reserved": False,
             }
         ]
 

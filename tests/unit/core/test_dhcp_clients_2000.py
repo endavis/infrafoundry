@@ -18,7 +18,7 @@ MAC_A = "02:00:00:00:00:01"
 MAC_B = "02:00:00:00:00:02"
 
 
-def _client(mac: str, restart: bool) -> dict[str, Any]:
+def _client(mac: str, restart: bool, reserved: bool = True) -> dict[str, Any]:
     return {
         "mac": mac,
         "address": "192.0.2.50",
@@ -27,6 +27,7 @@ def _client(mac: str, restart: bool) -> dict[str, Any]:
         "new_subnet": "198.51.100.0/24",
         "interface": "opt1",
         "restart": restart,
+        "reserved": reserved,
     }
 
 
@@ -173,3 +174,26 @@ def test_apply_skips_settle_without_get_providers() -> None:
     with patch("infrafoundry.core.orchestrator_workflows.settle_dhcp_clients") as settle:
         _apply(None, settle)
     settle.assert_not_called()
+
+
+def test_unreserved_lease_mac_is_never_restarted() -> None:
+    providers, _, restart = _providers([{}], DhcpGuestRestart(restarted={MAC_A}))
+    console = _settle(providers, _results(_client(MAC_A, True, reserved=False)))
+    restart.assert_not_called()
+    assert MAC_A in console.export_text()  # warned: keeps the old address until it rebinds
+
+
+def test_reserved_lease_mac_is_restarted_and_unreserved_one_is_not() -> None:
+    providers, _, restart = _providers([{}, {}], DhcpGuestRestart(restarted={MAC_A}))
+    _settle(
+        providers,
+        _results(_client(MAC_A, True, reserved=True), _client(MAC_B, True, reserved=False)),
+    )
+    assert set(restart.call_args.args[0]) == {MAC_A}
+
+
+def test_exception_text_is_escaped_not_interpreted() -> None:
+    providers, _, restart = _providers([])
+    restart.side_effect = RuntimeError("[bold red]boom[/]")
+    console = _settle(providers, _results(_client(MAC_A, True)))
+    assert "[bold red]boom[/]" in console.export_text()

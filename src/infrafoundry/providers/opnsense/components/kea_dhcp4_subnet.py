@@ -63,7 +63,14 @@ from ..services.kea_dhcp import (
     _log_field_diff,
 )
 from ._kea_blockers import live_reservations_by_subnet, split_blocked_deletes
-from ._kea_leases import Lease, active_leases, on_network, renumber_warning
+from ._kea_leases import (
+    Lease,
+    active_leases,
+    on_network,
+    renumber_warning,
+    reserved_set,
+    sanitize,
+)
 from ._managed import subnet_cidr_keys
 from .base import BaseComponentManager
 from .kea_dhcp4_reservation import _build_subnet_name_to_cidr, reservations_kept_on_subnets
@@ -83,6 +90,7 @@ class _Renumber:
     valid_lifetime: int | None
     leases: list[Lease]
     reservations: list[dict[str, Any]]
+    reserved_macs: frozenset[str] = frozenset()
 
 
 class _Diff:
@@ -340,12 +348,13 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
         moved: list[MovedDhcpClient] = [
             MovedDhcpClient(
                 mac=lease.mac,
-                address=lease.address,
-                hostname=lease.hostname,
-                subnet=pair.old_cidr,
-                new_subnet=pair.new_cidr,
-                interface=pair.interface,
+                address=sanitize(lease.address),
+                hostname=sanitize(lease.hostname),
+                subnet=sanitize(pair.old_cidr),
+                new_subnet=sanitize(pair.new_cidr),
+                interface=sanitize(pair.interface),
                 restart=pair.restart,
+                reserved=lease.mac in pair.reserved_macs,
             )
             for pair in diff.renumbered
             if pair.uuid in deleted_uuids
@@ -616,6 +625,7 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
                 pair.reservations,
                 pair.valid_lifetime,
                 pair.restart,
+                pair.reserved_macs,
             )
             for pair in renumbered
         )
@@ -686,6 +696,7 @@ def _find_renumbered(
             valid_lifetime=lifetime,
             leases=on_network(leases, old_cidr, "address"),
             reservations=on_network(reservations, old_cidr, "ip_address"),
+            reserved_macs=frozenset(reserved_set(reservations)),
         )
         for uuid, interface, old_cidr, new_cidr, resource, lifetime in pairs
     ]

@@ -75,7 +75,8 @@ def _collect(
 
 
 def _warn(console: Console, source: str, message: str) -> None:
-    console.print(f"  [yellow]{escape(message)}[/yellow]")
+    """Print ``message`` and queue it; it must already be Rich-escaped, never escaped twice."""
+    console.print(f"  [yellow]{message}[/yellow]")
     emit_warning(source, message)
 
 
@@ -98,7 +99,11 @@ def _mismatches(
                 found[mac] = (pid, message)
         except Exception as exc:
             logger.warning("dhcp lease check on %s failed: %s", pid, exc)
-            _warn(console, f"provider:{pid}", f"could not check the DHCP leases on {pid}: {exc}")
+            _warn(
+                console,
+                f"provider:{pid}",
+                f"could not check the DHCP leases on {escape(pid)}: {escape(str(exc))}",
+            )
     return found
 
 
@@ -117,7 +122,11 @@ def _restart_guests(
         try:
             outcome = hook(macs, env_config)
         except Exception as exc:
-            _warn(console, f"provider:{pid}", f"could not restart DHCP guests on {pid}: {exc}")
+            _warn(
+                console,
+                f"provider:{pid}",
+                f"could not restart DHCP guests on {escape(pid)}: {escape(str(exc))}",
+            )
             continue
         for line in outcome.lines:
             console.print(f"  {line}", markup=False)
@@ -157,7 +166,11 @@ def settle_dhcp_clients(
         moved, check_pids = _collect(results)
         if not check_pids:
             return
-        wanted = {mac for mac, client in moved.items() if client.get("restart")}
+        # Only a MAC with a Kea reservation is operator-declared; a lease MAC is
+        # client-claimed and must never reach a guest reboot.
+        wanted = {
+            mac for mac, client in moved.items() if client.get("restart") and client.get("reserved")
+        }
         restarted = _restart_guests(console, env_config, providers, wanted) if wanted else set()
 
         if restarted:
@@ -182,10 +195,10 @@ def settle_dhcp_clients(
             _warn(
                 console,
                 "dhcp_clients",
-                f"{mac} ({client.get('hostname') or 'no hostname'}) still holds "
+                f"{escape(mac)} ({client.get('hostname') or 'no hostname'}) still holds "
                 f"{client.get('address')} from {client.get('subnet')}; it moves to "
                 f"{client.get('new_subnet')} when it rebinds",
             )
     except Exception as exc:
         logger.warning("dhcp client settle failed: %s", exc)
-        _warn(console, "dhcp_clients", f"could not settle the DHCP clients: {exc}")
+        _warn(console, "dhcp_clients", f"could not settle the DHCP clients: {escape(str(exc))}")

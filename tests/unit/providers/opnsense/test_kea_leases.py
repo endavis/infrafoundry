@@ -13,6 +13,7 @@ from infrafoundry.providers.opnsense.components._kea_leases import (
     normalize_mac,
     on_network,
     renumber_warning,
+    sanitize,
 )
 
 NOW = 1_000_000.0
@@ -113,3 +114,40 @@ def test_provider_dhcp_lease_mismatches_reads_leases_and_reservations(tmp_path: 
         cls.from_environment.return_value = service
         found = provider.dhcp_lease_mismatches("dev", [MAC_A])
     assert set(found) == {MAC_A}
+
+
+def test_sanitize_strips_controls_escapes_markup_and_caps_length() -> None:
+    out = sanitize("[bold red]x[/]\x1b[2Jevil\x00")
+    assert "\x1b" not in out
+    assert "\x00" not in out
+    assert out.startswith("\\[bold red]x")
+    assert len(sanitize("a" * 200)) == 63
+
+
+def test_warning_renders_hostname_literally() -> None:
+    from rich.console import Console
+
+    lease = Lease(MAC_A, "192.0.2.50", "[bold red]x[/]\x1b[31m" + "h" * 100, "")
+    text = renumber_warning("opt1", "192.0.2.0/24", "198.51.100.0/24", [lease], [], None, False)
+    assert "\x1b" not in text
+    console = Console(record=True, width=400)
+    console.print(text)
+    out = console.export_text()
+    assert "[bold red]x[/]" in out
+    assert "h" * 64 not in out
+
+
+def test_active_leases_drops_non_mac_hwaddr() -> None:
+    assert active_leases([_row("[red]x", "192.0.2.5", "4102444800")], NOW) == []
+
+
+def test_warning_names_only_reserved_macs_when_restart_is_on() -> None:
+    leases = [Lease(MAC_A, "192.0.2.50", "", ""), Lease(MAC_B, "192.0.2.51", "", "")]
+    reservations = [_reservation(MAC_A, "192.0.2.50")]
+    text = renumber_warning(
+        "opt1", "192.0.2.0/24", "198.51.100.0/24", leases, reservations, None, True
+    )
+    assert "be rebooted: " + MAC_A in text
+    assert "be rebooted: " + MAC_A + ", " + MAC_B not in text
+    assert "1 pool-only" in text
+    assert "rebind by lease expiry" in text

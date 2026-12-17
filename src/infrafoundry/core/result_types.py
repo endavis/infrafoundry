@@ -21,7 +21,7 @@ class MovedDhcpClient(TypedDict):
     """The address it held on the old subnet."""
 
     hostname: str
-    """Its lease hostname, possibly empty."""
+    """Its lease hostname, possibly empty. Sanitized and Rich-escaped at the source."""
 
     subnet: str
     """The old subnet CIDR."""
@@ -34,6 +34,10 @@ class MovedDhcpClient(TypedDict):
 
     restart: bool
     """Whether the new subnet sets ``restart_guests_on_renumber``."""
+
+    reserved: bool
+    """Whether the MAC has a Kea reservation. Only reserved MACs are restarted: a lease
+    is client-claimed, a reservation is operator-declared."""
 
 
 class BaseResult(TypedDict):

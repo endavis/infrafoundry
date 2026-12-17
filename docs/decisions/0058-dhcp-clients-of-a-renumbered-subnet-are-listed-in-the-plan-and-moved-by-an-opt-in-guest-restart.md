@@ -30,7 +30,7 @@ The Kea reconfigure itself is not the cause of a window: all six Kea apply manag
 Use three of the four options together, with the restart opt-in for each subnet:
 
 - **List the clients (always on).** When a subnet's CIDR changes, `infra plan` and `infra apply` print the live leases and reservations on the old subnet, plus the lifetime within which they rebind. A CIDR change is a planned delete plus a planned add on the same `interface`.
-- **Restart the guests (opt-in).** `restart_guests_on_renumber: true` on the new `kea.dhcp4.subnets` entry makes the apply, once every provider has applied, reboot the running Proxmox guests whose NIC MAC held a lease on the old subnet. It then polls the leases until each rebooted guest holds its reservation, or until 300 s pass. The key is never sent to the box.
+- **Restart the guests (opt-in).** `restart_guests_on_renumber: true` on the new `kea.dhcp4.subnets` entry makes the apply, once every provider has applied, reboot the running Proxmox guests whose NIC MAC held a lease on the old subnet and has a Kea reservation; a lease MAC is client-claimed and a spoofed one must not reboot an unrelated guest. It then polls the leases until each rebooted guest holds its reservation, or until 300 s pass. The key is never sent to the box.
 - **Lower the lifetime first (documented, no code).** One apply that lowers `valid_lifetime`, a wait of one old lifetime, the renumber, then the old value again. It is the only bound that also covers hosts that are not Proxmox guests.
 - **Check the leases after the apply.** After any apply that changed Kea DHCPv4 subnets or reservations, active leases are compared with the reservations and a warning is emitted for a reserved MAC that holds only other addresses, or a MAC from a renumbered subnet that has no lease at its reservation yet. It warns only and never reboots a host on an unchanged subnet.
 
@@ -46,6 +46,7 @@ The listing costs a read and tells the operator what the apply will leave behind
 
 - A renumber that sets the key reboots Proxmox guests; the Proxmox API token needs `VM.Audit` and `VM.PowerMgmt` on them. A guest that cannot be rebooted is reported and does not stop the others or fail the apply.
 - With the restart, the configured bound is the reboot time plus at most 300 s, and it is checked. Without it, it is the subnet's `valid_lifetime`.
+- A client with a lease but no reservation is never restarted; it is listed in the plan as not restarted and rebinds by lease expiry. Lease-derived text is control-stripped, length-capped and Rich-escaped before it is printed.
 - Two optional hooks are added to `ProviderBase`, and two optional keys to `ApplyResult`. Both are additive.
 - The cause of the missing reservations stays open; the lease check reports it when it happens.
 

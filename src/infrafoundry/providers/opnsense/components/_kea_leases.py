@@ -9,8 +9,13 @@ than their reservation. No I/O: the callers fetch the rows.
 from __future__ import annotations
 
 import ipaddress
+import re
+import unicodedata
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
+
+from rich.markup import escape
 
 #: Cap on the clients named in one warning.
 _MAX_NAMED = 5
@@ -29,6 +34,30 @@ class Lease:
     expire: str
 
 
+_MAC = re.compile(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
+
+#: Longest lease-derived text kept in a message (a DNS label).
+_MAX_TEXT = 63
+
+
+def sanitize(value: object, limit: int = _MAX_TEXT) -> str:
+    """Make a lease or reservation field safe to print through a Rich console.
+
+    A DHCP client chooses its own hostname (and can claim any MAC), so the text is
+    untrusted: control characters are dropped, the length is capped and Rich markup is
+    escaped. Print the result with markup enabled; do not escape it again.
+
+    Args:
+        value: The raw field.
+        limit: Maximum characters kept before escaping.
+
+    Returns:
+        The printable, markup-escaped text.
+    """
+    text = "".join(ch for ch in str(value or "") if not unicodedata.category(ch).startswith("C"))
+    return escape(text[:limit])
+
+
 def normalize_mac(value: object) -> str:
     """Return ``value`` lowercase and colon-separated."""
     return str(value or "").strip().lower().replace("-", ":")
@@ -36,6 +65,9 @@ def normalize_mac(value: object) -> str:
 
 def active_leases(rows: list[dict[str, Any]], now: float) -> list[Lease]:
     """Return the leases in ``rows`` that have not expired at ``now``.
+
+    A row whose ``hwaddr`` is not a MAC is dropped: the MAC is a client claim that later
+    selects a guest to reboot.
 
     A row whose ``expire`` is not an integer is kept: better a stale entry than a
     hidden client.
@@ -57,7 +89,7 @@ def active_leases(rows: list[dict[str, Any]], now: float) -> list[Lease]:
             pass
         mac = normalize_mac(row.get("hwaddr"))
         address = str(row.get("address", "") or "")
-        if not mac or not address:
+        if not _MAC.match(mac) or not address:
             continue
         leases.append(Lease(mac, address, str(row.get("hostname", "") or ""), expire))
     return leases
@@ -96,6 +128,16 @@ def on_network(rows: list[Any], cidr: str, address_key: str) -> list[Any]:
     return found
 
 
+def reserved_set(
+    reservations: list[dict[str, Any]], extra: Collection[str] | None = None
+) -> set[str]:
+    """Return the normalized MACs of ``reservations`` plus ``extra``."""
+    macs = {normalize_mac(row.get("hw_address")) for row in reservations}
+    macs |= {normalize_mac(m) for m in extra or ()}
+    macs.discard("")
+    return macs
+
+
 def renumber_warning(
     interface: str,
     old_cidr: str,
@@ -104,6 +146,7 @@ def renumber_warning(
     reservations: list[dict[str, Any]],
     valid_lifetime: int | None,
     restart: bool,
+    reserved_macs: Collection[str] | None = None,
 ) -> str:
     """Build the plan warning for a subnet that moves to a new CIDR.
 
@@ -115,14 +158,21 @@ def renumber_warning(
         reservations: Reservations on the old network.
         valid_lifetime: The old subnet's lifetime in seconds, ``None`` when unset.
         restart: Whether ``restart_guests_on_renumber`` is set on the new subnet.
+        reserved_macs: MACs with a Kea reservation, the only ones restarted. Defaults to
+            the MACs of ``reservations``.
 
     Returns:
-        The one-line warning.
+        The one-line warning. Every lease-derived field is sanitized for Rich.
     """
     lifetime = valid_lifetime if valid_lifetime else DEFAULT_VALID_LIFETIME
-    named = [f"{lease.mac} {lease.address} {lease.hostname}".strip() for lease in leases]
+    reserved = reserved_set(reservations, reserved_macs)
+    named = [
+        f"{sanitize(lease.mac)} {sanitize(lease.address)} {sanitize(lease.hostname)}".strip()
+        for lease in leases
+    ]
     named += [
-        f"reserved {normalize_mac(row.get('hw_address'))} {row.get('ip_address', '')}".strip()
+        f"reserved {sanitize(normalize_mac(row.get('hw_address')))} "
+        f"{sanitize(row.get('ip_address', ''))}".strip()
         for row in reservations
     ]
     shown = ", ".join(named[:_MAX_NAMED])
@@ -134,10 +184,19 @@ def renumber_warning(
         f"hosts keep the old address until they rebind, within {lifetime} s"
     )
     if restart:
-        return (
-            text + "; Proxmox guests with these MACs will be rebooted after the apply "
-            "(restart_guests_on_renumber)"
+        rebooted = sorted({lease.mac for lease in leases if lease.mac in reserved})
+        pool_only = len({lease.mac for lease in leases} - reserved)
+        names = ", ".join(sanitize(mac) for mac in rebooted) or "none"
+        suffix = (
+            f"; restart_guests_on_renumber is set, so after the apply the Proxmox guests with "
+            f"these reserved MACs will be rebooted: {names}"
         )
+        if pool_only:
+            suffix += (
+                f"; {pool_only} pool-only client(s) without a reservation are not restarted "
+                "and rebind by lease expiry"
+            )
+        return text + suffix
     return (
         text + "; set restart_guests_on_renumber on the new subnet or see "
         "docs/guides/renumbering.md"
@@ -180,9 +239,12 @@ def lease_mismatches(
             continue
         if addresses:
             found[mac] = (
-                f"{mac} is reserved {address} but holds {', '.join(addresses)}; "
+                f"{sanitize(mac)} is reserved {sanitize(address)} but holds "
+                f"{', '.join(sanitize(a) for a in addresses)}; "
                 "it keeps that address until it rebinds"
             )
         elif mac in wanted:
-            found[mac] = f"{mac} has no lease at its reserved address {address} yet"
+            found[mac] = (
+                f"{sanitize(mac)} has no lease at its reserved address {sanitize(address)} yet"
+            )
     return found
