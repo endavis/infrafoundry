@@ -173,6 +173,33 @@ class KubernetesProvider(
         """Run the checks that need no kubeconfig or network (#1435)."""
         self._validator(env_config, report).validate_offline(resources, reference_resources)
 
+    @override
+    def prepare_destroy(
+        self, resources: list[ResourceConfig], env_config: EnvironmentConfig | None
+    ) -> list[str]:
+        """Delete the kept backup and restore Jobs that would block the destroy (#1992).
+
+        A kept Job's pod still mounts its claim, so the claim never finishes deleting.
+        Only this cluster's Jobs InfraFoundry labelled, in the namespaces of the
+        namespace and claim resources being destroyed, are deleted.
+        """
+        from infrafoundry.providers.kubernetes.restore.cleanup import (
+            delete_kept_jobs,
+            destroyed_namespaces,
+        )
+        from infrafoundry.providers.kubernetes.restore.client import connect
+
+        namespaces = destroyed_namespaces(resources)
+        if not namespaces or env_config is None:
+            return []
+        lines: list[str] = []
+        kube = connect(env_config, self.name)
+        try:
+            delete_kept_jobs(kube, namespaces, lines.append)
+        finally:
+            kube.close()
+        return lines
+
     # Resource types whose templates label the Terraform resource from ``config.name``.
     # Every other type labels from the top-level ``name``.
     _CONFIG_NAME_LABEL_TYPES: ClassVar[frozenset[str]] = CONFIG_NAME_TYPES
