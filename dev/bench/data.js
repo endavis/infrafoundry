@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797462607323,
+  "lastUpdate": 1797504182141,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -12810,6 +12810,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00000494441324057102",
             "extra": "mean: 77.44554028399791 usec\nrounds: 14013"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c14a904353b187953cec72063b52acf2b4080857",
+          "message": "feat: let k3s-cluster give pods a resolv.conf without the node's LAN search domain (merges PR #1995, addresses #1994)\n\nNew input k3s_pod_dns_search (default | none). With none, the Proxmox\nvariant gets an after_apply k3s-dns handler that writes a resolv.conf\nfrom the node's nameservers with no search line, points the kubelet at it\nthrough a config.yaml.d drop-in, restarts k3s node by node and restarts\nCoreDNS; the OCI variant drops its search list. Opt-in; default unchanged.\n\nAddresses #1994\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T10:42:10Z",
+          "tree_id": "788e0e37fa47f84d4c8ab03c8c22dea85d362cd3",
+          "url": "https://github.com/endavis/infrafoundry/commit/c14a904353b187953cec72063b52acf2b4080857"
+        },
+        "date": 1797504180903,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 64.63333903379815,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0010701879409378378",
+            "extra": "mean: 15.471891363636322 msec\nrounds: 66"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10678.614881023062,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000007103991246689483",
+            "extra": "mean: 93.64510389611459 usec\nrounds: 11319"
           }
         ]
       }
