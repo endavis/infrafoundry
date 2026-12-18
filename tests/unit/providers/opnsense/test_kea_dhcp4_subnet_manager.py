@@ -30,6 +30,9 @@ from infrafoundry.providers.opnsense.components.kea_dhcp4_subnet import (
 from infrafoundry.providers.opnsense.services.interface_assignment import (
     LiveInterfaceAssignment,
 )
+from infrafoundry.providers.opnsense.services.kea_dhcp import (
+    _drop_non_round_trip_subnet4_fields,
+)
 
 # ---------------------------------------------------------------------------
 # Helpers / fixtures
@@ -1072,3 +1075,80 @@ class TestRenumberedSubnet:
             svc_cls.from_environment.return_value = service
             result = KeaDHCPv4SubnetManager(tmp_path).apply("test-env", [_subnet("a")])
         assert result["moved_dhcp_clients"] == []
+
+
+class TestValidLifetimeReturnedEmpty:
+    """An empty ``valid_lifetime`` in a response that carries the key is drift (#2006)."""
+
+    @staticmethod
+    def _plan(live: dict[str, Any], **overrides: Any) -> Any:
+        manager = KeaDHCPv4SubnetManager(Path("."))
+        service = _make_service_mock(
+            existing=[{"subnet": "192.0.2.0/24", "uuid": "u1"}],
+            get_responses={"u1": {"subnet4": live}},
+        )
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = service
+            return manager.plan("test-env", [_subnet("vlan10", **overrides)])
+
+    @staticmethod
+    def _live(**extra: Any) -> dict[str, Any]:
+        return {
+            "subnet": "192.0.2.0/24",
+            "interface": "opt1",
+            "description": "vlan10 desc",
+            **extra,
+        }
+
+    def test_key_present_and_empty_with_configured_lifetime_updates(self) -> None:
+        diff = self._plan(self._live(valid_lifetime=""), valid_lifetime=86400)
+        assert len(diff.updates) == 1
+        assert diff.updates[0][1]["valid_lifetime"] == "86400"
+
+    def test_key_absent_does_not_update(self) -> None:
+        diff = self._plan(self._live(), valid_lifetime=86400)
+        assert diff.updates == []
+
+    def test_key_present_and_equal_does_not_update(self) -> None:
+        diff = self._plan(self._live(valid_lifetime="86400"), valid_lifetime=86400)
+        assert diff.updates == []
+
+    def test_key_present_and_empty_without_configured_lifetime_does_not_update(self) -> None:
+        diff = self._plan(self._live(valid_lifetime=""))
+        assert diff.updates == []
+
+
+class TestDropSubnet4FieldsReturnedFields:
+    """``returned_fields`` keeps an empty ``valid_lifetime`` in the comparison (#2006)."""
+
+    def test_default_drops_empty_valid_lifetime(self) -> None:
+        current = {"subnet": "192.0.2.0/24", "valid_lifetime": ""}
+        desired = {"subnet": "192.0.2.0/24", "valid_lifetime": "86400"}
+        _drop_non_round_trip_subnet4_fields(current, desired)
+        assert "valid_lifetime" not in current
+        assert "valid_lifetime" not in desired
+
+    def test_returned_key_keeps_empty_valid_lifetime(self) -> None:
+        current = {"subnet": "192.0.2.0/24", "valid_lifetime": ""}
+        desired = {"subnet": "192.0.2.0/24", "valid_lifetime": "86400"}
+        _drop_non_round_trip_subnet4_fields(current, desired, returned_fields={"valid_lifetime"})
+        assert current["valid_lifetime"] == ""
+        assert desired["valid_lifetime"] == "86400"
+        assert current != desired
+
+    def test_key_not_returned_drops_valid_lifetime(self) -> None:
+        current = {"subnet": "192.0.2.0/24", "valid_lifetime": ""}
+        desired = {"subnet": "192.0.2.0/24", "valid_lifetime": "86400"}
+        _drop_non_round_trip_subnet4_fields(current, desired, returned_fields={"subnet"})
+        assert "valid_lifetime" not in current
+        assert "valid_lifetime" not in desired
+
+    def test_empty_interface_still_dropped_when_returned(self) -> None:
+        current = {"interface": "", "valid_lifetime": ""}
+        desired = {"interface": "opt1", "valid_lifetime": "86400"}
+        _drop_non_round_trip_subnet4_fields(
+            current, desired, returned_fields={"interface", "valid_lifetime"}
+        )
+        assert "interface" not in current
+        assert "interface" not in desired
+        assert "valid_lifetime" in current

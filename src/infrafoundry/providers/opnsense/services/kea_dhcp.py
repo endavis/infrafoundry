@@ -222,16 +222,14 @@ def _build_desired_reservation_fields(
     return result
 
 
-# Fields the OPNsense Kea DHCPv6 subnet API accepts on write but does not
-# return on read (verified live on OPNsense 25.7.11_1: ``valid_lifetime``
-# is sent on ``addSubnet``/``setSubnet`` but is absent from the
-# ``getSubnet`` response). Comparing them produces unconditional
-# false-positive diffs ("current=''" vs "desired='86400'") on every plan,
-# which previously triggered spurious subnet updates + Kea reconfigure
-# on every plan/apply. ``_drop_non_round_trip_subnet_fields`` strips them
-# from comparison only when the live response is missing/empty for that
-# field, so a future OPNsense version that does expose the value would
-# re-engage normal change-detection automatically.
+# Fields the OPNsense Kea DHCPv6 subnet API may accept on write but not
+# return on read. OPNsense 25.7.11_1 sent ``valid_lifetime`` on
+# ``addSubnet``/``setSubnet`` but left it out of the ``getSubnet`` response, so
+# comparing it produced a false-positive diff ("current=''" vs "desired='86400'")
+# on every plan. Current firmware returns the key, with ``""`` when it is unset
+# (#2006); an empty value then means "not set", which is real drift when the
+# configuration sets one. ``_drop_non_round_trip_subnet_fields`` therefore skips
+# ``valid_lifetime`` only when the live response did not contain the key.
 #
 # ``interface`` is also listed, applied defensively (#1253): the DHCPv4 subnet
 # returns no ``interface`` from ``getSubnet`` on OPNsense 26.1, but the DHCPv6
@@ -241,23 +239,43 @@ def _build_desired_reservation_fields(
 # live value that is present is still compared.
 _ASYMMETRIC_SUBNET_FIELDS: Final[tuple[str, ...]] = ("valid_lifetime", "interface")
 
+# Asymmetric fields whose empty live value is a real value ("not set") once the
+# response carries the key (#2006). Every other asymmetric field is dropped
+# whenever its live value is empty.
+_EMPTY_IS_VALUE_WHEN_RETURNED: Final[frozenset[str]] = frozenset({"valid_lifetime"})
+
 
 def _drop_non_round_trip_subnet_fields(
     current_fields: dict[str, str],
     desired_fields: dict[str, str],
+    *,
+    returned_fields: Collection[str] | None = None,
 ) -> None:
     """Drop subnet fields that the API doesn't round-trip via GET.
 
     Mutates both dicts in place. A field is dropped from both sides
     only when the live response is missing or empty for it — that
     way change-detection still works when the API does return the
-    value (e.g., on a future OPNsense version).
+    value.
+
+    ``valid_lifetime`` is the exception when ``returned_fields`` names it:
+    the live response then carried the key, so an empty value means "not
+    set" and is compared (#2006). Without ``returned_fields`` an empty
+    value is dropped, as before.
 
     The desired-side payload sent by ``update_dhcp6_subnet`` still
     includes these fields, so apply continues to set them; this
     helper only governs whether a diff is *triggered* by them.
+
+    Args:
+        current_fields: Normalized live fields.
+        desired_fields: Normalized desired fields.
+        returned_fields: Keys present in the raw live response, when known.
     """
+    returned = returned_fields or ()
     for field in _ASYMMETRIC_SUBNET_FIELDS:
+        if field in _EMPTY_IS_VALUE_WHEN_RETURNED and field in returned:
+            continue
         if not current_fields.get(field):
             current_fields.pop(field, None)
             desired_fields.pop(field, None)
@@ -452,9 +470,9 @@ def _build_desired_reservation4_fields(reservation_data: dict[str, Any]) -> dict
 
 # Fields the OPNsense Kea DHCPv4 subnet API may accept on write but not
 # return on read (parallel to ``_ASYMMETRIC_SUBNET_FIELDS`` for DHCPv6).
-# The same ``valid_lifetime`` asymmetry applies — an empty live value is
-# dropped from the comparison so apply doesn't trigger spurious updates
-# every plan/apply cycle.
+# ``valid_lifetime`` follows the DHCPv6 rule: it is skipped only when the live
+# response lacks the key; an empty value in a response that carries the key
+# means "not set" and is compared (#2006).
 #
 # ``interface`` is in the same class on OPNsense 26.1: ``getSubnet`` returns
 # ``subnet4`` with no ``interface`` key (Kea's listen interfaces are the global
@@ -468,6 +486,8 @@ _ASYMMETRIC_SUBNET4_FIELDS: Final[tuple[str, ...]] = ("valid_lifetime", "interfa
 def _drop_non_round_trip_subnet4_fields(
     current_fields: dict[str, str],
     desired_fields: dict[str, str],
+    *,
+    returned_fields: Collection[str] | None = None,
 ) -> None:
     """Drop DHCPv4 subnet fields that the API doesn't round-trip via GET.
 
@@ -477,9 +497,19 @@ def _drop_non_round_trip_subnet4_fields(
     these fields, so apply continues to set them. This helper only
     governs whether a diff is *triggered* by them. ``interface`` is
     included because OPNsense 26.1 returns no per-subnet interface on GET
-    (#1253); a non-empty live value is still compared.
+    (#1253); a non-empty live value is still compared. ``returned_fields``
+    keeps an empty ``valid_lifetime`` in the comparison, as in the DHCPv6
+    helper (#2006).
+
+    Args:
+        current_fields: Normalized live fields.
+        desired_fields: Normalized desired fields.
+        returned_fields: Keys present in the raw live response, when known.
     """
+    returned = returned_fields or ()
     for field in _ASYMMETRIC_SUBNET4_FIELDS:
+        if field in _EMPTY_IS_VALUE_WHEN_RETURNED and field in returned:
+            continue
         if not current_fields.get(field):
             current_fields.pop(field, None)
             desired_fields.pop(field, None)

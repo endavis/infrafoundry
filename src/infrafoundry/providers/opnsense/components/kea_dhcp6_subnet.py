@@ -444,7 +444,11 @@ class KeaDHCPv6SubnetManager(BaseComponentManager):
                 current = service.get_dhcpv6_subnet(existing_uuid)
                 current_fields = _extract_subnet_fields(current)
                 desired_fields = _build_desired_subnet_fields(subnet_data)
-                _drop_non_round_trip_subnet_fields(current_fields, desired_fields)
+                _drop_non_round_trip_subnet_fields(
+                    current_fields,
+                    desired_fields,
+                    returned_fields=set(current.get("subnet6") or {}),
+                )
                 if current_fields != desired_fields:
                     _log_field_diff(
                         f"DHCPv6 subnet {resource.name}", current_fields, desired_fields
