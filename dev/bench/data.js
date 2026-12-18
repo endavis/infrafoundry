@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797538577894,
+  "lastUpdate": 1797583201847,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -13038,6 +13038,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000010762291325179795",
             "extra": "mean: 157.1668587487764 usec\nrounds: 6676"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "90ccd771ddc9eb811202394fc22dc7b83271f909",
+          "message": "feat: move dhcp hosts onto their new leases when a subnet is renumbered (merges PR #2005, addresses #2000)\n\n* feat: move dhcp hosts onto their new leases when a subnet is renumbered\n\nWhen a Kea DHCPv4 subnet's CIDR changes, infra plan and apply now list\nthe subnet's live leases and reservations.\n\nWith restart_guests_on_renumber: true on the new subnet, the apply\nreboots the running Proxmox guests whose MACs held those leases, and\nwaits up to 300 s until each holds its reservation. The orchestrator\nowns this cross-provider step, through two optional ProviderBase hooks\n(restart_dhcp_guests on Proxmox, dhcp_lease_mismatches on OPNsense).\n\nAfter any apply that changed Kea subnets or reservations, a reserved MAC\nholding a non-reserved address is reported as a warning. The renumbering\nguide documents lowering valid_lifetime before a cutover, for hosts that\nare not Proxmox guests. Kea is already reconfigured once per apply.\n\nADR-0058 records the decision.\n\nAddresses #2000\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\n* fix: restart only reserved dhcp clients and sanitize lease text\n\nOnly MACs with a Kea reservation, which is operator-declared config, are\neligible for the opt-in guest restart. A client on the renumbered subnet\ncan claim any MAC in its lease, so a lease alone no longer leads to a\nreboot. The plan names exactly the MACs that will be rebooted and counts\nthe pool-only clients, which rebind by lease expiry. Leases whose hwaddr\nis not a well-formed MAC are ignored.\n\nLease-derived text (hostname, address, MAC) is stripped of control\ncharacters, capped at 63 characters and escaped for Rich markup before\nit reaches a warning.\n\nAddresses #2000\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\n* fix: log unreadable guest configs as a count only\n\nThe restart lookup no longer logs a guest's kind, id or the API error\ntext when its config cannot be read; it logs how many configs were\nunreadable. Values read through the authenticated client stay out of\nthe log.\n\nAddresses #2000\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-18T08:39:00Z",
+          "tree_id": "2bcb71c66dc4e0365f66d9c33a82c216c77094ad",
+          "url": "https://github.com/endavis/infrafoundry/commit/90ccd771ddc9eb811202394fc22dc7b83271f909"
+        },
+        "date": 1797583200505,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 44.31309853843948,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00023432311427160378",
+            "extra": "mean: 22.566690955554552 msec\nrounds: 45"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6153.370975454309,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000011349329885334062",
+            "extra": "mean: 162.51254864837222 usec\nrounds: 6547"
           }
         ]
       }
