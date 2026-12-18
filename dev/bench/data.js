@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797583201847,
+  "lastUpdate": 1797587577944,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -13076,6 +13076,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000011349329885334062",
             "extra": "mean: 162.51254864837222 usec\nrounds: 6547"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f1d8c9e9ffb02b8c76af06c370c057daa2d2c731",
+          "message": "fix: apply a kea subnet valid_lifetime when the live value is empty (merges PR #2007, addresses #2006)\n\nThe plan skipped valid_lifetime whenever the live value was empty, a rule\nmade for firmware that left the key out of getSubnet. Current firmware\nreturns the key, empty when unset, so a configured lifetime was never\nwritten to an existing subnet and the plan reported no change.\n\nCompare the field whenever the response contains the key, for DHCPv4 and\nDHCPv6. It is still skipped when the key is absent.\n\nAddresses #2006\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-18T09:52:06Z",
+          "tree_id": "34cf96cb8c97a202094df5a605498e842410f6d5",
+          "url": "https://github.com/endavis/infrafoundry/commit/f1d8c9e9ffb02b8c76af06c370c057daa2d2c731"
+        },
+        "date": 1797587576928,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 91.72341564754342,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0004074534718614189",
+            "extra": "mean: 10.902341489795823 msec\nrounds: 98"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 13228.274915757454,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000003222798678324868",
+            "extra": "mean: 75.59564692814217 usec\nrounds: 14405"
           }
         ]
       }
