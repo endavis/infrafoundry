@@ -402,3 +402,46 @@ class TestGetResourceIds:
                 ],
             )
         assert result == {"vlan10-v6": "u1"}
+
+
+class TestValidLifetimeReturnedEmpty:
+    """An empty ``valid_lifetime`` in a response that carries the key is drift (#2006)."""
+
+    @staticmethod
+    def _plan(live: dict[str, Any], **overrides: Any) -> Any:
+        manager = KeaDHCPv6SubnetManager(Path("."))
+        service = _make_service_mock(
+            existing=[{"subnet": "2001:db8:1::/64", "uuid": "u1"}],
+            get_responses={"u1": {"subnet6": live}},
+        )
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = service
+            return manager.plan(
+                "test-env", [_subnet("vlan10", subnet="2001:db8:1::/64", **overrides)]
+            )
+
+    @staticmethod
+    def _live(**extra: Any) -> dict[str, Any]:
+        return {
+            "subnet": "2001:db8:1::/64",
+            "interface": "opt1",
+            "description": "vlan10 desc",
+            **extra,
+        }
+
+    def test_key_present_and_empty_with_configured_lifetime_updates(self) -> None:
+        diff = self._plan(self._live(valid_lifetime=""), valid_lifetime=86400)
+        assert len(diff.updates) == 1
+        assert diff.updates[0][1]["valid_lifetime"] == "86400"
+
+    def test_key_absent_does_not_update(self) -> None:
+        diff = self._plan(self._live(), valid_lifetime=86400)
+        assert diff.updates == []
+
+    def test_key_present_and_equal_does_not_update(self) -> None:
+        diff = self._plan(self._live(valid_lifetime="86400"), valid_lifetime=86400)
+        assert diff.updates == []
+
+    def test_key_present_and_empty_without_configured_lifetime_does_not_update(self) -> None:
+        diff = self._plan(self._live(valid_lifetime=""))
+        assert diff.updates == []

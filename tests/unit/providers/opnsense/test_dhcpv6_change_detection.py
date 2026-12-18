@@ -837,3 +837,39 @@ class TestDropNonRoundTripSubnetFields:
         _drop_non_round_trip_subnet_fields(current, desired)
         assert current == {"subnet": "fd00:1::/64", "description": "", "pools": "::10-::ff"}
         assert desired == {"subnet": "fd00:1::/64", "description": "new", "pools": "::10-::ff"}
+
+
+class TestDropNonRoundTripSubnetFieldsReturnedFields:
+    """``returned_fields`` keeps an empty ``valid_lifetime`` in the comparison (#2006)."""
+
+    def test_default_drops_empty_valid_lifetime(self) -> None:
+        current = {"subnet": "2001:db8:1::/64", "valid_lifetime": ""}
+        desired = {"subnet": "2001:db8:1::/64", "valid_lifetime": "86400"}
+        _drop_non_round_trip_subnet_fields(current, desired)
+        assert "valid_lifetime" not in current
+        assert "valid_lifetime" not in desired
+
+    def test_returned_key_keeps_empty_valid_lifetime(self) -> None:
+        current = {"subnet": "2001:db8:1::/64", "valid_lifetime": ""}
+        desired = {"subnet": "2001:db8:1::/64", "valid_lifetime": "86400"}
+        _drop_non_round_trip_subnet_fields(current, desired, returned_fields={"valid_lifetime"})
+        assert current["valid_lifetime"] == ""
+        assert desired["valid_lifetime"] == "86400"
+        assert current != desired
+
+    def test_key_not_returned_drops_valid_lifetime(self) -> None:
+        current = {"subnet": "2001:db8:1::/64", "valid_lifetime": ""}
+        desired = {"subnet": "2001:db8:1::/64", "valid_lifetime": "86400"}
+        _drop_non_round_trip_subnet_fields(current, desired, returned_fields={"subnet"})
+        assert "valid_lifetime" not in current
+        assert "valid_lifetime" not in desired
+
+    def test_empty_interface_still_dropped_when_returned(self) -> None:
+        current = {"interface": "", "valid_lifetime": ""}
+        desired = {"interface": "opt1", "valid_lifetime": "86400"}
+        _drop_non_round_trip_subnet_fields(
+            current, desired, returned_fields={"interface", "valid_lifetime"}
+        )
+        assert "interface" not in current
+        assert "interface" not in desired
+        assert "valid_lifetime" in current

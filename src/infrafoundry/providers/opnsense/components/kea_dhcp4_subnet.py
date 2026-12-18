@@ -542,8 +542,11 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
                 continue
 
             current_fields: dict[str, str] | None = None
+            returned_fields: set[str] = set()
             if existing_uuid:
-                current_fields = _extract_subnet4_fields(service.get_dhcpv4_subnet(existing_uuid))
+                live_subnet = service.get_dhcpv4_subnet(existing_uuid)
+                current_fields = _extract_subnet4_fields(live_subnet)
+                returned_fields = set(live_subnet.get("subnet4") or {})
             if address_resolver is not None:
                 unfilled = _fill_auto_collected_options(resource, subnet_data, address_resolver)
                 if unfilled is not None:
@@ -562,7 +565,9 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
 
             if existing_uuid and current_fields is not None:
                 desired_fields = _build_desired_subnet4_fields(subnet_data)
-                _drop_non_round_trip_subnet4_fields(current_fields, desired_fields)
+                _drop_non_round_trip_subnet4_fields(
+                    current_fields, desired_fields, returned_fields=returned_fields
+                )
                 if current_fields != desired_fields:
                     _log_field_diff(
                         f"DHCPv4 subnet {resource.name}", current_fields, desired_fields
