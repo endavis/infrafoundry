@@ -1,7 +1,7 @@
 """Base provider interface for infrastructure plugins."""
 
 from abc import ABC, abstractmethod
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -12,6 +12,7 @@ from infrafoundry.core.hooks.models import HooksConfig
 from infrafoundry.core.validation import ValidationReport
 
 if TYPE_CHECKING:
+    from infrafoundry.core.dhcp_clients import DhcpGuestRestart
     from infrafoundry.core.requirements.models import CollectionRequirement
 
 
@@ -220,6 +221,41 @@ class ProviderBase(ABC):
             Plain-text lines to print about what was done; empty by default
         """
         return []
+
+    def restart_dhcp_guests(
+        self, macs: Collection[str], env_config: EnvironmentConfig | None
+    ) -> "DhcpGuestRestart":
+        """Reboot the running guests whose NIC MAC is in ``macs`` (#2000, ADR-0058).
+
+        Optional hook for a provider that runs guests. Called once after an apply
+        renumbered a Kea subnet whose new entry sets ``restart_guests_on_renumber``.
+        Best effort: the orchestrator reports an exception as a warning.
+
+        Args:
+            macs: Lowercase, colon-separated client MACs
+            env_config: The environment configuration, or None when not loaded
+
+        Returns:
+            The MACs whose guest was rebooted and the lines to print; empty by default
+        """
+        from infrafoundry.core.dhcp_clients import DhcpGuestRestart
+
+        return DhcpGuestRestart()
+
+    def dhcp_lease_mismatches(self, env_name: str, macs: Collection[str] = ()) -> dict[str, str]:
+        """Return the DHCP clients that do not hold their reserved address (#2000).
+
+        Optional hook for a provider that runs a DHCP server. Called after an apply that
+        changed Kea DHCPv4 subnets or reservations. Best effort.
+
+        Args:
+            env_name: The environment that was applied
+            macs: Clients that must already hold their reservation, even with no lease yet
+
+        Returns:
+            MAC to message; empty by default
+        """
+        return {}
 
     def get_plan_notes(self, resources: list[ResourceConfig]) -> list[str]:
         """Return extra lines to show after this provider's plan.

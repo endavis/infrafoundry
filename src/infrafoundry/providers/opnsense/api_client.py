@@ -304,6 +304,16 @@ class KeaClient:
         """
         return self._crud_search("dhcpv4", "Subnet")
 
+    def search_dhcp4_leases(self) -> list[dict[str, Any]]:
+        """Search the live DHCPv4 leases (#2000).
+
+        Returns:
+            Lease rows with ``address``, ``hwaddr``, ``hostname`` and ``expire``.
+        """
+        ep = endpoints.KEA_LEASES4_SEARCH
+        response = self.client.request(ep.method, ep.path())
+        return cast(list[dict[str, Any]], response.get("rows", []))
+
     def get_dhcp4_subnet(self, uuid: str) -> dict[str, Any]:
         """Get a specific DHCPv4 subnet by UUID.
 

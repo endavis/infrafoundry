@@ -113,6 +113,9 @@ class KeaDHCPv4ReservationManager(BaseComponentManager):
     #: component changed state.
     FINALIZATION_HOOK: ClassVar[str] = "kea_reconfigure"
 
+    #: A mutation here makes the runner ask for the post-apply lease check (#2000).
+    DHCP_LEASE_CHECK: ClassVar[bool] = True
+
     #: Resource type whose ``ResourceConfig`` slice the runner threads
     #: into each public method as the ``sibling_resources`` kwarg (#802).
     #: The slice is consumed by ``_build_subnet_name_to_cidr`` to resolve

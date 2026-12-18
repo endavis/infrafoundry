@@ -11,6 +11,35 @@ from typing import Any, NotRequired, TypedDict
 from infrafoundry.core.managed_set import ReleasedResource
 
 
+class MovedDhcpClient(TypedDict):
+    """A DHCP client whose subnet was deleted by a renumber (#2000, ADR-0058)."""
+
+    mac: str
+    """Client MAC, lowercase and colon-separated."""
+
+    address: str
+    """The address it held on the old subnet."""
+
+    hostname: str
+    """Its lease hostname, possibly empty. Sanitized and Rich-escaped at the source."""
+
+    subnet: str
+    """The old subnet CIDR."""
+
+    new_subnet: str
+    """The subnet that replaces it."""
+
+    interface: str
+    """The interface both subnets sit on."""
+
+    restart: bool
+    """Whether the new subnet sets ``restart_guests_on_renumber``."""
+
+    reserved: bool
+    """Whether the MAC has a Kea reservation. Only reserved MACs are restarted: a lease
+    is client-claimed, a reservation is operator-declared."""
+
+
 class BaseResult(TypedDict):
     """Base result for all runner operations.
 
@@ -84,6 +113,12 @@ class ApplyResult(BaseResult):
     The executor records each as a ``DELETED`` row so later runs stop treating it
     as managed (ADR-0018).
     """
+
+    moved_dhcp_clients: NotRequired[list[MovedDhcpClient]]
+    """Clients with an active lease on a subnet this apply renumbered (#2000)."""
+
+    dhcp_lease_check: NotRequired[bool]
+    """Set when the apply changed Kea DHCPv4 subnets or reservations (#2000)."""
 
     deferred_resources: NotRequired[list[str]]
     """Names the runner skipped because a prerequisite was not ready yet (#1378).

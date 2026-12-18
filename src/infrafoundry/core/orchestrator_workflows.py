@@ -23,6 +23,7 @@ from infrafoundry.core import warnings as infra_warnings
 from infrafoundry.core.config import ConfigManager
 from infrafoundry.core.config.models import EnvironmentConfig, IaCTool
 from infrafoundry.core.deployment_executor import default_max_workers, primary_outcomes
+from infrafoundry.core.dhcp_clients import settle_dhcp_clients
 from infrafoundry.core.drift_detector import DriftDetector
 from infrafoundry.core.events import EventAbortedError, EventManager, EventType
 from infrafoundry.core.events.context import EventContext
@@ -1497,11 +1498,13 @@ class ApplyOrchestrator(HookExecutionMixin):
         find_managed_only_providers: (
             Callable[[str, dict[str, list[ResourceConfig]]], list[str]] | None
         ) = None,
+        get_providers: Callable[[], dict[str, ProviderBase]] | None = None,
     ) -> None:
         self.console = console
         self.state_manager = state_manager
         self.event_manager = event_manager
         self._load_resources = load_resources
+        self._get_providers = get_providers
         self._apply_serial = apply_serial
         self._apply_parallel = apply_parallel
         self._get_current_user = get_current_user
@@ -1656,6 +1659,12 @@ class ApplyOrchestrator(HookExecutionMixin):
 
             for pid in skipped_ids:
                 results[pid] = {"skipped": SKIPPED_OFFLINE}
+
+            # Move DHCP clients of a renumbered subnet onto their new leases (#2000).
+            if self._get_providers is not None:
+                settle_dhcp_clients(
+                    self.console, env_name, env_config, self._get_providers(), results
+                )
 
             # Execute resource-level after_apply hooks
             for resources in resources_by_provider.values():

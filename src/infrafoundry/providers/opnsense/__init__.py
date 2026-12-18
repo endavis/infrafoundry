@@ -2,8 +2,9 @@
 
 import base64
 import logging
+import time
 import warnings
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from pathlib import Path
 from typing import Any, ClassVar, Self, override
 
@@ -579,6 +580,9 @@ class OPNsenseProvider(
         - ``monit_reconfigure`` (#791) — shared by the four ``monit.*``
           managers so a single ``monit/service/reconfigure`` call fires per apply.
 
+        ``kea_reconfigure`` stays one call per apply, after every Kea write (#2000); Kea
+        keeps serving its old configuration until then.
+
         The mechanism is generic — future components with shared post-apply
         work register their own key here.
 
@@ -651,6 +655,24 @@ class OPNsenseProvider(
 
         service = KeaDHCPService.from_environment(env_name, self.name, self.config_dir)
         service.reconfigure()
+
+    @override
+    def dhcp_lease_mismatches(self, env_name: str, macs: Collection[str] = ()) -> dict[str, str]:
+        """Return the DHCPv4 clients that do not hold their reserved address (#2000).
+
+        Args:
+            env_name: Active environment name.
+            macs: Clients that must already hold their reservation, even with no lease yet.
+
+        Returns:
+            MAC to message; see :func:`.components._kea_leases.lease_mismatches`.
+        """
+        from .components._kea_leases import active_leases, lease_mismatches
+        from .services.kea_dhcp import KeaDHCPService
+
+        service = KeaDHCPService.from_environment(env_name, self.name, self.config_dir)
+        leases = active_leases(service.search_dhcpv4_leases(), time.time())
+        return lease_mismatches(leases, service.search_dhcpv4_reservations(), list(macs))
 
     def _reconfigure_unbound(self, env_name: str) -> None:
         """Reconfigure the Unbound service after any unbound mutation (#776).

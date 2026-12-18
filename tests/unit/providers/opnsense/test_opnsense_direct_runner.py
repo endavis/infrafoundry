@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, ClassVar
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -2857,3 +2857,46 @@ def test_plan_summary_appends_cutover_note() -> None:
     )
     assert summary.endswith("(management address cutover)")
     assert "1 to update" in summary
+
+
+class TestMovedDhcpClients:
+    """Moved DHCP clients and the lease-check flag are folded into the ApplyResult (#2000)."""
+
+    _client: ClassVar[dict[str, Any]] = {
+        "mac": "02:00:00:00:00:01",
+        "address": "192.0.2.50",
+        "hostname": "host-a",
+        "subnet": "192.0.2.0/24",
+        "new_subnet": "198.51.100.0/24",
+        "interface": "opt1",
+        "restart": True,
+    }
+
+    def _apply(
+        self, provider_with_env: MagicMock, *, check: bool, created: int, moved: list[Any]
+    ) -> dict[str, Any]:
+        manager_cls, instance = _hook_manager(hook_key=None, created=created)
+        instance.apply.return_value = {**instance.apply.return_value, "moved_dhcp_clients": moved}
+        manager_cls.DHCP_LEASE_CHECK = check
+        provider_with_env.get_direct_api_resource_types.return_value = {
+            "interfaces.vlans": manager_cls
+        }
+        resources = [_vlan_resource("v1", "igb0", 10)]
+        with patch.object(OPNsenseDirectRunner, "_load_provider_resources", return_value=resources):
+            return dict(OPNsenseDirectRunner().apply(provider_with_env))
+
+    def test_clients_and_check_flag_are_aggregated(self, provider_with_env: MagicMock) -> None:
+        result = self._apply(provider_with_env, check=True, created=1, moved=[self._client])
+        assert result["moved_dhcp_clients"] == [self._client]
+        assert result["dhcp_lease_check"] is True
+
+    def test_flag_absent_when_no_check_manager_mutated(self, provider_with_env: MagicMock) -> None:
+        result = self._apply(provider_with_env, check=True, created=0, moved=[])
+        assert "dhcp_lease_check" not in result
+        assert "moved_dhcp_clients" not in result
+
+    def test_flag_absent_for_a_manager_without_the_check(
+        self, provider_with_env: MagicMock
+    ) -> None:
+        result = self._apply(provider_with_env, check=False, created=1, moved=[])
+        assert "dhcp_lease_check" not in result

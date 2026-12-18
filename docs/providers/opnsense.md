@@ -181,6 +181,15 @@ opnsense:
             auto_collect: true   # routers and DNS servers become 192.0.2.1 (opt1's static address)
 ```
 
+A subnet whose `subnet` CIDR changes is a delete plus an add on the same `interface`. The plan then lists the live leases and reservations on the old subnet (#2000). Two more keys and one check belong to it:
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `valid_lifetime` | Kea default, 4000 s | The old subnet's value is the time its clients keep the old address. |
+| `restart_guests_on_renumber` | `false` | On the new subnet entry: reboot the Proxmox guests that held a lease on the old subnet and have a Kea reservation (pool-only clients are not restarted), and wait up to 300 s for their reservations. Not sent to the box. |
+
+After an apply that changed Kea DHCPv4 subnets or reservations, the active leases are compared with the reservations and a mismatch is reported in the warnings panel. See [DHCP hosts on a renumbered subnet](../guides/renumbering.md#dhcp-hosts-on-a-renumbered-subnet).
+
 ### Changing the management address
 
 An update that changes only the static IPv4 or IPv6 address or prefix of an interface goes through the controller's `setAddress` action (#1903, #1908). It works on `lan`, `wan` and `optN`, writes only `ipaddr`/`subnet` or only `ipaddrv6`/`subnetv6` (one stack per call), and keeps every other field. Any other update still uses `setItem`.
@@ -318,7 +327,7 @@ After a migration, plan and apply with `--add-only` until the YAML describes the
 
 ## Finalization Hooks
 
-After an apply, the runner makes one reconfigure call per service whose components changed, however many of its types changed. The hook keys (`OPNsenseProvider.get_finalization_hooks`) are `kea_reconfigure`, `unbound_reconfigure`, `radvd_reconfigure`, `cron_reconfigure`, `openvpn_reconfigure`, `tunables_reconfigure`, `interfaces_settings_reconfigure`, `syslog_reconfigure`, `hasync_reconfigure`, `source_nat_apply`, `hostdiscovery_reconfigure`, `acmeclient_reconfigure`, `tailscale_reconfigure` and `monit_reconfigure`. A hook that fails fails the apply.
+After an apply, the runner makes one reconfigure call per service whose components changed, however many of its types changed. The hook keys (`OPNsenseProvider.get_finalization_hooks`) are `kea_reconfigure`, `unbound_reconfigure`, `radvd_reconfigure`, `cron_reconfigure`, `openvpn_reconfigure`, `tunables_reconfigure`, `interfaces_settings_reconfigure`, `syslog_reconfigure`, `hasync_reconfigure`, `source_nat_apply`, `hostdiscovery_reconfigure`, `acmeclient_reconfigure`, `tailscale_reconfigure` and `monit_reconfigure`. A hook that fails fails the apply. Kea is reconfigured once per apply, after the last Kea write, so it keeps serving its old configuration until then (#2000).
 
 ## HA Sync After Apply
 
@@ -440,6 +449,8 @@ During `infra plan` (and so `infra apply`) and `infra doctor`, the box's OPNsens
 ```bash
 foundry infra doctor --env <env> -P opnsense
 ```
+
+After an apply that changed Kea DHCPv4 subnets or reservations, the active leases (`kea/leases4/search`) are compared with the reservations, and a client that holds an address other than its reservation is reported as a warning (#2000).
 
 The check tests connectivity to the API (`validate_connectivity`), that referenced OPNsense resources exist, and the endpoint support described above (`validate_references`).
 
