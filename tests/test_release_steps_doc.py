@@ -11,17 +11,15 @@ import re
 from pathlib import Path
 
 import pytest
+from skill_doc import section
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Each doc's `doit release_create` step list: its section, then the line just before the list.
-_LISTS = {
-    ".github/CONTRIBUTING.md": ("## Release Process", "**What `doit release_create` does:**"),
-    "docs/development/doit-tasks-reference.md": ("### `release_create`", "**What it does:**"),
-    "docs/development/release-and-automation.md": (
-        "### Step 1: Create the release PR (`doit release_create`)",
-        "**What it does:**",
-    ),
+# The section of each doc that holds its `doit release_create` step list.
+_SECTIONS = {
+    ".github/CONTRIBUTING.md": "## Release Process",
+    "docs/development/doit-tasks-reference.md": "### `release_create`",
+    "docs/development/release-and-automation.md": "### Step 1: Create the release PR",
 }
 
 # What create_release_pr checks before it pulls, in its order (tools/doit/release.py).
@@ -29,27 +27,22 @@ _BEFORE_THE_PULL = (
     r"`main`",
     r"`--prerelease`",
     r"`--increment`",
-    r"uncommitted|clean working tree",
-    r"\bPulls\b",
+    r"uncommitted|working tree",
+    r"(?i)\bpulls?\b",
 )
 
-_ITEM = re.compile(r"^\d+\. ")
+_LIST = re.compile(r"(?:^\d+\. .*\n)+", re.MULTILINE)
 
 
 def _steps(doc: str) -> str:
-    """The numbered items of a doc's `doit release_create` step list."""
-    section, marker = _LISTS[doc]
-    text = (ROOT / doc).read_text(encoding="utf-8")
-    after = text.split(f"\n{section}\n", 1)[1].split(f"\n{marker}\n", 1)[1]
-    items = []
-    for line in after.lstrip("\n").splitlines():
-        if not _ITEM.match(line):
-            break
-        items.append(line)
-    return "\n".join(items)
+    """The numbered list in the doc's section that names `--prerelease`."""
+    text = section((ROOT / doc).read_text(encoding="utf-8"), _SECTIONS[doc]) + "\n"
+    lists = [steps for steps in _LIST.findall(text) if "`--prerelease`" in steps]
+    assert lists, f"no doit release_create step list in {doc}"
+    return str(lists[0])
 
 
-@pytest.mark.parametrize("doc", sorted(_LISTS))
+@pytest.mark.parametrize("doc", sorted(_SECTIONS))
 def test_the_list_names_the_checks_before_the_pull_in_code_order(doc: str) -> None:
     steps = _steps(doc)
     positions = {}

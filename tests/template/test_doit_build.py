@@ -15,6 +15,7 @@ nothing from an index, and nothing reaches the network or a real `gh`.
 from __future__ import annotations
 
 import subprocess
+import sys
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -513,3 +514,194 @@ class TestPublish:
         monkeypatch.setenv("PYPI_TOKEN", "t")
         ok, _ = self._run(monkeypatch, returncode=1)
         assert ok is False
+
+
+def _git_ok(cwd: Path, *args: str) -> str:
+    """Run git in a scratch repo with a local identity and signing off."""
+    return subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "tag.gpgsign=false",
+            *args,
+        ],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+
+
+class TestPublishPreparesBuild:
+    """The first ``package_publish`` action checks the tree and rebuilds ``dist/`` (#1457)."""
+
+    @staticmethod
+    def _repo(tmp_path: Path, tag_format: str | None = "v$version") -> Path:
+        _git_ok(tmp_path, "init", "-b", "main")
+        lines = '[project]\nname = "x"\n'
+        if tag_format is not None:
+            lines += f'[tool.commitizen]\ntag_format = "{tag_format}"\n'
+        (tmp_path / "pyproject.toml").write_text(lines, encoding="utf-8")
+        (tmp_path / ".gitignore").write_text("dist/\n", encoding="utf-8")
+        _git_ok(tmp_path, "add", ".")
+        _git_ok(tmp_path, "commit", "-m", "init")
+        return tmp_path
+
+    @staticmethod
+    def _prepare(
+        monkeypatch: pytest.MonkeyPatch, root: Path, build_rc: int = 0
+    ) -> tuple[bool, list[list[str]]]:
+        """Run the action in ``root`` with ``uv build`` faked; real git runs."""
+        builds: list[list[str]] = []
+        real_run = subprocess.run
+
+        def fake_run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            if argv[:2] == ["uv", "build"]:
+                builds.append(argv)
+                return subprocess.CompletedProcess(argv, build_rc)
+            return real_run(argv, capture_output=True, text=True, check=False)
+
+        monkeypatch.chdir(root)
+        monkeypatch.setattr(build_mod.subprocess, "run", fake_run)
+        action = build_mod.task_package_publish()["actions"][0]
+        assert callable(action)
+        return action(), builds
+
+    def test_clean_tagged_tree_builds(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = self._repo(tmp_path)
+        _git_ok(root, "tag", "v1.2.3")
+        ok, builds = self._prepare(monkeypatch, root)
+        assert ok is True
+        assert builds == [["uv", "build"]]
+
+    def test_dirty_tree_refused(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        root = self._repo(tmp_path)
+        _git_ok(root, "tag", "v1.2.3")
+        (root / "new.txt").write_text("x", encoding="utf-8")
+        ok, builds = self._prepare(monkeypatch, root)
+        assert ok is False
+        assert builds == []
+
+    def test_no_tag_refused(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        root = self._repo(tmp_path)
+        ok, builds = self._prepare(monkeypatch, root)
+        assert ok is False
+        assert builds == []
+
+    def test_tag_on_other_commit_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = self._repo(tmp_path)
+        _git_ok(root, "tag", "v1.2.3")
+        (root / "more.txt").write_text("x", encoding="utf-8")
+        _git_ok(root, "add", ".")
+        _git_ok(root, "commit", "-m", "later")
+        ok, _ = self._prepare(monkeypatch, root)
+        assert ok is False
+
+    def test_custom_tag_format_accepted_and_other_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = self._repo(tmp_path, tag_format="rel-${version}")
+        _git_ok(root, "tag", "v1.2.3")
+        ok, builds = self._prepare(monkeypatch, root)
+        assert ok is False
+        assert builds == []
+        _git_ok(root, "tag", "rel-1.2.3")
+        ok, builds = self._prepare(monkeypatch, root)
+        assert ok is True
+        assert builds == [["uv", "build"]]
+
+    def test_default_tag_format_is_bare_version(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = self._repo(tmp_path, tag_format=None)
+        _git_ok(root, "tag", "v1.2.3")
+        ok, _ = self._prepare(monkeypatch, root)
+        assert ok is False
+        _git_ok(root, "tag", "1.2.3")
+        ok, _ = self._prepare(monkeypatch, root)
+        assert ok is True
+
+    def test_non_version_tag_refused(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        root = self._repo(tmp_path)
+        _git_ok(root, "tag", "vnext")
+        ok, _ = self._prepare(monkeypatch, root)
+        assert ok is False
+
+    def test_tag_regex_placeholders(self) -> None:
+        pattern = build_mod._tag_regex("v$major.$minor.$patch")
+        assert pattern.fullmatch("v1.2.3")
+        assert not pattern.fullmatch("1.2.3")
+        assert build_mod._tag_regex("v${version}").fullmatch("v1.0.0rc1")
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="creating a symlink needs POSIX privileges")
+    def test_symlink_dist_refused(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        root = self._repo(tmp_path)
+        _git_ok(root, "tag", "v1.2.3")
+        target = tmp_path.parent / f"{tmp_path.name}-elsewhere"
+        target.mkdir()
+        (target / "keep.txt").write_text("keep", encoding="utf-8")
+        (root / "dist").symlink_to(target, target_is_directory=True)
+        ok, builds = self._prepare(monkeypatch, root)
+        assert ok is False
+        assert builds == []
+        assert (target / "keep.txt").exists()
+
+    def test_stale_dist_content_removed_dir_kept(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = self._repo(tmp_path)
+        _git_ok(root, "tag", "v1.2.3")
+        dist = root / "dist"
+        (dist / "sub").mkdir(parents=True)
+        (dist / "old-0.1.0.tar.gz").write_text("old", encoding="utf-8")
+        (dist / "sub" / "f").write_text("old", encoding="utf-8")
+        ok, _ = self._prepare(monkeypatch, root)
+        assert ok is True
+        assert dist.is_dir()
+        assert list(dist.iterdir()) == []
+
+    def test_missing_dist_is_created(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        root = self._repo(tmp_path)
+        _git_ok(root, "tag", "v1.2.3")
+        ok, _ = self._prepare(monkeypatch, root)
+        assert ok is True
+        assert (root / "dist").is_dir()
+
+    def test_build_failure_returns_false(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = self._repo(tmp_path)
+        _git_ok(root, "tag", "v1.2.3")
+        ok, builds = self._prepare(monkeypatch, root, build_rc=1)
+        assert ok is False
+        assert builds == [["uv", "build"]]
+
+    def test_doit_skips_publish_after_failed_first_action(self, tmp_path: Path) -> None:
+        """A real doit run: a falsy first python-action stops the second."""
+        marker = tmp_path / "second-ran"
+        (tmp_path / "dodo.py").write_text(
+            "from pathlib import Path\n"
+            "def first():\n    return False\n"
+            f"def second():\n    Path({str(marker)!r}).write_text('x')\n    return True\n"
+            "def task_demo():\n    return {'actions': [first, second]}\n",
+            encoding="utf-8",
+        )
+        result = subprocess.run(
+            [sys.executable, "-m", "doit", "demo"],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode != 0
+        assert not marker.exists()

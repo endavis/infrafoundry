@@ -175,10 +175,12 @@ class TestSyncActionsPolicy:
         console, buf = _console()
         assert sync_actions_policy(dry_run=True, console=console, root=root) == "created"
         assert "would create" in buf.getvalue()
+        assert "would send: POST repos/{owner}/{repo}/actions/policies {" in buf.getvalue()
         _wire(mock_subprocess, [{"id": 3, "name": ACTIONS_POLICY_NAME, "enforcement": "disabled"}])
         console, buf = _console()
         assert sync_actions_policy(dry_run=True, console=console, root=root) == "updated"
         assert "would update" in buf.getvalue()
+        assert "would send: PUT repos/{owner}/{repo}/actions/policies/3 {" in buf.getvalue()
         assert _writes(mock_subprocess) == []
 
     def test_skipped_without_workflows(self, tmp_path: Path, mock_subprocess: MagicMock) -> None:

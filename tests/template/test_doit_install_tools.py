@@ -8,6 +8,7 @@ import sys
 import tarfile
 import tempfile
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -189,10 +190,12 @@ class TestDownloadGithubReleaseBinary:
         )
 
         assert result == dest
-        mock_urlretrieve.assert_called_once_with(
-            "https://github.com/owner/repo/releases/download/v1.2.3/mytool.linux-amd64",
-            dest,
-        )
+        mock_urlretrieve.assert_called_once()
+        url, temp_target = mock_urlretrieve.call_args.args
+        assert url == "https://github.com/owner/repo/releases/download/v1.2.3/mytool.linux-amd64"
+        # The download goes to a temporary file beside the final path, never to it.
+        assert temp_target != dest
+        assert temp_target.parent == tmp_path
 
     @patch("tools.doit.install_tools.get_install_dir")
     @patch("tools.doit.install_tools.urllib.request.urlretrieve")
@@ -214,9 +217,8 @@ class TestDownloadGithubReleaseBinary:
             dest_name="tool",
         )
 
-        mock_urlretrieve.assert_called_once_with(
-            "https://github.com/owner/repo/releases/download/v3.0.0/tool-v3.0.0-linux-amd64",
-            dest,
+        assert mock_urlretrieve.call_args.args[0] == (
+            "https://github.com/owner/repo/releases/download/v3.0.0/tool-v3.0.0-linux-amd64"
         )
 
     @pytest.mark.skipif(
@@ -1367,3 +1369,211 @@ class TestDownloadIntegrity:
             )
 
         assert not (install_dir / "tool").exists()
+
+
+def _fake_download(payload: bytes) -> Callable[[str, Path], None]:
+    """Return a urlretrieve stand-in that writes *payload* to the target path."""
+
+    def _retrieve(url: str, target: Path) -> None:
+        Path(target).write_bytes(payload)
+
+    return _retrieve
+
+
+def _zip_bytes(tmp_path: Path, member: str, payload: bytes) -> bytes:
+    archive = tmp_path / "built.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr(member, payload)
+        zf.writestr("gh_1.0.0_macOS_arm64/LICENSE", b"license")
+    return archive.read_bytes()
+
+
+def _tar_bytes(tmp_path: Path, member: str, payload: bytes) -> bytes:
+    source = tmp_path / "member-source"
+    source.write_bytes(payload)
+    archive = tmp_path / "built.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(source, arcname=member)
+    return archive.read_bytes()
+
+
+class TestInstallGhUrls:
+    """``install_gh`` asks for the published file on every platform and arch (#1468)."""
+
+    @pytest.mark.parametrize(
+        ("system", "machine", "expected_arch", "expected_name"),
+        [
+            ("Linux", "x86_64", "amd64", "gh_2.0.0_linux_amd64.tar.gz"),
+            ("Linux", "aarch64", "arm64", "gh_2.0.0_linux_arm64.tar.gz"),
+            ("Darwin", "x86_64", "amd64", "gh_2.0.0_macOS_amd64.zip"),
+            ("Darwin", "arm64", "arm64", "gh_2.0.0_macOS_arm64.zip"),
+        ],
+    )
+    def test_requests_published_file_name(
+        self,
+        system: str,
+        machine: str,
+        expected_arch: str,
+        expected_name: str,
+        tmp_path: Path,
+    ) -> None:
+        from tools.doit.install import task_install_gh
+
+        action = task_install_gh()["actions"][0]
+        with (
+            patch("tools.doit.install_tools.shutil.which", return_value=None),
+            patch("tools.doit.install_tools.get_latest_github_release", return_value="2.0.0"),
+            patch("tools.doit.install_tools.platform.system", return_value=system),
+            patch("tools.doit.install_tools.platform.machine", return_value=machine),
+            patch("tools.doit.install_tools.get_install_dir", return_value=tmp_path),
+            patch("tools.doit.install_tools.download_and_extract_archive") as mock_extract,
+        ):
+            action()
+
+        url, binaries, dest_dir, sha = mock_extract.call_args.args
+        assert url == f"https://github.com/cli/cli/releases/download/v2.0.0/{expected_name}"
+        assert expected_arch in url
+        assert binaries == ["gh"]
+        assert dest_dir == tmp_path
+        assert sha is None
+
+
+class TestAtomicReplacement:
+    """A failed download or digest leaves the version installed before untouched (#1468)."""
+
+    @staticmethod
+    def _leftovers(directory: Path, keep: str) -> list[str]:
+        return sorted(p.name for p in directory.iterdir() if p.name != keep)
+
+    @patch("tools.doit.install_tools.get_install_dir")
+    def test_success_replaces_old_file(self, mock_dir: MagicMock, tmp_path: Path) -> None:
+        mock_dir.return_value = tmp_path
+        (tmp_path / "tool").write_bytes(b"old")
+        payload = b"new binary"
+
+        with patch(
+            "tools.doit.install_tools.urllib.request.urlretrieve",
+            side_effect=_fake_download(payload),
+        ):
+            result = download_github_release_binary(
+                "o/r", "1.0.0", "tool-linux", "tool", sha256=hashlib.sha256(payload).hexdigest()
+            )
+
+        assert result.read_bytes() == payload
+        assert self._leftovers(tmp_path, "tool") == []
+        if sys.platform != "win32":
+            assert result.stat().st_mode & 0o755 == 0o755
+
+    @patch("tools.doit.install_tools.get_install_dir")
+    def test_failed_digest_keeps_old_bytes(self, mock_dir: MagicMock, tmp_path: Path) -> None:
+        mock_dir.return_value = tmp_path
+        (tmp_path / "tool").write_bytes(b"old")
+
+        with (
+            patch(
+                "tools.doit.install_tools.urllib.request.urlretrieve",
+                side_effect=_fake_download(b"tampered"),
+            ),
+            pytest.raises(IntegrityError),
+        ):
+            download_github_release_binary("o/r", "1.0.0", "tool-linux", "tool", sha256="0" * 64)
+
+        assert (tmp_path / "tool").read_bytes() == b"old"
+        assert self._leftovers(tmp_path, "tool") == []
+
+    @patch("tools.doit.install_tools.get_install_dir")
+    def test_failed_download_keeps_old_bytes(self, mock_dir: MagicMock, tmp_path: Path) -> None:
+        mock_dir.return_value = tmp_path
+        (tmp_path / "tool").write_bytes(b"old")
+
+        def _partial(url: str, target: Path) -> None:
+            Path(target).write_bytes(b"par")
+            raise OSError("connection reset")
+
+        with (
+            patch("tools.doit.install_tools.urllib.request.urlretrieve", side_effect=_partial),
+            pytest.raises(OSError, match="connection reset"),
+        ):
+            download_github_release_binary("o/r", "1.0.0", "tool-linux", "tool", sha256=None)
+
+        assert (tmp_path / "tool").read_bytes() == b"old"
+        assert self._leftovers(tmp_path, "tool") == []
+
+    @pytest.mark.parametrize("kind", ["zip", "tar"])
+    def test_archive_success_replaces_old_file(self, kind: str, tmp_path: Path) -> None:
+        dest = tmp_path / "bin"
+        dest.mkdir()
+        (dest / "gh").write_bytes(b"old")
+        member = "gh_1.0.0_macOS_arm64/bin/gh"
+        build = tmp_path / "build"
+        build.mkdir()
+        data = (
+            _zip_bytes(build, member, b"new gh")
+            if kind == "zip"
+            else _tar_bytes(build, member, b"new gh")
+        )
+        url = "https://github.com/cli/cli/releases/download/v1.0.0/gh_1.0.0_x." + (
+            "zip" if kind == "zip" else "tar.gz"
+        )
+
+        with patch(
+            "tools.doit.install_tools.urllib.request.urlretrieve",
+            side_effect=_fake_download(data),
+        ):
+            result = download_and_extract_archive(
+                url, ["gh"], dest, hashlib.sha256(data).hexdigest()
+            )
+
+        assert result == [dest / "gh"]
+        assert (dest / "gh").read_bytes() == b"new gh"
+        assert self._leftovers(dest, "gh") == []
+        if sys.platform != "win32":
+            assert (dest / "gh").stat().st_mode & 0o755 == 0o755
+
+    @pytest.mark.parametrize("kind", ["zip", "tar"])
+    def test_archive_failed_digest_keeps_old_bytes(self, kind: str, tmp_path: Path) -> None:
+        dest = tmp_path / "bin"
+        dest.mkdir()
+        (dest / "gh").write_bytes(b"old")
+        build = tmp_path / "build"
+        build.mkdir()
+        data = (
+            _zip_bytes(build, "x/bin/gh", b"new gh")
+            if kind == "zip"
+            else _tar_bytes(build, "x/bin/gh", b"new gh")
+        )
+        url = "https://github.com/cli/cli/releases/download/v1.0.0/gh." + (
+            "zip" if kind == "zip" else "tar.gz"
+        )
+
+        with (
+            patch(
+                "tools.doit.install_tools.urllib.request.urlretrieve",
+                side_effect=_fake_download(data),
+            ),
+            pytest.raises(IntegrityError),
+        ):
+            download_and_extract_archive(url, ["gh"], dest, "0" * 64)
+
+        assert (dest / "gh").read_bytes() == b"old"
+        assert self._leftovers(dest, "gh") == []
+
+    def test_archive_missing_member_keeps_old_bytes(self, tmp_path: Path) -> None:
+        dest = tmp_path / "bin"
+        dest.mkdir()
+        (dest / "gh").write_bytes(b"old")
+        build = tmp_path / "build"
+        build.mkdir()
+        data = _zip_bytes(build, "x/bin/other", b"not gh")
+
+        with (
+            patch(
+                "tools.doit.install_tools.urllib.request.urlretrieve",
+                side_effect=_fake_download(data),
+            ),
+            pytest.raises(RuntimeError, match="not found in archive"),
+        ):
+            download_and_extract_archive("https://github.com/o/r/a.zip", ["gh"], dest)
+
+        assert (dest / "gh").read_bytes() == b"old"
+        assert self._leftovers(dest, "gh") == []

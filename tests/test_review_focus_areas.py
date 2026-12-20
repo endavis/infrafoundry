@@ -18,8 +18,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DOC = REPO_ROOT / "docs" / "development" / "ai" / "review-focus-areas.md"
 
 # The four focus areas the pointer sentence in every review/adversarial-review surface
-# names verbatim: `errors`, `tests`, `types`, `comments` (tests/test_cross_agent_contract.py's
-# REVIEW_FOCUS_AREAS_SENTENCE). Each must be its own `##` section.
+# names: `errors`, `tests`, `types`, `comments` (checked in
+# tests/test_cross_agent_contract.py). Each must be its own `##` section.
 FOCUS_AREAS = ("errors", "tests", "types", "comments")
 
 _SECTION_RE = re.compile(r"^## (.+)$", re.MULTILINE)

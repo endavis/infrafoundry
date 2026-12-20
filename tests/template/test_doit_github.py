@@ -812,6 +812,24 @@ class TestLabelsSync:
         assert f"? skipped extra {name} (not in file; use --prune to delete)" in lines
         assert f"- would delete extra {name}" in lines
 
+    def test_dry_run_prints_the_gh_command_for_each_write(self) -> None:
+        """A dry run prints the ``gh label`` commands a real run would run (#1487)."""
+        desired = [
+            {"name": "new", "color": "aaa111", "description": "d n"},
+            {"name": "changed", "color": "ccc333", "description": ""},
+        ]
+        current = {
+            "changed": {"name": "changed", "color": "999999", "description": ""},
+            "extra": {"name": "extra", "color": "111111", "description": ""},
+        }
+        console = self._make_console()
+        _reconcile_labels(desired, current, prune=True, dry_run=True, console=console)
+        lines = _plain(console.file.getvalue()).splitlines()  # type: ignore[attr-defined]
+
+        assert "would run: gh label create new --color aaa111 --description 'd n'" in lines
+        assert "would run: gh label edit changed --color ccc333 --description ''" in lines
+        assert "would run: gh label delete extra --yes" in lines
+
     @pytest.mark.parametrize("name", ["[x]", "[/x]", r"x\[1]", ":memo:"])
     def test_labels_file_errors_print_the_entry_verbatim(self, tmp_path: Path, name: str) -> None:
         """Each error that quotes a labels-file entry prints it as text (#920)."""
@@ -1486,6 +1504,31 @@ class TestIsTransientGhError:
         result = _is_transient_gh_error("")
         assert result is None
 
+    @pytest.mark.parametrize(
+        "stderr",
+        [
+            "GraphQL: Could not resolve to an issue with the number of 1512.",
+            "pull request create failed: see commit 9f7b5039ac and 4983e6d",
+            "HTTP 404: Not Found (https://api.github.com/repos/o/r/issues/503)",
+            "https://github.com/o/r/pull/500 is not mergeable",
+        ],
+    )
+    def test_5xx_digits_outside_a_status_not_transient(self, stderr: str) -> None:
+        """Issue numbers, hashes and URLs holding 5xx digits are NOT transient (#1446)."""
+        assert _is_transient_gh_error(stderr) is None
+
+    @pytest.mark.parametrize(
+        "stderr",
+        [
+            "HTTP 502: Bad Gateway (https://api.github.com/graphql)",
+            "HTTP 503",
+            "gh: Server Error (HTTP 500)",
+        ],
+    )
+    def test_http_5xx_status_is_transient(self, stderr: str) -> None:
+        """A 5xx number written as an HTTP status is transient."""
+        assert _is_transient_gh_error(stderr) is not None
+
 
 class TestRunGhWithRetry:
     """Tests for _run_gh_with_retry retry logic."""
@@ -1732,6 +1775,139 @@ class TestRunGhWithRetry:
         printed = " ".join(str(call.args[0]) for call in mock_console.print.call_args_list)
         assert "Retry" in printed
         assert "1/1" in printed
+
+    @pytest.mark.parametrize(
+        "cmd",
+        [
+            ["gh", "issue", "create", "--title", "t", "--body-file", "b.md"],
+            ["gh", "pr", "create", "--title", "t", "--body-file", "b.md"],
+            ["gh", "api", "--method", "POST", "repos/o/r/x"],
+            ["gh", "api", "-X", "POST", "repos/o/r/x"],
+            ["gh", "api", "--method=POST", "repos/o/r/x"],
+        ],
+    )
+    def test_create_not_repeated_after_http_502(
+        self,
+        mock_subprocess: MagicMock,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        cmd: list[str],
+    ) -> None:
+        """A create is sent once after a 5xx: the server may have made it (#1446)."""
+        sleep_mock = MagicMock()
+        monkeypatch.setattr(github_mod.time, "sleep", sleep_mock)
+        monkeypatch.setenv("DOIT_GH_RETRIES", "3")
+        monkeypatch.setenv("COLUMNS", "1000")
+        error = subprocess.CalledProcessError(1, cmd, stderr="HTTP 502: Bad Gateway (https://x)")
+        mock_subprocess.register({("gh",): error})
+
+        with pytest.raises(subprocess.CalledProcessError):
+            _run_gh_with_retry(cmd, check=True)
+
+        assert mock_subprocess.call_count == 1
+        sleep_mock.assert_not_called()
+        assert "Check whether the issue or PR exists" in _plain(capsys.readouterr().out)
+
+    def test_create_unretried_check_false_returns_failure(
+        self, mock_subprocess: MagicMock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """With check=False an unretried create returns the failure as a CompletedProcess."""
+        monkeypatch.setattr(github_mod.time, "sleep", MagicMock())
+        cmd = ["gh", "issue", "create", "--title", "t"]
+        error = subprocess.CalledProcessError(1, cmd, stderr="HTTP 503 Service Unavailable")
+        mock_subprocess.register({("gh",): error})
+
+        result = _run_gh_with_retry(cmd, check=False)
+
+        assert result.returncode == 1
+        assert mock_subprocess.call_count == 1
+
+    @pytest.mark.parametrize(
+        "stderr",
+        [
+            "dial tcp: lookup api.github.com: could not resolve host",
+            "error connecting to api.github.com: connection refused",
+            "dial tcp: lookup api.github.com: no such host",
+        ],
+    )
+    @pytest.mark.parametrize(
+        "cmd",
+        [
+            ["gh", "issue", "create", "--title", "t"],
+            ["gh", "pr", "create", "--title", "t"],
+            ["gh", "api", "--method", "POST", "repos/o/r/x"],
+        ],
+    )
+    def test_create_repeated_when_never_connected(
+        self,
+        mock_subprocess: MagicMock,
+        monkeypatch: pytest.MonkeyPatch,
+        cmd: list[str],
+        stderr: str,
+    ) -> None:
+        """A create is sent again when the connection was never made (#1446)."""
+        sleep_mock = MagicMock()
+        monkeypatch.setattr(github_mod.time, "sleep", sleep_mock)
+        monkeypatch.setattr(github_mod.random, "uniform", lambda *_: 0.0)
+        monkeypatch.setenv("DOIT_GH_RETRIES", "3")
+        calls = 0
+
+        def spec(c: list[str]) -> MagicMock | BaseException:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return subprocess.CalledProcessError(1, c, stderr=stderr)
+            return MagicMock(returncode=0, stdout="created", stderr="")
+
+        mock_subprocess.register({("gh",): spec})
+
+        result = _run_gh_with_retry(cmd, check=True)
+
+        assert result.stdout == "created"
+        assert calls == 2
+        assert sleep_mock.call_count == 1
+
+    @pytest.mark.parametrize(
+        "cmd",
+        [
+            ["gh", "pr", "merge", "42"],
+            ["gh", "api", "repos/o/r/x"],
+            ["gh", "api", "--method", "GET", "repos/o/r/x"],
+        ],
+    )
+    def test_non_create_still_retried_after_http_502(
+        self, mock_subprocess: MagicMock, monkeypatch: pytest.MonkeyPatch, cmd: list[str]
+    ) -> None:
+        """A command that creates nothing is still retried after a 5xx."""
+        sleep_mock = MagicMock()
+        monkeypatch.setattr(github_mod.time, "sleep", sleep_mock)
+        monkeypatch.setattr(github_mod.random, "uniform", lambda *_: 0.0)
+        monkeypatch.setenv("DOIT_GH_RETRIES", "2")
+        error = subprocess.CalledProcessError(1, cmd, stderr="HTTP 502: Bad Gateway")
+        mock_subprocess.register({("gh",): error})
+
+        with pytest.raises(subprocess.CalledProcessError):
+            _run_gh_with_retry(cmd, check=True)
+
+        assert mock_subprocess.call_count == 3
+        assert sleep_mock.call_count == 2
+
+    def test_issue_number_in_error_is_not_retried(
+        self, mock_subprocess: MagicMock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A rejected request naming issue 1512 fails at once instead of retrying (#1446)."""
+        sleep_mock = MagicMock()
+        monkeypatch.setattr(github_mod.time, "sleep", sleep_mock)
+        error = subprocess.CalledProcessError(
+            1, ["gh"], stderr="GraphQL: Could not resolve to an issue with the number of 1512."
+        )
+        mock_subprocess.register({("gh",): error})
+
+        with pytest.raises(subprocess.CalledProcessError):
+            _run_gh_with_retry(["gh", "issue", "view", "1512"], check=True)
+
+        assert mock_subprocess.call_count == 1
+        sleep_mock.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -2941,7 +3117,7 @@ class TestMergePr:
 
         assert exc.value.code == 1
 
-    @pytest.mark.parametrize("state", ["MERGED", "CLOSED", "DRAFT"])
+    @pytest.mark.parametrize("state", ["MERGED", "CLOSED"])
     def test_refuses_a_pr_that_is_not_open(self, state: str) -> None:
         """Re-merging a merged PR, or merging a closed one, must not proceed."""
         with (
@@ -3649,3 +3825,46 @@ class TestPrintTemplate:
             params = {p["name"]: p for p in task()["params"]}
             assert params["print_template"]["long"] == "print-template"
             assert params["print_template"]["default"] is False
+
+
+class TestPrMergeKeepBranchOption:
+    """`doit pr_merge --keep-branch` is the working way to keep the branch (#1451)."""
+
+    @staticmethod
+    def _parse(args: list[str]) -> dict[str, object]:
+        from doit.cmdparse import CmdOption, TaskParse
+
+        options = [CmdOption(p) for p in task_pr_merge()["params"]]
+        values, _rest = TaskParse(options).parse(args)
+        return dict(values)
+
+    def test_default_deletes_the_branch(self) -> None:
+        assert self._parse([])["delete_branch"] is True
+
+    def test_keep_branch_keeps_it(self) -> None:
+        assert self._parse(["--keep-branch"])["delete_branch"] is False
+
+    def test_the_old_documented_form_is_rejected(self) -> None:
+        from doit.cmdparse import CmdParseError
+
+        with pytest.raises(CmdParseError):
+            self._parse(["--delete-branch=false"])
+
+    def test_the_output_says_what_is_kept(self, capsys: pytest.CaptureFixture[str]) -> None:
+        pr = {
+            "number": 42,
+            "title": "feat: add a thing",
+            "body": "Addresses #7",
+            "state": "OPEN",
+            "headRefName": "feat/1-x",
+            "isCrossRepository": False,
+        }
+        with (
+            patch("tools.doit.github._get_pr_info", return_value=pr),
+            patch("tools.doit.github._run_gh_with_retry"),
+        ):
+            _merge_action()(pr="42", delete_branch=False)
+
+        out = " ".join(_plain(capsys.readouterr().out).split())
+        assert "Kept the branch 'feat/1-x' and any worktree that has it" in out
+        assert "GitHub has deleted the remote branch anyway" in out

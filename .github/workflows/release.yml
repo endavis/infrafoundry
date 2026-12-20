@@ -11,8 +11,31 @@ permissions:
   id-token: write
 
 jobs:
+  # Fails any run that is not for a release tag, so a manual run from a branch
+  # cannot publish (#1442). The values reach the script through env:, never
+  # through ${{ }} in the script.
+  guard:
+    name: Require a release tag
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Require a tag named vX.Y.Z
+        shell: bash
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [[ "$REF_TYPE" == "tag" && "$REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Release tag: $REF_NAME"
+            exit 0
+          fi
+          echo "::error::Release runs only for a tag named vX.Y.Z; this run is for the $REF_TYPE '$REF_NAME'."
+          echo "To start a release, push the tag (doit release_tag), or run this workflow again with the tag chosen as its ref."
+          exit 1
+
   test:
     name: Run CI checks
+    needs: guard
     uses: ./.github/workflows/ci.yml
 
   build:
@@ -69,11 +92,20 @@ jobs:
       - name: Install security extras for SBOM generation
         run: uv sync --extra security
 
-      - name: Generate SBOM (JSON)
-        run: uv run cyclonedx-py environment --of JSON -o dist/sbom.json
-
-      - name: Generate SBOM (XML)
-        run: uv run cyclonedx-py environment --of XML -o dist/sbom.xml
+      # The SBOM describes the built wheel and its runtime dependencies, read
+      # from a scratch environment holding only the wheel. Reading the build
+      # environment would list the dev and security tools as dependencies of
+      # the package (#1459).
+      - name: Generate SBOM (JSON and XML)
+        shell: bash
+        run: |
+          sbom_env="${RUNNER_TEMP}/sbom-env"
+          uv venv --python "$UV_PYTHON" "$sbom_env"
+          uv pip install --python "${sbom_env}/bin/python" dist/*.whl
+          for fmt in JSON XML; do
+            uv run cyclonedx-py environment --pyproject pyproject.toml --mc-type library \
+              --of "$fmt" -o "dist/sbom.${fmt,,}" "${sbom_env}/bin/python"
+          done
 
       # Split into two artifacts: ``dist`` for twine (wheels + sdist only)
       # and ``sbom`` for the GitHub release. Mixing SBOM files into the
