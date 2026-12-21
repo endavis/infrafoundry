@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797861381710,
+  "lastUpdate": 1797861723946,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -14064,6 +14064,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00000493646818005001",
             "extra": "mean: 75.91766334621664 usec\nrounds: 14255"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4555ffcbb85a07cf19868bb2963683d423b88091",
+          "message": "fix: select the esxi ovf vm by its exact name (merges PR #2072, addresses #2036)\n\nThe OVF deployment found its VM with a substring grep over the inventory, so\nthe lookup for \"web\" also matched \"web-2\". It did so when it set MAC\naddresses, powered the VM on, and powered it off and destroyed it.\n\nA small script on the host now collects the candidates from the inventory and\ncompares the name in each VM's own summary record with the configured name as\nplain text. It acts only when exactly one VM matches. With no match, or more\nthan one, the provisioner fails and touches no VM. Names with spaces, quotes,\nbrackets and regex characters work, and the name is escaped in the generated\nTerraform.\n\nThe MAC addresses are set in the same script. A failed step now fails the\ndeployment instead of being ignored.\n\nAddresses #2036\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T14:01:04Z",
+          "tree_id": "60867b13497671b169d195cfa53d739996e4b4d9",
+          "url": "https://github.com/endavis/infrafoundry/commit/4555ffcbb85a07cf19868bb2963683d423b88091"
+        },
+        "date": 1797861722342,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 46.10727553874033,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0002366244635466934",
+            "extra": "mean: 21.68855106521699 msec\nrounds: 46"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6223.232672137871,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000012073808471987763",
+            "extra": "mean: 160.6881909585536 usec\nrounds: 6614"
           }
         ]
       }
