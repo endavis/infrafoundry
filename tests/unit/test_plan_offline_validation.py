@@ -203,15 +203,56 @@ def test_dry_run_still_validates() -> None:
         h.plan(dry_run=True)
 
 
-def test_validator_crash_becomes_warning_and_plan_continues() -> None:
+def test_validator_crash_becomes_error_and_blocks_plan() -> None:
     provider = _offline_provider(None)
     provider.crash = RuntimeError("boom")
     h = _Harness({"proxmox": provider}, {"proxmox": [_res("vm1")]})
 
-    result = h.plan()
+    with pytest.raises(ConfigValidationError):
+        h.plan()
 
     assert "Offline validation of proxmox crashed: RuntimeError: boom" in h.text
-    assert "proxmox" in result
+    h.state.get_managed_resources.assert_not_called()
+
+
+def test_offline_crash_report_is_an_error_without_the_credential() -> None:
+    provider = _offline_provider(None)
+    provider.crash = RuntimeError("GET https://user:hunter2pass@host.example.com/api failed")
+    h = _Harness({"proxmox": provider}, {"proxmox": [_res("vm1")]})
+
+    with pytest.raises(ConfigValidationError):
+        h.plan()
+
+    assert "hunter2pass" not in h.text
+    assert "RuntimeError" in h.text
+
+
+def test_package_variable_secret_crash_is_an_error() -> None:
+    h = _Harness(
+        {"proxmox": _offline_provider(None)},
+        {"proxmox": [_pkg_res("vm1", {"pw": "secret://env_secrets/db/x"})]},
+    )
+    batches = [ProviderResourceBatch("proxmox", h.resources["proxmox"], 1)]
+    validation = ValidationOrchestrator(
+        config_manager=MagicMock(),
+        console=h.console,
+        get_providers=lambda: h.providers,
+        load_resources=MagicMock(),
+        iter_provider_batches=MagicMock(),
+    )
+
+    with patch(
+        "infrafoundry.core.validation_helpers.report_package_variable_secret_problems",
+        side_effect=ValueError("bad"),
+    ):
+        report = validation._validate_package_variable_secrets(
+            EnvironmentConfig(name="dev"), batches
+        )
+
+    [result] = report.results
+    assert result.level == ValidationLevel.ERROR
+    assert not result.passed
+    assert "ValueError: bad" in result.message
 
 
 def test_provider_without_validate_offline_is_skipped() -> None:
@@ -607,3 +648,14 @@ def test_check_environment_offline_turns_a_load_failure_into_one_error() -> None
     errors = _check_orchestrator(_offline_provider(None), manager).check_environment_offline("dev")
     assert len(errors) == 1
     assert "could not load environment 'dev'" in errors[0]
+
+
+def test_check_environment_offline_reports_a_validator_crash_as_an_error() -> None:
+    manager = MagicMock()
+    manager.load_environment.return_value = EnvironmentConfig(name="dev")
+    provider = _offline_provider(None)
+    provider.crash = RuntimeError("boom")
+
+    errors = _check_orchestrator(provider, manager).check_environment_offline("dev")
+
+    assert errors == ["proxmox: Offline validation of proxmox crashed: RuntimeError: boom"]

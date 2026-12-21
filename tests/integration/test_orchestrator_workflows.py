@@ -760,6 +760,7 @@ class TestMultiProviderWorkflow:
         k8s_resource.name = "app-01"
         k8s_resource.config = {}
         k8s_resource.hooks = None  # No lifecycle hooks configured
+        k8s_resource.package_variables = {}
         mock_config["resources"].append(k8s_resource)
 
         with patch("infrafoundry.core.runners.terraform_runner.TerraformRunner.plan") as mock_plan:
@@ -800,6 +801,7 @@ class TestMultiProviderWorkflow:
         k8s_resource.name = "app-01"
         k8s_resource.config = {}
         k8s_resource.hooks = None  # No lifecycle hooks configured
+        k8s_resource.package_variables = {}
         mock_config["resources"].append(k8s_resource)
 
         with (

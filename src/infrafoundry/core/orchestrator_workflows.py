@@ -40,6 +40,7 @@ from infrafoundry.core.guest_address_inputs import (
     report_guest_address_input_changes,
     with_deployed_inputs,
 )
+from infrafoundry.core.health.types import scrub_message
 from infrafoundry.core.hooks import HookExecutionMixin, HookManager
 from infrafoundry.core.jumphost_preflight import deployment_state
 from infrafoundry.core.known_hosts import forget_on_jumphost, hosts_to_forget
@@ -564,7 +565,7 @@ class ValidationOrchestrator:
         """Run each provider's network-free validation for ``infra plan`` (#1433).
 
         Providers without ``validate_offline`` and batches without resources are
-        skipped. A provider that raises adds a warning and the pass continues.
+        skipped. A provider that raises adds an error and the pass continues.
         Findings are printed; a clean provider prints nothing.
 
         Args:
@@ -598,7 +599,8 @@ class ValidationOrchestrator:
     ) -> ValidationReport:
         """Check ``secret://`` package variables of the in-scope resources (#1852).
 
-        A crash becomes a warning, like a provider's offline validation.
+        A crash becomes an error, like a provider's offline validation: a check that did
+        not run has not shown the configuration valid.
         """
         from infrafoundry.core.validation_helpers import report_package_variable_secret_problems
 
@@ -612,8 +614,10 @@ class ValidationOrchestrator:
             report.add_check(
                 "packages_offline_validation",
                 False,
-                f"Offline validation of package variables crashed: {type(exc).__name__}: {exc}",
-                ValidationLevel.WARNING,
+                scrub_message(
+                    f"Offline validation of package variables crashed: {type(exc).__name__}: {exc}"
+                ),
+                ValidationLevel.ERROR,
             )
         return report
 
@@ -624,7 +628,7 @@ class ValidationOrchestrator:
         resources_by_provider: dict[str, list[ResourceConfig]],
         env_config: EnvironmentConfig,
     ) -> ValidationReport:
-        """Run one provider's offline validation; a crash becomes a warning."""
+        """Run one provider's offline validation; a crash becomes an error."""
         report = ValidationReport()
         try:
             provider.validate_offline(
@@ -637,8 +641,10 @@ class ValidationOrchestrator:
             report.add_check(
                 f"{batch.name}_offline_validation",
                 False,
-                f"Offline validation of {batch.name} crashed: {type(exc).__name__}: {exc}",
-                ValidationLevel.WARNING,
+                scrub_message(
+                    f"Offline validation of {batch.name} crashed: {type(exc).__name__}: {exc}"
+                ),
+                ValidationLevel.ERROR,
             )
         return report
 
@@ -677,8 +683,7 @@ class ValidationOrchestrator:
             else:
                 provider.validate_connectivity(env_config, report)
         except Exception as exc:
-            self.console.print(f"[red]✗ Connectivity validation failed: {exc}[/red]")
-            self.console.print(traceback.format_exc(), style="dim red")  # Log full traceback
+            self._report_validation_crash(report, "connectivity_validation", "Connectivity", exc)
 
         try:
             if reference_resources is not None and isinstance(
@@ -690,8 +695,23 @@ class ValidationOrchestrator:
             else:
                 provider.validate_references(resources, env_config, report)
         except Exception as exc:
-            self.console.print(f"[red]✗ Reference validation failed: {exc}[/red]")
-            self.console.print(traceback.format_exc(), style="dim red")  # Log full traceback
+            self._report_validation_crash(report, "reference_validation", "Reference", exc)
+
+    def _report_validation_crash(
+        self, report: ValidationReport, check_name: str, label: str, exc: Exception
+    ) -> None:
+        """Print a crashed validation and record it as an error in ``report``.
+
+        A validation that did not run has not shown the configuration valid, so the
+        provider must fail. Exception text and traceback can carry a credential, such as
+        URL userinfo, so both are scrubbed before they are stored or printed.
+        """
+        message = scrub_message(f"{label} validation crashed: {type(exc).__name__}: {exc}")
+        report.add_check(check_name, False, message, ValidationLevel.ERROR)
+        self.console.print(f"[red]✗ {escape(message)}[/red]")
+        # Per line: scrub_message caps its length, which would cut the traceback's last line.
+        trace = "\n".join(scrub_message(line) for line in traceback.format_exc().splitlines())
+        self.console.print(escape(trace), style="dim red")
 
     def _print_summary(self, provider_name: str, summary: dict[str, Any], passed: bool) -> None:
         """Render summary results to the console."""
