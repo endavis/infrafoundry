@@ -220,10 +220,14 @@ class EsxiProvider(
 
     @override
     def get_terraform_env_vars(self) -> dict[str, str]:
-        """Return ``TF_VAR_esxi_{hostname,username}_<alias>`` for ``secret://`` host settings.
+        """Return ``TF_VAR_esxi_{hostname,username}_<alias>`` for every configured host.
 
-        Only a field whose configured value is a ``secret://`` URI is emitted, resolved in
-        memory; plaintext values keep going through ``terraform.tfvars``.
+        The values are the ones ``terraform.tfvars`` holds (``hostname`` defaults to the
+        host name, ``username`` to ``root``); a ``secret://`` URI is resolved in memory and
+        never written to disk. Terraform reads the same variables from its own environment,
+        and so do the ``local-exec`` provisioners of an ``ovf_deployment``, destroy ones
+        included, which cannot read a variable. The password is not emitted: it comes from
+        ``TF_VAR_esxi_password_<alias>`` in the caller's environment.
 
         Raises:
             SecretResolutionError: If a URI cannot be resolved. The message names the URI.
@@ -240,9 +244,11 @@ class EsxiProvider(
             if not isinstance(raw, dict):
                 continue
             alias = self._host_alias(name)
-            for field in ("hostname", "username"):
-                if _is_uri(raw.get(field)):
-                    result[f"TF_VAR_esxi_{field}_{alias}"] = str(resolved_hosts[name][field])
+            resolved = resolved_hosts.get(name) or {}
+            for field, default in (("hostname", name), ("username", "root")):
+                value = resolved.get(field, default)
+                if value not in (None, ""):
+                    result[f"TF_VAR_esxi_{field}_{alias}"] = str(value)
         return result
 
     def _generate_multi_host_tfvars(self, hosts: list[dict[str, str]]) -> None:

@@ -66,19 +66,17 @@ class TestOvfDeploymentTemplate:
         assert '--net:"nat"="PG-Management-esx-host01"' in content
 
     def test_host_alias_in_triggers(self, provider: EsxiProvider) -> None:
-        """Host alias should be used in triggers_replace variable references."""
+        """The host stays in triggers_replace; the environment variable names follow from it."""
         deployments = [_make_ovf_deployment()]
         content = provider.render_template(
             "esxi/ovf_deployment.tf.j2",
             {"ovf_deployments": deployments, "host_alias": EsxiProvider._host_alias},
         )
-        # Connection details stored in triggers_replace via var references
-        assert "var.esxi_hostname_esxi_01" in content
-        assert "var.esxi_username_esxi_01" in content
-        assert "var.esxi_password_esxi_01" in content
-        # Create provisioner uses self references
-        assert "self.triggers_replace.esxi_username" in content
-        assert "self.triggers_replace.esxi_hostname" in content
+        # The connection settings are read from the environment, not from Terraform variables
+        assert "var.esxi" not in content
+        assert "ESXI_HOST = self.triggers_replace.host" in content
+        assert "TF_VAR_esxi_" in content
+        assert "self.triggers_replace.esxi_hostname" not in content
 
     def test_multiple_deployments(self, provider: EsxiProvider) -> None:
         """Multiple deployments should render multiple resources."""
@@ -92,7 +90,8 @@ class TestOvfDeploymentTemplate:
         )
         assert 'resource "terraform_data" "ovf_node_01"' in content
         assert 'resource "terraform_data" "ovf_node_02"' in content
-        assert "var.esxi_hostname_esxi_02" in content
+        assert 'host          = "esxi-02"' in content
+        assert "var.esxi" not in content
 
     def test_name_normalization(self, provider: EsxiProvider) -> None:
         """Dashes in resource names should be converted to underscores."""
@@ -168,9 +167,8 @@ class TestOvfDeploymentTemplate:
         assert "vim-cmd vmsvc/power.off" in content
         assert "vim-cmd vmsvc/destroy" in content
         assert "self.triggers_replace.vm_name" in content
-        assert "self.triggers_replace.esxi_hostname" in content
-        assert "self.triggers_replace.esxi_password" in content
-        assert "sshpass" in content
+        assert "sshpass -e" in content
+        assert "sshpass -p" not in content
 
     def test_vm_name_defaults_to_resource_name(self, provider: EsxiProvider) -> None:
         """When vm_name is not set, resource name should be used in triggers."""
@@ -184,7 +182,7 @@ class TestOvfDeploymentTemplate:
         assert '"my-vm"' in content
 
     def test_triggers_replace_block(self, provider: EsxiProvider) -> None:
-        """Triggers replace block should contain config and connection details."""
+        """Triggers replace block holds what describes the deployment, no connection setting."""
         deployments = [_make_ovf_deployment()]
         content = provider.render_template(
             "esxi/ovf_deployment.tf.j2",
@@ -195,9 +193,9 @@ class TestOvfDeploymentTemplate:
         assert "ovf_source" in content
         assert '"/path/to/vsim.ovf"' in content
         assert '"esxi-01"' in content
-        assert "esxi_hostname = var.esxi_hostname_esxi_01" in content
-        assert "esxi_username = var.esxi_username_esxi_01" in content
-        assert "esxi_password = var.esxi_password_esxi_01" in content
+        assert "esxi_hostname =" not in content
+        assert "esxi_username =" not in content
+        assert "esxi_password =" not in content
 
     def test_overwrite_flag(self, provider: EsxiProvider) -> None:
         """Overwrite=true should render --overwrite flag."""
@@ -218,14 +216,15 @@ class TestOvfDeploymentTemplate:
         assert "--overwrite" not in content
 
     def test_password_url_encoded_in_vi_url(self, provider: EsxiProvider) -> None:
-        """Password should be URL-encoded in the vi:// URL to handle special chars."""
+        """The login is URL-encoded in the vi:// URL, built in the shell from the environment."""
         deployments = [_make_ovf_deployment()]
         content = provider.render_template(
             "esxi/ovf_deployment.tf.j2",
             {"ovf_deployments": deployments, "host_alias": EsxiProvider._host_alias},
         )
         assert "urllib.parse.quote" in content
-        assert "self.triggers_replace.esxi_password" in content
+        assert "self.triggers_replace.esxi_password" not in content
+        assert '"$target"' in content
 
 
 class TestOvfDeploymentMacMap:
@@ -555,7 +554,7 @@ class TestOvfVmNameInTemplate:
     def test_every_provisioner_takes_the_name_from_self(self, provider: EsxiProvider) -> None:
         """Each provisioner, destroy included, reads the name through self only."""
         content = self._render(provider, mac_map={"ethernet0": "02:00:00:0A:01:01"})
-        assert content.count("VM_NAME = self.triggers_replace.vm_name") == 4
+        assert content.count("VM_NAME   = self.triggers_replace.vm_name") == 4
         destroy = content.split("when    = destroy")[1]
         assert "var." not in destroy
         assert "deployment" not in destroy
@@ -599,12 +598,6 @@ class TestRenderedDestroyProvisioner:
         )
         block = content.split("when    = destroy")[1]
         command = block.split("<<-EOT\n")[1].split("    EOT")[0]
-        for attr, value in {
-            "esxi_username": "admin",
-            "esxi_hostname": "esxi.example.com",
-            "esxi_password": "pw",
-        }.items():
-            command = command.replace("${self.triggers_replace." + attr + "}", value)
         assert "${" not in command
         bin_dir = tmp_path / "bin"
         bin_dir.mkdir()
@@ -615,7 +608,14 @@ class TestRenderedDestroyProvisioner:
             f.chmod(0o755)
         subprocess.run(
             ["/bin/sh", "-c", command],
-            env={"PATH": f"{bin_dir}:/usr/bin:/bin", "VM_NAME": vm_name},
+            env={
+                "PATH": f"{bin_dir}:/usr/bin:/bin",
+                "VM_NAME": vm_name,
+                "ESXI_HOST": "esxi-01",
+                "TF_VAR_esxi_hostname_esxi_01": "esxi.example.com",
+                "TF_VAR_esxi_username_esxi_01": "admin",
+                "TF_VAR_esxi_password_esxi_01": "pw",
+            },
             capture_output=True,
             text=True,
             check=False,
