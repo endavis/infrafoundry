@@ -1,12 +1,12 @@
 {% for ns in namespaces %}
-resource "kubernetes_namespace" "{{ ns.config.name | replace('-', '_') }}" {
+resource "kubernetes_namespace" {{ ns.config.name | replace('-', '_') | hcl_string }} {
   metadata {
-    name = "{{ ns.config.name }}"
+    name = {{ ns.config.name | hcl_string }}
 
     {% if ns.config.labels is defined %}
     labels = {
       {% for key, value in ns.config.labels.items() %}
-      "{{ key }}" = "{{ value }}"
+      {{ key | hcl_string }} = {{ value | hcl_string }}
       {% endfor %}
     }
     {% endif %}
@@ -14,7 +14,7 @@ resource "kubernetes_namespace" "{{ ns.config.name | replace('-', '_') }}" {
     {% if ns.config.annotations is defined %}
     annotations = {
       {% for key, value in ns.config.annotations.items() %}
-      "{{ key }}" = "{{ value }}"
+      {{ key | hcl_string }} = {{ value | hcl_string }}
       {% endfor %}
     }
     {% endif %}

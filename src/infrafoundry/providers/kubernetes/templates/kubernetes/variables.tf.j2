@@ -14,8 +14,8 @@ variable "kubeconfig_context" {
    folded in from ``*_secrets`` maps and ``value_secret``). Values are injected at apply
    time via TF_VAR_* env vars; defaults stay empty so plan does not fail when unset. #}
 {% for var in terraform_secret_vars | default([]) %}
-variable "{{ var.name }}" {
-  description = "Injected from secret reference '{{ var.source }}' via TF_VAR_{{ var.name }}."
+variable {{ var.name | hcl_string }} {
+  description = {{ ("Injected from secret reference '" ~ var.source ~ "' via TF_VAR_" ~ var.name ~ ".") | hcl_string }}
   type        = string
   sensitive   = true
   default     = ""

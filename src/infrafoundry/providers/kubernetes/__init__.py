@@ -6,6 +6,7 @@ from typing import Any, ClassVar, Self, override
 import yaml
 
 from infrafoundry.core.config.models import EnvironmentConfig
+from infrafoundry.core.hcl import hcl_string
 from infrafoundry.core.provider import ProviderBase, ResourceConfig
 from infrafoundry.core.provider_instances import qualified_provider_id
 from infrafoundry.core.provider_mixins import (
@@ -80,6 +81,9 @@ class KubernetesProvider(
         self._setup_template_environment()
         # Add custom filter for YAML serialization
         self.jinja_env.filters["toyaml"] = lambda x: yaml.dump(x, default_flow_style=False).rstrip()
+        # Every YAML value written into a Terraform string goes through this (#2045): it
+        # escapes quotes, backslashes, newlines and the ``${`` / ``%{`` template sequences
+        self.jinja_env.filters["hcl_string"] = hcl_string
         # Variable name for a ``terraform_secrets`` ref (``app.token`` -> ``app_token``); a resource
         # argument names ``package.<key>`` refs after the owning package
         self.jinja_env.filters["secret_tf_var"] = secret_ref_tf_var

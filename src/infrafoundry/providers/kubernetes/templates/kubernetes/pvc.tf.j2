@@ -1,13 +1,13 @@
 {% for pvc in pvcs %}
-resource "kubernetes_persistent_volume_claim" "{{ pvc.name | replace('-', '_') }}" {
+resource "kubernetes_persistent_volume_claim" {{ pvc.name | replace('-', '_') | hcl_string }} {
   metadata {
-    name      = "{{ pvc.name }}"
-    namespace = "{{ pvc.config.namespace | default('default') }}"
+    name      = {{ pvc.name | hcl_string }}
+    namespace = {{ pvc.config.namespace | default('default') | hcl_string }}
 
     {% if pvc.config.labels is defined %}
     labels = {
       {% for key, value in pvc.config.labels.items() %}
-      "{{ key }}" = "{{ value }}"
+      {{ key | hcl_string }} = {{ value | hcl_string }}
       {% endfor %}
     }
     {% endif %}
@@ -15,7 +15,7 @@ resource "kubernetes_persistent_volume_claim" "{{ pvc.name | replace('-', '_') }
     {% if pvc.config.annotations is defined %}
     annotations = {
       {% for key, value in pvc.config.annotations.items() %}
-      "{{ key }}" = "{{ value }}"
+      {{ key | hcl_string }} = {{ value | hcl_string }}
       {% endfor %}
     }
     {% endif %}
@@ -24,27 +24,27 @@ resource "kubernetes_persistent_volume_claim" "{{ pvc.name | replace('-', '_') }
   spec {
     access_modes = [
       {% for mode in pvc.config.access_modes | default(['ReadWriteOnce']) %}
-      "{{ mode }}",
+      {{ mode | hcl_string }},
       {% endfor %}
     ]
 
     resources {
       requests = {
-        storage = "{{ pvc.config.storage | default('1Gi') }}"
+        storage = {{ pvc.config.storage | default('1Gi') | hcl_string }}
       }
       {% if pvc.config.limits is defined %}
       limits = {
-        storage = "{{ pvc.config.limits.storage }}"
+        storage = {{ pvc.config.limits.storage | hcl_string }}
       }
       {% endif %}
     }
 
     {% if pvc.config.storage_class_name is defined %}
-    storage_class_name = "{{ pvc.config.storage_class_name }}"
+    storage_class_name = {{ pvc.config.storage_class_name | hcl_string }}
     {% endif %}
 
     {% if pvc.config.volume_name is defined %}
-    volume_name = "{{ pvc.config.volume_name }}"
+    volume_name = {{ pvc.config.volume_name | hcl_string }}
     {% endif %}
 
     {% if pvc.config.selector is defined %}
@@ -52,7 +52,7 @@ resource "kubernetes_persistent_volume_claim" "{{ pvc.name | replace('-', '_') }
       {% if pvc.config.selector.match_labels is defined %}
       match_labels = {
         {% for key, value in pvc.config.selector.match_labels.items() %}
-        "{{ key }}" = "{{ value }}"
+        {{ key | hcl_string }} = {{ value | hcl_string }}
         {% endfor %}
       }
       {% endif %}
@@ -60,10 +60,10 @@ resource "kubernetes_persistent_volume_claim" "{{ pvc.name | replace('-', '_') }
       {% if pvc.config.selector.match_expressions is defined %}
       {% for expr in pvc.config.selector.match_expressions %}
       match_expressions {
-        key      = "{{ expr.key }}"
-        operator = "{{ expr.operator }}"
+        key      = {{ expr.key | hcl_string }}
+        operator = {{ expr.operator | hcl_string }}
         {% if 'values' in expr %}
-        values   = [{% for v in expr['values'] %}"{{ v }}"{% if not loop.last %}, {% endif %}{% endfor %}]
+        values   = [{% for v in expr['values'] %}{{ v | hcl_string }}{% if not loop.last %}, {% endif %}{% endfor %}]
         {% endif %}
       }
       {% endfor %}

@@ -1,13 +1,13 @@
 {% for ingress in ingresses %}
-resource "kubernetes_ingress_v1" "{{ ingress.name | replace('-', '_') }}" {
+resource "kubernetes_ingress_v1" {{ ingress.name | replace('-', '_') | hcl_string }} {
   metadata {
-    name      = "{{ ingress.name }}"
-    namespace = "{{ ingress.config.namespace | default('default') }}"
+    name      = {{ ingress.name | hcl_string }}
+    namespace = {{ ingress.config.namespace | default('default') | hcl_string }}
 
     {% if ingress.config.labels is defined %}
     labels = {
       {% for key, value in ingress.config.labels.items() %}
-      "{{ key }}" = "{{ value }}"
+      {{ key | hcl_string }} = {{ value | hcl_string }}
       {% endfor %}
     }
     {% endif %}
@@ -15,7 +15,7 @@ resource "kubernetes_ingress_v1" "{{ ingress.name | replace('-', '_') }}" {
     {% if ingress.config.annotations is defined %}
     annotations = {
       {% for key, value in ingress.config.annotations.items() %}
-      "{{ key }}" = "{{ value }}"
+      {{ key | hcl_string }} = {{ value | hcl_string }}
       {% endfor %}
     }
     {% endif %}
@@ -23,18 +23,18 @@ resource "kubernetes_ingress_v1" "{{ ingress.name | replace('-', '_') }}" {
 
   spec {
     {% if ingress.config.ingress_class_name is defined %}
-    ingress_class_name = "{{ ingress.config.ingress_class_name }}"
+    ingress_class_name = {{ ingress.config.ingress_class_name | hcl_string }}
     {% endif %}
 
     {% if ingress.config.default_backend is defined %}
     default_backend {
       service {
-        name = "{{ ingress.config.default_backend.service.name }}"
+        name = {{ ingress.config.default_backend.service.name | hcl_string }}
         port {
           {% if ingress.config.default_backend.service.port.number is defined %}
           number = {{ ingress.config.default_backend.service.port.number }}
           {% elif ingress.config.default_backend.service.port.name is defined %}
-          name = "{{ ingress.config.default_backend.service.port.name }}"
+          name = {{ ingress.config.default_backend.service.port.name | hcl_string }}
           {% endif %}
         }
       }
@@ -47,12 +47,12 @@ resource "kubernetes_ingress_v1" "{{ ingress.name | replace('-', '_') }}" {
       {% if tls.hosts is defined %}
       hosts = [
         {% for host in tls.hosts %}
-        "{{ host }}",
+        {{ host | hcl_string }},
         {% endfor %}
       ]
       {% endif %}
       {% if tls.secret_name is defined %}
-      secret_name = "{{ tls.secret_name }}"
+      secret_name = {{ tls.secret_name | hcl_string }}
       {% endif %}
     }
     {% endfor %}
@@ -62,23 +62,23 @@ resource "kubernetes_ingress_v1" "{{ ingress.name | replace('-', '_') }}" {
     {% for rule in ingress.config.rules %}
     rule {
       {% if rule.host is defined %}
-      host = "{{ rule.host }}"
+      host = {{ rule.host | hcl_string }}
       {% endif %}
 
       http {
         {% for path in rule.paths %}
         path {
-          path      = "{{ path.path }}"
-          path_type = "{{ path.path_type | default('Prefix') }}"
+          path      = {{ path.path | hcl_string }}
+          path_type = {{ path.path_type | default('Prefix') | hcl_string }}
 
           backend {
             service {
-              name = "{{ path.backend.service.name }}"
+              name = {{ path.backend.service.name | hcl_string }}
               port {
                 {% if path.backend.service.port.number is defined %}
                 number = {{ path.backend.service.port.number }}
                 {% elif path.backend.service.port.name is defined %}
-                name = "{{ path.backend.service.port.name }}"
+                name = {{ path.backend.service.port.name | hcl_string }}
                 {% endif %}
               }
             }

@@ -1,6 +1,10 @@
 """Unit tests for Kubernetes template rendering."""
 
+import json
+import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -666,7 +670,8 @@ class TestHelmReleaseTemplate:
             "kubernetes/helm_releases.tf.j2", {"helm_releases": releases, "dependency_refs": []}
         )
         assert "create_namespace = true" in content
-        assert "values = [<<-EOT" in content
+        # A string literal, not a heredoc, so ``${...}`` and a line ``EOT`` stay literal (#2045)
+        assert 'values = ["installCRDs: true\\nreplicaCount: 2\\n"]' in content
         assert "installCRDs:" in content
 
     def test_renders_helm_release_with_set(self, provider: KubernetesProvider) -> None:
@@ -1210,3 +1215,304 @@ def test_restore_block_does_not_change_the_cronjob_terraform_1749(
         )
 
     assert render(plain) == render(with_restore)
+
+
+NASTY_VALUES: list[str] = [
+    'say "hi"',
+    "back\\slash \\n not a newline",
+    "line1\nline2",
+    "run ${HOME} and ${var.x} and %{if x}y%{endif}",
+    "EOT",
+    "a\nEOT\nb",
+    "\u00fcber \U0001f600",
+    "tab\there \x08\x0c",
+    "$${already} %%{x}",
+    "  indented\n  all lines",
+    "",
+]
+
+needs_terraform = pytest.mark.skipif(
+    shutil.which("terraform") is None, reason="terraform binary is not installed"
+)
+
+
+def _terraform(workdir: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """Run the local terraform binary offline in ``workdir`` (no provider, no network)."""
+    terraform = shutil.which("terraform")
+    assert terraform is not None
+    env = {**os.environ, "TF_IN_AUTOMATION": "1", "HOME": str(workdir)}
+    return subprocess.run(
+        [terraform, *args, "-no-color"] if args[0] != "output" else [terraform, *args],
+        cwd=workdir,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _terraform_outputs(tmp_path: Path, name: str, hcl: str) -> dict[str, Any]:
+    """Evaluate the ``output`` blocks of ``hcl`` with terraform and return their values."""
+    workdir = tmp_path / name
+    workdir.mkdir()
+    (workdir / "main.tf").write_text(hcl, encoding="utf-8")
+    for args in (("init", "-input=false"), ("apply", "-auto-approve", "-input=false")):
+        done = _terraform(workdir, *args)
+        assert done.returncode == 0, done.stdout + done.stderr
+    out = _terraform(workdir, "output", "-json", "-no-color")
+    return {k: v["value"] for k, v in json.loads(out.stdout).items()}
+
+
+def _block(text: str, opener: str) -> str:
+    """Return the ``{...}`` map that follows the first ``opener`` as an HCL value."""
+    start = text.index(opener) + len(opener) - 1
+    depth = 0
+    for i in range(start, len(text)):
+        depth += {"{": 1, "}": -1}.get(text[i], 0)
+        if depth == 0:
+            return text[start : i + 1]
+    raise AssertionError(f"unbalanced block after {opener!r}")
+
+
+class TestHclEscaping2045:
+    """Values from YAML reach Terraform as written, whatever they contain (#2045)."""
+
+    def test_plain_values_render_unchanged(self, provider: KubernetesProvider) -> None:
+        """A plain value renders the same text as it did before escaping."""
+        content = provider.render_template(
+            "kubernetes/namespaces.tf.j2",
+            {
+                "namespaces": [
+                    ResourceConfig(
+                        name="web",
+                        type="namespaces",
+                        provider="kubernetes",
+                        config={"name": "web-app", "labels": {"app.kubernetes.io/name": "web"}},
+                    )
+                ]
+            },
+        )
+        assert 'resource "kubernetes_namespace" "web_app" {' in content
+        assert 'name = "web-app"' in content
+        assert '"app.kubernetes.io/name" = "web"' in content
+
+    def test_secret_references_stay_terraform_references(
+        self, provider: KubernetesProvider
+    ) -> None:
+        """``var.`` references for secrets and ``depends_on`` entries are not quoted."""
+        content = provider.render_template(
+            "kubernetes/secrets.tf.j2",
+            {
+                "secrets": [
+                    ResourceConfig(
+                        name="db",
+                        type="secrets",
+                        provider="kubernetes",
+                        config={
+                            "name": "db",
+                            "string_data_secrets": {"password": "db.password"},
+                            "depends_on": ["kubernetes_namespace.web"],
+                        },
+                    )
+                ],
+                "dependency_refs": ["kubernetes_namespace.other"],
+            },
+        )
+        assert re.search(r'"password" = var\.\w+\n', content)
+        assert "kubernetes_namespace.web," in content
+        assert "kubernetes_namespace.other," in content
+
+    @needs_terraform
+    def test_configmap_data_reaches_terraform_as_written(
+        self, provider: KubernetesProvider, tmp_path: Path
+    ) -> None:
+        """Every ConfigMap value evaluates to the YAML text plus the one newline it always had."""
+        data = {f"key{i}": v for i, v in enumerate(NASTY_VALUES)}
+        data['we"ird\\key${x}'] = "v"
+        content = provider.render_template(
+            "kubernetes/configmaps.tf.j2",
+            {
+                "configmaps": [
+                    ResourceConfig(
+                        name="cm",
+                        type="configmaps",
+                        provider="kubernetes",
+                        config={"name": "cm", "data": data},
+                    )
+                ],
+                "dependency_refs": [],
+            },
+        )
+        block = _block(content, "data = {")
+        out = _terraform_outputs(tmp_path, "cm", f'output "data" {{\n  value = {block}\n}}\n')
+        assert out["data"] == {k: v + "\n" for k, v in data.items()}
+
+    @needs_terraform
+    def test_labels_env_and_args_reach_terraform_as_written(
+        self, provider: KubernetesProvider, tmp_path: Path
+    ) -> None:
+        """Labels, annotations, env values, commands and args keep quotes, ``${`` and newlines."""
+        nasty = NASTY_VALUES
+        labels = {f"l{i}": v for i, v in enumerate(nasty)}
+        content = provider.render_template(
+            "kubernetes/cronjobs.tf.j2",
+            {
+                "cronjobs": [
+                    ResourceConfig(
+                        name="job",
+                        type="cronjobs",
+                        provider="kubernetes",
+                        config={
+                            "name": "job",
+                            "schedule": '*/5 * * * * "x" ${y}',
+                            "labels": labels,
+                            "annotations": dict(labels),
+                            "containers": [
+                                {
+                                    "name": "c",
+                                    "image": "example.com/img:1",
+                                    "command": nasty,
+                                    "args": nasty,
+                                    "env": [{"name": "E", "value": v} for v in nasty],
+                                }
+                            ],
+                        },
+                    )
+                ],
+                "dependency_refs": [],
+            },
+        )
+        meta = content[content.index("metadata {") :]
+        env_values = re.findall(r"^\s+value = (.*)$", content, re.MULTILINE)
+        command = re.search(r"command = (\[.*\])$", content, re.MULTILINE)
+        args = re.search(r"^\s+args = (\[.*\])$", content, re.MULTILINE)
+        schedule = re.search(r"schedule = (.*)$", content, re.MULTILINE)
+        assert command and args and schedule
+        out = _terraform_outputs(
+            tmp_path,
+            "cron",
+            "\n".join(
+                [
+                    f'output "labels" {{ value = {_block(meta, "labels = {")} }}',
+                    f'output "annotations" {{ value = {_block(meta, "annotations = {")} }}',
+                    f'output "command" {{ value = {command.group(1)} }}',
+                    f'output "args" {{ value = {args.group(1)} }}',
+                    f'output "schedule" {{ value = {schedule.group(1)} }}',
+                    f'output "env" {{ value = [{", ".join(env_values)}] }}',
+                ]
+            ),
+        )
+        assert out["labels"] == labels
+        assert out["annotations"] == labels
+        assert out["command"] == nasty
+        assert out["args"] == nasty
+        assert out["env"] == nasty
+        assert out["schedule"] == '*/5 * * * * "x" ${y}'
+
+    @needs_terraform
+    def test_helm_values_and_manifest_spec_reach_terraform_as_written(
+        self, provider: KubernetesProvider, tmp_path: Path
+    ) -> None:
+        """``values`` and a manifest ``spec`` keep ``${`` and a line ``EOT``."""
+        values = {"script": "echo ${HOME}\nEOT\n%{if x}", "quote": 'a"b'}
+        helm = provider.render_template(
+            "kubernetes/helm_releases.tf.j2",
+            {
+                "helm_releases": [
+                    ResourceConfig(
+                        name="rel",
+                        type="helm_releases",
+                        provider="kubernetes",
+                        config={
+                            "chart": "c",
+                            "values": values,
+                            "set": [{"name": "a", "value": "${x}"}],
+                        },
+                    )
+                ],
+                "dependency_refs": [],
+            },
+        )
+        manifest = provider.render_template(
+            "kubernetes/manifests.tf.j2",
+            {
+                "manifests": [
+                    ResourceConfig(
+                        name="m",
+                        type="manifests",
+                        provider="kubernetes",
+                        config={
+                            "manifest": {
+                                "apiVersion": "v1",
+                                "kind": "Thing",
+                                "metadata": {"name": "m", "labels": {"a": "${b}"}},
+                                "spec": values,
+                            }
+                        },
+                    )
+                ],
+                "dependency_refs": [],
+            },
+        )
+        helm_values = re.search(r"values = \[(.*)\]$", helm, re.MULTILINE)
+        spec = re.search(r'"spec" = (yamldecode\(.*\))$', manifest, re.MULTILINE)
+        set_value = re.search(r'^\s+value = (".*")$', helm, re.MULTILINE)
+        assert helm_values and spec and set_value
+        out = _terraform_outputs(
+            tmp_path,
+            "helm",
+            "\n".join(
+                [
+                    f'output "values" {{ value = yamldecode({helm_values.group(1)}) }}',
+                    f'output "spec" {{ value = {spec.group(1)} }}',
+                    f'output "set" {{ value = {set_value.group(1)} }}',
+                    f'output "labels" {{ value = {_block(manifest, '"labels" = {')} }}',
+                ]
+            ),
+        )
+        assert out["values"] == values
+        assert out["spec"] == values
+        assert out["set"] == "${x}"
+        assert out["labels"] == {"a": "${b}"}
+
+    @needs_terraform
+    def test_ingress_with_hostile_values_is_valid_hcl(
+        self, provider: KubernetesProvider, tmp_path: Path
+    ) -> None:
+        """Quotes, backslashes and newlines in hosts, paths and names still parse."""
+        bad = 'a"b\\c\nd${e}'
+        rendered = provider.render_template(
+            "kubernetes/ingress.tf.j2",
+            {
+                "ingresses": [
+                    ResourceConfig(
+                        name="ing",
+                        type="ingresses",
+                        provider="kubernetes",
+                        config={
+                            "name": "ing",
+                            "annotations": {bad: bad},
+                            "rules": [
+                                {
+                                    "host": bad,
+                                    "paths": [
+                                        {
+                                            "path": bad,
+                                            "backend": {
+                                                "service": {"name": bad, "port": {"name": bad}}
+                                            },
+                                        }
+                                    ],
+                                }
+                            ],
+                        },
+                    )
+                ],
+                "dependency_refs": [],
+            },
+        )
+        workdir = tmp_path / "fmt"
+        workdir.mkdir()
+        (workdir / "main.tf").write_text(rendered, encoding="utf-8")
+        done = _terraform(workdir, "fmt", "-list=false", "-write=false")
+        assert done.returncode == 0, done.stderr

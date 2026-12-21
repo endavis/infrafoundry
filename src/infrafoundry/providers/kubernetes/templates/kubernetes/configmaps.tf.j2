@@ -1,15 +1,16 @@
 {% for configmap in configmaps %}
-resource "kubernetes_config_map" "{{ configmap.config.name | replace('-', '_') }}" {
+resource "kubernetes_config_map" {{ configmap.config.name | replace('-', '_') | hcl_string }} {
   metadata {
-    name      = "{{ configmap.config.name }}"
-    namespace = "{{ configmap.config.namespace | default('default') }}"
+    name      = {{ configmap.config.name | hcl_string }}
+    namespace = {{ configmap.config.namespace | default('default') | hcl_string }}
   }
 
   data = {
     {% for key, value in configmap.config.data.items() %}
-    "{{ key }}" = <<-EOT
-{{ value }}
-    EOT
+    {# A string literal, not a heredoc: a heredoc evaluates ``${...}``, ends at a line
+       ``EOT`` and strips the indentation common to all its lines. The heredoc added one
+       newline after the value; ``~ "\n"`` keeps that, so existing ConfigMaps do not change. #}
+    {{ key | hcl_string }} = {{ (value ~ "\n") | hcl_string }}
     {% endfor %}
   }
 
