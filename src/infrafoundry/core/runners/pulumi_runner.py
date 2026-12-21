@@ -264,8 +264,18 @@ class PulumiRunner(BaseRunner):
         Returns:
             Dict with drift information
         """
+        if not plan_result.get("success", False):
+            return {
+                "has_changes": False,
+                "to_add": 0,
+                "to_change": 0,
+                "to_destroy": 0,
+                "parsed": False,
+                "summary": str(plan_result.get("error") or "preview failed"),
+            }
+
         # Check if there were any changes in the preview
-        has_changes = plan_result.get("success", False) and plan_result.get("exit_code") == 0
+        has_changes = plan_result.get("exit_code") == 0
         output = plan_result.get("output", "")
 
         # Pulumi preview shows if there are changes

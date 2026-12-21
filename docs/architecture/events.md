@@ -300,6 +300,12 @@ apply, so they are not lost. See
 }
 ```
 
+`DRIFT_CHECK_COMPLETED` carries `drift_detected`, the per-provider `results` and
+`not_checked`, the providers whose check failed (an exception, an unparsable plan, an
+unregistered provider or a runner that cannot detect drift). An offline transient instance is
+not in `not_checked`; its result carries `skipped`. A provider in `not_checked` has
+`has_changes` False only because drift is unknown.
+
 ### Policy Events
 
 ```python

@@ -25,6 +25,7 @@ from infrafoundry.core.result_types import (
     DestroyResult,
     DriftInfo,
     PlanResult,
+    failed_drift_info,
 )
 from infrafoundry.core.runners import terraform_guest_addresses, terraform_orphans
 from infrafoundry.core.runners.base_runner import SKIPPED_PLAN_SUMMARY, BaseRunner
@@ -1556,6 +1557,7 @@ class TerraformRunner(BaseRunner):
             Drift information. When the output can't be parsed, ``has_changes``
             is ``False``, the counts are zero and ``parsed`` is ``False``. A
             skipped plan has no changes and the ``SKIPPED_PLAN_SUMMARY`` summary.
+            A failed plan is ``parsed`` False with its error as the summary.
         """
         output = plan_result.get("output", "")
 
@@ -1571,6 +1573,11 @@ class TerraformRunner(BaseRunner):
                 "summary": SKIPPED_PLAN_SUMMARY,
                 "raw_output": output,
             }
+
+        # A failed plan is a failed check whatever its output says (#2011): its
+        # text may still contain "No changes" or a plan line.
+        if not plan_result.get("success", False):
+            return failed_drift_info(str(plan_result.get("error") or "plan failed"), output)
 
         # Look for Terraform's plan summary line. Real terraform output is coloured
         # (see extract_plan_summary), so strip the escapes before matching; the

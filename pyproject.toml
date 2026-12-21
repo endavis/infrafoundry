@@ -472,6 +472,7 @@ pytest_add_cli_args_test_selection = [
     "tests/unit/test_deployment_executor_deferred.py",
     "tests/unit/test_doctor_validator_crash.py",
     "tests/unit/test_drift_detector.py",
+    "tests/unit/test_drift_failed_plan.py",
     "tests/unit/test_drift_remediation.py",
     "tests/unit/test_duplicate_resource_name.py",
     "tests/unit/test_env_root_packages.py",

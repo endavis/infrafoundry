@@ -135,6 +135,16 @@ With this configuration:
 - ❌ 3 adds, 3 changes, 1 destroy → NOT auto-applied (has destroy)
 - ❌ 6 adds, 5 changes → NOT auto-applied (11 total, exceeds threshold)
 
+### Remediation Is Add-Only
+
+Remediation applies with `add_only`, as a drift run plans
+([ADR-0026](../decisions/0026-mikrotik-routeros-is-managed-natively-over-the-rest-api-by-a-direct-runner.md)).
+For the direct-API providers (MikroTik, OpenWrt, QNAP, ONTAP, AIQUM, Proxmox corosync) it creates
+and updates objects but does **not** delete an object that was removed from the YAML, so the
+threshold never counts one and the apply never runs one. Run `foundry infra apply` to delete
+those. Terraform-based providers ignore `add_only`, so the destroys counted against
+`max_to_destroy` are the destroys that run.
+
 ### History Tracking
 
 All remediation actions are tracked in `.drift_history/` with:
@@ -242,6 +252,19 @@ Use cron or systemd timers to run periodic checks:
 1. Check `drift_remediation.enabled` is `true` in settings.yaml
 2. Use `--auto-approve` flag if not configured
 3. Verify thresholds are not set to 0
+
+### Issue: A provider could not be checked
+
+**Symptoms:**
+- Reason: "Drift check failed for: <providers> - not auto-applying"
+- The command exits with code 1
+
+**Cause:** Remediation never applies while a provider's drift is unknown, because that provider
+may have changes the thresholds did not count. Offline transient instances do not block it.
+
+**Solutions:**
+1. Fix the failed check (see the reason in `foundry infra drift detect --env <env>`) and rerun
+2. When remediation does apply, it applies only the providers that drifted, not the whole environment
 
 ### Issue: Changes exceed threshold
 

@@ -94,6 +94,14 @@ Provider: opnsense-gateway (terraform)
   Resources: 12 unchanged
 ```
 
+### Providers That Could Not Be Checked
+
+A provider whose check failed (Terraform could not reach the API, the plan output could not be
+parsed, the plan failed, the provider is not registered) is listed as `not checked` with its reason. The command
+never prints "No drift detected" for it and exits with code 1, also when drift was found
+elsewhere. An offline transient instance (`skipped`) is listed as `offline, not checked` and does
+not change the exit code.
+
 ### Drift Types
 
 1. **Added Resources**: Resources exist in deployed state but not in configuration
