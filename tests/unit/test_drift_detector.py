@@ -608,6 +608,36 @@ class TestDriftDetectorPerProvider:
         emitted = [c.args[0] for c in events.emit_event.call_args_list]
         assert emitted[-1] == EventType.DRIFT_CHECK_COMPLETED
 
+    def test_empty_terraform_state_is_not_checked_and_the_next_provider_is(
+        self, tmp_path: Any
+    ) -> None:
+        """An empty state with recorded resources reports not checked, not drift (#2028)."""
+        from infrafoundry.core.exceptions import EmptyTerraformStateError
+
+        seen: dict[str, Any] = {}
+
+        class _Refusing(_DirRecordingRunner):
+            def plan(self, provider: Any, **kwargs: Any) -> Any:
+                seen[provider.name] = kwargs
+                if provider.name == "proxmox":
+                    raise EmptyTerraformStateError("state is empty")
+                return super().plan(provider, **kwargs)
+
+        bad = _EnvProvider("proxmox", tmp_path)
+        good = _EnvProvider("other", tmp_path)
+        detector, _ = _multi_detector({"proxmox": bad, "other": good})
+        detector.runner_registry.register(_Refusing, "terraform")
+        detector.state_manager = MagicMock()
+        detector.state_manager.get_managed_resources.return_value = []
+
+        results = detector.detect("lab")
+
+        assert results["proxmox"]["parsed"] is False
+        assert "state is empty" in results["proxmox"]["summary"]
+        assert results["other"].get("parsed") is not False
+        assert seen["proxmox"]["managed_resources"] == {}
+        assert seen["proxmox"]["env_name"] == "lab"
+
     def test_failure_then_direct_runner_provider_still_checked(self, tmp_path: Any) -> None:
         from infrafoundry.core.runners import MikroTikRestRunner, RunnerRegistry
         from infrafoundry.core.runners.mikrotik_rest_runner import MikroTikRestRunner as Rest

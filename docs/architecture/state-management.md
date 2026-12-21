@@ -188,6 +188,17 @@ export INFRAFOUNDRY_STATE_PASSWORD_SECRET=secrets/state.yaml#postgres.app_passwo
 
 Plans written before #1417 left `PLANNED` rows over deployed resources, so `infra deployed` showed them as `planned`. `foundry state reconcile --env prod` appends a fresh `ACTIVE` row for each such resource under one `reconcile` deployment, in one transaction (`StateManager.reconcile_planned`, [ADR-0007](../decisions/0007-repository-pattern-for-state.md)). It appends rather than deletes, keeping the `resources` table append-only ([ADR-0018](../decisions/0018-opnsense-direct-api-deletes-are-limited-to-the-managed-set.md)), and records a `state_reconciled` audit entry. See the [CLI reference](../usage/cli-reference.md#state-reconcile) for the selection rule and options.
 
+### Empty Terraform State with Recorded Resources
+
+`infra plan` and `infra apply` compare the two states before Terraform plans anything. When `terraform state list` shows no resources (data sources do not count) while the state database holds `ACTIVE` rows of that provider whose `resource` blocks the generated `.tf` files declare, the run stops with [IF-STATE-006](../reference/errors.md#if-state-006-terraform-state-empty) for that provider (#2028). Otherwise the plan would propose to create everything again.
+
+- A row counts only when its type maps to Terraform types, a declared block of such a type carries its name, and no `import` block targets that block. Resources managed without Terraform (direct-API providers, scaffolds without `resource` blocks) never count. A resource removed from the YAML is not counted either; the check misses a refusal rather than raise a false one.
+- The check reuses the `state list` call the run already makes. `No state file was found!` from an empty remote state counts as empty. Any other `state list` failure means the state is unknown, and the run carries on as before.
+- A filtered run counts only the filtered rows. `infra destroy` is never refused. `infra drift detect` reports the provider as not checked.
+- A successful unfiltered apply records the rows it deleted (no block declares them any more) as `DELETED`, so a stale `ACTIVE` row does not refuse a later run.
+
+To carry on, restore the state, or when the resources are really gone clear their records: `foundry state prune --env <env> --provider <id> --dry-run`, then the same with `--force`. `state reconcile` is not a way out: it appends `ACTIVE` rows. See [ADR-0025](../decisions/0025-remote-state-locations-are-derived-per-provider-when-several-share-an-environment.md) for the remote state locations that can move.
+
 ### Health Check Results
 
 `foundry health check` appends its results to the `health_check_results` table: run id, environment, check, provider, resource, status, an `expected` flag, a scrubbed message and the check time. The table is append-only and is created, with its index, by `StateManager.initialize()` on an existing SQLite or PostgreSQL database, so no migration tool is involved. `status` is a plain string rather than a database enum, so a new status never changes the schema. `state prune` deletes an environment's rows (or one provider's, matched exactly) and `state rename-env` rewrites their `environment` (#1874); these are the only writes besides appending. See [Health Checks](../usage/health-checks.md) and [ADR-0052](../decisions/0052-health-checks-are-read-only-checks-recorded-in-a-state-table.md).

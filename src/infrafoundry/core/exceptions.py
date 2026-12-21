@@ -174,6 +174,10 @@ class StateInconsistencyError(StateError):
     """State database is inconsistent."""
 
 
+class EmptyTerraformStateError(StateError):
+    """Terraform's state is empty although the state database records its resources (#2028)."""
+
+
 class PartialExtractionError(InfraFoundryError):
     """Raised when a migrate extraction produced YAML but could not cover everything.
 

@@ -43,6 +43,7 @@ Alternatives rejected:
 - Issue #1794: `state backend migrate` moves local state to the derived locations
 - Issue #1865: the reverse warning when the peer set shrinks to one provider
 - Issue #1796: the state location warning prints once and only for existing remote state at the old location
+- Issue #2028: `infra plan` and `infra apply` refuse an empty Terraform state that the state database records resources for, which also covers a moved location on a fresh checkout
 
 ## Related Documentation
 

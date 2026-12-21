@@ -304,7 +304,14 @@ class DriftDetector(BaseManager):
         # every other caller does; otherwise terraform_dir is env-less (#1488).
         provider.set_environment(env_name)
         # Compare current state with declared config
-        plan_result = terraform_runner.plan(provider)
+        plan_kwargs: dict[str, Any] = {}
+        if self.state_manager is not None:
+            # An empty Terraform state with recorded resources raises instead of drifting (#2028).
+            plan_kwargs["managed_resources"] = build_managed_resources(
+                self.state_manager.get_managed_resources(env_name, provider_name), provider_name
+            )
+            plan_kwargs["env_name"] = env_name
+        plan_result = terraform_runner.plan(provider, **plan_kwargs)
         return _enforce_plan_success(
             plan_result, terraform_runner.parse_plan_for_drift(plan_result)
         )

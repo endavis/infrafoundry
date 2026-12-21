@@ -94,6 +94,13 @@ The code comes from the exception's class name, or from the nearest parent class
 - **Fix:** Restore the old package, run `foundry infra destroy --env <env> -p <old-package>`, then apply the renamed package.
 - **Reference:** [IF-VALIDATION-008](../reference/errors.md#if-validation-008-orphaned-resource-conflict).
 
+### Terraform state is empty
+
+- **Symptom:** `[IF-STATE-006] Terraform State Empty` during `infra plan` or `infra apply`.
+- **Cause:** Terraform's state for the provider holds no resources, but the state database lists active resources the run would create again. The `generated/` directory was lost, the checkout is fresh with local state, or the remote state location moved.
+- **Fix:** Restore the state. If the resources are really gone, run `foundry state prune --env <env> --provider <id> --dry-run`, then the same with `--force`, and run again. `foundry state reconcile` does not help: it appends `ACTIVE` rows.
+- **Reference:** [IF-STATE-006](../reference/errors.md#if-state-006-terraform-state-empty).
+
 ## Locks
 
 ### Environment is locked

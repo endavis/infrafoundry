@@ -218,6 +218,7 @@ The keys are stored in `envs/<env>/secrets.yaml`, so the additional controller n
 
 ## Troubleshooting
 
+- **Symptom:** a plan on the new controller stops with `[IF-STATE-006] Terraform State Empty`. **Fix:** the controller sees an empty Terraform state while the shared database lists the resources. It is not on the remote state; fix the backend as in the next item. Do not prune the records, they are correct; see [IF-STATE-006](../reference/errors.md#if-state-006-terraform-state-empty).
 - **Symptom:** a plan on the new controller wants to create existing resources. **Fix:** the controller is not on the remote Terraform state. Check `envs/<env>/settings.yaml` and the backend credentials, then run `foundry state backend validate --env <env>`.
 - **Symptom:** `StatePasswordSecretError` ("could not be decrypted"). **Fix:** the controller has no usable age key. Run `foundry config doctor` to see the key and its source, and copy the key to the config repo's `secrets/age.key`.
 - **Symptom:** `state copy-db` refuses to run. **Fix:** a deployment lock is held in the source database. Check with `foundry infra unlock --list`.

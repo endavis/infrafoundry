@@ -31,6 +31,7 @@ from infrafoundry.core.events.context import EventContext
 from infrafoundry.core.events.run_handler import RunHandler
 from infrafoundry.core.exceptions import (
     ConfigValidationError,
+    EmptyTerraformStateError,
     InfraFoundryError,
     OrphanedResourceConflictError,
     ProviderFilterError,
@@ -1220,6 +1221,7 @@ class PlanOrchestrator(HookExecutionMixin):
                     ProviderFilterError,
                     ConfigValidationError,
                     OrphanedResourceConflictError,
+                    EmptyTerraformStateError,
                     TransientOfflineError,
                 ),
             ):  # the CLI renders these cleanly

@@ -580,6 +580,8 @@ foundry infra plan --env dev --verbose
 
 **Orphans:** terraform state that no current package declares (for example after renaming a package) is listed in a warning. An unfiltered run destroys those resources; a filtered run leaves them in place. When a resource the run would create reuses the VM id of an orphan, the plan stops with [IF-VALIDATION-008](../reference/errors.md#if-validation-008-orphaned-resource-conflict) before terraform plans anything.
 
+**Empty Terraform state:** when Terraform's state for a provider is empty while the state database lists active resources whose blocks the run would create, the plan stops for that provider with [IF-STATE-006](../reference/errors.md#if-state-006-terraform-state-empty) before terraform plans anything. Restore the state, or clear the records with `foundry state prune --env <env> --provider <id> --dry-run` and then `--force`. See [Empty Terraform State with Recorded Resources](../architecture/state-management.md#empty-terraform-state-with-recorded-resources).
+
 Note: `--resource`, `--package`, and `--provider` are mutually exclusive.
 
 ### `infra apply`
@@ -603,6 +605,8 @@ foundry infra apply --env dev --package cluster1 --run-handler cluster1-setup
 **Validation:** apply plans first, so it runs the same offline provider validation as `infra plan` and stops on errors before it changes anything ([IF-VALIDATION-007](../reference/errors.md#if-validation-007-configuration-validation-failed); see [Validation during plan and apply](validation.md#validation-during-plan-and-apply)).
 
 **Orphans:** apply plans first, so it stops on the same [IF-VALIDATION-008](../reference/errors.md#if-validation-008-orphaned-resource-conflict) refusal as `infra plan`.
+
+**Empty Terraform state:** apply stops on the same [IF-STATE-006](../reference/errors.md#if-state-006-terraform-state-empty) refusal as `infra plan`, before terraform applies anything.
 
 **`--parallel` failures:** When a provider fails, the batch that is running finishes, no later batch starts, the deployment is recorded as failed, and the command exits non-zero with an error naming every failed provider. Resources the finished batch applied stay recorded.
 
