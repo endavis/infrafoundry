@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797863337699,
+  "lastUpdate": 1797863728691,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -14254,6 +14254,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000004715785572851634",
             "extra": "mean: 76.94926357461983 usec\nrounds: 14015"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d60f133828a91727f741c3e230a2160d65026bb9",
+          "message": "fix: keep the environment lock with one run at a time (merges PR #2077, addresses #2046)\n\nTwo runs could hold the same environment lock, and a run could delete the\nlock of another.\n\nLockRepository.acquire took over an expired lock by reading the row and\nupdating it unconditionally, so two runs that read the same expired row\nboth succeeded. The takeover is now one conditional UPDATE that repeats the\nvalues it read and checks the row count (compare-and-swap); the loser looks\nat the winner's row and ends as \"locked\". An insert race already ended as\n\"locked\" and still does. It uses plain SQL, so it behaves the same on\nSQLite and PostgreSQL, and needs no schema change.\n\nenvironment_lock released with force=True, so a run whose lock had expired\nand been taken over deleted the new holder's row. The release now deletes\nonly the row the run acquired (locked_by plus the acquired_at that acquire\nreturned), the heartbeat extends only that row, and a taken-over lock is\nleft alone with a warning. A row that is already gone (infra unlock\n--force, state prune) is not an error. infra unlock --force still deletes\nany row.\n\nCommands that change an environment's state or infrastructure but did not\ntake the lock now do: infra reset, infra move-package (both environments,\nin name order, not with --dry-run), state prune, state rename-env and state\nreconcile (around the write). The list of locking commands, with the reason\nfor each command that does not lock, is in ADR-0002 and the user docs.\ninfra reset and infra move-package gain --lock-timeout (default 0, fail\nfast). state rename-env leaves its own lock row under the old name instead\nof renaming it.\n\nAddresses #2046\n\nBREAKING CHANGE: infra reset, infra move-package, state prune, state\nrename-env and state reconcile now fail when the environment lock is held by\nanother run, as apply does; release it with infra unlock or wait with\n--lock-timeout (reset, move-package). LockRepository.release and extend,\nand StateManager.release_lock, extend_lock and rename_environment, gain\noptional parameters; callers that pass none behave as before.\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T14:34:35Z",
+          "tree_id": "7c85021a5bfe44d25076ec70eb3739bda43e726d",
+          "url": "https://github.com/endavis/infrafoundry/commit/d60f133828a91727f741c3e230a2160d65026bb9"
+        },
+        "date": 1797863727607,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 63.83147475742987,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0001990367861828276",
+            "extra": "mean: 15.666252484376475 msec\nrounds: 64"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 9971.30875215048,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000014661656635337994",
+            "extra": "mean: 100.28773803482248 usec\nrounds: 10677"
           }
         ]
       }
