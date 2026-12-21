@@ -192,6 +192,19 @@ A subnet whose `subnet` CIDR changes is a delete plus an add on the same `interf
 
 After an apply that changed Kea DHCPv4 subnets or reservations, the active leases are compared with the reservations and a mismatch is reported in the warnings panel. See [DHCP hosts on a renumbered subnet](../guides/renumbering.md#dhcp-hosts-on-a-renumbered-subnet).
 
+### Kea subnet fields left out of YAML
+
+A write to an existing subnet changes only the fields it sends, so what an entry leaves out needs a rule (#2048). It is one of two things, per field:
+
+| Field | Left out means |
+|-------|----------------|
+| `pools`, `valid_lifetime`, `description` (DHCPv4 and DHCPv6) | Cleared: the next apply sends an empty value and the plan then shows no change. |
+| DHCPv6 `dns_servers`, `dns_search_list` | Cleared. |
+| DHCPv4 `routers`, `dns_servers`, `ntp_servers`, `dns_search_list`, `domain_name` | Unmanaged, because auto-collect fills them and the GUI may own them (#1165). Cleared when the entry sets `auto_collect: false`. |
+| DHCPv4 `match_client_id`, `auto_collect`, `interface` | Unmanaged: the live value is kept and never compared. |
+
+A new subnet is added without the empty values. The first plan after upgrading shows an update for a subnet whose live pools, lifetime or description are no longer in YAML.
+
 ### Changing the management address
 
 An update that changes only the static IPv4 or IPv6 address or prefix of an interface goes through the controller's `setAddress` action (#1903, #1908). It works on `lan`, `wan` and `optN`, writes only `ipaddr`/`subnet` or only `ipaddrv6`/`subnetv6` (one stack per call), and keeps every other field. Any other update still uses `setItem`.

@@ -51,6 +51,7 @@ from ..services.kea_dhcp import (
     _drop_non_round_trip_subnet_fields,
     _extract_subnet_fields,
     _log_field_diff,
+    subnet6_update_payload,
 )
 from ._kea_blockers import live_reservations_by_subnet, split_blocked_deletes
 from ._managed import subnet_cidr_keys
@@ -454,7 +455,10 @@ class KeaDHCPv6SubnetManager(BaseComponentManager):
                         f"DHCPv6 subnet {resource.name}", current_fields, desired_fields
                     )
                     updates.append(
-                        (existing_uuid, {**subnet_data, "__name__": resource.name}),
+                        (
+                            existing_uuid,
+                            {**subnet6_update_payload(subnet_data), "__name__": resource.name},
+                        ),
                     )
             else:
                 adds.append({**subnet_data, "__name__": resource.name})

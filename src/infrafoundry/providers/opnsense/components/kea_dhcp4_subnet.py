@@ -61,6 +61,7 @@ from ..services.kea_dhcp import (
     _drop_non_round_trip_subnet4_fields,
     _extract_subnet4_fields,
     _log_field_diff,
+    subnet4_update_payload,
 )
 from ._kea_blockers import live_reservations_by_subnet, split_blocked_deletes
 from ._kea_leases import (
@@ -573,7 +574,10 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
                         f"DHCPv4 subnet {resource.name}", current_fields, desired_fields
                     )
                     updates.append(
-                        (existing_uuid, {**subnet_data, "__name__": resource.name}),
+                        (
+                            existing_uuid,
+                            {**subnet4_update_payload(subnet_data), "__name__": resource.name},
+                        ),
                     )
             else:
                 adds.append({**subnet_data, "__name__": resource.name})

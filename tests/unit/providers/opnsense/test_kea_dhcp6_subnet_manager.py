@@ -14,6 +14,7 @@ Coverage:
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -445,3 +446,105 @@ class TestValidLifetimeReturnedEmpty:
     def test_key_present_and_empty_without_configured_lifetime_does_not_update(self) -> None:
         diff = self._plan(self._live(valid_lifetime=""))
         assert diff.updates == []
+
+
+# ---------------------------------------------------------------------------
+# Fields removed from YAML are cleared and the next plan is empty (#2048)
+# ---------------------------------------------------------------------------
+
+
+class _FakeBox6:
+    """A subnet record that, like OPNsense's ``setSubnet``, changes only the fields it is sent."""
+
+    def __init__(self, record: dict[str, Any]) -> None:
+        self.record = record
+        self.updates: list[dict[str, Any]] = []
+
+    def service(self) -> MagicMock:
+        service = _make_service_mock(existing=[{"subnet": self.record["subnet"], "uuid": "u1"}])
+        service.get_dhcpv6_subnet.side_effect = lambda _uuid: {
+            "subnet6": json.loads(json.dumps(self.record))
+        }
+        service.update_dhcpv6_subnet.side_effect = self._update
+        return service
+
+    def _update(self, _uuid: str, payload: dict[str, Any]) -> dict[str, Any]:
+        self.updates.append(json.loads(json.dumps(payload)))
+        for field, value in payload.items():
+            if field == "option_data":
+                self.record.setdefault("option_data", {}).update(value)
+            else:
+                self.record[field] = value
+        return {"result": "saved"}
+
+
+def _live6() -> dict[str, Any]:
+    return {
+        "subnet": "fd00:1::/64",
+        "interface": "opt1",
+        "description": "v6 desc",
+        "pools": "fd00:1::100-fd00:1::1ff",
+        "valid_lifetime": "7200",
+        "option_data": {"dns_servers": "fd00:1::53", "domain_search": "example.com"},
+    }
+
+
+def _plan_apply_plan(tmp_path: Path, box: _FakeBox6, resources: list[ResourceConfig]) -> Any:
+    manager = KeaDHCPv6SubnetManager(tmp_path)
+    with patch(SERVICE_PATH) as svc_cls:
+        svc_cls.from_environment.return_value = box.service()
+        first = manager.plan("test-env", resources)
+        manager.apply("test-env", resources)
+        second = manager.plan("test-env", resources)
+    return first, second
+
+
+class TestRemovedFields:
+    def test_removed_pools_dns_and_lifetime_are_cleared(self, tmp_path: Path) -> None:
+        box = _FakeBox6(_live6())
+        resource = _subnet("lan-v6", description="v6 desc")
+        first, second = _plan_apply_plan(tmp_path, box, [resource])
+        assert len(first.updates) == 1
+        sent = box.updates[0]
+        assert sent["pools"] == ""
+        assert sent["valid_lifetime"] == ""
+        assert sent["option_data"] == {"dns_servers": "", "domain_search": ""}
+        assert second.updates == []
+        assert second.is_empty
+
+    def test_removed_description_is_cleared(self, tmp_path: Path) -> None:
+        box = _FakeBox6(_live6())
+        bare = ResourceConfig(
+            name="lan-v6",
+            type="kea.dhcp6.subnets",
+            provider="opnsense",
+            config={
+                "subnet": "fd00:1::/64",
+                "interface": "opt1",
+                "pools": [{"range": "fd00:1::100-fd00:1::1ff"}],
+                "valid_lifetime": 7200,
+                "dns_servers": ["fd00:1::53"],
+                "dns_search_list": ["example.com"],
+            },
+        )
+        first, second = _plan_apply_plan(tmp_path, box, [bare])
+        assert len(first.updates) == 1
+        assert box.updates[0]["description"] == ""
+        assert box.updates[0]["option_data"] == {
+            "dns_servers": "fd00:1::53",
+            "domain_search": "example.com",
+        }
+        assert second.is_empty
+
+    def test_a_fresh_add_does_not_send_empty_fields(self, tmp_path: Path) -> None:
+        service = _make_service_mock(existing=[])
+        bare = ResourceConfig(
+            name="lan-v6",
+            type="kea.dhcp6.subnets",
+            provider="opnsense",
+            config={"subnet": "fd00:1::/64", "interface": "opt1"},
+        )
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = service
+            diff = KeaDHCPv6SubnetManager(tmp_path).plan("test-env", [bare])
+        assert set(diff.adds[0]) == {"subnet", "interface", "__name__"}

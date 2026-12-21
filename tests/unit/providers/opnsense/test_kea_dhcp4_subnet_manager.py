@@ -18,9 +18,12 @@ Coverage:
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.providers.opnsense.components.kea_dhcp4_subnet import (
@@ -1152,3 +1155,184 @@ class TestDropSubnet4FieldsReturnedFields:
         assert "interface" not in current
         assert "interface" not in desired
         assert "valid_lifetime" in current
+
+
+# ---------------------------------------------------------------------------
+# Fields removed from YAML are cleared or unmanaged, and the next plan is empty (#2048)
+# ---------------------------------------------------------------------------
+
+
+class _FakeBox:
+    """A subnet record that, like OPNsense's ``setSubnet``, changes only the fields it is sent."""
+
+    def __init__(self, record: dict[str, Any], key: str = "subnet4") -> None:
+        self.record = record
+        self.key = key
+        self.updates: list[dict[str, Any]] = []
+
+    def service(self) -> MagicMock:
+        service = _make_service_mock(existing=[{"subnet": self.record["subnet"], "uuid": "u1"}])
+        service.get_dhcpv4_subnet.side_effect = lambda _uuid: {
+            self.key: json.loads(json.dumps(self.record))
+        }
+        service.update_dhcpv4_subnet.side_effect = self._update
+        service.update_dhcpv6_subnet.side_effect = self._update
+        service.get_dhcpv6_subnet.side_effect = service.get_dhcpv4_subnet.side_effect
+        service.search_dhcpv6_subnets.return_value = service.search_dhcpv4_subnets.return_value
+        return service
+
+    def _update(self, _uuid: str, payload: dict[str, Any]) -> dict[str, Any]:
+        self.updates.append(json.loads(json.dumps(payload)))
+        for field, value in payload.items():
+            if field == "option_data":
+                self.record.setdefault("option_data", {}).update(value)
+            else:
+                self.record[field] = value
+        return {"result": "saved"}
+
+
+def _live4(**overrides: Any) -> dict[str, Any]:
+    record: dict[str, Any] = {
+        "subnet": "192.0.2.0/24",
+        "interface": "opt1",
+        "description": "lan desc",
+        "pools": "192.0.2.10-192.0.2.99",
+        "valid_lifetime": "7200",
+        "match_client_id": "1",
+        "option_data_autocollect": "0",
+        "option_data": {
+            "routers": "192.0.2.1",
+            "domain_name_servers": "192.0.2.53",
+            "ntp_servers": "192.0.2.123",
+            "domain_search": "example.com",
+            "domain_name": "example.com",
+        },
+    }
+    record.update(overrides)
+    return record
+
+
+def _plan_apply_plan(tmp_path: Path, box: _FakeBox, resources: list[ResourceConfig]) -> Any:
+    manager = KeaDHCPv4SubnetManager(tmp_path)
+    with patch(SERVICE_PATH) as svc_cls:
+        svc_cls.from_environment.return_value = box.service()
+        first = manager.plan("test-env", resources)
+        manager.apply("test-env", resources)
+        second = manager.plan("test-env", resources)
+    return first, second
+
+
+class TestRemovedFields:
+    def test_removed_pools_description_and_lifetime_are_cleared(self, tmp_path: Path) -> None:
+        box = _FakeBox(_live4())
+        bare = ResourceConfig(
+            name="lan",
+            type="kea.dhcp4.subnets",
+            provider="opnsense",
+            config={"subnet": "192.0.2.0/24", "interface": "opt1"},
+        )
+        first, second = _plan_apply_plan(tmp_path, box, [bare])
+        assert len(first.updates) == 1
+        sent = box.updates[0]
+        assert sent["pools"] == ""
+        assert sent["description"] == ""
+        assert sent["valid_lifetime"] == ""
+        assert second.updates == []
+        assert second.is_empty
+
+    def test_options_are_cleared_when_auto_collect_is_off(self, tmp_path: Path) -> None:
+        box = _FakeBox(_live4())
+        resource = _subnet("lan", auto_collect=False, description="lan desc")
+        first, second = _plan_apply_plan(tmp_path, box, [resource])
+        assert len(first.updates) == 1
+        assert box.updates[0]["option_data"] == {
+            "routers": "",
+            "domain_name_servers": "",
+            "ntp_servers": "",
+            "domain_search": "",
+            "domain_name": "",
+        }
+        assert box.record["option_data"]["domain_name_servers"] == ""
+        assert second.is_empty
+
+    def test_kept_option_survives_a_cleared_sibling(self, tmp_path: Path) -> None:
+        box = _FakeBox(_live4())
+        resource = _subnet(
+            "lan",
+            auto_collect=False,
+            description="lan desc",
+            pools=["192.0.2.10-192.0.2.99"],
+            valid_lifetime=7200,
+            dns_servers=["192.0.2.53"],
+        )
+        first, second = _plan_apply_plan(tmp_path, box, [resource])
+        assert len(first.updates) == 1
+        option_data = box.updates[0]["option_data"]
+        assert option_data["domain_name_servers"] == "192.0.2.53"
+        assert option_data["routers"] == ""
+        assert second.is_empty
+
+    @pytest.mark.parametrize("autocollect", ["1", "0"])
+    def test_options_stay_unmanaged_when_auto_collect_is_not_declared(
+        self, tmp_path: Path, autocollect: str
+    ) -> None:
+        # OPNsense fills the options of an auto_collect subnet; YAML that says nothing
+        # about auto_collect must not fight it.
+        live = _live4(option_data_autocollect=autocollect, match_client_id="0")
+        box = _FakeBox(live)
+        resource = _subnet(
+            "lan",
+            description="lan desc",
+            pools=["192.0.2.10-192.0.2.99"],
+            valid_lifetime=7200,
+        )
+        first, second = _plan_apply_plan(tmp_path, box, [resource])
+        assert first.is_empty
+        assert box.updates == []
+        assert second.is_empty
+
+    def test_auto_collect_subnet_keeps_filled_options_and_clears_pools(
+        self, tmp_path: Path
+    ) -> None:
+        live = _live4(option_data_autocollect="1")
+        box = _FakeBox(live)
+        resource = _subnet("lan", description="lan desc", auto_collect=True)
+        first, second = _plan_apply_plan(tmp_path, box, [resource])
+        assert len(first.updates) == 1
+        sent = box.updates[0]
+        assert sent["pools"] == ""
+        assert sent["option_data_autocollect"] == "1"
+        # no option is touched: OPNsense fills routers and DNS, the rest is not ours
+        assert box.record["option_data"]["routers"] == "192.0.2.1"
+        assert box.record["option_data"]["ntp_servers"] == "192.0.2.123"
+        assert second.is_empty
+
+    def test_flags_and_interface_left_out_are_unmanaged(self, tmp_path: Path) -> None:
+        box = _FakeBox(_live4(match_client_id="0"))
+        bare = ResourceConfig(
+            name="lan",
+            type="kea.dhcp4.subnets",
+            provider="opnsense",
+            config={
+                "subnet": "192.0.2.0/24",
+                "description": "lan desc",
+                "pools": ["192.0.2.10-192.0.2.99"],
+                "valid_lifetime": 7200,
+            },
+        )
+        first, second = _plan_apply_plan(tmp_path, box, [bare])
+        assert first.is_empty
+        assert second.is_empty
+
+    def test_a_fresh_add_does_not_send_empty_fields(self, tmp_path: Path) -> None:
+        service = _make_service_mock(existing=[])
+        bare = ResourceConfig(
+            name="lan",
+            type="kea.dhcp4.subnets",
+            provider="opnsense",
+            config={"subnet": "192.0.2.0/24", "interface": "opt1"},
+        )
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = service
+            diff = KeaDHCPv4SubnetManager(tmp_path).plan("test-env", [bare])
+        assert set(diff.adds[0]) == {"subnet", "interface", "__name__"}
