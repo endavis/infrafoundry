@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797856821879,
+  "lastUpdate": 1797857178690,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -13646,6 +13646,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000005214490624149514",
             "extra": "mean: 74.71966907260285 usec\nrounds: 14686"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "30a3ce7e0a2b13fe926682583fca64525f4582f9",
+          "message": "fix: fail state backup when nothing was backed up (merges PR #2061, addresses #2039)\n\n`foundry state backup` exited 0 when the state database file was missing or\nthe backend was not SQLite, although nothing was backed up. It also named\n`....tar.gz` for the generated/ archive while `make_archive` wrote\n`....tar.tar.gz`, and it copied the database with `shutil.copy2`, which can\ntear a write that is in progress or miss the write-ahead log.\n\nChanges:\n- A missing database file or a non-SQLite backend now exits 1 with a message\n  that says nothing was backed up; for PostgreSQL it points to pg_dump.\n- The database is copied with SQLite's backup API from a read-only\n  connection, built under a temporary name and moved into place, so a failed\n  copy leaves no partial file. `state prune` and `state rename-env` share\n  this copy and get the same consistency.\n- The generated/ archive is named after the database backup and the name\n  printed is the one `make_archive` returned.\n- The command group help no longer promises a restore command; the CLI\n  reference documents the restore steps.\n\nTests that patched `shutil.copy2` or fed a non-SQLite file to the copy now\nuse real SQLite databases, since the copy no longer goes through `copy2`.\n\nBREAKING CHANGE: `foundry state backup` now exits 1 instead of 0 when the\nstate database file is missing or the state backend is not SQLite. Scripts\nthat relied on a zero exit code must handle the error, and a PostgreSQL state\ndatabase must be backed up with pg_dump.\n\nAddresses #2039\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T12:45:25Z",
+          "tree_id": "a933d1f1ef76825388510f6c13c33bc2a44475f3",
+          "url": "https://github.com/endavis/infrafoundry/commit/30a3ce7e0a2b13fe926682583fca64525f4582f9"
+        },
+        "date": 1797857177476,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 65.25679331746258,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00019798689630144752",
+            "extra": "mean: 15.324075075757698 msec\nrounds: 66"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10179.704839264934,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000111449779032206",
+            "extra": "mean: 98.23467534567622 usec\nrounds: 11138"
           }
         ]
       }
