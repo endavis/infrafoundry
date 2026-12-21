@@ -19,6 +19,14 @@ from .management import management_refusals
 from .playbook import DIFF_KEY, ROLLBACK_MARKER, TASK_PREFIX, task_name
 
 _NO_DIFF: dict[str, Any] = {}
+_UNREACHABLE_TOLERATED = (
+    "commit|apply-with-rollback",
+    "commit|destroy-session",
+    "commit|remove-helper",
+    "rescue|",
+)
+"""Steps the playbook runs with ``ignore_unreachable``; the apply drops the connection on
+purpose, and the session cleanup runs after the device confirmed."""
 
 
 class ResultsError(ValueError):
@@ -176,9 +184,21 @@ def parse_output(raw: str) -> list[TaskResult]:
     return results
 
 
+def _tolerates_unreachable(name: str) -> bool:
+    return name.removeprefix(f"{TASK_PREFIX}|").startswith(_UNREACHABLE_TOLERATED)
+
+
 def _first_failure(tasks: list[TaskResult]) -> TaskResult | None:
-    """Return the root failure: the first failed task that is not a rescue task."""
-    failed = [t for t in tasks if (t.failed or t.unreachable) and not t.skipped]
+    """Return the root failure: the first failed task that is not a rescue task.
+
+    A task the playbook runs with ``ignore_unreachable`` is not a failure when it only lost
+    the connection: the playbook inspects the result itself and fails when it matters.
+    """
+    failed = [
+        t
+        for t in tasks
+        if (t.failed or (t.unreachable and not _tolerates_unreachable(t.name))) and not t.skipped
+    ]
     for task in failed:
         if "|rescue|" not in task.name:
             return task

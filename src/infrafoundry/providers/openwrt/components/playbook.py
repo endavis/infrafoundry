@@ -13,8 +13,10 @@ Shape of a run (one play against the inventory's single device):
    commit tail: replay the staged changes into an rpcd session, ``ubus call uci apply``
    with rollback, reconnect, then ``ubus call uci confirm``. A device that cannot be
    reached afterwards reverts by itself after the timeout.
-4. A rescue that reverts the staging when the apply was not reached and otherwise
-   reports ``INFRAFOUNDRY_ROLLBACK_PENDING``.
+4. A rescue that reverts the staging when the apply was not reached, reports
+   ``INFRAFOUNDRY_ROLLBACK_PENDING`` when the device did not confirm, and reports an unknown
+   result when the connection was lost during the confirm. A change the device confirmed is
+   never reported as rolled back: the session cleanup after it ignores a lost connection.
 
 A ``glinet.host_allowlist`` resource does not take this path. Its tasks go in a block of
 their own, ahead of the preflight, and use the plain ``uci`` CLI over ``ansible.builtin.raw``:
@@ -64,6 +66,8 @@ Before a session exists the name resolves to ``-none``, which nothing created.
 _ALWAYS = ["always"]
 _NOT_CHECK = "not ansible_check_mode"
 _APPLIED = "(infrafoundry_applied | default(false) | bool)"
+_CONFIRMED = "(infrafoundry_confirmed | default(false) | bool)"
+_CONFIRM_UNKNOWN = "(infrafoundry_confirm.unreachable | default(false) | bool)"
 _SESSION_RE = "^[0-9a-f]{32}$"
 
 
@@ -298,12 +302,34 @@ def commit_tail(settings: OpenWrtSettings) -> list[dict[str, Any]]:
                 "connect_timeout": settings.connect_timeout,
             },
         },
-        _raw("confirm", _ubus("uci confirm", _session_payload())),
+        # ``ignore_unreachable`` keeps the host in the play when the connection drops during
+        # the confirm, so the next two tasks can tell "confirmed" from "result unknown".
+        _raw(
+            "confirm",
+            _ubus("uci confirm", _session_payload()),
+            register="infrafoundry_confirm",
+            ignore_unreachable=True,
+        ),
+        {
+            "name": f"{TASK_PREFIX}|commit|record-confirm",
+            "ansible.builtin.set_fact": {"infrafoundry_confirmed": True},
+            "when": "not (infrafoundry_confirm.unreachable | default(false))",
+        },
+        {
+            "name": f"{TASK_PREFIX}|commit|confirm-unknown",
+            "ansible.builtin.fail": {
+                "msg": "the connection was lost while the device was asked to confirm; whether "
+                "it confirmed is unknown, and it reverts the change by itself unless it did"
+            },
+            "when": "infrafoundry_confirm.unreachable | default(false)",
+        },
+        # The change is confirmed here: a lost connection must not fail the run.
         _raw(
             "destroy-session",
             _ubus("session destroy", _session_payload()),
             changed_when=False,
             failed_when=False,
+            ignore_unreachable=True,
         ),
     ]
     return [
@@ -335,7 +361,7 @@ def commit_tail(settings: OpenWrtSettings) -> list[dict[str, Any]]:
 
 
 def rescue_tasks(settings: OpenWrtSettings) -> list[dict[str, Any]]:
-    """Return the rescue: revert unapplied staging, or report a pending rollback."""
+    """Return the rescue: revert unapplied staging, or report what the device will do."""
     guard = f"{_NOT_CHECK} and not {_APPLIED}"
     return [
         {
@@ -371,7 +397,25 @@ def rescue_tasks(settings: OpenWrtSettings) -> list[dict[str, Any]]:
                 "msg": f"{ROLLBACK_MARKER}: the device did not confirm within "
                 f"{settings.rollback_timeout} s and reverts the change by itself"
             },
-            "when": _APPLIED,
+            "when": f"{_APPLIED} and not {_CONFIRMED} and not {_CONFIRM_UNKNOWN}",
+            "tags": list(_ALWAYS),
+        },
+        {
+            "name": f"{TASK_PREFIX}|rescue|confirm-unknown",
+            "ansible.builtin.fail": {
+                "msg": "the connection was lost while the device was asked to confirm; whether "
+                "it confirmed is unknown, and it reverts the change by itself unless it did"
+            },
+            "when": f"{_APPLIED} and not {_CONFIRMED} and {_CONFIRM_UNKNOWN}",
+            "tags": list(_ALWAYS),
+        },
+        {
+            "name": f"{TASK_PREFIX}|rescue|failed-after-confirm",
+            "ansible.builtin.fail": {
+                "msg": "the device confirmed the change and keeps it; a later step failed: "
+                "{{ ansible_failed_result.msg | default('') }}"
+            },
+            "when": f"{_APPLIED} and {_CONFIRMED}",
             "tags": list(_ALWAYS),
         },
         {

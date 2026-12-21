@@ -483,7 +483,7 @@ An unchanged resource that InfraFoundry does not manage yet is adopted into stat
 4. `ubus call uci apply` commits with `rollback` and the configured `rollback_timeout`.
 5. The playbook resets the SSH connection, waits for the device (the timeout minus 15 seconds), then sends `ubus call uci confirm` and destroys the session.
 
-If the device cannot be reached after the apply, nothing confirms, and the device reverts the change by itself when the timeout runs out. The result then says that the device did not confirm and reverts by itself (marker `INFRAFOUNDRY_ROLLBACK_PENDING` in the output). If the run fails before the apply was reached, a rescue reverts the staged changes (in the default cursor and in the session) and destroys the session.
+If the device cannot be reached after the apply, nothing confirms, and the device reverts the change by itself when the timeout runs out. The result then says that the device did not confirm and reverts by itself (marker `INFRAFOUNDRY_ROLLBACK_PENDING` in the output). The marker appears only when the device did not confirm. Once `uci confirm` succeeded the device keeps the change: a lost connection while the session is destroyed afterwards is ignored and the run is reported as applied. If the connection is lost during the confirm itself, the result is unknown and the run fails without the marker; the device reverts the change by itself unless the confirm reached it, so check the device. If the run fails before the apply was reached, a rescue reverts the staged changes (in the default cursor and in the session) and destroys the session.
 
 ## Management-change refusal
 
