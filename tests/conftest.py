@@ -1,6 +1,7 @@
 """Pytest fixtures and Hypothesis profiles for InfraFoundry tests."""
 
 import os
+import pkgutil
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,7 @@ import pytest
 import yaml
 from hypothesis import HealthCheck, settings
 
+import infrafoundry.providers
 from infrafoundry.core.config import ConfigManager
 from infrafoundry.core.config.config_manager import clear_shared_environment_cache
 
@@ -309,6 +311,60 @@ def mock_provider_config() -> dict[str, Any]:
     }
 
 
+# ---------------------------------------------------------------------------
+# Developer-shell environment (#2051)
+# ---------------------------------------------------------------------------
+
+# Variables the code under test reads (``os.environ`` / ``os.getenv``, the
+# ``<PROVIDER>_<KEY>`` credential overrides and the credential loaders'
+# ``field_mapping``). A developer's shell often exports them for real use, and a
+# test that does not set one itself then depends on the machine.
+_ENV_PREFIXES = (
+    "INFRAFOUNDRY_",
+    "INFRA_",
+    "SOPS_",
+    "AWS_",
+    "BW_",
+    "RESTIC_",
+    # ``<PROVIDER>_<KEY>`` credential overrides, one prefix per provider package.
+    # ``host`` is left out: ``HOST_`` is a generic prefix, not a credential one.
+    *(
+        f"{info.name.upper()}_"
+        for info in pkgutil.iter_modules(infrafoundry.providers.__path__)
+        if info.ispkg and not info.name.startswith("_") and info.name != "host"
+    ),
+)
+_ENV_NAMES = frozenset({"KUBECONFIG", "CONFIG_DIR", "XDG_CONFIG_HOME"})
+
+
+def _developer_env_names(environ: dict[str, str]) -> list[str]:
+    """Return the names in ``environ`` that a test must not inherit."""
+    return [
+        name
+        for name in environ
+        if name in _ENV_NAMES
+        or (name.startswith(_ENV_PREFIXES) and not name.endswith("_INTEGRATION_TESTS"))
+    ]
+
+
+@pytest.fixture(autouse=True)
+def _clean_developer_environment(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Remove the developer's InfraFoundry and provider variables from every test.
+
+    Without this the suite's result depended on the shell it ran from, for example
+    ``INFRAFOUNDRY_CONFIG_REPO`` or ``SOPS_AGE_KEY_FILE`` pointing at a real
+    configuration. Tests marked ``integration`` keep their environment: the live
+    tests are enabled by exactly such variables. A test sets what it needs with its
+    own ``monkeypatch``, which runs after this one.
+    """
+    if request.node.get_closest_marker("integration"):
+        return
+    for name in _developer_env_names(dict(os.environ)):
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture(autouse=True)
 def _fresh_shared_environment_cache() -> Iterator[None]:
     """Start and end every test with an empty process-wide environment cache (#2050)."""
@@ -319,7 +375,9 @@ def _fresh_shared_environment_cache() -> Iterator[None]:
 
 @pytest.fixture(autouse=True)
 def _isolated_state_db(
-    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    _clean_developer_environment: None,
 ) -> None:
     """Give every test its own state database instead of ``~/.infrafoundry/state.db``.
 

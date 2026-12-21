@@ -15,6 +15,7 @@ from infrafoundry.providers.opnsense.services.unbound_advanced import (
     _flatten,
     _selected_entries,
 )
+from tests.helpers.mocks import opnsense_client_mock
 
 LIVE_ADVANCED: dict[str, Any] = {
     "hideidentity": "0",
@@ -152,7 +153,7 @@ def test_build_set_payload_flattens_none_and_scalars() -> None:
 
 def test_get_and_set_use_the_settings_endpoints() -> None:
     svc = _svc()
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.return_value = {"result": "saved"}
     svc.client = client
     svc.get_settings()
@@ -169,8 +170,8 @@ def test_get_and_set_use_the_settings_endpoints() -> None:
 
 def test_set_settings_raises_on_failed_result() -> None:
     svc = _svc()
-    svc.client = MagicMock()
-    svc.client.request.return_value = {"result": "failed", "validations": {"x": "bad"}}
+    svc.client = opnsense_client_mock()
+    svc.client.request.return_value = {"result": "failed", "validations": {"x": "bad"}}  # type: ignore[attr-defined]
     with pytest.raises(APIError):
         svc.set_settings({})
 

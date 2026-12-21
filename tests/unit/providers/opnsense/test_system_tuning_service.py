@@ -11,6 +11,7 @@ import yaml
 
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.providers.opnsense.services.system_tuning import SystemTuningService
+from tests.helpers.mocks import system_client_mock
 
 LIVE = {
     "sysctl": {
@@ -25,7 +26,7 @@ LIVE = {
 @pytest.fixture
 def service() -> SystemTuningService:
     svc = SystemTuningService(MagicMock())
-    svc.system_client = MagicMock()
+    svc.system_client = system_client_mock()
     return svc
 
 

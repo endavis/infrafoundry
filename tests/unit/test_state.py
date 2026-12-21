@@ -13,6 +13,7 @@ from infrafoundry.core.state import (
     ResourceState,
     StateManager,
 )
+from infrafoundry.core.state.models import ResourceDependency
 
 
 @pytest.fixture
@@ -449,8 +450,11 @@ class TestStateManager:
             resource_id=resource2.id, depends_on_id=resource1.id, dependency_type="explicit"
         )
 
-        # Verify dependency was added successfully
-        # The test succeeds if no exception is raised
+        with state_manager.SessionLocal() as session:
+            rows = session.query(ResourceDependency).all()
+            assert [(r.resource_id, r.depends_on_id, r.dependency_type) for r in rows] == [
+                (resource2.id, resource1.id, "explicit")
+            ]
 
 
 class TestManagedResources:

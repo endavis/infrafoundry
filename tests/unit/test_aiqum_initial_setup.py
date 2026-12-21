@@ -27,7 +27,7 @@ from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, create_autospec, patch
 from urllib.error import HTTPError, URLError
 
 import pytest
@@ -276,34 +276,34 @@ class TestCreateAlert:
 
     def test_returns_true_on_201(self) -> None:
         """Successful creation (201) returns True."""
-        client = MagicMock()
+        client = create_autospec(AIQUMClient, instance=True)
         client.post.return_value = (201, {})
         assert create_alert(client, "My Alert", "user@example.com") is True
         client.post.assert_called_once()
 
     def test_returns_true_on_200(self) -> None:
         """Some API versions return 200; should also succeed."""
-        client = MagicMock()
+        client = create_autospec(AIQUMClient, instance=True)
         client.post.return_value = (200, {})
         assert create_alert(client, "My Alert", "user@example.com") is True
 
     def test_returns_true_on_409_already_exists(self, capsys: pytest.CaptureFixture[str]) -> None:
         """409 means the alert already exists -- treated as success."""
-        client = MagicMock()
+        client = create_autospec(AIQUMClient, instance=True)
         client.post.return_value = (409, {})
         assert create_alert(client, "My Alert", "user@example.com") is True
         assert "already exists" in capsys.readouterr().out
 
     def test_returns_false_on_error(self, capsys: pytest.CaptureFixture[str]) -> None:
         """Non-success status codes return False and print a message."""
-        client = MagicMock()
+        client = create_autospec(AIQUMClient, instance=True)
         client.post.return_value = (500, {})
         assert create_alert(client, "My Alert", "user@example.com") is False
         assert "Failed to create alert: 500" in capsys.readouterr().out
 
     def test_payload_structure(self) -> None:
         """The POST payload matches the expected AIQUM alert API structure."""
-        client = MagicMock()
+        client = create_autospec(AIQUMClient, instance=True)
         client.post.return_value = (201, {})
 
         create_alert(client, "Alerts to me@test.com", "me@test.com")
@@ -322,7 +322,7 @@ class TestCreateAlert:
 
     def test_posts_to_correct_url(self) -> None:
         """The request targets the management-server alerts endpoint."""
-        client = MagicMock()
+        client = create_autospec(AIQUMClient, instance=True)
         client.post.return_value = (201, {})
 
         create_alert(client, "My Alert", "user@example.com")
@@ -383,9 +383,9 @@ def _make_mock_client(
     get_return: tuple[Any, ...] = (200, {}),
     post_return: tuple[Any, ...] = (201, {}),
     put_return: tuple[Any, ...] = (200, {}),
-) -> MagicMock:
+) -> Any:
     """Build a MagicMock that satisfies the AIQUMClient surface used by main()."""
-    client = MagicMock()
+    client = create_autospec(AIQUMClient, instance=True)
     client.get.return_value = get_return
     client.post.return_value = post_return
     client.put.return_value = put_return

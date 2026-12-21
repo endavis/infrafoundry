@@ -14,6 +14,14 @@ from infrafoundry.core.secrets.secret_manager import SecretManager
 from infrafoundry.providers.mikrotik.settings import load_settings
 
 
+@pytest.fixture(autouse=True)
+def _age_key(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Loading secrets needs a key file to exist; the files here are plain YAML."""
+    key = tmp_path_factory.mktemp("age") / "age.key"
+    key.write_text("# not a real key\n")
+    monkeypatch.setenv("SOPS_AGE_KEY_FILE", str(key))
+
+
 def _write_env(base: Path, env: str = "dev", host: str = "https://192.0.2.1") -> None:
     env_dir = base / env
     env_dir.mkdir(parents=True)

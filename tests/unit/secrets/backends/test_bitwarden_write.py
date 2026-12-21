@@ -111,7 +111,9 @@ def test_a_read_back_mismatch_names_the_field(
 
 
 def test_an_empty_value_round_trips(stub: StubBw) -> None:
-    make().write_item("infrafoundry/prod/x", {"uri": ""})
+    backend = make()
+    backend.write_item("infrafoundry/prod/x", {"uri": ""})
+    assert backend.read_items("infrafoundry/prod/x") == {"infrafoundry/prod/x": {"uri": ""}}
 
 
 def test_read_items_filters_by_exact_prefix(stub: StubBw) -> None:

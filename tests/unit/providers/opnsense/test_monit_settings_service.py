@@ -11,13 +11,14 @@ import yaml
 
 from infrafoundry.core.exceptions import APIError, InvalidConfigurationError
 from infrafoundry.providers.opnsense.services import monit_settings as svc
+from tests.helpers.mocks import opnsense_client_mock
 from tests.helpers.opnsense_monit import SECRET, FakeMonitBox, single
 
 T = "monit.settings"
 
 
 def _service(box: FakeMonitBox) -> svc.MonitSettingsService:
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.side_effect = box.request
     return svc.MonitSettingsService(client)
 
@@ -152,7 +153,7 @@ def test_redacted_replaces_all_three_secrets() -> None:
 
 
 def test_missing_envelope_or_field_raises_apierror_with_key_names_only() -> None:
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.return_value = {"nope": 1}
     with pytest.raises(APIError, match="no monit object"):
         svc.MonitSettingsService(client).get_model()
@@ -167,7 +168,7 @@ def test_reconfigure_posts_and_raises_on_failure() -> None:
     box = FakeMonitBox()
     _service(box).reconfigure()
     assert box.paths() == ["monit/service/reconfigure"]
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.return_value = {"result": "failed", "validations": {"x": "y"}}
     with pytest.raises(APIError, match="reconfigure monit"):
         svc.MonitSettingsService(client).reconfigure()

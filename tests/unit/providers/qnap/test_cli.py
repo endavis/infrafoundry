@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import click
 import pytest
@@ -18,6 +18,7 @@ from infrafoundry.providers.qnap import cli as qnap_cli
 from infrafoundry.providers.qnap import register_cli
 from infrafoundry.providers.qnap.client import QnapTimeoutError
 from infrafoundry.providers.qnap.components.firmware import QnapFirmwareUpgrader
+from tests.helpers.mocks import orchestrator_mock
 
 from .conftest import SETTINGS, firmware
 from .update_fake import FakeClock, FakeQnapSwitch
@@ -31,7 +32,7 @@ class Harness:
         self.events: list[str] = []
         self.lock_error: Exception | None = None
         found = [firmware()] if resources is None else resources
-        self.orchestrator = MagicMock()
+        self.orchestrator = orchestrator_mock()
         manager = self.orchestrator.config_manager
         manager.base_dir = Path("/unused-config-dir")
         manager.get_all_resources_all_providers.return_value = found

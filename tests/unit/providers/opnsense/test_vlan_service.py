@@ -12,7 +12,6 @@ Coverage:
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -26,6 +25,7 @@ from infrafoundry.providers.opnsense.services.vlan import (
     compute_diff,
     vlan_configs_from_resources,
 )
+from tests.helpers.mocks import opnsense_client_mock
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -431,7 +431,7 @@ class TestVlanServiceAPIDispatch:
     """The service issues the correct ``client.request`` calls."""
 
     def test_search_calls_post_searchitem(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": []}
         service = VlanService(client)
         result = service.search()
@@ -439,7 +439,7 @@ class TestVlanServiceAPIDispatch:
         assert result == []
 
     def test_search_normalizes_rows(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [
                 {"uuid": "u1", "if": "igb0", "tag": "10", "descr": "v10", "pcp": "0"},
@@ -453,13 +453,13 @@ class TestVlanServiceAPIDispatch:
         assert {r.uuid for r in result} == {"u1", "u2"}
 
     def test_search_empty_response(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {}
         service = VlanService(client)
         assert service.search() == []
 
     def test_add_posts_payload(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved", "uuid": "new-uuid"}
         service = VlanService(client)
         v = _vlan("igb0", 100, desc="hello", pcp=3)
@@ -470,7 +470,7 @@ class TestVlanServiceAPIDispatch:
         assert result["uuid"] == "new-uuid"
 
     def test_update_posts_with_uuid_in_path(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         service = VlanService(client)
         v = _vlan("igb0", 100, desc="hello")
@@ -482,14 +482,14 @@ class TestVlanServiceAPIDispatch:
         )
 
     def test_delete_posts_with_uuid_in_path(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "deleted"}
         service = VlanService(client)
         service.delete("uuid-xyz")
         client.request.assert_called_once_with("POST", "interfaces/vlan_settings/delItem/uuid-xyz")
 
     def test_reconfigure(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"status": "ok"}
         service = VlanService(client)
         service.reconfigure()
@@ -505,7 +505,7 @@ class TestApplyDiff:
     """``apply_diff`` dispatches add/update/delete and reconfigures once."""
 
     def test_empty_diff_is_a_noop(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         service = VlanService(client)
         counts = service.apply_diff(Diff())
         # No mutations, no reconfigure.
@@ -513,7 +513,7 @@ class TestApplyDiff:
         assert counts == {"created": 0, "updated": 0, "deleted": 0}
 
     def test_dispatches_add_then_reconfigure(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         service = VlanService(client)
         diff = Diff(adds=[_vlan("igb0", 10)])
@@ -525,7 +525,7 @@ class TestApplyDiff:
         assert counts["created"] == 1
 
     def test_dispatches_update(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         service = VlanService(client)
         live = _live("u1", "igb0", 10, desc="old")
@@ -537,7 +537,7 @@ class TestApplyDiff:
         assert counts["updated"] == 1
 
     def test_dispatches_delete(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "deleted"}
         service = VlanService(client)
         live = _live("u1", "igb0", 10)
@@ -548,7 +548,7 @@ class TestApplyDiff:
         assert counts["deleted"] == 1
 
     def test_reconfigure_only_called_when_changes(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         service = VlanService(client)
         service.apply_diff(Diff())
         # Even with reconfigure being available, an empty diff doesn't call it.
@@ -560,7 +560,7 @@ class TestComputeDiffViaServiceMethod:
     """Service method ``compute_diff`` mirrors the module-level helper."""
 
     def test_service_compute_diff_matches_function(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         service = VlanService(client)
         desired = [_vlan("igb0", 10)]
         live: list[LiveVlan] = []
@@ -578,7 +578,7 @@ class TestExportToYaml:
     """Live VLANs render as nested ``opnsense:`` YAML (ADR-0016, #793 Phase 4)."""
 
     def test_export_renders_yaml(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [
                 {"uuid": "u1", "if": "igb0", "tag": "10", "descr": "vlan10", "pcp": "0"},
@@ -595,7 +595,7 @@ class TestExportToYaml:
         assert "vlans:" in text
 
     def test_export_with_no_vlans_yields_empty_resources(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": []}
         service = VlanService(client)
         text = service.export_to_yaml()

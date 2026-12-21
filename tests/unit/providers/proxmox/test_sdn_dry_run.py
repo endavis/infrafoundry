@@ -18,6 +18,7 @@ from infrafoundry.providers.proxmox.sdn_dry_run import (
     parse_pve_version,
     run_sdn_dry_run,
 )
+from tests.helpers.mocks import proxmox_client_mock
 
 NODES = [
     {"node": "pve3", "status": "online"},
@@ -34,7 +35,7 @@ def _client(
     nodes: list[dict[str, str]] | None = None,
     diffs: dict[str, Any] | None = None,
     dry_run_error: APIError | None = None,
-) -> MagicMock:
+) -> Any:
     """A client whose ``get_json`` answers by endpoint, keyed by ``params['node']``."""
     diffs = diffs or {}
     calls: list[str] = []
@@ -54,7 +55,7 @@ def _client(
             raise result
         return {"data": result}
 
-    client = MagicMock()
+    client = proxmox_client_mock()
     client.get_json = MagicMock(side_effect=get_json)
     client.dry_run_calls = calls
     return client
@@ -171,7 +172,7 @@ def test_plan_notes_skip_line_without_credentials(provider: ProxmoxProvider) -> 
 
 
 def test_plan_notes_authentication_error_is_a_skip_line(provider: ProxmoxProvider) -> None:
-    client = MagicMock()
+    client = proxmox_client_mock()
     client.get_json.side_effect = AuthenticationError("bad token")
     with patch.object(ProxmoxProvider, "_sdn_dry_run_client", return_value=client):
         notes = provider.get_plan_notes([_res("sdn_vnet")])

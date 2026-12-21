@@ -17,6 +17,7 @@ from infrafoundry.core.runners.opnsense_direct_runner import OPNsenseDirectRunne
 from infrafoundry.providers.opnsense import OPNsenseProvider
 from infrafoundry.providers.opnsense.services import monit as monit_svc
 from infrafoundry.providers.opnsense.services.monit_settings import MonitSettingsService
+from tests.helpers.mocks import opnsense_client_mock
 from tests.helpers.opnsense_monit import FakeMonitBox, single, stock_resources
 
 TYPES = ("monit.settings", "monit.alerts", "monit.tests", "monit.services")
@@ -37,7 +38,7 @@ def box() -> FakeMonitBox:
 def provider(box: FakeMonitBox, tmp_path: Path) -> Iterator[MagicMock]:
     real = OPNsenseProvider(config_dir=tmp_path, output_dir=tmp_path)
     table = {t: m for t, m in real.get_direct_api_resource_types().items() if t in TYPES}
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.side_effect = box.request
     patchers: list[Any] = [
         patch.object(cls, "from_environment", return_value=cls(client)) for cls in SERVICE_CLASSES

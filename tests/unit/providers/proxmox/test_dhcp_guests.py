@@ -11,6 +11,7 @@ import pytest
 
 from infrafoundry.core.exceptions import APIError
 from infrafoundry.providers.proxmox.dhcp_guests import Guest, guests_by_mac, reboot_guests
+from tests.helpers.mocks import proxmox_client_mock
 
 MAC_Q = "02:00:00:00:00:01"
 MAC_L = "02:00:00:00:00:02"
@@ -21,7 +22,7 @@ def _client(
     configs: dict[str, dict[str, Any]],
     *,
     fail_post: set[str] | None = None,
-) -> MagicMock:
+) -> Any:
     def get_json(endpoint: str, **_: Any) -> dict[str, Any]:
         if endpoint == "cluster/resources":
             return {"data": resources}
@@ -32,7 +33,7 @@ def _client(
             raise APIError("boom")
         return {}
 
-    client = MagicMock()
+    client = proxmox_client_mock()
     client.get_json = MagicMock(side_effect=get_json)
     client.post_json = MagicMock(side_effect=post_json)
     return client
@@ -107,7 +108,7 @@ def test_guests_by_mac_counts_unreadable_configs(caplog: pytest.LogCaptureFixtur
             raise APIError("secret-bearing detail")
         return {"data": {"net0": f"name=eth0,hwaddr={MAC_L}"}}
 
-    client = MagicMock()
+    client = proxmox_client_mock()
     client.get_json = MagicMock(side_effect=get_json)
     with caplog.at_level(logging.WARNING):
         found = guests_by_mac(client, [MAC_Q, MAC_L])

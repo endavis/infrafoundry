@@ -15,6 +15,7 @@ from infrafoundry.providers.opnsense.components.unbound_advanced import UnboundA
 from infrafoundry.providers.opnsense.components.unbound_settings import UnboundSettingsManager
 from infrafoundry.providers.opnsense.services.unbound_advanced import UnboundAdvancedService
 from infrafoundry.providers.opnsense.services.unbound_settings import UnboundSettingsService
+from tests.helpers.mocks import opnsense_client_mock
 
 SERVICE_PATH = "infrafoundry.providers.opnsense.components.unbound_settings.UnboundSettingsService"
 ADV_SERVICE_PATH = (
@@ -42,8 +43,8 @@ def _resource(config: dict[str, Any]) -> ResourceConfig:
 
 def _service() -> UnboundSettingsService:
     service = UnboundSettingsService(MagicMock())
-    service.client = MagicMock()
-    service.client.request.return_value = LIVE
+    service.client = opnsense_client_mock()
+    service.client.request.return_value = LIVE  # type: ignore[attr-defined]
     return service
 
 
@@ -142,7 +143,7 @@ def test_coexists_with_unbound_advanced(tmp_path: Path, settings_first: bool) ->
 
     def build(service_cls: Any) -> Any:
         service = service_cls(MagicMock())
-        service.client = MagicMock()
+        service.client = opnsense_client_mock()
         service.client.request.side_effect = request
         return service
 

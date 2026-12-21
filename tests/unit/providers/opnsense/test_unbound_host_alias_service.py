@@ -19,7 +19,6 @@ Coverage:
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -36,6 +35,7 @@ from infrafoundry.providers.opnsense.services.unbound_host_alias import (
     compute_diff,
     unbound_host_alias_configs_from_resources,
 )
+from tests.helpers.mocks import opnsense_client_mock
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -616,7 +616,7 @@ class TestSynthesizeName:
 
 class TestServiceSearch:
     def test_search_calls_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": []}
         svc = UnboundHostAliasService(client)
         result = svc.search()
@@ -624,7 +624,7 @@ class TestServiceSearch:
         assert result == []
 
     def test_search_normalizes_rows(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [
                 {"uuid": "u1", "host": "parent", "hostname": "a"},
@@ -639,13 +639,13 @@ class TestServiceSearch:
         assert result[1].uuid == "u2"
 
     def test_search_handles_non_dict_response(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = "not-a-dict"
         svc = UnboundHostAliasService(client)
         assert svc.search() == []
 
     def test_search_handles_missing_rows_key(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {}
         svc = UnboundHostAliasService(client)
         assert svc.search() == []
@@ -653,7 +653,7 @@ class TestServiceSearch:
 
 class TestServiceGet:
     def test_get_uses_get_verb(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"alias": {"hostname": "db"}}
         svc = UnboundHostAliasService(client)
         result = svc.get("u1")
@@ -663,7 +663,7 @@ class TestServiceGet:
 
 class TestServiceSearchHostOverrides:
     def test_calls_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [{"uuid": "p1", "hostname": "db", "domain": "internal"}]
         }
@@ -673,19 +673,19 @@ class TestServiceSearchHostOverrides:
         assert rows == [{"uuid": "p1", "hostname": "db", "domain": "internal"}]
 
     def test_handles_non_dict_response(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = "not-a-dict"
         svc = UnboundHostAliasService(client)
         assert svc.search_host_overrides() == []
 
     def test_handles_missing_rows(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {}
         svc = UnboundHostAliasService(client)
         assert svc.search_host_overrides() == []
 
     def test_filters_non_dict_rows(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": [{"uuid": "p1"}, "junk", 7]}
         svc = UnboundHostAliasService(client)
         rows = svc.search_host_overrides()
@@ -694,7 +694,7 @@ class TestServiceSearchHostOverrides:
 
 class TestServiceWriteOps:
     def test_add_posts_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved", "uuid": "new"}
         svc = UnboundHostAliasService(client)
         alias = _alias("foo")
@@ -704,7 +704,7 @@ class TestServiceWriteOps:
         )
 
     def test_update_posts_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = UnboundHostAliasService(client)
         alias = _alias("foo")
@@ -714,13 +714,13 @@ class TestServiceWriteOps:
         )
 
     def test_delete_posts_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = UnboundHostAliasService(client)
         svc.delete("u1")
         client.request.assert_called_once_with("POST", "unbound/settings/delHostAlias/u1")
 
     def test_reconfigure_posts_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = UnboundHostAliasService(client)
         svc.reconfigure()
         client.request.assert_called_once_with("POST", "unbound/service/reconfigure")
@@ -728,7 +728,7 @@ class TestServiceWriteOps:
 
 class TestApplyDiff:
     def test_empty_diff_is_noop(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = UnboundHostAliasService(client)
         counts = svc.apply_diff(Diff())
         client.request.assert_not_called()
@@ -738,7 +738,7 @@ class TestApplyDiff:
         # Per #776 the service no longer calls reconfigure inline; the
         # runner fires the shared ``unbound_reconfigure`` finalization
         # hook exactly once per apply across all three unbound managers.
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = UnboundHostAliasService(client)
         diff = Diff(adds=[_alias("foo"), _alias("bar", hostname="db2")])
@@ -749,7 +749,7 @@ class TestApplyDiff:
         assert counts == {"created": 2, "updated": 0, "deleted": 0}
 
     def test_update_does_not_call_reconfigure(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = UnboundHostAliasService(client)
         live = _live("u1")
@@ -762,7 +762,7 @@ class TestApplyDiff:
         assert counts == {"created": 0, "updated": 1, "deleted": 0}
 
     def test_delete_does_not_call_reconfigure(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = UnboundHostAliasService(client)
         diff = Diff(
             deletes=[
@@ -778,7 +778,7 @@ class TestApplyDiff:
         assert counts == {"created": 0, "updated": 0, "deleted": 2}
 
     def test_mixed_diff_does_not_call_reconfigure(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = UnboundHostAliasService(client)
         live_for_update = _live("u1")
@@ -798,7 +798,7 @@ class TestApplyDiff:
 
 class TestComputeDiffServiceWrapper:
     def test_service_wrapper_delegates(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = UnboundHostAliasService(client)
         diff = svc.compute_diff([], [_live("u1")], add_only=True)
         assert diff.deletes == []
@@ -811,7 +811,7 @@ class TestComputeDiffServiceWrapper:
 
 class TestExportToYaml:
     def test_aliases_appear_in_export(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         # search returns one alias, search_host_overrides returns the
         # parent override, get returns the option-dict envelope.
         client.request.side_effect = [
@@ -863,7 +863,7 @@ class TestExportToYaml:
         assert "enabled: true" in text
 
     def test_export_with_no_aliases_yields_empty_resources(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         # searchHostAlias then searchHostOverride
         client.request.side_effect = [{"rows": []}, {"rows": []}]
         svc = UnboundHostAliasService(client)

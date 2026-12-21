@@ -11,6 +11,7 @@ from click.testing import CliRunner
 from infrafoundry.cli.main import main
 from infrafoundry.core.exceptions import PartialExtractionError
 from infrafoundry.core.orchestrator import Orchestrator
+from tests.helpers.mocks import opnsense_client_mock
 
 
 @pytest.fixture
@@ -772,7 +773,7 @@ def test_include_legacy_path_makes_no_write_calls(
     clean = (
         Path(__file__).parent / "providers/opnsense/fixtures/legacy_filter_config_clean.xml"
     ).read_text()
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.return_value = {"rows": []}
     client.get_text.return_value = clean
     service = FirewallRuleService(client)
@@ -838,7 +839,7 @@ def test_include_legacy_nat_path_makes_no_write_calls(
     clean = (
         Path(__file__).parent / "providers/opnsense/fixtures/legacy_outbound_nat_config.xml"
     ).read_text()
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.return_value = {"rows": []}
     client.get_text.return_value = clean
     service = NATRuleService(client)

@@ -16,7 +16,6 @@ Coverage:
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import MagicMock
 
 import pytest
 import yaml
@@ -35,6 +34,7 @@ from infrafoundry.providers.opnsense.services.alias import (
     alias_configs_from_resources,
     compute_diff,
 )
+from tests.helpers.mocks import opnsense_client_mock
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -817,7 +817,7 @@ class TestConfigsFromResources:
 
 class TestServiceSearch:
     def test_search_calls_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": []}
         svc = AliasService(client)
         result = svc.search()
@@ -825,7 +825,7 @@ class TestServiceSearch:
         assert result == []
 
     def test_search_normalizes_rows(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [
                 _row("a", uuid="u1", type_value="host"),
@@ -843,19 +843,19 @@ class TestServiceSearch:
         assert result[1].type == "network"
 
     def test_search_handles_non_dict_response(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = "not-a-dict"
         svc = AliasService(client)
         assert svc.search() == []
 
     def test_search_handles_missing_rows_key(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {}
         svc = AliasService(client)
         assert svc.search() == []
 
     def test_search_handles_non_list_rows_value(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": "not-a-list"}
         svc = AliasService(client)
         assert svc.search() == []
@@ -863,7 +863,7 @@ class TestServiceSearch:
 
 class TestServiceGet:
     def test_get_uses_get_verb(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"alias": {"name": "web_servers"}}
         svc = AliasService(client)
         result = svc.get("u1")
@@ -873,7 +873,7 @@ class TestServiceGet:
 
 class TestServiceWriteOps:
     def test_add_posts_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved", "uuid": "new"}
         svc = AliasService(client)
         alias = _alias("web_servers", content=("192.0.2.1",))
@@ -883,7 +883,7 @@ class TestServiceWriteOps:
         )
 
     def test_update_posts_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = AliasService(client)
         alias = _alias("web_servers")
@@ -893,13 +893,13 @@ class TestServiceWriteOps:
         )
 
     def test_delete_posts_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = AliasService(client)
         svc.delete("u1")
         client.request.assert_called_once_with("POST", "firewall/alias/delItem/u1")
 
     def test_reconfigure_posts_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = AliasService(client)
         svc.reconfigure()
         client.request.assert_called_once_with("POST", "firewall/alias/reconfigure")
@@ -907,7 +907,7 @@ class TestServiceWriteOps:
     def test_add_failure_raises(self) -> None:
         # Service does not swallow API errors — they propagate up to the
         # manager which converts them into ApplyResult.error.
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = RuntimeError("API failure")
         svc = AliasService(client)
         with pytest.raises(RuntimeError, match="API failure"):
@@ -916,14 +916,14 @@ class TestServiceWriteOps:
 
 class TestApplyDiff:
     def test_empty_diff_is_noop(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = AliasService(client)
         counts = svc.apply_diff(Diff())
         client.request.assert_not_called()
         assert counts == {"created": 0, "updated": 0, "deleted": 0}
 
     def test_add_calls_reconfigure_once(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = AliasService(client)
         diff = Diff(adds=[_alias("a"), _alias("b")])
@@ -934,7 +934,7 @@ class TestApplyDiff:
         assert counts == {"created": 2, "updated": 0, "deleted": 0}
 
     def test_update_calls_reconfigure_once(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = AliasService(client)
         live = _live("u1")
@@ -947,7 +947,7 @@ class TestApplyDiff:
         assert counts == {"created": 0, "updated": 1, "deleted": 0}
 
     def test_delete_calls_reconfigure_once(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = AliasService(client)
         diff = Diff(
             deletes=[
@@ -963,7 +963,7 @@ class TestApplyDiff:
         assert counts == {"created": 0, "updated": 0, "deleted": 2}
 
     def test_mixed_diff_single_reconfigure(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = AliasService(client)
         live_for_update = _live("u1", name="a")
@@ -983,7 +983,7 @@ class TestApplyDiff:
     def test_locked_only_diff_no_reconfigure(self) -> None:
         # A diff carrying only locked entries (which are never applied)
         # must not fire a reconfigure.
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = AliasService(client)
         diff = Diff(locked=[(_alias("foo", lock=True), None)])
         counts = svc.apply_diff(diff)
@@ -993,7 +993,7 @@ class TestApplyDiff:
 
 class TestComputeDiffServiceWrapper:
     def test_service_wrapper_delegates(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = AliasService(client)
         diff = svc.compute_diff([], [_live("u1")], add_only=True)
         assert diff.deletes == []
@@ -1006,7 +1006,7 @@ class TestComputeDiffServiceWrapper:
 
 class TestExportToYaml:
     def test_aliases_appear_in_export(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [
                 _row(
@@ -1028,7 +1028,7 @@ class TestExportToYaml:
         assert "enabled: true" in text
 
     def test_export_with_no_aliases_yields_empty_resources(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": []}
         svc = AliasService(client)
         text = svc.export_to_yaml()
@@ -1038,7 +1038,7 @@ class TestExportToYaml:
         assert loaded == {"opnsense": {"firewall": {"aliases": []}}}
 
     def test_export_round_trip_loads_back_to_dict(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [
                 _row(
@@ -1079,7 +1079,7 @@ class TestExportToYaml:
         assert geo["config"]["content"] == ["DE", "FR"]
 
     def test_system_alias_types_filtered(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [
                 _row("__lan_network", type_value=_selected_type("internal")),

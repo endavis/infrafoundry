@@ -15,7 +15,6 @@ Coverage:
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -34,6 +33,7 @@ from infrafoundry.providers.opnsense.services.gateway import (
     compute_diff,
     gateway_configs_from_resources,
 )
+from tests.helpers.mocks import opnsense_client_mock
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -481,7 +481,7 @@ class TestRowToLive:
 
 class TestServiceSearch:
     def test_search_calls_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": []}
         svc = GatewayService(client)
         result = svc.search()
@@ -489,7 +489,7 @@ class TestServiceSearch:
         assert result == []
 
     def test_search_normalizes_rows(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [
                 {"uuid": "u1", "name": "managed"},
@@ -506,7 +506,7 @@ class TestServiceSearch:
 
 class TestServiceGet:
     def test_get_uses_get_verb(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"gateway_item": {"name": "foo"}}
         svc = GatewayService(client)
         result = svc.get("u1")
@@ -516,7 +516,7 @@ class TestServiceGet:
 
 class TestServiceWriteOps:
     def test_add_posts_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved", "uuid": "new"}
         svc = GatewayService(client)
         rule = _gw("wan-default")
@@ -526,7 +526,7 @@ class TestServiceWriteOps:
         )
 
     def test_update_posts_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = GatewayService(client)
         rule = _gw("wan-default")
@@ -536,24 +536,24 @@ class TestServiceWriteOps:
         )
 
     def test_delete_posts_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = GatewayService(client)
         svc.delete("u1")
         client.request.assert_called_once_with("POST", "routing/settings/delGateway/u1")
 
     def test_reconfigure_posts_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = GatewayService(client)
         svc.reconfigure()
         client.request.assert_called_once_with("POST", "routing/settings/reconfigure")
 
     def test_reconfigure_returns_an_ok_reply(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"status": "ok"}
         assert GatewayService(client).reconfigure() == {"status": "ok"}
 
     def test_reconfigure_raises_on_a_failed_status(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"status": "failed"}
         with pytest.raises(APIError, match="reconfigure gateways"):
             GatewayService(client).reconfigure()
@@ -561,14 +561,14 @@ class TestServiceWriteOps:
 
 class TestApplyDiff:
     def test_empty_diff_is_noop(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = GatewayService(client)
         counts = svc.apply_diff(Diff())
         client.request.assert_not_called()
         assert counts == {"created": 0, "updated": 0, "deleted": 0}
 
     def test_add_calls_reconfigure_once(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = GatewayService(client)
         diff = Diff(adds=[_gw("wan-default")])
@@ -579,7 +579,7 @@ class TestApplyDiff:
         assert counts == {"created": 1, "updated": 0, "deleted": 0}
 
     def test_update_calls_reconfigure_once(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = GatewayService(client)
         live = _live("u1", "wan-default")
@@ -592,7 +592,7 @@ class TestApplyDiff:
         assert counts == {"created": 0, "updated": 1, "deleted": 0}
 
     def test_delete_calls_reconfigure_once(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = GatewayService(client)
         diff = Diff(deletes=[_live("u1", "stale"), _live("u2", "stale2")])
         counts = svc.apply_diff(diff)
@@ -610,7 +610,7 @@ class TestApplyDiff:
 
 class TestExportToYaml:
     def test_managed_gateways_appear_in_export(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         # First call: searchGateway. Subsequent calls: per-uuid getGateway.
         client.request.side_effect = [
             {
@@ -657,7 +657,7 @@ class TestExportToYaml:
         assert "priority: 200" in text
 
     def test_export_with_no_gateways_yields_empty_resources(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": []}
         svc = GatewayService(client)
         text = svc.export_to_yaml()
@@ -729,7 +729,7 @@ class TestApplyDiffRejectedWrite:
     """A ``result: failed`` answer fails the apply instead of counting (#1151)."""
 
     def test_failed_add_raises_and_skips_reconfigure(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "failed", "validations": {"x": "bad"}}
         svc = GatewayService(client)
 

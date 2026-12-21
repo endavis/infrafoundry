@@ -45,6 +45,7 @@ from infrafoundry.providers.opnsense.services.firewall_rule import (
     max_live_sequence,
     parse_identity,
 )
+from tests.helpers.mocks import opnsense_client_mock
 
 
 @pytest.fixture(autouse=True)
@@ -794,7 +795,7 @@ class TestRowToLive:
 
 class TestServiceSearch:
     def test_search_calls_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": []}
         svc = FirewallRuleService(client)
         result = svc.search()
@@ -802,7 +803,7 @@ class TestServiceSearch:
         assert result == []
 
     def test_search_normalizes_rows(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [
                 {"uuid": "u1", "description": "desc [infrafoundry:a]"},
@@ -817,14 +818,14 @@ class TestServiceSearch:
         assert result[1].managed_name is None
 
     def test_search_with_no_rows_key_returns_empty(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"other": "data"}
         svc = FirewallRuleService(client)
         result = svc.search()
         assert result == []
 
     def test_search_propagates_drift_error(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [
                 {"uuid": "u1", "description": "X [infrafoundry:]"},  # malformed
@@ -846,7 +847,7 @@ class TestSearchTolerant:
     def test_404_returns_empty_with_warning(self, caplog: pytest.LogCaptureFixture) -> None:
         # 404 from the filter controller must not abort migrate; result
         # is ``[]`` and a single WARNING is emitted.
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = APIError(
             "Not Found",
             status_code=404,
@@ -867,7 +868,7 @@ class TestSearchTolerant:
 
     def test_non_404_api_error_propagates(self) -> None:
         # 500 errors must not be swallowed.
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = APIError("Internal Server Error", status_code=500)
         svc = FirewallRuleService(client)
         with pytest.raises(APIError) as exc_info:
@@ -877,7 +878,7 @@ class TestSearchTolerant:
     def test_authentication_error_propagates(self) -> None:
         # AuthenticationError (401/403) is a subclass of APIError; it
         # must NOT be swallowed even though it is an APIError.
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = AuthenticationError("Unauthorized", status_code=401)
         svc = FirewallRuleService(client)
         with pytest.raises(AuthenticationError) as exc_info:
@@ -892,7 +893,7 @@ class TestSearchTolerant:
             {"uuid": "u2", "description": "unmanaged"},
         ]
 
-        client_a = MagicMock()
+        client_a = opnsense_client_mock()
         client_a.request.return_value = {"rows": rows}
         svc_a = FirewallRuleService(client_a)
         with caplog.at_level(logging.WARNING):
@@ -900,7 +901,7 @@ class TestSearchTolerant:
         warnings = [rec for rec in caplog.records if rec.levelno == logging.WARNING]
         assert warnings == []
 
-        client_b = MagicMock()
+        client_b = opnsense_client_mock()
         client_b.request.return_value = {"rows": rows}
         svc_b = FirewallRuleService(client_b)
         strict = svc_b.search()
@@ -914,7 +915,7 @@ class TestSearchTolerant:
     ) -> None:
         # End-to-end: when the controller is missing, ``export_to_yaml``
         # produces ``resources: []`` and logs a WARNING.
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = APIError("Not Found", status_code=404)
         svc = FirewallRuleService(client)
 
@@ -929,7 +930,7 @@ class TestSearchTolerant:
 
 class TestServiceCRUD:
     def test_add_posts_to_addrule(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved", "uuid": "new"}
         svc = FirewallRuleService(client)
         svc._category_uuid = "fake-cat"  # short-circuit category bootstrap
@@ -944,7 +945,7 @@ class TestServiceCRUD:
         assert sent_data["rule"]["categories"] == "fake-cat"
 
     def test_update_posts_to_setrule_with_uuid(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = FirewallRuleService(client)
         svc._category_uuid = "fake-cat"
@@ -954,21 +955,21 @@ class TestServiceCRUD:
         assert call.args[1] == "firewall/filter/setRule/uuid-abc"
 
     def test_delete_posts_to_delrule(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "deleted"}
         svc = FirewallRuleService(client)
         svc.delete("u1")
         client.request.assert_called_once_with("POST", "firewall/filter/delRule/u1")
 
     def test_apply_changes_posts_to_apply(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"status": "ok"}
         svc = FirewallRuleService(client)
         svc.apply_changes()
         client.request.assert_called_once_with("POST", "firewall/filter/apply")
 
     def test_savepoint_posts_to_savepoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"revision": "abc"}
         svc = FirewallRuleService(client)
         svc.savepoint()
@@ -982,7 +983,7 @@ class TestServiceCRUD:
 
 class TestMultiValuedCategories:
     def test_operator_categories_preserved_on_add(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = FirewallRuleService(client)
         svc._category_uuid = "marker-uuid"
@@ -993,7 +994,7 @@ class TestMultiValuedCategories:
         assert sent["rule"]["categories"] == "op-a,op-b,marker-uuid"
 
     def test_marker_already_in_operator_list_not_duplicated(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = FirewallRuleService(client)
         svc._category_uuid = "marker-uuid"
@@ -1005,7 +1006,7 @@ class TestMultiValuedCategories:
         assert sent["rule"]["categories"] == "marker-uuid,op-other"
 
     def test_no_operator_categories_marker_alone(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = FirewallRuleService(client)
         svc._category_uuid = "marker-uuid"
@@ -1015,7 +1016,7 @@ class TestMultiValuedCategories:
         assert sent["rule"]["categories"] == "marker-uuid"
 
     def test_update_includes_marker_in_categories(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = FirewallRuleService(client)
         svc._category_uuid = "marker-uuid"
@@ -1032,7 +1033,7 @@ class TestMultiValuedCategories:
 
 class TestCategoryBootstrap:
     def test_returns_existing_category_uuid_from_search(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [
                 {"uuid": "other-uuid", "name": "other"},
@@ -1046,7 +1047,7 @@ class TestCategoryBootstrap:
         client.request.assert_called_once_with("POST", "firewall/category/searchItem")
 
     def test_creates_category_when_search_returns_no_match(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = [
             {"rows": []},  # searchItem: no match
             {"uuid": "new-uuid"},  # addItem: created
@@ -1058,7 +1059,7 @@ class TestCategoryBootstrap:
         assert endpoints == ["firewall/category/searchItem", "firewall/category/addItem"]
 
     def test_creates_category_when_search_returns_other_names_only(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = [
             {"rows": [{"uuid": "x", "name": "other"}]},
             {"uuid": "new-uuid"},
@@ -1068,7 +1069,7 @@ class TestCategoryBootstrap:
         assert uuid == "new-uuid"
 
     def test_caches_uuid_across_calls(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": [{"uuid": "cached", "name": "infrafoundry"}]}
         svc = FirewallRuleService(client)
         first = svc._ensure_infrafoundry_category()
@@ -1078,7 +1079,7 @@ class TestCategoryBootstrap:
         assert client.request.call_count == 1
 
     def test_raises_when_add_item_returns_no_uuid(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = [
             {"rows": []},
             {"result": "failed"},  # addItem: no uuid
@@ -1089,7 +1090,7 @@ class TestCategoryBootstrap:
 
     def test_add_item_payload_shape(self) -> None:
         # Verify the addItem payload uses ``category`` envelope with name.
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = [
             {"rows": []},
             {"uuid": "new-uuid"},
@@ -1104,7 +1105,7 @@ class TestCategoryBootstrap:
         # Two distinct service instances against the same client share the
         # process-wide cache: only the first instance triggers searchItem;
         # the second hits the cache via the shared helper (#746).
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": [{"uuid": "shared-uuid", "name": "infrafoundry"}]}
         svc_a = FirewallRuleService(client)
         svc_b = FirewallRuleService(client)
@@ -1122,14 +1123,14 @@ class TestCategoryBootstrap:
 
 class TestApplyDiff:
     def test_empty_diff_is_noop(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = FirewallRuleService(client)
         counts = svc.apply_diff(Diff())
         client.request.assert_not_called()
         assert counts == {"created": 0, "updated": 0, "deleted": 0}
 
     def test_add_only_calls_addrule_then_apply_once(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = FirewallRuleService(client)
         svc._category_uuid = "fake-cat"
@@ -1142,7 +1143,7 @@ class TestApplyDiff:
         assert counts["created"] == 1
 
     def test_update_only_calls_setrule_then_apply(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = FirewallRuleService(client)
         svc._category_uuid = "fake-cat"
@@ -1155,7 +1156,7 @@ class TestApplyDiff:
         assert counts["updated"] == 1
 
     def test_delete_only_calls_delrule_then_apply(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "deleted"}
         svc = FirewallRuleService(client)
         live = _live("u1", "foo")
@@ -1167,7 +1168,7 @@ class TestApplyDiff:
         assert counts["deleted"] == 1
 
     def test_mixed_operations_call_apply_once(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = FirewallRuleService(client)
         svc._category_uuid = "fake-cat"
@@ -1187,7 +1188,7 @@ class TestApplyDiff:
     def test_locked_only_does_not_call_apply(self) -> None:
         # A diff containing only ``locked`` entries (no adds/updates/deletes)
         # is a no-op — apply must NOT be called.
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = FirewallRuleService(client)
         diff = Diff(locked=[(_rule("foo", lock=True), None)])
         counts = svc.apply_diff(diff)
@@ -1202,7 +1203,7 @@ class TestApplyDiff:
 
 class TestExportToYaml:
     def test_managed_rules_appear_in_export_unmanaged_excluded(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [
                 {
@@ -1225,7 +1226,7 @@ class TestExportToYaml:
         assert "rules:" in text
 
     def test_export_with_no_managed_rules_yields_empty_resources(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": []}
         svc = FirewallRuleService(client)
         text = svc.export_to_yaml()
@@ -1233,7 +1234,7 @@ class TestExportToYaml:
         assert "rules: []" in text
 
     def test_export_strips_marker_from_categories(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         # Live row with multi-valued categories dict containing the marker
         # plus an operator UUID. The export must keep the operator UUID
         # but strip the marker.
@@ -1262,7 +1263,7 @@ class TestExportToYaml:
         assert "marker-uuid" not in text
 
     def test_export_maps_hyphenated_wire_keys_back_to_underscored_yaml(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [
                 {
@@ -1304,13 +1305,13 @@ class TestExportEntries:
     def test_export_entries_matches_export_to_yaml(self) -> None:
         from infrafoundry.providers.opnsense.services._nested_emit import emit_nested_list_yaml
 
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": self._rows()}
         svc = FirewallRuleService(client)
         assert svc.export_to_yaml() == emit_nested_list_yaml("firewall.rules", svc.export_entries())
 
     def test_export_entries_uses_the_rows_it_is_given_without_a_request(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = FirewallRuleService(client)
         live = [_row_to_live(row) for row in self._rows()]
         entries = svc.export_entries(live)
@@ -1491,7 +1492,7 @@ class TestDuplicateTags:
 
 class TestServiceCategoryIndex:
     def test_compute_diff_reads_the_list_without_creating_the_marker(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [{"name": n, "uuid": u} for n, u in _CATEGORIES.items()]
         }
@@ -1505,7 +1506,7 @@ class TestServiceCategoryIndex:
         ]
 
     def test_unreadable_list_leaves_categories_out(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = APIError("boom", status_code=500)
         want = _rule("foo", categories=(_CAT_B,))
         assert FirewallRuleService(client).compute_diff([want], [_live_with(want, _CAT_A)]).is_empty

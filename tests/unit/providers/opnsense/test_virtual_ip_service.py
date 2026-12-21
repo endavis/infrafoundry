@@ -21,7 +21,6 @@ Coverage:
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -39,6 +38,7 @@ from infrafoundry.providers.opnsense.services.virtual_ip import (
     compute_diff,
     virtual_ip_configs_from_resources,
 )
+from tests.helpers.mocks import opnsense_client_mock
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -649,7 +649,7 @@ class TestSynthesizeName:
 
 class TestServiceSearch:
     def test_search_calls_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": []}
         svc = VirtualIPService(client)
         result = svc.search()
@@ -657,7 +657,7 @@ class TestServiceSearch:
         assert result == []
 
     def test_search_normalizes_rows(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [
                 {"uuid": "u1", "interface": "lan", "mode": "ipalias", "address": "192.0.2.10"},
@@ -670,13 +670,13 @@ class TestServiceSearch:
         assert len(result) == 2
 
     def test_search_handles_non_dict_response(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = "not-a-dict"
         svc = VirtualIPService(client)
         assert svc.search() == []
 
     def test_search_handles_missing_rows_key(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {}
         svc = VirtualIPService(client)
         assert svc.search() == []
@@ -684,7 +684,7 @@ class TestServiceSearch:
 
 class TestServiceGet:
     def test_get_uses_get_verb(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"vip": {"address": "192.0.2.10"}}
         svc = VirtualIPService(client)
         result = svc.get("u1")
@@ -694,7 +694,7 @@ class TestServiceGet:
 
 class TestServiceWriteOps:
     def test_add_posts_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved", "uuid": "new"}
         svc = VirtualIPService(client)
         v = _vip("foo")
@@ -704,7 +704,7 @@ class TestServiceWriteOps:
         )
 
     def test_update_posts_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = VirtualIPService(client)
         v = _vip("foo")
@@ -714,24 +714,24 @@ class TestServiceWriteOps:
         )
 
     def test_delete_posts_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = VirtualIPService(client)
         svc.delete("u1")
         client.request.assert_called_once_with("POST", "interfaces/vip_settings/delItem/u1")
 
     def test_reconfigure_posts_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = VirtualIPService(client)
         svc.reconfigure()
         client.request.assert_called_once_with("POST", "interfaces/vip_settings/reconfigure")
 
     def test_reconfigure_returns_an_ok_reply(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"status": "ok"}
         assert VirtualIPService(client).reconfigure() == {"status": "ok"}
 
     def test_reconfigure_raises_on_a_failed_status(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"status": "failed"}
         with pytest.raises(APIError, match="reconfigure virtual IPs"):
             VirtualIPService(client).reconfigure()
@@ -744,14 +744,14 @@ class TestServiceWriteOps:
 
 class TestApplyDiff:
     def test_empty_diff_is_noop(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = VirtualIPService(client)
         counts = svc.apply_diff(Diff())
         client.request.assert_not_called()
         assert counts == {"created": 0, "updated": 0, "deleted": 0}
 
     def test_add_calls_reconfigure_once(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = VirtualIPService(client)
         diff = Diff(adds=[_vip("foo"), _vip("bar", address="192.0.2.20")])
@@ -762,7 +762,7 @@ class TestApplyDiff:
         assert counts == {"created": 2, "updated": 0, "deleted": 0}
 
     def test_update_calls_reconfigure_once(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = VirtualIPService(client)
         live = _live("u1")
@@ -775,7 +775,7 @@ class TestApplyDiff:
         assert counts == {"created": 0, "updated": 1, "deleted": 0}
 
     def test_delete_calls_reconfigure_once(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = VirtualIPService(client)
         diff = Diff(
             deletes=[
@@ -791,7 +791,7 @@ class TestApplyDiff:
         assert counts == {"created": 0, "updated": 0, "deleted": 2}
 
     def test_mixed_diff_single_reconfigure(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = VirtualIPService(client)
         live_for_update = _live("u1")
@@ -811,7 +811,7 @@ class TestApplyDiff:
 
 class TestComputeDiffServiceWrapper:
     def test_service_wrapper_delegates(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = VirtualIPService(client)
         diff = svc.compute_diff([], [_live("u1")], add_only=True)
         assert diff.deletes == []
@@ -824,7 +824,7 @@ class TestComputeDiffServiceWrapper:
 
 class TestExportToYaml:
     def test_ipalias_exports(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = [
             {
                 "rows": [
@@ -862,7 +862,7 @@ class TestExportToYaml:
         assert "password" not in text
 
     def test_carp_export_redacts_password(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = [
             {
                 "rows": [
@@ -899,7 +899,7 @@ class TestExportToYaml:
         assert "vhid: '1'" in text or 'vhid: "1"' in text or "vhid: 1" in text
 
     def test_export_with_no_vips_yields_empty_resources(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": []}
         svc = VirtualIPService(client)
         text = svc.export_to_yaml()
@@ -1092,25 +1092,25 @@ class TestExportBareAddress:
 
 class TestRejectedWrites:
     def test_add_raises(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = _VIP_REJECTED
         with pytest.raises(APIError, match=r"vip\.network"):
             VirtualIPService(client).add(_vip("vip"))
 
     def test_update_raises(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = _VIP_REJECTED
         with pytest.raises(APIError, match=r"vip\.network"):
             VirtualIPService(client).update("u1", _vip("vip"))
 
     def test_delete_raises(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = _VIP_REJECTED
         with pytest.raises(APIError, match=r"vip\.network"):
             VirtualIPService(client).delete("u1")
 
     def test_error_does_not_leak_password(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = _VIP_REJECTED
         v = _vip("vip", mode="carp", password="hunter2", vhid="1")
         with pytest.raises(APIError) as exc:
@@ -1118,7 +1118,7 @@ class TestRejectedWrites:
         assert "hunter2" not in str(exc.value)
 
     def test_apply_diff_stops_without_count_or_reconfigure(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = _VIP_REJECTED
         svc = VirtualIPService(client)
         with pytest.raises(APIError):

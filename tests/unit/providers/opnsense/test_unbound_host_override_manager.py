@@ -32,6 +32,7 @@ from infrafoundry.providers.opnsense.services.unbound_host_override import (
     LiveUnboundHostOverride,
     UnboundHostOverrideConfig,
 )
+from tests.helpers.mocks import opnsense_client_mock
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -488,7 +489,7 @@ def _migrate_with_env(tmp_path: Path, env_yaml: str) -> str:
     target = tmp_path / "env" / "resources" / "existing.yaml"
     target.parent.mkdir(parents=True)
     target.write_text(env_yaml, encoding="utf-8")
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.return_value = {
         "rows": [{"uuid": "u1", "hostname": "web", "domain": "example.com", "rr": "A"}]
     }

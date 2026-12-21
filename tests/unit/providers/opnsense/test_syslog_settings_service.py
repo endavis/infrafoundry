@@ -10,6 +10,7 @@ import pytest
 from infrafoundry.core.exceptions import APIError, InvalidConfigurationError
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.providers.opnsense.services.syslog_settings import SyslogSettingsService
+from tests.helpers.mocks import opnsense_client_mock
 
 GENERAL = {"enabled": "1", "loglocal": "1", "maxpreserve": "31", "maxfilesize": "10"}
 LIVE = {"syslog": {"general": GENERAL, "destinations": {"rows": []}}}
@@ -23,7 +24,7 @@ def _resource(config: dict[str, Any]) -> ResourceConfig:
 
 def _service() -> SyslogSettingsService:
     service = SyslogSettingsService(MagicMock())
-    service.client = MagicMock()
+    service.client = opnsense_client_mock()
     return service
 
 

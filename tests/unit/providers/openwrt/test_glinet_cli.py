@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import click
 import pytest
@@ -21,6 +21,7 @@ from infrafoundry.providers.openwrt import register_cli
 from infrafoundry.providers.openwrt.glinet import cli as glinet_cli
 from infrafoundry.providers.openwrt.glinet.firmware import FIRMWARE_TYPE, FirmwareUpgradeError
 from infrafoundry.providers.openwrt.glinet.settings import GlinetWebSettings
+from tests.helpers.mocks import orchestrator_mock
 
 pytestmark = pytest.mark.unit
 
@@ -83,7 +84,7 @@ class Harness:
         self.offline: dict[str, str] = {}
         self.probed: list[str] = []
         env = EnvironmentConfig(name="dev", provider_settings={"openwrt": settings})
-        self.orchestrator = MagicMock()
+        self.orchestrator = orchestrator_mock()
         manager = self.orchestrator.config_manager
         manager.base_dir = Path("/unused-config-dir")
         manager.load_environment.return_value = env

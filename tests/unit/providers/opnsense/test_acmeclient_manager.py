@@ -6,7 +6,7 @@ import logging
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 import yaml
@@ -20,6 +20,7 @@ from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.providers.opnsense.components import acmeclient as comp
 from infrafoundry.providers.opnsense.components.acmeclient_settings import PLUGIN_MISSING_WARNING
 from infrafoundry.providers.opnsense.services import acmeclient as svc
+from tests.helpers.mocks import opnsense_client_mock
 
 SECRET = "s3cr3t-sentinel-not-real"  # test fixture
 SUBS = ("accounts", "validations", "actions", "certificates")
@@ -80,7 +81,7 @@ def box() -> FakeBox:
 
 
 def _manager(cls: type[comp._AcmeListManager], box: FakeBox, tmp_path: Path) -> Any:
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.side_effect = box.request
     service_cls = cls.SERVICE
     patcher = patch.object(service_cls, "from_environment", return_value=service_cls(client))

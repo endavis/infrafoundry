@@ -8,12 +8,13 @@ import pytest
 
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.providers.opnsense.services.system_firmware import SystemFirmwareService
+from tests.helpers.mocks import system_client_mock
 
 
 @pytest.fixture
 def service() -> SystemFirmwareService:
     svc = SystemFirmwareService(MagicMock())
-    svc.system_client = MagicMock()
+    svc.system_client = system_client_mock()
     return svc
 
 

@@ -16,6 +16,7 @@ from infrafoundry.core.exceptions import APIError, InvalidConfigurationError
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.providers.opnsense.components.system_tuning import SystemTuningManager
 from infrafoundry.providers.opnsense.services.system_tuning import SystemTuningService
+from tests.helpers.mocks import system_client_mock
 
 SERVICE_PATH = "infrafoundry.providers.opnsense.components.system_tuning.SystemTuningService"
 
@@ -42,7 +43,7 @@ def _resource(items: list[dict[str, Any]] | None = None) -> ResourceConfig:
 
 def _service(live: dict[str, dict[str, str]] | None = None) -> SystemTuningService:
     service = SystemTuningService(MagicMock())
-    client = MagicMock()
+    client = system_client_mock()
     client.get_tunables.return_value = {
         "sysctl": {"item": live if live is not None else LIVE_ITEMS}
     }

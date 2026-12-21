@@ -14,6 +14,7 @@ from infrafoundry.providers.opnsense.validator import OPNsenseValidator
 from infrafoundry.providers.opnsense.validators.carp_pair_validator import CarpPairValidator
 from infrafoundry.providers.opnsense.validators.context import OPNsenseValidationContext
 from tests.helpers.env import make_env_config
+from tests.helpers.mocks import opnsense_client_mock
 from tests.unit.secrets.bw_stub import SERVER, StubBw, install_stub
 
 
@@ -122,7 +123,7 @@ def _env(**primary_extra: Any) -> Any:
     )
 
 
-def _client(vips: dict[str, Any] | Exception, sync_target: str = "") -> MagicMock:
+def _client(vips: dict[str, Any] | Exception, sync_target: str = "") -> Any:
     def reply(method: str, path: str, *a: Any, **k: Any) -> Any:
         if path == "diagnostics/interface/getVipStatus":
             if isinstance(vips, Exception):
@@ -132,7 +133,7 @@ def _client(vips: dict[str, Any] | Exception, sync_target: str = "") -> MagicMoc
             return {"hasync": {"synchronizetoip": sync_target}}
         return {"response": False}
 
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.side_effect = reply
     return client
 
@@ -260,7 +261,7 @@ def test_backup_entry_secret_uri_is_resolved_for_the_backup_client(
     clients = {"https://fw-a.example.com": primary, "https://fw-b.example.com": backup}
     keys: dict[str, str] = {}
 
-    def factory(**kwargs: Any) -> MagicMock:
+    def factory(**kwargs: Any) -> Any:
         keys[kwargs["base_url"]] = kwargs["api_key"]
         return clients[kwargs["base_url"]]
 

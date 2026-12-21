@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
-
 from infrafoundry.providers.opnsense import endpoints
 from infrafoundry.providers.opnsense.services.config_backup import ConfigBackupService
+from tests.helpers.mocks import opnsense_client_mock
 
 
 def test_download_config_reads_this_host_backup() -> None:
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.get_text.return_value = "<opnsense/>"
     assert ConfigBackupService(client).download_config() == "<opnsense/>"
     client.get_text.assert_called_once_with("core/backup/download/this")

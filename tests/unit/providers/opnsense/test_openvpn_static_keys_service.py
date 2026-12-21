@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -20,6 +19,7 @@ from infrafoundry.providers.opnsense.services.openvpn_static_keys import (
     static_key_configs_from_resources,
     static_key_uuids_by_name,
 )
+from tests.helpers.mocks import opnsense_client_mock
 
 # Split so the detect-private-key hook does not flag these fake fixtures.
 BEGIN = "-----BEGIN OpenVPN Static" + " key V1-----"
@@ -219,8 +219,8 @@ def test_static_key_uuids_by_name() -> None:
 
 
 class TestService:
-    def _client(self, rows: dict[str, Any]) -> MagicMock:
-        client = MagicMock()
+    def _client(self, rows: dict[str, Any]) -> Any:
+        client = opnsense_client_mock()
 
         def fake(method: str, path: str, data: Any = None) -> Any:
             if path == "openvpn/instances/searchStaticKey":
@@ -247,12 +247,12 @@ class TestService:
 
     @pytest.mark.parametrize("body", [None, "x", {}, {"rows": "x"}, {"rows": [1, {}]}])
     def test_search_tolerates_malformed_body(self, body: Any) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = body
         assert OpenVpnStaticKeyService(client).search() == []
 
     def test_search_skips_malformed_get(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = [{"rows": [{"uuid": "k1"}]}, {"statickey": "nope"}]
         assert OpenVpnStaticKeyService(client).search() == []
 
@@ -283,7 +283,7 @@ class TestService:
         assert paths == ["openvpn/instances/addStaticKey", "openvpn/instances/delStaticKey/k9"]
 
     def test_failed_write_raises_without_key(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "failed", "validations": {"x": "bad"}}
         with pytest.raises(APIError) as exc:
             OpenVpnStaticKeyService(client).add(_cfg())

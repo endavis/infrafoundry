@@ -15,6 +15,7 @@ from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.providers.opnsense import OPNsenseProvider
 from infrafoundry.providers.opnsense.components.hostdiscovery import HostDiscoveryManager
 from infrafoundry.providers.opnsense.services.hostdiscovery import HostDiscoveryService
+from tests.helpers.mocks import opnsense_client_mock
 
 SERVICE_PATH = "infrafoundry.providers.opnsense.components.hostdiscovery.HostDiscoveryService"
 
@@ -41,7 +42,7 @@ def _resource(config: dict[str, Any]) -> ResourceConfig:
 
 def _service() -> HostDiscoveryService:
     service = HostDiscoveryService(MagicMock())
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.return_value = LIVE
     service.client = client
     return service

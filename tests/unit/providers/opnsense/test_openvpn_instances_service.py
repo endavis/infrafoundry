@@ -20,6 +20,7 @@ from infrafoundry.providers.opnsense.services.openvpn_instances import (
     flatten_option,
     openvpn_instance_configs_from_resources,
 )
+from tests.helpers.mocks import opnsense_client_mock
 
 SECRET_PW = "hunter2-not-real"  # test fixture
 
@@ -279,8 +280,8 @@ class TestComputeDiff:
             compute_diff([_cfg("s")], [_live("s", role="server")])
 
 
-def _client_mock(rows: list[dict[str, Any]], instances: dict[str, dict[str, Any]]) -> MagicMock:
-    client = MagicMock()
+def _client_mock(rows: list[dict[str, Any]], instances: dict[str, dict[str, Any]]) -> Any:
+    client = opnsense_client_mock()
 
     def fake(method: str, path: str, data: Any = None) -> dict[str, Any]:
         if path == "openvpn/instances/search":
@@ -309,17 +310,17 @@ class TestService:
         ]
 
     def test_search_tolerates_bad_bodies(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = "garbage"
         assert OpenVpnInstanceService(client).search() == []
 
     def test_search_skips_malformed_get(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = [{"rows": [{"uuid": "u1"}]}, {"unexpected": 1}]
         assert OpenVpnInstanceService(client).search() == []
 
     def test_apply_diff_writes(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = OpenVpnInstanceService(client)
         diff = compute_diff(
@@ -335,7 +336,7 @@ class TestService:
         assert "openvpn/instances/del/u-gone" in calls
 
     def test_update_password_sent_only_when_flagged(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         OpenVpnInstanceService(client).update(
             "u", _cfg(password=SECRET_PW, update_password=True), "r1"
@@ -343,7 +344,7 @@ class TestService:
         assert client.request.call_args.kwargs["data"]["instance"]["password"] == SECRET_PW
 
     def test_unresolved_ca_raises_before_writes(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = OpenVpnInstanceService(client)
         diff = compute_diff([_cfg("new")], [_live("gone")])
         with pytest.raises(ReferenceValidationError) as exc:
@@ -352,19 +353,19 @@ class TestService:
         assert SECRET_PW not in str(exc.value)
 
     def test_failed_write_raises(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "failed", "validations": {"x": "bad"}}
         with pytest.raises(APIError):
             OpenVpnInstanceService(client).add(_cfg(), "r1")
 
     def test_delete_refuses_server(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         with pytest.raises(ValueError):
             OpenVpnInstanceService(client).delete(_live("s", role="server"))
         client.request.assert_not_called()
 
     def test_reconfigure(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"status": "ok"}
         OpenVpnInstanceService(client).reconfigure()
         assert client.request.call_args.args[:2] == ("POST", "openvpn/service/reconfigure")
@@ -377,7 +378,7 @@ class TestVpnid:
 
     @staticmethod
     def _svc() -> tuple[OpenVpnInstanceService, MagicMock]:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         return OpenVpnInstanceService(client), client
 
@@ -520,7 +521,7 @@ class TestCertRef:
         assert diff.updates == []
 
     def test_apply_diff_sends_cert_on_add_and_update(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         diff = compute_diff(
             [_cfg("new", cert_ref="vpn-cert"), _cfg("upd", cert_ref="vpn-cert")],
@@ -535,7 +536,7 @@ class TestCertRef:
         assert calls["openvpn/instances/set/u-upd"]["instance"]["cert"] == "c1"
 
     def test_unresolved_cert_raises_before_writes(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         diff = compute_diff([_cfg("new", cert_ref="vpn-cert", password=SECRET_PW)], [])
         with pytest.raises(ReferenceValidationError, match="cert_ref 'vpn-cert'") as exc:
             OpenVpnInstanceService(client).apply_diff(diff, {"vpn-ca": "r1"}, {})
@@ -543,7 +544,7 @@ class TestCertRef:
         assert SECRET_PW not in str(exc.value)
 
     def test_no_cert_ref_needs_no_cert_refids(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         diff = compute_diff([_cfg("new")], [])
         counts = OpenVpnInstanceService(client).apply_diff(diff, {"vpn-ca": "r1"})
@@ -595,7 +596,7 @@ class TestTlsKeyRef:
         assert compute_diff([_cfg()], [live], ca_refids={"vpn-ca": "r1"}).updates == []
 
     def test_apply_diff_sends_key_on_add_and_update(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         diff = compute_diff(
             [_cfg("new", tls_key_ref="vpn-key"), _cfg("upd", tls_key_ref="vpn-key")],
@@ -610,7 +611,7 @@ class TestTlsKeyRef:
         assert calls["openvpn/instances/set/u-upd"]["instance"]["tls_key"] == "k1"
 
     def test_unresolved_key_raises_before_writes(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         diff = compute_diff([_cfg("new", tls_key_ref="vpn-key", password=SECRET_PW)], [])
         with pytest.raises(ReferenceValidationError, match="tls_key_ref 'vpn-key'") as exc:
             OpenVpnInstanceService(client).apply_diff(diff, {"vpn-ca": "r1"}, {}, {})

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 from typing import Any
-from unittest.mock import MagicMock
 
 import pytest
 import yaml
@@ -17,6 +16,7 @@ from infrafoundry.core.exceptions import (
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.providers.opnsense.services import acmeclient as svc
 from infrafoundry.providers.opnsense.services._identity import OpnsenseDriftError
+from tests.helpers.mocks import opnsense_client_mock
 
 SECRET = "s3cr3t-sentinel-not-real"  # test fixture
 
@@ -340,7 +340,7 @@ def _service(
     spec: svc.ListSpec, rows: dict[str, dict[str, Any]]
 ) -> tuple[svc.AcmeListService, _Box]:
     box = _Box(spec, rows)
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.side_effect = box.request
     service = type("_TestService", (svc.AcmeListService,), {"SPEC": spec})(client)
     return service, box
@@ -595,7 +595,7 @@ def test_assign_migrate_handles_is_deterministic() -> None:
 
 
 def test_export_uses_explicit_items_and_handles_without_searching() -> None:
-    client = MagicMock()
+    client = opnsense_client_mock()
     service = svc.AcmeAccountsService(client)
     items = [_live("a1", "Main Account", email="a@example.com")]
     text = service.export_to_yaml(items=items, handles={"a1": "custom"})

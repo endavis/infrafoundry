@@ -27,6 +27,7 @@ from infrafoundry.providers.opnsense.services._credentials import (
 )
 from infrafoundry.providers.opnsense.services.hasync_status import run_ha_sync_after_apply
 from infrafoundry.providers.opnsense.services.vlan import VlanService
+from tests.helpers.mocks import opnsense_client_mock
 
 CREDENTIALS_LOGGER = "infrafoundry.providers.opnsense.services._credentials"
 
@@ -254,7 +255,7 @@ class TestHaSyncPerFirewall:
                 return {"hasync": {"synchronizetoip": "192.0.2.2"}}
             return vips
 
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = _reply
         with (
             patch("infrafoundry.core.config.ConfigManager") as manager,

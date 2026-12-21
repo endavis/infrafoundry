@@ -493,10 +493,8 @@ deployments:
             mock_plan.return_value = {"success": True}
             mock_apply.return_value = {"exit_code": 1, "success": False}
 
-            try:
+            with pytest.raises(Exception, match=r"(?i)error|fail"):
                 orchestrator.apply("dev", auto_approve=True)
-            except Exception as e:
-                assert "error" in str(e).lower() or "fail" in str(e).lower()
 
 
 @pytest.mark.integration

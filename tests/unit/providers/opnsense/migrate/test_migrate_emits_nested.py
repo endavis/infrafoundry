@@ -41,6 +41,7 @@ from infrafoundry.core.config.package_loader import (
     PackageLoader,
 )
 from infrafoundry.core.provider import ResourceConfig
+from tests.helpers.mocks import opnsense_client_mock
 
 # ---------------------------------------------------------------------------
 # Shared helpers
@@ -127,7 +128,7 @@ class TestMigrateVlansEmitsNested:
         # we're testing) — patch only ``from_environment``.
         from infrafoundry.providers.opnsense.services.vlan import VlanService
 
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [
                 {"uuid": "u1", "if": "igb0", "tag": "10", "descr": "vlan10", "pcp": "0"},
@@ -175,7 +176,7 @@ class TestMigrateInterfaceAssignmentsEmitsNested:
             InterfaceAssignmentService,
         )
 
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [
                 {
@@ -224,7 +225,7 @@ class TestMigrateInterfaceAssignmentsEmitsNested:
             InterfaceAssignmentService,
         )
 
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [
                 {
@@ -267,7 +268,7 @@ class TestMigrateAliasesEmitsNested:
         from infrafoundry.providers.opnsense.components.alias import AliasManager
         from infrafoundry.providers.opnsense.services.alias import AliasService
 
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [
                 {
@@ -390,7 +391,7 @@ class TestMigrateFirewallRulesEmitsNested:
             FirewallRuleService,
         )
 
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [
                 {
@@ -434,7 +435,7 @@ class TestMigrateFirewallCategoriesEmitsNested:
             FirewallCategoryService,
         )
 
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [
                 {"uuid": "u0", "name": "infrafoundry", "auto": "0", "color": ""},
@@ -463,7 +464,7 @@ class TestMigrateTailscaleEmitsNested:
     def _migrate(
         self, tmp_path: Path, module: str, manager: type, service: type, response: Any
     ) -> str:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = response
         with patch(self.PATH.format(module=module, service=service.__name__)) as svc_cls:
             svc_cls.from_environment.return_value = service(client)
@@ -552,7 +553,7 @@ class TestMigrateMonitEmitsNested:
 
         manager = getattr(comp, manager_name)
         service = getattr(svc, service_name)
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = self._box().request
         with patch.object(service, "from_environment", return_value=service(client)):
             return str(manager(tmp_path).migrate("test-env"))
@@ -563,7 +564,7 @@ class TestMigrateMonitEmitsNested:
         )
         from infrafoundry.providers.opnsense.services.monit_settings import MonitSettingsService
 
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = self._box().request
         with patch.object(
             MonitSettingsService, "from_environment", return_value=MonitSettingsService(client)
@@ -613,7 +614,7 @@ class TestMigrateGatewaysEmitsNested:
         from infrafoundry.providers.opnsense.services.gateway import GatewayService
 
         # The service issues a search + per-gateway get; mock both.
-        client = MagicMock()
+        client = opnsense_client_mock()
         # ``search`` response is a {"rows": [...]} dict.
         # ``get`` response is a {"gateway_item": {...}} envelope.
         client.request.side_effect = [
@@ -683,7 +684,7 @@ class TestMigrateStaticRoutesEmitsNested:
         )
         from infrafoundry.providers.opnsense.services.static_route import StaticRouteService
 
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = [
             # searchroute
             {
@@ -737,7 +738,7 @@ class TestMigrateVirtualIPsEmitsNested:
         from infrafoundry.providers.opnsense.components.virtual_ip import VirtualIPManager
         from infrafoundry.providers.opnsense.services.virtual_ip import VirtualIPService
 
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = [
             # searchItem
             {
@@ -809,7 +810,7 @@ class TestMigrateUnboundHostOverridesEmitsNested:
             UnboundHostOverrideService,
         )
 
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [
                 {
@@ -871,7 +872,7 @@ class TestMigrateUnboundHostAliasesEmitsNested:
             UnboundHostAliasService,
         )
 
-        client = MagicMock()
+        client = opnsense_client_mock()
         # Sequence: searchHostAlias, then per-uuid getHostAlias, then
         # searchHostOverride for the parent label map.
         client.request.side_effect = [
@@ -942,7 +943,7 @@ class TestMigrateUnboundForwardsEmitsNested:
             UnboundForwardService,
         )
 
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = [
             # searchForward
             {
@@ -1274,7 +1275,7 @@ class TestMigrateKeaHAEmitsNested:
     def _migrate(
         self, tmp_path: Path, module: str, manager: type, service: type, responses: list[Any]
     ) -> str:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = responses
         with patch(self.PATH.format(module=module, service=service.__name__)) as svc_cls:
             svc_cls.from_environment.return_value = service(client)
@@ -1354,7 +1355,7 @@ class TestMigrateHasyncEmitsNested:
                 "password": fake_password,
             }
         }
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = [response]
         with patch(
             "infrafoundry.providers.opnsense.components.hasync_settings.HasyncSettingsService"

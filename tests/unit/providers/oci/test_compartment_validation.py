@@ -11,6 +11,7 @@ from infrafoundry.providers.oci.validator import OCIValidator
 from infrafoundry.providers.oci.validators import CompartmentValidator
 from infrafoundry.providers.oci.validators.context import OCIApiContext
 from tests.helpers.env import make_env_config
+from tests.helpers.mocks import oci_client_mock
 
 OCID = "ocid1.compartment.oc1..aaaaaaaexample"
 
@@ -96,7 +97,7 @@ class TestOffline:
 def _api_validator(**settings: str) -> tuple[OCIValidator, MagicMock, ValidationReport]:
     report = ValidationReport()
     validator = OCIValidator(_settings(**settings), report)
-    client = MagicMock()
+    client = oci_client_mock()
     client.identity_url.return_value = "https://identity.example"
     client.iaas_url.return_value = "https://iaas.example"
     validator._create_client = MagicMock(return_value=client)  # type: ignore[method-assign]

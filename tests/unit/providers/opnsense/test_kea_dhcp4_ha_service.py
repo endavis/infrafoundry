@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock
 
 import pytest
 import yaml
@@ -22,6 +21,7 @@ from infrafoundry.providers.opnsense.services.kea_dhcp4_ha import (
     peer_configs_from_resources,
     serialize_ha_setting,
 )
+from tests.helpers.mocks import opnsense_client_mock
 
 # -- settings ---------------------------------------------------------------------
 
@@ -38,7 +38,7 @@ def _ha_response(**overrides: Any) -> dict[str, Any]:
 
 
 def _settings_service(*responses: Any) -> KeaHASettingsService:
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.side_effect = list(responses)
     return KeaHASettingsService(client)
 
@@ -152,7 +152,7 @@ def _live(uuid: str, name: str, role: str = "primary", url: str = "http://192.0.
 
 
 def _peer_service(*responses: Any) -> KeaHAPeerService:
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.side_effect = list(responses)
     return KeaHAPeerService(client)
 

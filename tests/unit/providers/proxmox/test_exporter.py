@@ -9,6 +9,7 @@ import yaml
 
 from infrafoundry.core.types import EnvironmentData
 from infrafoundry.providers.proxmox.exporter import ProxmoxConfigExporter
+from tests.helpers.mocks import requests_session_mock
 
 
 @pytest.mark.unit
@@ -134,7 +135,7 @@ class TestProxmoxConfigExporter:
         mock_response.json.return_value = {"data": [{"id": 1, "name": "test"}]}
         mock_response.raise_for_status = Mock()
 
-        mock_session = Mock()
+        mock_session = requests_session_mock()
         mock_session.get.return_value = mock_response
         exporter._session = mock_session
 
@@ -152,7 +153,7 @@ class TestProxmoxConfigExporter:
         mock_response.json.return_value = {"data": {"single": "object"}}
         mock_response.raise_for_status = Mock()
 
-        mock_session = Mock()
+        mock_session = requests_session_mock()
         mock_session.get.return_value = mock_response
         exporter._session = mock_session
 
@@ -162,7 +163,7 @@ class TestProxmoxConfigExporter:
 
     def test_fetch_handles_http_error(self, exporter: ProxmoxConfigExporter) -> None:
         """Test _fetch raises exception on HTTP error."""
-        mock_session = Mock()
+        mock_session = requests_session_mock()
         mock_session.get.side_effect = requests.exceptions.HTTPError("404 Not Found")
         exporter._session = mock_session
 
@@ -171,7 +172,7 @@ class TestProxmoxConfigExporter:
 
     def test_fetch_handles_timeout(self, exporter: ProxmoxConfigExporter) -> None:
         """Test _fetch raises exception on timeout."""
-        mock_session = Mock()
+        mock_session = requests_session_mock()
         mock_session.get.side_effect = requests.exceptions.Timeout("Timeout")
         exporter._session = mock_session
 
@@ -189,7 +190,7 @@ class TestProxmoxConfigExporter:
         }
         mock_response.raise_for_status = Mock()
 
-        mock_session = Mock()
+        mock_session = requests_session_mock()
         mock_session.get.return_value = mock_response
         exporter._session = mock_session
 
@@ -224,7 +225,7 @@ class TestProxmoxConfigExporter:
                 response.json.return_value = {"data": []}
             return response
 
-        mock_session = Mock()
+        mock_session = requests_session_mock()
         mock_session.get.side_effect = mock_get_side_effect
         exporter._session = mock_session
 
@@ -260,7 +261,7 @@ class TestProxmoxConfigExporter:
             ]
         }
 
-        mock_session = Mock()
+        mock_session = requests_session_mock()
         mock_session.get.return_value = mock_response
         exporter._session = mock_session
 
@@ -284,7 +285,7 @@ class TestProxmoxConfigExporter:
             ]
         }
 
-        mock_session = Mock()
+        mock_session = requests_session_mock()
         mock_session.get.return_value = mock_response
         exporter._session = mock_session
 
@@ -312,7 +313,7 @@ class TestProxmoxConfigExporter:
             ]
         }
 
-        mock_session = Mock()
+        mock_session = requests_session_mock()
         mock_session.get.return_value = mock_response
         exporter._session = mock_session
 
@@ -340,7 +341,7 @@ class TestProxmoxConfigExporter:
             ]
         }
 
-        mock_session = Mock()
+        mock_session = requests_session_mock()
         mock_session.get.return_value = mock_response
         exporter._session = mock_session
 
