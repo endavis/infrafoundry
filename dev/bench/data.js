@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797860066094,
+  "lastUpdate": 1797860552022,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -13950,6 +13950,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000006438596585061634",
             "extra": "mean: 102.12681949524317 usec\nrounds: 10659"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "dee9b24e704b4f7d9effbc9344064f1d7f62c427",
+          "message": "fix: remove tailnet devices just before their provider is applied (merges PR #2069, addresses #2053)\n\nfix: remove tailnet devices just before their provider applies, and only the offline or sole online one\n\nWhen an apply replaces or deletes an instance with a tailscale block, the old\ntailnet device used to be removed before any provider started, so a failure\nof an earlier provider left the old instance running without its tailnet\naccess. The removal now runs immediately before the provider that owns the\ninstance is applied, in serial and in parallel applies, through a new\noptional before_provider callback of the deployment executor.\n\nThe removal also deleted every device with the same hostname and a shared\ntag, online or not. It now deletes every offline match, and an online match\nonly when it is the only online one. With several online matches none of\nthose is deleted; the run warns and lists them by name and id. A match whose\nonline state cannot be read counts as online. A destroy uses the same\nnarrowing.\n\nIf the replacement itself fails after the removal the old instance can still\nbe off the tailnet, and the only online match is removed even when it belongs\nto another environment; docs/providers/tailscale.md says both.\n\nAddresses #2053\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T13:41:34Z",
+          "tree_id": "b711af71a6fe3886ba1327cde598a36eacbf1787",
+          "url": "https://github.com/endavis/infrafoundry/commit/dee9b24e704b4f7d9effbc9344064f1d7f62c427"
+        },
+        "date": 1797860550837,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 83.90677133194278,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00006528514743025954",
+            "extra": "mean: 11.917989265060738 msec\nrounds: 83"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 13003.302065715725,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000004979485563401671",
+            "extra": "mean: 76.90354303439449 usec\nrounds: 13861"
           }
         ]
       }
