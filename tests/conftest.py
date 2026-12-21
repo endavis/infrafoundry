@@ -15,6 +15,7 @@ import yaml
 from hypothesis import HealthCheck, settings
 
 from infrafoundry.core.config import ConfigManager
+from infrafoundry.core.config.config_manager import clear_shared_environment_cache
 
 Spec = dict[str, Any] | BaseException | Callable[[list[str]], MagicMock | BaseException]
 
@@ -306,6 +307,14 @@ def mock_provider_config() -> dict[str, Any]:
             "namespace": "default",
         },
     }
+
+
+@pytest.fixture(autouse=True)
+def _fresh_shared_environment_cache() -> Iterator[None]:
+    """Start and end every test with an empty process-wide environment cache (#2050)."""
+    clear_shared_environment_cache()
+    yield
+    clear_shared_environment_cache()
 
 
 @pytest.fixture(autouse=True)

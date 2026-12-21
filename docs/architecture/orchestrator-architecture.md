@@ -38,7 +38,7 @@ The Orchestrator is a thin coordinator that wires providers, runners, policy che
 
 - **Delegation pattern:** Top-level Orchestrator is a facade; workflow classes (`Validation/Plan/Apply/Destroy/Rollback/Drift/Status` orchestrators in `core/orchestrator_workflows.py`) implement steps.
 - **Helpers coordinated:**
-  - ConfigManager (resource loading/validation). It memoizes `load_environment` and `get_all_resources_all_providers` per instance and returns deep copies; it offers `clear_cache()` and `cache_stats()`. Nothing is invalidated when files change, because each run builds a new manager.
+  - ConfigManager (resource loading/validation). It memoizes `load_environment` and `get_all_resources_all_providers` per instance and returns deep copies; it offers `clear_cache()` and `cache_stats()`. `load_environment` also shares its result between managers in the same process (callers that build `ConfigManager(config_dir)` per call decrypt once per run). The shared entry is keyed by config dir, environment and the `SOPS_*`, `AGE*` and `INFRAFOUNDRY_*` environment variables, and is reused only while the name, inode, mtime and size of the files in the base and environment directories are unchanged, so an edit or a new file is always seen. A manager with a custom secret provider never shares. Entries live in memory only; `clear_cache()` empties them as well. The per-instance caches are not invalidated when files change.
   - PolicyEngine (pre-deployment checks)
   - Dependency graph builder (ordering)
   - Provider credential mapping (credentials flow via `TF_VAR_*` env vars)

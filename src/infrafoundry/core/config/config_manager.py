@@ -2,6 +2,7 @@
 
 import copy
 import os
+import threading
 import warnings
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,45 @@ from infrafoundry.core.secrets.secret_manager import (
     DEFAULT_SECRETS_FILENAME,
     SecretManager,
 )
+
+#: Environment variable prefixes that can change what a load decrypts or returns (SOPS and age
+#: key locations, INFRAFOUNDRY_* switches). Their values are part of the shared-cache key.
+_LOAD_ENV_PREFIXES = ("SOPS_", "AGE", "INFRAFOUNDRY_")
+
+#: Environments loaded earlier in this process, shared by every ``ConfigManager`` built without a
+#: custom secret provider. Held in memory only: nothing in it is written, logged or pickled.
+_SHARED_ENV_CACHE: dict[tuple[Any, ...], tuple[tuple[Any, ...], EnvironmentConfig]] = {}
+_SHARED_ENV_LOCK = threading.Lock()
+
+
+def clear_shared_environment_cache() -> None:
+    """Forget every environment shared between ``ConfigManager`` instances.
+
+    Tests call this between cases; production code never needs to, because a shared entry is
+    validated against the files it was read from on every use.
+    """
+    with _SHARED_ENV_LOCK:
+        _SHARED_ENV_CACHE.clear()
+
+
+def _dir_fingerprint(directory: Path) -> tuple[Any, ...]:
+    """Identify the regular files in ``directory`` by name, inode, mtime and size.
+
+    A file that is edited, replaced, added or removed changes the result, so a cached
+    environment cannot outlive a change to settings, secrets, ``.sops.yaml`` or an age key
+    file kept beside them.
+    """
+    try:
+        with os.scandir(directory) as entries:
+            return tuple(
+                sorted(
+                    (e.name, st.st_ino, st.st_mtime_ns, st.st_size)
+                    for e in entries
+                    if e.is_file() and (st := e.stat()) is not None
+                )
+            )
+    except OSError:
+        return ()
 
 
 class ConfigManager(PathBasedManager):
@@ -107,9 +147,11 @@ class ConfigManager(PathBasedManager):
     def clear_cache(self) -> None:
         """Empty the environment and resource caches.
 
-        The hit and miss counters from ``cache_stats()`` are cumulative and are
-        not reset.
+        Also forgets the environments this process shares between managers, so the
+        next load reads the files again. The hit and miss counters from
+        ``cache_stats()`` are cumulative and are not reset.
         """
+        clear_shared_environment_cache()
         self._env_cache.clear()
         self._resources_cache.clear()
         self._log_debug("Config cache cleared")
@@ -156,6 +198,43 @@ class ConfigManager(PathBasedManager):
             f"misses={self._cache_counters['environment_misses']}"
         )
 
+        shared_key = self._shared_cache_key(env_name)
+        fingerprint = self._files_fingerprint(env_name) if shared_key is not None else ()
+        if shared_key is not None:
+            with _SHARED_ENV_LOCK:
+                shared = _SHARED_ENV_CACHE.get(shared_key)
+            if shared is not None and shared[0] == fingerprint:
+                self._log_debug(f"Shared config cache hit: load_environment({env_name})")
+                self._env_cache[cache_key] = shared[1]
+                return shared[1].model_copy(deep=True)
+
+        env_config = self._load_environment_uncached(env_name)
+        self._env_cache[cache_key] = env_config
+        if shared_key is not None:
+            with _SHARED_ENV_LOCK:
+                _SHARED_ENV_CACHE[shared_key] = (fingerprint, env_config)
+        return env_config.model_copy(deep=True)
+
+    def _shared_cache_key(self, env_name: str) -> tuple[Any, ...] | None:
+        """Return the key of the process-wide cache entry for ``env_name``.
+
+        The key holds the config dir, the environment and the relevant environment variables,
+        so a result is never served to a caller whose settings differ. A manager with a custom
+        secret provider decrypts differently and never shares (``None``).
+        """
+        if self._secret_provider is not None:
+            return None
+        env_vars = tuple(
+            sorted(kv for kv in os.environ.items() if kv[0].startswith(_LOAD_ENV_PREFIXES))
+        )
+        return (str(self.base_dir.resolve()), env_name, env_vars)
+
+    def _files_fingerprint(self, env_name: str) -> tuple[Any, ...]:
+        """Identity of the files an environment load can read."""
+        return (_dir_fingerprint(self.base_dir), _dir_fingerprint(self.base_dir / env_name))
+
+    def _load_environment_uncached(self, env_name: str) -> EnvironmentConfig:
+        """Read, parse and decrypt the environment from disk."""
         settings_file = self.base_dir / env_name / "settings.yaml"
 
         if not settings_file.exists():
@@ -195,8 +274,7 @@ class ConfigManager(PathBasedManager):
             self._log_warning(f"{env_name}: {NOTIFICATIONS_DEPRECATION}")
 
         self._log_debug(f"Loaded environment config: {env_name}")
-        self._env_cache[cache_key] = env_config
-        return env_config.model_copy(deep=True)
+        return env_config
 
     def _populate_secrets(self, env_name: str, env_config: EnvironmentConfig) -> None:
         """Decrypt the env's secrets file (if any) and attach to env_config.
@@ -730,5 +808,7 @@ class ConfigManager(PathBasedManager):
         Only the in-memory caches need releasing; ConfigManager keeps no
         persistent connections or file handles.
         """
-        self.clear_cache()
+        # Not clear_cache(): the shared environments still serve the other managers.
+        self._env_cache.clear()
+        self._resources_cache.clear()
         self._log_debug("ConfigManager cleanup complete")
