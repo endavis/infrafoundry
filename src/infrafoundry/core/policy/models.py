@@ -46,4 +46,4 @@ class Policy:
     level: PolicyLevel
     enabled: bool
     rules: dict[str, Any]
-    environments: list[str] | None = None  # None = all environments
+    environments: list[str] | None = None  # None or empty = all environments

@@ -21,7 +21,11 @@ from infrafoundry.core.events import (
 )
 from infrafoundry.core.events.handlers.python import PythonHandler
 from infrafoundry.core.events.run_handler import RunHandler
-from infrafoundry.core.exceptions import FilteredDestroyRefusedError, ProviderFilterError
+from infrafoundry.core.exceptions import (
+    FilteredDestroyRefusedError,
+    PolicyError,
+    ProviderFilterError,
+)
 from infrafoundry.core.orchestrator_workflows import (
     ApplyOrchestrator,
     DestroyOrchestrator,
@@ -368,6 +372,153 @@ def test_destroy_orchestrator_requires_confirmation(console: Console) -> None:
     state_manager.update_deployment_status.assert_called_with(
         4, DeploymentStatus.FAILED, "User aborted"
     )
+
+
+def _enforcing_destroy(
+    console: Console, check: MagicMock, *, has_policies: bool = True
+) -> tuple[DestroyOrchestrator, MagicMock, MagicMock]:
+    """A destroy of ``vm1`` (proxmox) and ``vm2`` (aws) with a policy check wired in."""
+    state_manager = MagicMock()
+    state_manager.create_deployment.return_value = 4
+    event_manager = MagicMock()
+    runner_registry = MagicMock()
+    runner_registry.list_runners.return_value = []
+    by_provider = {
+        "proxmox": [_resource("vm1", provider="proxmox")],
+        "aws": [_resource("vm2", provider="aws")],
+    }
+    orchestrator = DestroyOrchestrator(
+        console,
+        state_manager,
+        event_manager,
+        runner_registry,
+        get_providers=lambda: {"proxmox": MagicMock(), "aws": MagicMock()},
+        load_resources=lambda env: ([r for rs in by_provider.values() for r in rs], by_provider),
+        iter_provider_batches=lambda *args: [],
+        get_current_user=lambda: "tester",
+        has_policies=lambda: has_policies,
+        check_policies=check,
+    )
+    return orchestrator, state_manager, event_manager
+
+
+def test_destroy_enforce_policies_blocks_before_anything_changes(console: Console) -> None:
+    """An error-level violation stops the destroy before events, prompt and deletion (#2041)."""
+    check = MagicMock(side_effect=Exception("Policy check failed with 1 error(s)."))
+    orchestrator, state_manager, event_manager = _enforcing_destroy(console, check)
+    confirm = MagicMock(return_value=True)
+
+    with pytest.raises(Exception, match="Policy check failed"):
+        orchestrator.destroy(
+            "dev", None, auto_approve=False, confirm_callback=confirm, enforce_policies=True
+        )
+
+    check.assert_called_once()
+    assert check.call_args.args[0] == "dev"
+    assert check.call_args.args[2] is True
+    emitted = [c.args[0] for c in event_manager.emit_event.call_args_list]
+    assert EventType.BEFORE_DESTROY not in emitted
+    assert EventType.DESTROY_FAILED in emitted
+    confirm.assert_not_called()
+    assert state_manager.update_deployment_status.call_args.args[1] == DeploymentStatus.FAILED
+
+
+def test_destroy_enforce_policies_checks_only_the_resources_in_scope(console: Console) -> None:
+    check = MagicMock()
+    orchestrator, _, _ = _enforcing_destroy(console, check)
+
+    orchestrator.destroy("dev", ["vm1"], auto_approve=True, enforce_policies=True)
+
+    assert [r.name for r in check.call_args.args[1]] == ["vm1"]
+
+    check.reset_mock()
+    orchestrator.destroy(
+        "dev", None, auto_approve=True, provider_filter=["aws"], enforce_policies=True
+    )
+
+    assert [r.name for r in check.call_args.args[1]] == ["vm2"]
+
+
+def test_destroy_without_enforce_policies_does_not_check(console: Console) -> None:
+    check = MagicMock()
+    orchestrator, _, _ = _enforcing_destroy(console, check)
+
+    orchestrator.destroy("dev", None, auto_approve=True)
+
+    check.assert_not_called()
+
+
+def test_destroy_enforce_policies_checks_even_when_no_policy_is_loaded(console: Console) -> None:
+    """The checker decides: it must see load errors and warn about an empty directory (#2041)."""
+    check = MagicMock()
+    orchestrator, _, _ = _enforcing_destroy(console, check, has_policies=False)
+
+    orchestrator.destroy("dev", None, auto_approve=True, enforce_policies=True)
+
+    check.assert_called_once()
+
+
+def test_destroy_enforce_policies_without_a_wired_check_raises(console: Console) -> None:
+    orchestrator, _, event_manager = _enforcing_destroy(console, MagicMock())
+    orchestrator._check_policies = None
+    orchestrator._has_policies = None
+
+    with pytest.raises(PolicyError, match="no policy check"):
+        orchestrator.destroy("dev", None, auto_approve=True, enforce_policies=True)
+
+    emitted = [c.args[0] for c in event_manager.emit_event.call_args_list]
+    assert EventType.BEFORE_DESTROY not in emitted
+
+
+def _planning(console: Console, check: MagicMock, has: bool) -> PlanOrchestrator:
+    providers: dict[str, ProviderBase] = {"proxmox": MagicMock()}
+    runner_registry = MagicMock()
+    runner_registry.list_runners.return_value = []
+    res = [_resource("vm1")]
+    return PlanOrchestrator(
+        console,
+        MagicMock(**{"create_deployment.return_value": 1}),
+        MagicMock(),
+        runner_registry,
+        get_providers=lambda: providers,
+        load_resources=lambda env: (res, {"proxmox": res}),
+        iter_provider_batches=lambda by, filt, reverse, env_name: [
+            ProviderResourceBatch("proxmox", by["proxmox"], 1)
+        ],
+        validate_resources=MagicMock(),
+        has_policies=lambda: has,
+        check_policies=check,
+        secret_manager_factory=MagicMock(),
+        get_current_user=lambda: "tester",
+        fail_on_missing_secrets=False,
+        get_runner_priorities=lambda _: {},
+    )
+
+
+def test_plan_enforce_policies_runs_the_check_even_when_no_policy_is_loaded(
+    console: Console,
+) -> None:
+    check = MagicMock()
+
+    _planning(console, check, has=False).plan("dev", True, None, True)
+
+    check.assert_called_once()
+    assert check.call_args.args[2] is True
+
+
+def test_plan_without_enforce_skips_the_check_when_no_policy_is_loaded(console: Console) -> None:
+    check = MagicMock()
+
+    _planning(console, check, has=False).plan("dev", True, None, False)
+
+    check.assert_not_called()
+
+
+def test_plan_enforce_policies_stops_on_a_policy_load_failure(console: Console) -> None:
+    check = MagicMock(side_effect=PolicyError("Cannot enforce policies: 1 policy file(s)"))
+
+    with pytest.raises(PolicyError, match="Cannot enforce"):
+        _planning(console, check, has=False).plan("dev", True, None, True)
 
 
 def test_validation_orchestrator_warns_on_missing_provider(console: Console) -> None:

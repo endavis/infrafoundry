@@ -392,3 +392,25 @@ def test_apply_strict_is_passed_through(cli_runner: CliRunner, mock_orchestrator
 
     assert result.exit_code == 0
     assert mock_orchestrator.apply.call_args.kwargs["strict"] is True
+
+
+def test_apply_enforce_policies_flag_reaches_the_orchestrator(
+    cli_runner: CliRunner, mock_orchestrator: Mock
+) -> None:
+    """``--enforce-policies`` is passed on (#2041)."""
+    with patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator):
+        result = cli_runner.invoke(
+            main, ["infra", "apply", "--env", "test", "--auto-approve", "--enforce-policies"]
+        )
+
+    assert result.exit_code == 0
+    assert mock_orchestrator.apply.call_args.kwargs["enforce_policies"] is True
+
+
+def test_apply_without_enforce_policies_flag_passes_nothing(
+    cli_runner: CliRunner, mock_orchestrator: Mock
+) -> None:
+    with patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator):
+        cli_runner.invoke(main, ["infra", "apply", "--env", "test", "--auto-approve"])
+
+    assert "enforce_policies" not in mock_orchestrator.apply.call_args.kwargs

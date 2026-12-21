@@ -226,6 +226,8 @@ class Orchestrator:
             get_current_user=self._get_current_user,
             hook_manager=self.hook_manager,
             load_environment=self.config_manager.load_environment,
+            has_policies=self._has_policies,
+            check_policies=self._check_policies_wrapper,
         )
         self.rollback_orchestrator = RollbackOrchestrator(
             console=self.console,
@@ -843,6 +845,7 @@ class Orchestrator:
         strict: bool = False,
         run_handlers: Sequence[RunHandler] = (),
         skip_firmware_update: bool = False,
+        enforce_policies: bool = False,
     ) -> dict[str, Any]:
         """Apply infrastructure changes.
 
@@ -873,9 +876,15 @@ class Orchestrator:
             skip_firmware_update: If True, a firmware update the YAML asks for (OPNsense
                 ``system.firmware`` with ``update: true``) is neither planned nor started;
                 the run says so and applies the rest. Drift remediation sets it (#2029).
+            enforce_policies: If True, an error-level policy violation stops the run during
+                the plan step, before ``before_apply`` hooks, handlers or any device change
+                (#2041). Default False: violations are not checked.
 
         Returns:
             Dict with apply results per provider
+
+        Raises:
+            Exception: If ``enforce_policies`` is set and an error-level policy is violated.
         """
         if max_workers is None:
             max_workers = default_max_workers()
@@ -900,6 +909,7 @@ class Orchestrator:
                 strict=strict,
                 run_handlers=run_handlers,
                 skip_firmware_update=skip_firmware_update,
+                enforce_policies=enforce_policies,
             )
         return results if results is not None else {}  # None only when an approval declines
 
@@ -919,6 +929,7 @@ class Orchestrator:
         skip_firmware_update: bool = False,
         approve: Callable[[], bool] | None = None,
         rollback_from: int | None = None,
+        enforce_policies: bool = False,
     ) -> dict[str, Any] | None:
         """Plan, then apply. The caller holds the environment lock.
 
@@ -936,6 +947,7 @@ class Orchestrator:
             skip_firmware_update: Do not plan or start a firmware update (#2029).
             approve: Asked after the plan, before the apply; False stops the run.
             rollback_from: Deployment id the apply rolls back to (#2026).
+            enforce_policies: Block on error-level policy violations in the plan step (#2041).
 
         Returns:
             The apply results, or None when ``approve`` returned False.
@@ -950,6 +962,7 @@ class Orchestrator:
             provider_filter=provider_filter,
             **({"strict": True} if strict else {}),
             **({"skip_firmware_update": True} if skip_firmware_update else {}),
+            **({"enforce_policies": True} if enforce_policies else {}),
         )
         if approve is not None and not approve():
             return None
@@ -1107,6 +1120,7 @@ class Orchestrator:
         lock_timeout: int = 0,
         lock_ttl: int = 600,
         provider_filter: list[str] | None = None,
+        enforce_policies: bool = False,
     ) -> dict[str, Any]:
         """Destroy infrastructure.
 
@@ -1125,11 +1139,15 @@ class Orchestrator:
                 Cross-provider dependency edges pointing at filtered-out
                 providers are silently skipped for this run. Raises
                 ``ProviderFilterError`` if any name is unknown.
+            enforce_policies: If True, an error-level policy violation by a resource the
+                destroy would remove stops it before any event, hook or deletion (#2041).
+                Default False.
 
         Returns:
             Dict with destroy results per provider
 
         Raises:
+            Exception: If ``enforce_policies`` is set and an error-level policy is violated.
             MissingRequirementsError: If a blueprint in scope has unmet
                 requirements. Checked before the lock is taken, since
                 ``before_destroy`` handlers may need them.
@@ -1153,6 +1171,7 @@ class Orchestrator:
                 confirm_callback,
                 package_filter,
                 provider_filter=provider_filter,
+                **({"enforce_policies": True} if enforce_policies else {}),
             )
 
     def preview_destroy_tailnet_cleanup(

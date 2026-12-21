@@ -5,6 +5,7 @@ from typing import Any
 from rich.console import Console
 
 from infrafoundry.core.events import EventManager, EventType
+from infrafoundry.core.exceptions import PolicyError
 from infrafoundry.core.policy import PolicyEngine, PolicyLevel, PolicyViolation
 
 
@@ -28,6 +29,39 @@ class PolicyChecker:
         self.event_manager = event_manager
         self.console = console or Console()
 
+    def ensure_enforceable(self, env_name: str) -> None:
+        """Refuse to enforce policies that were not fully loaded or cannot be evaluated (#2041).
+
+        Shared by plan, apply and destroy. Runs before any policy event is emitted.
+
+        Args:
+            env_name: Environment name
+
+        Raises:
+            PolicyError: If a policy file failed to load, or an applicable policy has no
+                evaluator. The message names the files or policies.
+        """
+        engine = self.policy_engine
+        errors = list(getattr(engine, "load_errors", []))
+        if errors:
+            listed = "; ".join(f"{name}: {reason}" for name, reason in errors)
+            raise PolicyError(
+                f"Cannot enforce policies: {len(errors)} policy file(s) could not be "
+                f"loaded ({listed}). Fix them, or run without --enforce-policies."
+            )
+        missing = engine.unevaluable_policies(env_name)
+        if missing:
+            listed = ", ".join(f"{p.name} ({p.type.value})" for p in missing)
+            raise PolicyError(
+                f"Cannot enforce policies: no evaluator for {listed}. "
+                "Remove them, or run without --enforce-policies."
+            )
+        if not engine.policies:
+            self.console.print(
+                "[yellow]Warning: --enforce-policies is set but no policies are loaded "
+                f"(searched {engine.policy_dir}); nothing was checked.[/yellow]"
+            )
+
     def check(
         self, env_name: str, resources: list[Any], enforce: bool = False
     ) -> tuple[bool, list[PolicyViolation]]:
@@ -44,8 +78,13 @@ class PolicyChecker:
                 - violations: list of policy violations found
 
         Raises:
+            PolicyError: If enforce=True and a policy file failed to load, or an applicable
+                policy has no evaluator (#2041).
             Exception: If enforce=True and ERROR-level violations exist
         """
+        if enforce:
+            self.ensure_enforceable(env_name)
+
         self.event_manager.emit_event(
             EventType.POLICY_CHECK_STARTED,
             env_name,
@@ -125,7 +164,7 @@ class PolicyChecker:
             if enforce:
                 raise Exception(
                     f"Policy check failed with {len(errors)} error(s). "
-                    "Fix violations or use --skip-policies to bypass."
+                    "Fix the violations, or run without --enforce-policies."
                 )
 
         return passed, violations

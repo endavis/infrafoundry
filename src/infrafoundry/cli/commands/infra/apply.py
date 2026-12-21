@@ -122,6 +122,11 @@ from ._firewall import (
     help=CONNECT_ADDRESS_HELP,
 )
 @click.option(
+    "--enforce-policies",
+    is_flag=True,
+    help="Enforce policy checks (block on error-level violations)",
+)
+@click.option(
     "--run-handler",
     "run_handler",
     multiple=True,
@@ -151,6 +156,7 @@ def apply(
     lock_ttl: int,
     add_only: bool,
     strict: bool,
+    enforce_policies: bool,
     run_handler: tuple[str, ...],
 ) -> None:
     """Apply infrastructure changes."""
@@ -211,6 +217,8 @@ def apply(
             extra["strict"] = True
         if run_handlers:
             extra["run_handlers"] = run_handlers
+        if enforce_policies:
+            extra["enforce_policies"] = True
 
         with OperationTimer() as timer, connect_addresses(overrides):
             orchestrator.apply(

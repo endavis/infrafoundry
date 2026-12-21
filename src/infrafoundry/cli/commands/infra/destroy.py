@@ -83,6 +83,11 @@ logger = logging.getLogger(__name__)
         "(default: 600)."
     ),
 )
+@click.option(
+    "--enforce-policies",
+    is_flag=True,
+    help="Enforce policy checks (block on error-level violations of the resources to destroy)",
+)
 @with_orchestrator("Destroy failed")
 def destroy(
     _ctx: click.Context,
@@ -97,6 +102,7 @@ def destroy(
     device: tuple[str, ...],
     lock_timeout: int,
     lock_ttl: int,
+    enforce_policies: bool,
 ) -> None:
     """Destroy infrastructure."""
     if (
@@ -140,6 +146,7 @@ def destroy(
             # User confirmed, so pass auto_approve=True to Terraform
             auto_approve = True
 
+        extra: dict[str, Any] = {"enforce_policies": True} if enforce_policies else {}
         with OperationTimer() as timer:
             orchestrator.destroy(
                 env,
@@ -149,6 +156,7 @@ def destroy(
                 lock_timeout=lock_timeout,
                 lock_ttl=lock_ttl,
                 provider_filter=provider_filter,
+                **extra,
             )
     console.success(f"Destroy complete! ({timer.elapsed_str})")
 

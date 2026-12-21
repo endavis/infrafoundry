@@ -353,3 +353,25 @@ def test_destroy_auto_approve_skips_the_preview(
         cli_runner.invoke(main, ["infra", "destroy", "--env", "test", "--auto-approve"])
 
     mock_orchestrator.preview_destroy_tailnet_cleanup.assert_not_called()
+
+
+def test_destroy_enforce_policies_flag_reaches_the_orchestrator(
+    cli_runner: CliRunner, mock_orchestrator: Mock
+) -> None:
+    """``--enforce-policies`` is passed on (#2041)."""
+    with patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator):
+        result = cli_runner.invoke(
+            main, ["infra", "destroy", "--env", "test", "--auto-approve", "--enforce-policies"]
+        )
+
+    assert result.exit_code == 0
+    assert mock_orchestrator.destroy.call_args[1]["enforce_policies"] is True
+
+
+def test_destroy_without_enforce_policies_flag_passes_nothing(
+    cli_runner: CliRunner, mock_orchestrator: Mock
+) -> None:
+    with patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator):
+        cli_runner.invoke(main, ["infra", "destroy", "--env", "test", "--auto-approve"])
+
+    assert "enforce_policies" not in mock_orchestrator.destroy.call_args[1]
