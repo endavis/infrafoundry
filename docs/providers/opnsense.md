@@ -142,6 +142,8 @@ For `interfaces.assignments` (#1902, [ADR-0056](../decisions/0056-deployed-manag
 - Live addresses are read from each interface's `config.xml` node, so a declared static address is compared with the real one.
 - IPv6 addresses are compared in compressed form, so `2001:db8:0:0::1` and `2001:db8::1` are the same address (#1908).
 - A managed stack whose live mode is not supported (for example `pppoe`, `idassoc6`) fails the plan. An unmanaged one does not.
+- `enabled` (default `true`) is compared with the interface's `enable` element in `config.xml`: an interface without it is disabled, so one disabled by hand plans an update. When the firewall returns no `config` node and no `enable` flag for an interface, the live value is unknown: the plan prints a warning and shows no `enabled` difference.
+- `plan` and `apply` refuse `enabled: false` on an interface whose live static address is the one the run connects through, because disabling it would cut the connection.
 
 ```yaml
 opnsense:

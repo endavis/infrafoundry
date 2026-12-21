@@ -72,6 +72,7 @@ from ..services.interface_assignment import (
     _needs_update,
     _project_live_ipv4,
     _project_live_ipv6,
+    find_disable_lockouts,
     find_lockout_conflicts,
     interface_assignment_configs_from_resources,
     management_family,
@@ -239,6 +240,7 @@ class InterfaceAssignmentManager(BaseComponentManager):
                 type_name="interfaces.assignments",
             ),
         )
+        self._check_disable_lockout(diff, env_name, provider_name)
         checked = self._check_cutover(diff, env_name, provider_name)
         if checked is not None:
             diff.cutover = (checked[0], checked[1])
@@ -364,6 +366,7 @@ class InterfaceAssignmentManager(BaseComponentManager):
         # The management address change waits for apply_cutover; without
         # --connect-address _check_cutover raises before anything is written.
         cutover_pending = False
+        self._check_disable_lockout(diff, env_name, provider_name)
         checked = self._check_cutover(diff, env_name, provider_name)
         if checked is not None:
             cutover_pending = True
@@ -682,6 +685,24 @@ class InterfaceAssignmentManager(BaseComponentManager):
         )[0]
         host = urlsplit(api_url).hostname
         return _host_addresses(host) if host else set()
+
+    def _check_disable_lockout(self, diff: Diff, env_name: str, provider_name: str) -> None:
+        """Refuse a plan that disables the interface this run connects through.
+
+        Raises:
+            RuntimeError: If an update sets ``enabled: false`` on an interface whose
+                live static address is one this run reaches the firewall at.
+        """
+        if not any(not want.enabled for _, want in diff.updates):
+            return
+        try:
+            conflicts = find_disable_lockouts(
+                diff, self._connect_addresses(env_name, provider_name)
+            )
+        except ValueError as exc:
+            raise RuntimeError(f"interfaces.assignments: {exc}") from exc
+        if conflicts:
+            raise RuntimeError(f"interface_assignments lockout conflicts: {'; '.join(conflicts)}")
 
     def _check_cutover(
         self, diff: Diff, env_name: str, provider_name: str
