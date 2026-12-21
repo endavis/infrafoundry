@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797849523597,
+  "lastUpdate": 1797850118167,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -13342,6 +13342,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000009328292112069132",
             "extra": "mean: 78.65306952638258 usec\nrounds: 14081"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7fcce26fa2b77f3277463708cf795dba2a120e00",
+          "message": "fix: move only the package's terraform addresses in move-package with local state (merges PR #2031, addresses #2025)\n\n* fix: move only the package's terraform addresses in move-package with local state\n\nLocal state now goes through RemoteStateMover's address-by-address move,\nlike remote state. Only the package's addresses leave the source state and\nenter the target state, a pre-existing target state keeps its resources, an\naddress the target already holds stops the move before any change, and a\nfailed step raises and restores both states. Each local state's previous\ncontent is kept as terraform.tfstate.backup, restored on rollback.\n\nAddresses #2025\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n* fix: keep the file mode of moved local state\n\nNew local state files and backups written by a move are created with\nmode 0600 (never wider than the state they back up) and an existing\nfile keeps its own mode. Rollback restores both content and mode.\n\nAddresses #2025\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T10:47:41Z",
+          "tree_id": "c30b0dee7b6e44cabb39c6e129aa2cf2b5b91f5a",
+          "url": "https://github.com/endavis/infrafoundry/commit/7fcce26fa2b77f3277463708cf795dba2a120e00"
+        },
+        "date": 1797850116965,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 56.31681241372043,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00019574789290687978",
+            "extra": "mean: 17.7566868070177 msec\nrounds: 57"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 8681.051238399104,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000067148998517064825",
+            "extra": "mean: 115.19342214876878 usec\nrounds: 9075"
           }
         ]
       }
