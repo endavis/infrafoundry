@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -2151,3 +2152,154 @@ def test_apply_parallel_failure_keeps_applied_results_recorded() -> None:
         c.kwargs.get("state") == ResourceState.ACTIVE
         for c in state_manager.update_resource_state.call_args_list
     )
+
+
+# ---------------------------------------------------------------------------
+# A failing configured handler keeps the on_create obligation pending (#2035)
+# ---------------------------------------------------------------------------
+
+
+class _RealBusRig:
+    """The ledger rig with a real event bus and real script handlers."""
+
+    def __init__(self, rig: _LedgerRig, tmp_path: Path) -> None:
+        from infrafoundry.core.events.bus import UnifiedEventBus
+
+        self.rig = rig
+        self.bus = UnifiedEventBus(config_base_dir=tmp_path)
+        rig.executor.event_manager = self.bus
+        (tmp_path / "envs" / "dev").mkdir(parents=True)
+        self.script = tmp_path / "setup.sh"
+        self.marker = tmp_path / "ran.txt"
+
+    def create_script(self) -> None:
+        self.script.write_text(f"#!/bin/sh\necho run >> '{self.marker}'\n")
+        self.script.chmod(0o755)
+
+    def runs(self) -> int:
+        return len(self.marker.read_text().split()) if self.marker.exists() else 0
+
+    def handler(self, **extra: Any) -> dict[str, Any]:
+        return {"type": "script", "script": str(self.script), **extra}
+
+    def next_apply(self) -> None:
+        # A workflow clears config handlers before each run
+        self.bus.clear_handlers()
+
+
+@pytest.fixture
+def real_bus_rig(rig_factory: Any, tmp_path: Path) -> Any:
+    def make(apply_results: list[dict[str, Any]]) -> _RealBusRig:
+        return _RealBusRig(rig_factory(apply_results), tmp_path)
+
+    return make
+
+
+_POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="runs a POSIX shell script")
+
+
+@_POSIX_ONLY
+def test_missing_resource_script_aborts_keeps_pending_and_runs_once_after_fix(
+    real_bus_rig: Any,
+) -> None:
+    rb = real_bus_rig([_ok(_create("web")), _ok(), _ok()])
+    resources = [_resource_with_events("web", events={"on_create": [rb.handler()]})]
+
+    with pytest.raises(EventAbortedError, match="Script not found"):
+        rb.rig.apply(resources)
+    assert rb.rig.pending("resource") == ["web"]
+
+    rb.create_script()
+    rb.next_apply()
+    rb.rig.apply(resources)
+    assert rb.runs() == 1
+    assert rb.rig.pending() == []
+
+    rb.next_apply()
+    rb.rig.apply(resources)
+    assert rb.runs() == 1
+
+
+def test_missing_resource_script_with_continue_on_error_counts_as_done(
+    real_bus_rig: Any,
+) -> None:
+    rb = real_bus_rig([_ok(_create("web"))])
+    resources = [
+        _resource_with_events("web", events={"on_create": [rb.handler(continue_on_error=True)]})
+    ]
+
+    rb.rig.apply(resources)
+
+    assert rb.rig.pending() == []
+
+
+@pytest.mark.parametrize("bad", [{"type": "bogus"}, {"type": "script"}])
+def test_unbuildable_resource_handler_aborts_and_keeps_pending(
+    real_bus_rig: Any, bad: dict[str, Any]
+) -> None:
+    rb = real_bus_rig([_ok(_create("web"))])
+
+    with pytest.raises(EventAbortedError, match="Cannot build handler"):
+        rb.rig.apply([_resource_with_events("web", events={"on_create": [bad]})])
+
+    assert rb.rig.pending("resource") == ["web"]
+
+
+def test_unbuildable_resource_handler_with_continue_on_error_counts_as_done(
+    real_bus_rig: Any,
+) -> None:
+    rb = real_bus_rig([_ok(_create("web"))])
+    bad = {"type": "bogus", "continue_on_error": True}
+
+    rb.rig.apply([_resource_with_events("web", events={"on_create": [bad]})])
+
+    assert rb.rig.pending() == []
+
+
+def _package_handler(rb: _RealBusRig, **extra: Any) -> None:
+    rb.bus.register_handler(
+        EventType.RESOURCE_CREATED, rb.handler(requires=["web"], _package="pkg", **extra)
+    )
+
+
+@_POSIX_ONLY
+@pytest.mark.parametrize("mode", ["serial", "parallel"])
+def test_missing_package_script_aborts_keeps_pending_and_runs_once_after_fix(
+    real_bus_rig: Any, mode: str
+) -> None:
+    rb = real_bus_rig([_ok(_create("web")), _ok(), _ok()])
+    by_provider = {"proxmox": [_resource_with_events("web")]}
+    run = rb.rig.apply_serial if mode == "serial" else lambda p: _parallel(rb.rig, p)
+    _package_handler(rb)
+
+    with pytest.raises(EventAbortedError, match="Script not found"):
+        run(by_provider)
+    assert rb.rig.pending("package") == ["web"]
+
+    rb.create_script()
+    rb.next_apply()
+    _package_handler(rb)
+    run(by_provider)
+    assert rb.runs() == 1
+    assert rb.rig.pending("package") == []
+
+    rb.next_apply()
+    _package_handler(rb)
+    run(by_provider)
+    assert rb.runs() == 1
+
+
+@pytest.mark.parametrize("mode", ["serial", "parallel"])
+def test_missing_package_script_with_continue_on_error_counts_as_done(
+    real_bus_rig: Any, mode: str
+) -> None:
+    rb = real_bus_rig([_ok(_create("web"))])
+    by_provider = {"proxmox": [_resource_with_events("web")]}
+    _package_handler(rb, continue_on_error=True)
+
+    if mode == "serial":
+        rb.rig.apply_serial(by_provider)
+    else:
+        _parallel(rb.rig, by_provider)
+
+    assert rb.rig.pending("package") == []

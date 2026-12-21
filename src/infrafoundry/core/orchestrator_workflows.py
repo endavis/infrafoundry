@@ -1624,6 +1624,9 @@ class ApplyOrchestrator(HookExecutionMixin):
         try:
             self._print_header("Applying", env_name, resource_filter, "bold green")
             all_resources, resources_by_provider = self._load_resources(env_name)
+            # A handler that cannot be built fails the apply now, before anything changes (#2035)
+            self.event_manager.raise_on_invalid_handlers()
+            self.event_manager.check_resource_handlers(all_resources)
             # after `_load_resources` so package handlers are registered (#1405)
             self._emit_workflow_event(
                 EventType.BEFORE_APPLY,

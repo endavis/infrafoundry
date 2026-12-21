@@ -61,6 +61,32 @@ class EventAbortedError(Exception):
         super().__init__(message)
 
 
+def handler_build_abort(
+    event_type: EventType, handler_config: dict[str, Any], error: Exception | str
+) -> EventAbortedError | None:
+    """Build the abort for a configured handler that cannot be built.
+
+    Args:
+        event_type: Event the handler is declared under.
+        handler_config: The handler's configuration.
+        error: Why the handler could not be built.
+
+    Returns:
+        An ``EventAbortedError`` unless the handler sets ``continue_on_error``, in
+        which case the handler is skipped (None).
+    """
+    if handler_config.get("continue_on_error", False):
+        return None
+    name = str(handler_config.get("name") or handler_config.get("type") or "handler")
+    result = EventResult(
+        success=False,
+        abort=True,
+        reason=f"Cannot build handler: {error}. Fix it or set continue_on_error: true.",
+        handler_name=name,
+    )
+    return EventAbortedError(event_type, result)
+
+
 class EventHandlerError(Exception):
     """Error raised when an event handler fails.
 
@@ -137,6 +163,9 @@ class UnifiedEventBus(BaseManager):
         # Handlers by event type
         self._handlers: dict[EventType, list[BaseHandler]] = defaultdict(list)
 
+        # Handlers load_config could not build: (event type, config, error)
+        self._invalid_handlers: list[tuple[EventType, dict[str, Any], str]] = []
+
         # Legacy Python callbacks (for backward compatibility)
         self._callbacks: dict[EventType, list[Callable[[Event], None]]] = defaultdict(list)
         self._global_callbacks: list[Callable[[Event], None]] = []
@@ -164,6 +193,59 @@ class UnifiedEventBus(BaseManager):
 
         self._handlers[event_type].append(handler)
         self._log_debug(f"Registered {handler.name} for {event_type.value}")
+
+    def raise_on_invalid_handlers(self) -> None:
+        """Abort when a handler loaded from config could not be built.
+
+        ``load_config`` logs and records a handler it cannot build. Workflows that
+        change infrastructure call this before they start, so a skipped handler fails
+        the run up front instead of being silently dropped.
+
+        Raises:
+            EventAbortedError: For the first invalid handler without ``continue_on_error``.
+        """
+        for event_type, config, error in self._invalid_handlers:
+            abort = handler_build_abort(event_type, config, error)
+            if abort is not None:
+                raise abort
+
+    def check_resource_handlers(self, resources: Any) -> None:
+        """Abort when a resource's apply-time handler config cannot be built.
+
+        Covers ``on_create``/``on_update`` style handlers declared on resources;
+        destroy handlers are left alone.
+
+        Args:
+            resources: Resources whose ``events`` mapping is checked.
+
+        Raises:
+            EventAbortedError: For the first invalid handler without ``continue_on_error``.
+        """
+        for resource in resources:
+            events = getattr(resource, "events", None)
+            if not isinstance(events, dict):
+                continue
+            for key, handler_configs in events.items():
+                resolved = resolve_event_key(str(key))
+                if resolved in (
+                    EventType.RESOURCE_DELETING.value,
+                    EventType.RESOURCE_DELETED.value,
+                ):
+                    continue
+                try:
+                    event_type = EventType(resolved)
+                except ValueError:
+                    continue
+                for config in handler_configs or []:
+                    try:
+                        handler = self._create_handler(config)
+                        errors = handler.validate_config()
+                    except ValueError as e:
+                        errors = [str(e)]
+                    if errors:
+                        abort = handler_build_abort(event_type, config, "; ".join(errors))
+                        if abort is not None:
+                            raise abort
 
     def _create_handler(self, config: dict[str, Any]) -> BaseHandler:
         """Create a handler instance from configuration.
@@ -390,17 +472,25 @@ class UnifiedEventBus(BaseManager):
             return handler.execute(context)
 
         except Exception as e:
-            self.logger.error(
-                "Handler %s failed for %s: %s\n%s",
-                handler.name,
-                context.event_type.value,
-                e,
-                traceback.format_exc(),
-            )
+            if isinstance(handler, WebhookHandler):
+                # A webhook's error text can carry its header values: type only.
+                detail = type(e).__name__
+                self.logger.error(
+                    "Handler %s failed for %s: %s", handler.name, context.event_type.value, detail
+                )
+            else:
+                detail = str(e)
+                self.logger.error(
+                    "Handler %s failed for %s: %s\n%s",
+                    handler.name,
+                    context.event_type.value,
+                    e,
+                    traceback.format_exc(),
+                )
             return EventResult(
                 success=False,
                 abort=handler.abort_on_failure,
-                reason=f"Handler error: {e}",
+                reason=f"Handler error: {detail}",
                 handler_name=handler.name,
             )
 
@@ -489,6 +579,7 @@ class UnifiedEventBus(BaseManager):
                     self.register_handler(event_type, handler_config)
                 except ValueError as e:
                     self._log_error(f"Failed to register handler: {e}")
+                    self._invalid_handlers.append((event_type, handler_config, str(e)))
 
     def clear_handlers(self) -> None:
         """Remove all registered handlers (not legacy callbacks).
@@ -498,12 +589,14 @@ class UnifiedEventBus(BaseManager):
         """
         handler_count = sum(len(h) for h in self._handlers.values())
         self._handlers.clear()
+        self._invalid_handlers.clear()
         self._log_debug(f"Cleared {handler_count} config handlers")
 
     def clear(self) -> None:
         """Clear all handlers and callbacks."""
         handler_count = self.handler_count()
         self._handlers.clear()
+        self._invalid_handlers.clear()
         self._callbacks.clear()
         self._global_callbacks.clear()
         self._log_debug(f"Cleared {handler_count} handlers")

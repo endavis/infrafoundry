@@ -294,7 +294,14 @@ instance:
 Every failure of an `on_*` or lifecycle event handler follows `continue_on_error` the same way:
 without it the workflow stops, and an `on_create` handler stays pending for the next apply. A
 handler or webhook that is allowed to fail (a chat notification, a best-effort registration)
-needs `continue_on_error: true`. Notifiers in `health.notify` are not event handlers: a failed
+needs `continue_on_error: true`. A handler that cannot be built (unknown `type`, a missing `script`, `module` or `url`) follows the
+same rule: `foundry infra apply` stops before it changes anything, naming the handler, unless the
+handler sets `continue_on_error: true`, in which case it is skipped. The events `before_plan`,
+`before_apply`, `before_destroy`, `drift_detected` and `policy_violation` are abortable, so a
+failing handler on `drift_detected` or `policy_violation` stops the drift or policy check
+that emitted the event, and so the command running it. A webhook error names the header, never its
+value, and a header value containing a line break is rejected before the request is sent.
+Notifiers in `health.notify` are not event handlers: a failed
 notification is logged and never stops a run.
 
 ## Validation
