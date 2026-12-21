@@ -10,7 +10,7 @@ from rich.progress import Progress, SpinnerColumn, TextColumn
 
 from infrafoundry.core.config.models import IaCTool
 from infrafoundry.core.events import EventAbortedError, EventManager, EventType
-from infrafoundry.core.exceptions import InfraFoundryError, ResourceFilterError
+from infrafoundry.core.exceptions import DeploymentError, InfraFoundryError, ResourceFilterError
 from infrafoundry.core.execution_planner import ExecutionPlanner
 from infrafoundry.core.failed_resources import mark_resources_failed
 from infrafoundry.core.guest_address_inputs import (
@@ -543,8 +543,15 @@ class DeploymentExecutor:
 
         Returns:
             Dict with apply results per provider
+
+        Raises:
+            DeploymentError: If any provider failed. The batch that was running
+                finishes (its applied resources stay recorded), no later batch
+                starts, and the message names every failed provider.
         """
         results: dict[str, Any] = {}
+        failures: dict[str, str] = {}
+        aborts: list[EventAbortedError] = []
 
         # Convert to set for O(1) lookups
         filter_set = set(resource_filter) if resource_filter else None
@@ -631,14 +638,30 @@ class DeploymentExecutor:
                             self.console.print(f"[red]✗ {provider_name} failed: {e.message}[/red]")
                             if e.context:
                                 self.console.print(f"  Context: {e.context}", style="dim red")
-                            results[provider_name] = {"error": str(e)}
+                            failures[provider_name] = str(e)
                         except Exception as e:
                             self.console.print(
                                 f"[red]✗ {provider_name} failed (unexpected): {e}[/red]"
                             )
                             self.console.print(traceback.format_exc(), style="dim red")
-                            results[provider_name] = {"error": str(e)}
+                            failures[provider_name] = str(e)
+                            if isinstance(e, EventAbortedError):
+                                aborts.append(e)
                         progress.update(task, advance=1)
+
+            # Later batches depend on this one, so stop once it has finished.
+            if failures:
+                break
+
+        if failures:
+            # A handler abort stops the apply as it does in the serial path.
+            if len(failures) == len(aborts) == 1:
+                raise aborts[0]
+            names = ", ".join(sorted(failures))
+            raise DeploymentError(
+                f"Parallel apply failed for provider(s): {names}",
+                context={"failed_providers": sorted(failures), "errors": failures},
+            )
 
         self._emit_aggregate_created(
             env_name, deployment_id, results, resources_by_provider, filter_set, package_filter

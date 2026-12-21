@@ -603,6 +603,8 @@ foundry infra apply --env dev --package cluster1 --run-handler cluster1-setup
 
 **Orphans:** apply plans first, so it stops on the same [IF-VALIDATION-008](../reference/errors.md#if-validation-008-orphaned-resource-conflict) refusal as `infra plan`.
 
+**`--parallel` failures:** When a provider fails, the batch that is running finishes, no later batch starts, the deployment is recorded as failed, and the command exits non-zero with an error naming every failed provider. Resources the finished batch applied stay recorded.
+
 **`--max-workers`:** Only matters with `--parallel`. Precedence: the flag, then `INFRAFOUNDRY_MAX_WORKERS`, then `os.cpu_count()`, then 4. Must be at least 1.
 
 **`--add-only`:** Same semantics as `infra plan --add-only` — suppresses deletes of managed objects missing from YAML during apply. Objects InfraFoundry did not apply are never deleted. Direct-API runners only.
