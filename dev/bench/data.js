@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797864177999,
+  "lastUpdate": 1797865042544,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -14330,6 +14330,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000009886209880502002",
             "extra": "mean: 161.03555618245989 usec\nrounds: 6559"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0671d547a275a44097588da15c1cf6d3d903430e",
+          "message": "test: tighten the suite with spec'd client mocks and a clean environment (merges PR #2079, addresses #2051)\n\ntest: tighten the suite with spec'd client mocks, real assertions and a clean environment\n\nDevice and API client mocks were bare MagicMock(), so a call to a method\nthe client does not have, or a misspelled one, passed. Shared factories in\ntests/helpers/mocks.py now build them with create_autospec: OPNsenseClient,\nSystemClient, ProxmoxClient, OCIClient, requests.Session and Orchestrator\n(with a spec'd config_manager). They replace the bare mocks in the OPNsense\n(about 330 sites), Proxmox, OCI, Tailscale, QNAP, MikroTik and OpenWRT CLI,\nAIQUM setup and migrate tests. The specs found no call to a missing method\nin the source. tests/test_spec_mocks.py pins that a misspelled method or a\nwrong signature fails.\n\nTests that could not fail now check something: a malformed YAML file must\nraise, a failed apply must raise, a recorded dependency is read back, a\nmissing OCI credential must stop before a client is built, an empty\nBitwarden value is read back, and a frozen dataclass raises\nFrozenInstanceError instead of any Exception.\n\ntests/conftest.py clears the InfraFoundry, SOPS, AWS, Bitwarden, restic,\nKUBECONFIG and per-provider credential variables before every test, so the\nresult no longer depends on the developer's shell. Tests marked\nintegration keep their environment, since the live tests are enabled by\nsuch variables. tests/test_hermetic_suite.py checks the list covers every\nvariable src reads. The shared environment cache tests relied on\nSOPS_AGE_KEY_FILE from the shell; they now set a placeholder key file.\n\nAddresses #2051\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T14:56:28Z",
+          "tree_id": "22cc0cdca6691db674a95c51354ef9ff756a6eb9",
+          "url": "https://github.com/endavis/infrafoundry/commit/0671d547a275a44097588da15c1cf6d3d903430e"
+        },
+        "date": 1797865041380,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 87.19328781248078,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0017123875760617165",
+            "extra": "mean: 11.468772712764489 msec\nrounds: 94"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12345.106291779482,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00001114952291724587",
+            "extra": "mean: 81.00375779396026 usec\nrounds: 13472"
           }
         ]
       }
