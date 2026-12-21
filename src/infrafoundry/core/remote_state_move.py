@@ -196,6 +196,30 @@ class RemoteStateMover:
             return endpoint.state_file.read_bytes()
         return b""
 
+    def check_target_free(self, target: StateEndpoint, addresses: list[str]) -> None:
+        """Raise when the target state already holds one of the addresses.
+
+        Args:
+            target: Endpoint the addresses go to.
+            addresses: Resource addresses to move.
+
+        Raises:
+            ConfigurationError: If an address already exists in the target state.
+        """
+        self._refuse_existing(target, self._read(target), addresses)
+
+    @staticmethod
+    def _refuse_existing(target: StateEndpoint, state: bytes, addresses: list[str]) -> None:
+        present = _resource_keys(state)
+        taken = [a for a in addresses if _address_key(a) in present]
+        if taken:
+            raise ConfigurationError(
+                f"Address '{taken[0]}' already exists in the target state of provider "
+                f"'{target.provider}' in environment '{target.env}'"
+                + (f" (and {len(taken) - 1} more)" if len(taken) > 1 else "")
+                + ". Nothing was moved; remove it from the target state or choose another target."
+            )
+
     def prepare(
         self, source: StateEndpoint, target: StateEndpoint, addresses: list[str]
     ) -> PreparedMove:
@@ -215,6 +239,7 @@ class RemoteStateMover:
         """
         source_original = self._read(source)
         target_original = self._read(target)
+        self._refuse_existing(target, target_original, addresses)
         with tempfile.TemporaryDirectory(prefix="infrafoundry-state-move-") as tmp:
             scratch = Path(tmp)
             source_file = scratch / "source.tfstate"
@@ -317,15 +342,23 @@ class RemoteStateMover:
         rollback_stack: list[Callable[[], None]],
     ) -> None:
         endpoint.directory.mkdir(parents=True, exist_ok=True)
-        endpoint.state_file.write_bytes(after)
+        backup = endpoint.state_file.with_name(STATE_FILENAME + ".backup")
+        previous_backup = backup.read_bytes() if backup.exists() else None
 
         def _undo() -> None:
             if before:
                 endpoint.state_file.write_bytes(before)
             else:
                 endpoint.state_file.unlink(missing_ok=True)
+            if previous_backup is None:
+                backup.unlink(missing_ok=True)
+            else:
+                backup.write_bytes(previous_backup)
 
         rollback_stack.append(_undo)
+        if before:
+            backup.write_bytes(before)  # what terraform does: keep the state it replaces
+        endpoint.state_file.write_bytes(after)
 
     def _push(self, directory: Path, data: bytes) -> None:
         with tempfile.TemporaryDirectory(prefix="infrafoundry-state-push-") as tmp:

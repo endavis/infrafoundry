@@ -92,9 +92,6 @@ def move_package(
             move_count = result.get("state_move_count", 0)
             if move_count:
                 console.info(f"  Moved {move_count} resource(s) between terraform states")
-            rm_count = result.get("state_rm_count", 0)
-            if rm_count:
-                console.info(f"  Removed {rm_count} resource(s) from source terraform state")
             if result.get("state_db_updated"):
                 console.info("  Updated InfraFoundry state DB")
 

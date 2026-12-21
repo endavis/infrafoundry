@@ -379,76 +379,37 @@ class PackageMover:
         resource_names = self._get_rendered_resource_names(source_env, provider_name, source_path)
         db_providers = sorted({provider_name, *addresses_by_provider})
 
-        # A provider with a remote side moves its addresses between pulled copies of the
-        # two states; the others copy the local state file and ``state rm`` the source.
+        # Every provider moves its addresses address by address between the two states, each
+        # of which is a local file or a remote backend (RemoteStateMover). Nothing else of
+        # the source state reaches the target.
         remote_source_dirs = self._remote_backed_dirs(source_env)
-        remote_providers: dict[str, tuple[bool, str | None]] = {}
-        for prov in sorted(addresses_by_provider):
-            target_label = self._target_is_remote(target_env, prov)
-            if prov in remote_source_dirs or target_label is not None:
-                remote_providers[prov] = (prov in remote_source_dirs, target_label)
-        local_addresses = {
-            prov: addrs
-            for prov, addrs in addresses_by_provider.items()
-            if prov not in remote_providers
+        endpoints: dict[str, tuple[bool, str | None]] = {
+            prov: (prov in remote_source_dirs, self._target_is_remote(target_env, prov))
+            for prov in sorted(addresses_by_provider)
         }
+        # Stop on an address the target already holds before anything changes.
+        for prov, (_, target_label) in endpoints.items():
+            if target_label is None:
+                RemoteStateMover(self._terraform_runner).check_target_free(
+                    self._endpoint(target_env, prov, False), addresses_by_provider[prov]
+                )
         state_moves: list[dict[str, str]] = [
             {
                 "provider": prov,
                 "address": addr,
-                "source": "remote" if remote_providers[prov][0] else "local",
-                "target": remote_providers[prov][1] or "local",
+                "source": "remote" if endpoints[prov][0] else "local",
+                "target": endpoints[prov][1] or "local",
             }
-            for prov in sorted(remote_providers)
+            for prov in sorted(endpoints)
             for addr in addresses_by_provider[prov]
         ]
 
-        # Plan state copy for each provider that has matching resources
-        providers_to_copy: list[str] = []
-        for prov in sorted(local_addresses):
-            source_tf_dir = self.generated_dir / source_env / "terraform" / prov
-            target_tf_dir = self.generated_dir / target_env / "terraform" / prov
-            source_state_file = source_tf_dir / "terraform.tfstate"
-            target_state_file = target_tf_dir / "terraform.tfstate"
-
-            if source_state_file.exists() and not target_state_file.exists():
-                providers_to_copy.append(prov)
-                actions.append(f"Copy state file: {source_state_file} -> {target_state_file}")
-                source_backup = source_tf_dir / "terraform.tfstate.backup"
-                if source_backup.exists():
-                    actions.append(
-                        f"Copy state backup: {source_backup} -> "
-                        f"{target_tf_dir / 'terraform.tfstate.backup'}"
-                    )
-            elif source_state_file.exists():
-                actions.append(f"Skip state copy for {prov}: target already has terraform.tfstate")
-
-        # Also copy primary provider state even if no addresses matched
-        primary_source = self.generated_dir / source_env / "terraform" / provider_name
-        primary_target = self.generated_dir / target_env / "terraform" / provider_name
-        if (
-            primary_source.exists()
-            and (primary_source / "terraform.tfstate").exists()
-            and not (primary_target / "terraform.tfstate").exists()
-            and provider_name not in providers_to_copy
-            and provider_name not in remote_providers
-        ):
-            providers_to_copy.append(provider_name)
-            actions.append(
-                f"Copy state file: {primary_source / 'terraform.tfstate'} -> "
-                f"{primary_target / 'terraform.tfstate'}"
-            )
-
-        total_addresses = sum(len(addrs) for addrs in local_addresses.values())
         if addresses_by_provider:
             for move in state_moves:
                 actions.append(
                     f"terraform state mv ({move['provider']}, {move['source']} state -> "
                     f"{move['target']} state): {move['address']}"
                 )
-            for prov, addrs in sorted(local_addresses.items()):
-                for addr in addrs:
-                    actions.append(f"terraform state rm (source {prov}): {addr}")
         else:
             has_any_state = any(
                 (self.generated_dir / source_env / "terraform" / p / name).exists()
@@ -498,71 +459,11 @@ class PackageMover:
 
                 rollback_stack.append(_undo_manifest)
 
-            # Step 3: Copy terraform state for each provider
-            copied_state_files: list[Path] = []
-            copied_dirs: list[Path] = []
-            for prov in providers_to_copy:
-                src_tf = self.generated_dir / source_env / "terraform" / prov
-                tgt_tf = self.generated_dir / target_env / "terraform" / prov
-                tgt_tf.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src_tf / "terraform.tfstate", tgt_tf / "terraform.tfstate")
-                copied_state_files.append(tgt_tf / "terraform.tfstate")
-
-                backup = src_tf / "terraform.tfstate.backup"
-                if backup.exists():
-                    shutil.copy2(backup, tgt_tf / "terraform.tfstate.backup")
-                    copied_state_files.append(tgt_tf / "terraform.tfstate.backup")
-
-                # Copy .terraform directory for provider plugins
-                src_dot_tf = src_tf / ".terraform"
-                tgt_dot_tf = tgt_tf / ".terraform"
-                if src_dot_tf.exists() and not tgt_dot_tf.exists():
-                    shutil.copytree(src_dot_tf, tgt_dot_tf)
-                    copied_dirs.append(tgt_dot_tf)
-
-            def _undo_state_copy() -> None:
-                for f in copied_state_files:
-                    f.unlink(missing_ok=True)
-                for d in copied_dirs:
-                    if d.exists():
-                        shutil.rmtree(d)
-
-            rollback_stack.append(_undo_state_copy)
-
-            # Step 4: Remove resources from source terraform state (all providers)
-            rm_results: list[dict[str, Any]] = []
-            state_backups: dict[str, bytes] = {}
-            for prov, addrs in sorted(local_addresses.items()):
-                src_tf = self.generated_dir / source_env / "terraform" / prov
-                state_file = src_tf / "terraform.tfstate"
-                if state_file.exists():
-                    state_backups[prov] = state_file.read_bytes()
-                for addr in addrs:
-                    success = self._terraform_runner.state_rm(src_tf, addr)
-                    rm_results.append({"provider": prov, "address": addr, "success": success})
-
-            def _undo_state_rm() -> None:
-                for prov_name, backup_bytes in state_backups.items():
-                    backup_path = (
-                        self.generated_dir
-                        / source_env
-                        / "terraform"
-                        / prov_name
-                        / "terraform.tfstate"
-                    )
-                    backup_path.write_bytes(backup_bytes)
-
-            rollback_stack.append(_undo_state_rm)
-
-            # Step 4b: Move the addresses of providers with a remote side
-            if remote_providers:
-                self._move_remote_state(
-                    source_env,
-                    target_env,
-                    addresses_by_provider,
-                    remote_providers,
-                    rollback_stack,
-                )
+            # Step 3: Move the addresses, provider by provider
+            self._copy_plugin_dirs(source_env, target_env, endpoints, rollback_stack)
+            self._move_state(
+                source_env, target_env, addresses_by_provider, endpoints, rollback_stack
+            )
 
             # Step 5: Update state DB
             db_updated = self._update_state_db(
@@ -601,8 +502,6 @@ class PackageMover:
                 "target_path": str(target_package_dir),
                 "provider": provider_name,
                 "state_addresses": addresses_by_provider,
-                "state_rm_results": rm_results,
-                "state_rm_count": total_addresses,
                 "state_moves": state_moves,
                 "state_move_count": len(state_moves),
                 "state_db_updated": db_updated,
@@ -626,36 +525,75 @@ class PackageMover:
                 ) from original_error
             raise
 
-    def _move_remote_state(
+    def _endpoint(self, env: str, provider: str, remote: bool) -> StateEndpoint:
+        """Return the state endpoint of a provider in an environment."""
+        return StateEndpoint(
+            env, provider, self.generated_dir / env / "terraform" / provider, remote
+        )
+
+    def _copy_plugin_dirs(
+        self,
+        source_env: str,
+        target_env: str,
+        endpoints: dict[str, tuple[bool, str | None]],
+        rollback_stack: list[Callable[[], None]],
+    ) -> None:
+        """Copy the ``.terraform`` plugin directory to a local target that lacks one.
+
+        Args:
+            source_env: Source environment name
+            target_env: Target environment name
+            endpoints: Per provider, whether the source is remote and the target's
+                remote location label (None when the target is local)
+            rollback_stack: Receives the undo step
+        """
+        copied: list[Path] = []
+
+        def _undo() -> None:
+            for directory in copied:
+                shutil.rmtree(directory, ignore_errors=True)
+
+        rollback_stack.append(_undo)
+        for prov, (source_remote, target_label) in sorted(endpoints.items()):
+            if source_remote or target_label is not None:
+                continue
+            source_dot = self.generated_dir / source_env / "terraform" / prov / ".terraform"
+            target_dir = self.generated_dir / target_env / "terraform" / prov
+            if source_dot.exists() and not (target_dir / ".terraform").exists():
+                target_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copytree(source_dot, target_dir / ".terraform")
+                copied.append(target_dir / ".terraform")
+
+    def _move_state(
         self,
         source_env: str,
         target_env: str,
         addresses_by_provider: dict[str, list[str]],
-        remote_providers: dict[str, tuple[bool, str | None]],
+        endpoints: dict[str, tuple[bool, str | None]],
         rollback_stack: list[Callable[[], None]],
     ) -> None:
-        """Move the addresses of providers that have a remote state on either side.
+        """Move the addresses of every provider, whatever kind of state either side keeps.
 
-        Every init, pull and ``state mv`` runs before the first push, so a failure
-        there changes no state. Each push registers its undo on ``rollback_stack``.
+        Every init, pull and ``state mv`` runs before the first write, so a failure
+        there changes no state. Each write registers its undo on ``rollback_stack``.
 
         Args:
             source_env: Source environment name
             target_env: Target environment name
             addresses_by_provider: Matched addresses per provider
-            remote_providers: Per provider, whether the source is remote and the
-                target's remote location label (None when the target is local)
+            endpoints: Per provider, whether the source is remote and the target's
+                remote location label (None when the target is local)
             rollback_stack: Receives the undo steps
 
         Raises:
-            ConfigurationError: If the target backend cannot be rendered.
+            ConfigurationError: If the target backend cannot be rendered, or the target
+                already holds an address.
             TerraformError: If a Terraform step fails.
         """
         mover = RemoteStateMover(self._terraform_runner)
         prepared: list[PreparedMove] = []
-        for prov in sorted(remote_providers):
-            source_remote, target_label = remote_providers[prov]
-            source_dir = self.generated_dir / source_env / "terraform" / prov
+        for prov in sorted(endpoints):
+            source_remote, target_label = endpoints[prov]
             target_dir = self.generated_dir / target_env / "terraform" / prov
             target_remote = target_label is not None
             if target_remote:
@@ -669,8 +607,8 @@ class PackageMover:
                     )
             prepared.append(
                 mover.prepare(
-                    StateEndpoint(source_env, prov, source_dir, source_remote),
-                    StateEndpoint(target_env, prov, target_dir, target_remote),
+                    self._endpoint(source_env, prov, source_remote),
+                    self._endpoint(target_env, prov, target_remote),
                     addresses_by_provider[prov],
                 )
             )
