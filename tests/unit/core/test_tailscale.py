@@ -379,15 +379,72 @@ class TestRemoveTailnetDevices:
         assert len(report.removed) == 1
         assert report.warnings == []
 
-    def test_collision_copies_all_deleted(self) -> None:
+    def test_offline_collision_copies_all_deleted(self) -> None:
+        # Changed for #2053: unreadable state counts as online, so the copies are offline here.
         devices = [
-            {"id": "100000000001", "hostname": "node-a", "tags": ["tag:example"]},
-            {"id": "100000000002", "hostname": "node-a", "tags": ["tag:example"]},
+            _device("100000000001", "node-a", "tag:example", connectedToControl=False),
+            _device("100000000002", "node-a", "tag:example", connectedToControl=False),
         ]
         session = _session(devices)
-        report = remove_tailnet_devices([_target()], SECRETS, session=session)
+        report = remove_tailnet_devices([_target()], SECRETS, session=session, now=NOW)
         assert session.delete.call_count == 2
         assert len(report.removed) == 2
+
+    def test_offline_copies_and_the_only_online_device_deleted(self) -> None:
+        devices = [
+            _device("1", "node-a", "tag:example", connectedToControl=False),
+            _device("2", "node-a", "tag:example", connectedToControl=True),
+        ]
+        session = _session(devices)
+        report = remove_tailnet_devices([_target()], SECRETS, session=session, now=NOW)
+        assert session.delete.call_count == 2
+        assert report.warnings == []
+
+    def test_several_online_devices_none_deleted_and_listed(self) -> None:
+        devices = [
+            {**_device("1", "node-a", "tag:example", connectedToControl=True), "name": "n.a"},
+            {**_device("2", "node-a", "tag:example", connectedToControl=True), "name": "n.b"},
+        ]
+        session = _session(devices)
+        report = remove_tailnet_devices([_target()], SECRETS, session=session, now=NOW)
+        session.delete.assert_not_called()
+        assert len(report.warnings) == 1
+        assert "'n.a' (device 1)" in report.warnings[0]
+        assert "'n.b' (device 2)" in report.warnings[0]
+        assert CLIENT_SECRET not in report.warnings[0]
+
+    def test_several_online_still_deletes_the_offline_ones(self) -> None:
+        devices = [
+            _device("1", "node-a", "tag:example", connectedToControl=True),
+            _device("2", "node-a", "tag:example", connectedToControl=True),
+            _device("3", "node-a", "tag:example", connectedToControl=False),
+        ]
+        session = _session(devices)
+        report = remove_tailnet_devices([_target()], SECRETS, session=session, now=NOW)
+        session.delete.assert_called_once()
+        assert session.delete.call_args.args[0].endswith("/device/3")
+        assert len(report.warnings) == 1
+
+    def test_unreadable_state_counts_as_online(self) -> None:
+        devices = [
+            _device("1", "node-a", "tag:example"),
+            _device("2", "node-a", "tag:example"),
+        ]
+        session = _session(devices)
+        report = remove_tailnet_devices([_target()], SECRETS, session=session, now=NOW)
+        session.delete.assert_not_called()
+        assert len(report.warnings) == 1
+
+    def test_last_seen_decides_when_no_connected_flag(self) -> None:
+        devices = [
+            _device("1", "node-a", "tag:example", lastSeen="2030-01-01T11:00:00Z"),
+            _device("2", "node-a", "tag:example", lastSeen="2030-01-01T11:59:00Z"),
+            _device("3", "node-a", "tag:example", lastSeen="2030-01-01T11:58:00Z"),
+        ]
+        session = _session(devices)
+        remove_tailnet_devices([_target()], SECRETS, session=session, now=NOW)
+        session.delete.assert_called_once()
+        assert session.delete.call_args.args[0].endswith("/device/1")
 
     def test_no_match_skipped(self) -> None:
         session = _session([])
@@ -415,8 +472,8 @@ class TestRemoveTailnetDevices:
 
     def test_delete_failure_does_not_stop_others(self) -> None:
         devices = [
-            {"id": "100000000001", "hostname": "node-a", "tags": ["tag:example"]},
-            {"id": "100000000002", "hostname": "node-a", "tags": ["tag:example"]},
+            _device("100000000001", "node-a", "tag:example", connectedToControl=False),
+            _device("100000000002", "node-a", "tag:example", connectedToControl=False),
         ]
         session = _session(devices)
         session.delete.side_effect = [_resp(403), _resp(200)]

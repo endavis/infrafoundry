@@ -2409,3 +2409,107 @@ def test_released_resources_are_recorded_although_the_apply_failed(rig_factory: 
     with pytest.raises(DeploymentError):
         rig.apply([_resource_with_events("web")])
     rig.executor._record_released_resources.assert_called_once()
+
+
+def _hook_executor(order: list[str], failing: str | None = None) -> DeploymentExecutor:
+    """An executor whose terraform runner records ``apply:<provider>`` into ``order``."""
+    runner_registry = MagicMock()
+    runner_registry.list_runners.return_value = ["terraform"]
+    tf_runner = MagicMock()
+    tf_runner.priority = 0
+    tf_runner.plan = MagicMock()
+    tf_runner.destroy = MagicMock()
+    tf_runner.get_resource_ids = MagicMock(return_value={})
+    providers: dict[str, Any] = {"opnsense": MagicMock(name="opnsense"), "proxmox": MagicMock()}
+    names = {id(p): n for n, p in providers.items()}
+
+    def runner_apply(provider: Any, auto_approve: Any = True, **kwargs: Any) -> dict[str, Any]:
+        name = names[id(provider)]
+        order.append(f"apply:{name}")
+        if name == failing:
+            raise RuntimeError("boom")
+        return {"success": True}
+
+    tf_runner.apply = MagicMock(side_effect=runner_apply)
+    runner_registry.create_runner.return_value = tf_runner
+    state_manager = MagicMock()
+    state_manager.track_resource.return_value = MagicMock(id=1, terraform_id=None)
+    return DeploymentExecutor(
+        runner_registry=runner_registry,
+        state_manager=state_manager,
+        event_manager=MagicMock(),
+        providers=providers,
+    )
+
+
+def test_apply_serial_calls_before_provider_just_before_each_provider() -> None:
+    """The hook runs per provider, before that provider's apply (#2053)."""
+    order: list[str] = []
+    executor = _hook_executor(order)
+    by_provider: dict[str, list[ResourceConfig]] = {
+        "opnsense": [_resource("fw")],
+        "proxmox": [_resource("vm1")],
+    }
+
+    executor.apply_serial(
+        "dev",
+        1,
+        by_provider,
+        None,
+        True,
+        before_provider=lambda pid, rs: order.append(f"before:{pid}:{[r.name for r in rs]}"),
+    )
+
+    assert order == [
+        "before:opnsense:['fw']",
+        "apply:opnsense",
+        "before:proxmox:['vm1']",
+        "apply:proxmox",
+    ]
+
+
+def test_apply_serial_failure_of_earlier_provider_skips_later_hook() -> None:
+    """A provider that fails first leaves the later provider's hook uncalled (#2053)."""
+    order: list[str] = []
+    executor = _hook_executor(order, failing="opnsense")
+    by_provider: dict[str, list[ResourceConfig]] = {
+        "opnsense": [_resource("fw")],
+        "proxmox": [_resource("vm1")],
+    }
+
+    with pytest.raises(RuntimeError, match="boom"):
+        executor.apply_serial(
+            "dev",
+            1,
+            by_provider,
+            None,
+            True,
+            before_provider=lambda pid, rs: order.append(f"before:{pid}"),
+        )
+
+    assert order == ["before:opnsense", "apply:opnsense"]
+
+
+def test_apply_parallel_calls_before_provider_before_each_provider() -> None:
+    """A parallel apply runs the hook for each provider before that provider applies (#2053)."""
+    order: list[str] = []
+    executor = _hook_executor(order)
+    by_provider: dict[str, list[ResourceConfig]] = {
+        "opnsense": [_resource("fw")],
+        "proxmox": [_resource("vm1")],
+    }
+    _plan_single_batch(executor, by_provider)
+
+    executor.apply_parallel(
+        "dev",
+        1,
+        by_provider,
+        None,
+        True,
+        2,
+        before_provider=lambda pid, rs: order.append(f"before:{pid}"),
+    )
+
+    for pid in by_provider:
+        assert order.index(f"before:{pid}") < order.index(f"apply:{pid}")
+    assert len(order) == 4

@@ -23,7 +23,11 @@ from infrafoundry.core.config import ConfigManager
 from infrafoundry.core.config.backend_config import BackendConfig
 from infrafoundry.core.config_checkout import read_checkout, recordable_commit
 from infrafoundry.core.dependencies import DependencyGraph
-from infrafoundry.core.deployment_executor import DeploymentExecutor, default_max_workers
+from infrafoundry.core.deployment_executor import (
+    BeforeProvider,
+    DeploymentExecutor,
+    default_max_workers,
+)
 from infrafoundry.core.drift_detector import DriftDetector
 from infrafoundry.core.events import EventManager
 from infrafoundry.core.events.run_handler import RunHandler, select_run_handlers
@@ -1007,6 +1011,7 @@ class Orchestrator:
         *,
         add_only: bool = False,
         skip_firmware_update: bool = False,
+        before_provider: BeforeProvider | None = None,
     ) -> dict[str, Any]:
         """Apply providers sequentially."""
         # Load runner priorities, IaC tool, and provider order from environment config
@@ -1032,6 +1037,7 @@ class Orchestrator:
             package_filter=package_filter,
             add_only=add_only,
             **({"skip_firmware_update": True} if skip_firmware_update else {}),
+            before_provider=before_provider,
         )
 
     def _apply_providers_parallel(
@@ -1046,6 +1052,7 @@ class Orchestrator:
         *,
         add_only: bool = False,
         skip_firmware_update: bool = False,
+        before_provider: BeforeProvider | None = None,
     ) -> dict[str, Any]:
         """Apply providers in parallel."""
         # Load runner priorities, IaC tool, and provider order from environment config
@@ -1072,6 +1079,7 @@ class Orchestrator:
             package_filter=package_filter,
             add_only=add_only,
             **({"skip_firmware_update": True} if skip_firmware_update else {}),
+            before_provider=before_provider,
         )
 
     def _apply_single_provider(

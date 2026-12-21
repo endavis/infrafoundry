@@ -800,6 +800,30 @@ def _fetch_devices(
     return token, [d for d in devices if isinstance(d, dict)]
 
 
+def _split_by_online(
+    devices: list[dict[str, Any]], now: datetime
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Split devices into the offline ones and the online or unreadable ones (#2053)."""
+    offline: list[dict[str, Any]] = []
+    live: list[dict[str, Any]] = []
+    for device in devices:
+        (offline if device_online(device, now=now) is False else live).append(device)
+    return offline, live
+
+
+def _several_online_message(hostname: str, live: list[dict[str, Any]]) -> str:
+    """Name the online matches a removal left in place; carries names and ids only (#2053)."""
+    listed = ", ".join(
+        f"'{d['name'] if isinstance(d.get('name'), str) else hostname}' (device {d.get('id', '')})"
+        for d in live
+    )
+    return (
+        f"Left {len(live)} online tailnet devices of '{hostname}' in place, because they "
+        f"cannot be told apart from the instance's own device; remove the stale one by hand: "
+        f"{listed}"
+    )
+
+
 def remove_tailnet_devices(
     cleanups: list[TailnetDeviceCleanup],
     secrets: dict[str, Any] | None,
@@ -811,6 +835,11 @@ def remove_tailnet_devices(
     now: datetime | None = None,
 ) -> TailnetCleanupReport:
     """Delete the tailnet devices of destroyed instances through the Tailscale API.
+
+    An instance's own device is narrowed by online state (#2053): every offline match is
+    deleted; an online match, or one whose state cannot be read, only when it is the only such
+    match. With several online matches none of those is deleted and a warning lists them by
+    name and id. Targets marked ``skip_online`` leave every online or unreadable match.
 
     Never raises on network or parse errors; they become warnings. Messages
     carry only status codes, secret ref paths, hostnames and device ids, never
@@ -873,15 +902,27 @@ def remove_tailnet_devices(
             if not matches:
                 report.skipped.append(f"No tailnet device found for '{member.hostname}'.")
                 continue
-            for device in matches:
-                device_id = str(device.get("id", ""))
-                label = f"'{member.hostname}' (device {device_id})"
-                if member.skip_online:
-                    online = device_online(device, now=now or datetime.now(UTC))
+            current = now or datetime.now(UTC)
+            if member.skip_online:
+                # Extra devices (#1776): any online or unreadable match stays.
+                doomed: list[dict[str, Any]] = []
+                for device in matches:
+                    online = device_online(device, now=current)
                     if online is not False:
                         state = "online" if online else "online state unknown"
+                        label = f"'{member.hostname}' (device {device.get('id', '')})"
                         report.skipped.append(f"Left tailnet device {label} in place: {state}.")
                         continue
+                    doomed.append(device)
+            else:
+                doomed, live = _split_by_online(matches, current)
+                if len(live) == 1:
+                    doomed.append(live[0])
+                elif live:
+                    report.warnings.append(_several_online_message(member.hostname, live))
+            for device in doomed:
+                device_id = str(device.get("id", ""))
+                label = f"'{member.hostname}' (device {device_id})"
                 try:
                     resp = http.delete(
                         f"{api_base}/device/{device_id}",
