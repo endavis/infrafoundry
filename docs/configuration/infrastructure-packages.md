@@ -371,6 +371,30 @@ See [ADR-0032](../decisions/0032-blueprint-vms-get-pre-generated-ssh-host-keys-t
 - Add a `secrets.yaml.example` file with placeholder values for documentation
 - Use `.gitignore` or `.sops.yaml` rules to prevent accidental plaintext commits
 
+### What the State Database Stores
+
+Each apply, plan and destroy records the resource's configuration in a state database row, and
+`infra deployed` and the managed set read it back. A leaf of that configuration that holds a
+value from the package's `secrets.yaml` is stored as the marker `<package-secret>` instead.
+Generation and the runners still get the real values.
+
+- A leaf that equals a secret value or contains one (also JSON-escaped, URL-encoded, spread over
+  indented lines or inside base64 text) is replaced as a whole.
+- A secret that references another variable (`{{ other }}`) is matched in its resolved form.
+- Fields that later runs read or parse strictly stay as they are, for example `name`,
+  `description`, `subnet`, `hw_address`, `address`, `role` and `protocol`. The full list is
+  `KEPT_FIELDS` in `core/stored_config.py`. Only a secret-named field nested in one is replaced.
+- In a secret-named field (`password`, `token`, `key`, `username`, `stringData`, and so on) every
+  value counts. Elsewhere only values of 8 or more characters count, and addresses, networks,
+  MAC addresses, bare URLs without credentials, `secret://` references and numbers stay.
+
+Limits: a hash or another one-way transform of a value is not recognized. A value placed in a
+kept field stays there. A short value outside a secret-named field stays. Blueprint inputs marked
+`recorded: true` are stored as entered, because later runs need the exact value. Keep only
+sensitive values in `secrets.yaml`, and prefer `package.<key>` references where a field supports
+them. See [What Is Stored](../architecture/state-management.md#what-is-stored) for the rows
+written before this change.
+
 ## Script Environment Variables
 
 When package event handlers run scripts, the `ScriptHandler` sets the following

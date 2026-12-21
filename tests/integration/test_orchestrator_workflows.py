@@ -432,6 +432,12 @@ class TestApplyOrchestrator:
             deployments = orchestrator.state_manager.get_deployment_history(environment="dev")
             # At least one deployment should exist
             assert len(deployments) > 0
+            snapshots = [d.rollback_data for d in deployments if d.rollback_data]
+            assert snapshots
+            for snapshot in snapshots:
+                assert all(
+                    set(entry) == {"provider", "type", "name"} for entry in snapshot["resources"]
+                )
 
     def test_apply_with_resource_filter(
         self, orchestrator: Orchestrator, mock_providers: dict[str, Any]

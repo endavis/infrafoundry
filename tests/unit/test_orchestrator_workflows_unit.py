@@ -4906,3 +4906,114 @@ def test_apply_with_an_unbuildable_handler_stops_before_anything_changes(
         run()
     apply_serial.assert_not_called()
     assert EventType.BEFORE_APPLY not in seen
+
+
+# --- stored config holds a marker for package secret values (#2088) ---
+
+_PKG_SECRET = "correct-horse-battery"
+
+
+def _secret_resource(name: str) -> ResourceConfig:
+    return ResourceConfig(
+        name=name,
+        provider="proxmox",
+        type="vm",
+        config={"name": name, "script": f"export X={_PKG_SECRET}", "memory": 2048},
+        package_secrets={"token": _PKG_SECRET},
+    )
+
+
+def test_plan_row_holds_marker_and_live_config_is_unchanged(
+    console: Console, tmp_path: Path
+) -> None:
+    from infrafoundry.core.stored_config import PACKAGE_SECRET_MARKER
+
+    resource = _secret_resource("vm1")
+    state_manager, _, _ = _track_plan(console, tmp_path, [], resource)
+
+    (row,) = state_manager.get_resources("dev", "proxmox")
+    assert row.config == {"name": "vm1", "script": PACKAGE_SECRET_MARKER, "memory": 2048}
+    assert resource.config["script"] == f"export X={_PKG_SECRET}"
+
+
+def test_destroy_rows_hold_marker(tmp_path: Path) -> None:
+    from infrafoundry.core.orchestrator_workflows import DestroyOrchestrator
+    from infrafoundry.core.state import StateManager
+    from infrafoundry.core.stored_config import PACKAGE_SECRET_MARKER
+
+    state_manager = StateManager(f"sqlite:///{tmp_path / 'state.db'}")
+    state_manager.initialize()
+    deployment_id = state_manager.create_deployment("dev", "destroy")
+    fake_self = MagicMock(state_manager=state_manager)
+    resource = _secret_resource("vm1")
+
+    DestroyOrchestrator._track_destroying_resources(
+        fake_self, deployment_id, "dev", "proxmox", [resource]
+    )
+
+    (row,) = state_manager.get_resources("dev", "proxmox")
+    assert (row.config or {})["script"] == PACKAGE_SECRET_MARKER
+    assert resource.config["script"] == f"export X={_PKG_SECRET}"
+
+
+def test_rollback_snapshot_has_no_config(tmp_path: Path) -> None:
+    from infrafoundry.core.orchestrator_workflows import ApplyOrchestrator
+    from infrafoundry.core.state import StateManager
+
+    state_manager = StateManager(f"sqlite:///{tmp_path / 'state.db'}")
+    state_manager.initialize()
+    deployment_id = state_manager.create_deployment("dev", "apply")
+    fake_self = MagicMock(state_manager=state_manager)
+
+    ApplyOrchestrator._store_rollback_snapshot(
+        fake_self, deployment_id, "dev", [_secret_resource("vm1")]
+    )
+
+    (deployment,) = state_manager.get_deployment_history(environment="dev")
+    assert (deployment.rollback_data or {})["resources"] == [
+        {"provider": "proxmox", "type": "vm", "name": "vm1"}
+    ]
+    assert _PKG_SECRET not in str(deployment.rollback_data)
+
+
+def test_managed_row_with_marker_still_derives_its_key(tmp_path: Path) -> None:
+    """A stored row with a marker must still be found, and released, by its key."""
+    from infrafoundry.core.managed_set import build_managed_resources
+    from infrafoundry.core.state import ResourceState, StateManager
+    from infrafoundry.core.stored_config import stored_config
+    from infrafoundry.providers.opnsense.components._managed import managed_keys
+    from infrafoundry.providers.opnsense.services.vlan import vlan_configs_from_resources
+
+    config = {
+        "device": "vlan0.10",
+        "tag": 10,
+        "priority": 0,
+        "description": "sample vlan",
+        "parent": _PKG_SECRET,
+    }
+    resource = ResourceConfig(
+        name="vlan-one",
+        provider="opnsense",
+        type="interfaces.vlans",
+        config=config,
+        package_secrets={"desc": _PKG_SECRET},
+    )
+    state_manager = StateManager(f"sqlite:///{tmp_path / 'state.db'}")
+    state_manager.initialize()
+    deployment_id = state_manager.create_deployment("dev", "apply")
+    state_manager.track_resource(
+        deployment_id=deployment_id,
+        environment="dev",
+        provider="opnsense",
+        resource_type=resource.type,
+        name=resource.name,
+        state=ResourceState.ACTIVE,
+        config=stored_config(resource),
+    )
+
+    rows = state_manager.get_managed_resources("dev", "opnsense")
+    assert (rows[0].config or {})["parent"] == "<package-secret>"
+    managed = build_managed_resources(rows, "opnsense")["interfaces.vlans"]
+    assert managed_keys(managed, vlan_configs_from_resources, type_name="t") == managed_keys(
+        [resource], vlan_configs_from_resources, type_name="t"
+    )

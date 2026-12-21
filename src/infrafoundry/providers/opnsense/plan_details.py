@@ -22,13 +22,13 @@ YAML names for the Kea and singleton types.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from typing import Any, ClassVar
 
 from infrafoundry.core.plan_details import (
+    SECRET_NAME,
     FieldChange,
     ResourceChange,
     clean_text,
@@ -37,13 +37,6 @@ from infrafoundry.core.plan_details import (
 )
 
 MAX_INLINE_ITEMS = 5
-
-# A field whose name matches never shows a value, even when someone adds it to SAFE_FIELDS.
-SECRET_NAME = re.compile(
-    r"password|passwd|secret|token|psk|hmac|private_?key|credential|seed|api_?keys?"
-    r"|auth_?key|authorizedkeys|(^|_)(key|prv|crt|csr)$",
-    re.IGNORECASE,
-)
 
 _NO_VALUE: Any = object()
 

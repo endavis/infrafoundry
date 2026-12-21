@@ -78,6 +78,7 @@ from infrafoundry.core.runners.base_runner import SKIPPED_PLAN_SUMMARY, BaseRunn
 from infrafoundry.core.secrets.secret_manager import SecretManager
 from infrafoundry.core.ssh_host_keys import has_public_only_pin, rebuild_problems
 from infrafoundry.core.state import DeploymentStatus, ResourceState, StateManager
+from infrafoundry.core.stored_config import stored_config
 from infrafoundry.core.tailscale import plan_tailnet_cleanup, remove_tailnet_devices
 from infrafoundry.core.transient import (
     SKIPPED_OFFLINE,
@@ -1399,7 +1400,7 @@ class PlanOrchestrator(HookExecutionMixin):
                 resource_type=resource.type,
                 name=resource.name,
                 state=ResourceState.PLANNED,
-                config=resource.config,
+                config=stored_config(resource),
             )
             self.event_manager.emit_event(
                 EventType.RESOURCE_PLANNED,
@@ -1860,8 +1861,7 @@ class ApplyOrchestrator(HookExecutionMixin):
             "environment": env_name,
             "timestamp": datetime.now(UTC).isoformat(),
             "resources": [
-                {"provider": r.provider, "type": r.type, "name": r.name, "config": r.config}
-                for r in all_resources
+                {"provider": r.provider, "type": r.type, "name": r.name} for r in all_resources
             ],
         }
         self.state_manager.update_deployment_rollback_data(
@@ -2448,7 +2448,7 @@ class DestroyOrchestrator(HookExecutionMixin):
                 resource_type=resource.type,
                 name=resource.name,
                 state=ResourceState.DELETING,
-                config=resource.config,
+                config=stored_config(resource),
             )
             resource_ids[resource.name] = tracked_resource.id
             self.event_manager.emit_event(

@@ -10,6 +10,8 @@ tags:
 
 # ADR-0018: OPNsense direct-API deletes are limited to the managed set
 
+**Amended:** 2026-12-21 (#2088) — managed rows hold the marker `<package-secret>` in place of values from a package's `secrets.yaml`. Fields that identify an object stay as they are (`KEPT_FIELDS` in `core/stored_config.py`), so key derivation is unchanged, and a new managed-set type needs a sample in the guard test `tests/unit/core/test_stored_config_readers.py`. See [Per-Package Secrets](../configuration/infrastructure-packages.md#what-the-state-database-stores) and [What Is Stored](../architecture/state-management.md#what-is-stored)
+
 **Amended:** 2026-11-17 (#1450) — the managed set is per firewall because state rows carry the provider instance id (`opnsense@<name>`), so a delete on one firewall never reaches another, see ADR-0024
 
 ## Status

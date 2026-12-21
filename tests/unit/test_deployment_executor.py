@@ -2513,3 +2513,41 @@ def test_apply_parallel_calls_before_provider_before_each_provider() -> None:
     for pid in by_provider:
         assert order.index(f"before:{pid}") < order.index(f"apply:{pid}")
     assert len(order) == 4
+
+
+def test_apply_tracks_stored_config_with_marker() -> None:
+    """The CREATING row holds the marker, while the provider gets the real config (#2088)."""
+    runner_registry = MagicMock()
+    runner = MagicMock()
+    runner.priority = 10
+    runner.apply = MagicMock(return_value={"success": True})
+    runner_registry.create_runner.return_value = runner
+    state_manager = MagicMock()
+    state_manager.track_resource.return_value = MagicMock(id=7, terraform_id=None)
+    provider = MagicMock()
+    resource = ResourceConfig(
+        name="vm1",
+        provider="proxmox",
+        type="vm",
+        config={"id": "vm1", "script": "export X=correct-horse-battery"},
+        package_secrets={"token": "correct-horse-battery"},
+    )
+
+    executor = DeploymentExecutor(
+        runner_registry=runner_registry,
+        state_manager=state_manager,
+        event_manager=MagicMock(),
+        providers={"proxmox": provider},
+    )
+    executor.apply_single_provider(
+        env_name="dev",
+        deployment_id=5,
+        provider_name="proxmox",
+        provider=provider,
+        resources=[resource],
+        auto_approve=True,
+    )
+
+    tracked = state_manager.track_resource.call_args.kwargs["config"]
+    assert tracked == {"id": "vm1", "script": "<package-secret>"}
+    assert resource.config["script"] == "export X=correct-horse-battery"

@@ -137,6 +137,29 @@ foundry state prune --env old-env             # backup, confirm, delete
 
 It deletes the environment's resources, dependencies, deployments, events, locks and health check results in one transaction (`StateManager.prune_environment`, [ADR-0007](../decisions/0007-repository-pattern-for-state.md)), keeps the audit trail, and records a `state_pruned` audit entry. With `--provider <id>` (repeatable) it removes only those providers' resources, the dependencies touching them and the deployment events stamped with them and their health check results (`StateManager.prune_providers`; the engine's `*` crash rows go only with a whole-environment prune); deployments and locks stay, and an instance id such as `opnsense@fw-b` matches only itself. See the [CLI reference](../usage/cli-reference.md#state-prune) for the guards and options.
 
+### What Is Stored
+
+A resource row holds the resource's configuration as `core/stored_config.py` builds it: a leaf
+that holds a value from the owning package's `secrets.yaml` is stored as `<package-secret>`, and
+the fields later runs read to find the object stay as they are. The rule and its limits are in
+[What the State Database Stores](../configuration/infrastructure-packages.md#what-the-state-database-stores).
+A deployment's rollback snapshot lists provider, type and name of each resource and no
+configuration, because `infra rollback to` applies the checked-out configuration. Snapshots
+written by earlier versions still hold a `config` per resource; `infra rollback list` and
+`rollback to` read both. `state reconcile` copies the stored configuration unchanged, markers
+included.
+
+Rows written by earlier versions keep their content until the resource is applied again. To
+clean them up:
+
+1. Run a full `foundry infra apply --env <env>`, which appends new rows for the declared resources.
+2. Preview with `foundry state prune-history --env <env> --keep-days 0 --keep-rollback-points 0 --dry-run`.
+3. Run it again without `--dry-run`. Add `--vacuum` on SQLite.
+4. Once the result is checked, remove the backup it made and any older backups of the database.
+
+This also removes the environment's earlier history and rollback points. A row the prune must
+keep is replaced only by a later apply of that resource.
+
 ### Limiting the History Kept
 
 The state database only grows: resource rows, deployments, events, audit entries and health results are appended. `foundry state prune-history --keep-days 90 [--env prod] [--dry-run]` deletes old rows that nothing reads (`StateManager.prune_history`, [ADR-0007](../decisions/0007-repository-pattern-for-state.md)) and never runs by itself. It keeps the newest row of every resource and what the managed set, `state reconcile` and `infra deployed` read, deployments that hold a lock, run or back a rollback point, pending `on_create` and reload ledger rows, and the newest health result per target. The audit trail is kept unless `--include-audit` is given; its entries have per-entry checksums, so removing old ones does not break `state audit verify`. It holds the lock of every affected environment while it backs up and deletes, in one transaction. On SQLite, `--vacuum` shrinks the file afterwards. See the [CLI reference](../usage/cli-reference.md#state-prune-history) for the full list of what stays.

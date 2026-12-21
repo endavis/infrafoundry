@@ -57,7 +57,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 #: Package secret variables that hold private keys and never merge into manifest variables.
-_RESERVED_SECRETS = frozenset({HOST_KEYS_VARIABLE, CERTS_VARIABLE})
+RESERVED_SECRETS = frozenset({HOST_KEYS_VARIABLE, CERTS_VARIABLE})
 
 # Map of dotted resource-type paths → declared YAML leaf shape under the
 # nested ``opnsense:`` namespace (#793 per ADR-0016).
@@ -547,7 +547,7 @@ class PackageLoader:
                 # ``ssh_host_keys`` holds private host keys (#1581) and ``acme_certificates``
                 # private certificate keys (#1682): only ``package_secrets`` keeps them, so
                 # they never reach variables, script env or Jinja contexts.
-                mergeable = {k: v for k, v in secret_vars.items() if k not in _RESERVED_SECRETS}
+                mergeable = {k: v for k, v in secret_vars.items() if k not in RESERVED_SECRETS}
                 manifest.variables.update(mergeable)
                 logger.info(
                     "Loaded %d secret variable(s) from %s",

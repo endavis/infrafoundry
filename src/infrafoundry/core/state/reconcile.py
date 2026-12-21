@@ -4,6 +4,7 @@ Before #1417, ``infra plan`` appended a ``PLANNED`` row for every resource, so a
 deployed resource's newest row became ``PLANNED`` and ``infra deployed`` stopped
 showing it as ``active``. The ``resources`` table is append-only (ADR-0018), so
 the fix appends a fresh ``ACTIVE`` row instead of deleting the ``PLANNED`` rows.
+The new row copies the stored config unchanged, package-secret markers included.
 """
 
 from __future__ import annotations

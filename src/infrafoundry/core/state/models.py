@@ -63,7 +63,7 @@ class Deployment(Base):
     )  # Renamed from metadata to avoid SQLAlchemy reserved word
     rollback_data: Mapped[dict[str, Any] | None] = mapped_column(
         JSON
-    )  # Configuration snapshot for rollback
+    )  # Resources the deployment declared (provider, type, name); no configs
 
     # Relationships
     resources = relationship("Resource", back_populates="deployment")
@@ -85,7 +85,8 @@ class Resource(Base):
     resource_type: Mapped[str] = mapped_column(String(50), nullable=False)
     name: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
     state: Mapped[ResourceState] = mapped_column(SQLEnum(ResourceState), nullable=False)
-    config: Mapped[dict[str, Any] | None] = mapped_column(JSON)  # Full resource configuration
+    # Stored config (core.stored_config): package-secret leaves hold a marker
+    config: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     terraform_id: Mapped[str | None] = mapped_column(String(500))  # Terraform resource ID
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, default=lambda: datetime.now(UTC)

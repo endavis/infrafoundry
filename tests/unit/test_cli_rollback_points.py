@@ -103,3 +103,35 @@ def test_rollback_points_orchestrator_failure(
 
         assert result.exit_code == 1
         assert "Failed to list rollback points" in result.output
+
+
+def test_rollback_points_count_resources_without_config(
+    cli_runner: CliRunner, mock_orchestrator: Mock
+) -> None:
+    """A snapshot without ``config`` and one from an earlier version both list a count."""
+    new = Mock()
+    new.id = 3
+    new.completed_at = datetime(2025, 1, 3, 10, 0, 0)
+    new.user = "carol"
+    new.commit_sha = None
+    new.rollback_data = {
+        "resources": [
+            {"provider": "p", "type": "vm", "name": "a"},
+            {"provider": "p", "type": "vm", "name": "b"},
+            {"provider": "p", "type": "vm", "name": "c"},
+        ]
+    }
+    old = Mock()
+    old.id = 4
+    old.completed_at = datetime(2025, 1, 4, 10, 0, 0)
+    old.user = "dave"
+    old.commit_sha = None
+    old.rollback_data = {"resources": [{"provider": "p", "type": "vm", "name": "a", "config": {}}]}
+    mock_orchestrator.state_manager.get_rollback_points.return_value = [new, old]
+
+    with patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator):
+        result = cli_runner.invoke(main, ["infra", "rollback", "list", "--env", "test"])
+
+    assert result.exit_code == 0
+    assert "carol" in result.output
+    assert "dave" in result.output
