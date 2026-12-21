@@ -600,9 +600,11 @@ foundry infra apply --env dev --add-only
 foundry infra apply --env dev --package cluster1 --run-handler cluster1-setup
 ```
 
-**Options:** `-e/--env TEXT` (required), `--auto-approve`, `-r/--resource TEXT` (repeatable), `-p/--package TEXT`, `-P/--provider TEXT` (repeatable), `--run-handler TEXT` (repeatable; requires `-p`), `--parallel`, `--max-workers INTEGER` (default: CPU count; env `INFRAFOUNDRY_MAX_WORKERS`), `--lock-timeout INTEGER` (default: 0), `--lock-ttl INTEGER` (default: 600), `--add-only`, `--device TEXT` (repeatable; one OpenWrt device, `openwrt` for the primary and `openwrt@<name>` for the others; mutually exclusive with `-p` and `-r`)
+**Options:** `-e/--env TEXT` (required), `--auto-approve`, `-r/--resource TEXT` (repeatable), `-p/--package TEXT`, `-P/--provider TEXT` (repeatable), `--enforce-policies`, `--run-handler TEXT` (repeatable; requires `-p`), `--parallel`, `--max-workers INTEGER` (default: CPU count; env `INFRAFOUNDRY_MAX_WORKERS`), `--lock-timeout INTEGER` (default: 0), `--lock-ttl INTEGER` (default: 600), `--add-only`, `--device TEXT` (repeatable; one OpenWrt device, `openwrt` for the primary and `openwrt@<name>` for the others; mutually exclusive with `-p` and `-r`)
 
 **Validation:** apply plans first, so it runs the same offline provider validation as `infra plan` and stops on errors before it changes anything ([IF-VALIDATION-007](../reference/errors.md#if-validation-007-configuration-validation-failed); see [Validation during plan and apply](validation.md#validation-during-plan-and-apply)).
+
+**`--enforce-policies`:** Same meaning as for `infra plan`: an error-level policy violation stops the apply. The check runs in the plan step that starts every apply, so it comes before the `before_apply` hooks, the `BEFORE_APPLY` event, handlers and any change to a device. Without the flag, violations are not checked. `infra rollback` does not take it. See [Policy Configuration](../configuration/policy-configuration.md).
 
 **Orphans:** apply plans first, so it stops on the same [IF-VALIDATION-008](../reference/errors.md#if-validation-008-orphaned-resource-conflict) refusal as `infra plan`.
 
@@ -638,9 +640,11 @@ foundry infra destroy --env dev --resource vm-01
 foundry infra destroy --env dev --provider opnsense --auto-approve
 ```
 
-**Options:** `-e/--env TEXT` (required), `--auto-approve`, `-r/--resource TEXT` (repeatable), `-p/--package TEXT`, `-P/--provider TEXT` (repeatable), `--lock-timeout INTEGER`, `--lock-ttl INTEGER`, `--device TEXT` (repeatable; one OpenWrt device, `openwrt` for the primary and `openwrt@<name>` for the others; mutually exclusive with `-p` and `-r`)
+**Options:** `-e/--env TEXT` (required), `--auto-approve`, `-r/--resource TEXT` (repeatable), `-p/--package TEXT`, `-P/--provider TEXT` (repeatable), `--enforce-policies`, `--lock-timeout INTEGER`, `--lock-ttl INTEGER`, `--device TEXT` (repeatable; one OpenWrt device, `openwrt` for the primary and `openwrt@<name>` for the others; mutually exclusive with `-p` and `-r`)
 
 **`-P/--provider`:** Same semantics as `infra plan --provider` — limit the destroy to one or more providers. Mutually exclusive with `--package` and `--resource`.
+
+**`--enforce-policies`:** Checks the resources the destroy is scoped to against the policies and stops on an error-level violation, before the `BEFORE_DESTROY` event, any hook, the confirmation prompt or any deletion. Policies describe how a declared resource must look (limits, names, tags, providers, regions), so a destroy that names a violating resource is blocked too; leave the flag off to remove such a resource. Without the flag, violations are not checked. See [Policy Configuration](../configuration/policy-configuration.md).
 
 ### `infra drift`
 
@@ -1382,8 +1386,8 @@ foundry
 +-- infra
 |   +-- doctor -e <env> [-r resource] [-v]
 |   +-- plan -e <env> [--dry-run] [-r resource] [-p package] [--enforce-policies]
-|   +-- apply -e <env> [--auto-approve] [-r resource] [-p package] [--parallel] [--max-workers] [--lock-timeout] [--lock-ttl]
-|   +-- destroy -e <env> [--auto-approve] [-r resource] [-p package] [--lock-timeout] [--lock-ttl]
+|   +-- apply -e <env> [--auto-approve] [-r resource] [-p package] [--enforce-policies] [--parallel] [--max-workers] [--lock-timeout] [--lock-ttl]
+|   +-- destroy -e <env> [--auto-approve] [-r resource] [-p package] [--enforce-policies] [--lock-timeout] [--lock-ttl]
 |   +-- drift
 |   |   +-- detect -e <env>
 |   |   +-- remediate -e <env> [--auto-approve] [--dry-run] [--max-changes] [--max-add] [--max-change] [--max-destroy]

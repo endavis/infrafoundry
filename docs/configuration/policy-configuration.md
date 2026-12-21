@@ -73,7 +73,10 @@ InfraFoundry’s policy engine enforces rules before deployment. Policies can bl
 ## Validation and Checks
 
 - Run `foundry policy list` to list available policies.
-- Run `foundry infra plan --env <env> --enforce-policies` to enforce policies during planning (blocks on violations).
+- Run `foundry infra plan --env <env> --enforce-policies` to enforce policies during planning (blocks on error-level violations).
+- `foundry infra apply --env <env> --enforce-policies` blocks an apply the same way. The check runs in the plan step, before hooks, handlers and any device change.
+- `foundry infra destroy --env <env> --enforce-policies` checks the resources the destroy is scoped to and blocks before anything is deleted. Every policy type describes how a declared resource must look, so a destroy of a violating resource is blocked too; omit the flag to remove it.
+- Without the flag, `infra apply` and `infra destroy` do not check policies. Only `error`-level violations block; `warning` and `info` are printed.
 - Combine with CI to block merges when policies fail.
 
 ## Examples

@@ -1902,6 +1902,8 @@ class DestroyOrchestrator(HookExecutionMixin):
         get_current_user: Callable[[], str],
         hook_manager: HookManager | None = None,
         load_environment: Callable[[str], EnvironmentConfig | None] | None = None,
+        has_policies: Callable[[], bool] | None = None,
+        check_policies: Callable[[str, list[ResourceConfig], bool], None] | None = None,
     ) -> None:
         self.console = console
         self.state_manager = state_manager
@@ -1913,6 +1915,8 @@ class DestroyOrchestrator(HookExecutionMixin):
         self._get_current_user = get_current_user
         self._hook_manager = hook_manager
         self._load_environment = load_environment
+        self._has_policies = has_policies
+        self._check_policies = check_policies
 
         # Dynamically create all registered runners
         self.runners: dict[str, BaseRunner] = {}
@@ -1930,8 +1934,21 @@ class DestroyOrchestrator(HookExecutionMixin):
         package_filter: str | None = None,
         *,
         provider_filter: list[str] | None = None,
+        enforce_policies: bool = False,
     ) -> dict[str, Any]:
-        """Destroy all requested resources."""
+        """Destroy all requested resources.
+
+        Args:
+            env_name: Environment to destroy.
+            resource_filter: Optional resource names to target.
+            auto_approve: Skip the confirmation prompt.
+            confirm_callback: Asked for confirmation when ``auto_approve`` is False.
+            package_filter: Optional package name to restrict event handlers.
+            provider_filter: Optional provider ids to target.
+            enforce_policies: If True, check the resources the destroy would remove against
+                the policies and stop on an error-level violation, before the
+                ``BEFORE_DESTROY`` event, any hook, the prompt or any deletion (#2041).
+        """
         # Load environment config for hooks and event handlers
         env_config = self._load_environment(env_name) if self._load_environment else None
 
@@ -1963,6 +1980,10 @@ class DestroyOrchestrator(HookExecutionMixin):
             # A destroy handler that cannot be built fails the destroy now, before anything
             # is destroyed, unless it sets continue_on_error (#2034, as for apply in #2035).
             self._check_destroy_handlers(resources_by_provider, resource_filter, provider_filter)
+            if enforce_policies:
+                self._enforce_destroy_policies(
+                    env_name, resources_by_provider, resource_filter, provider_filter
+                )
             # after `_load_resources` so package handlers are registered (#1405)
             self._emit_workflow_event(
                 EventType.BEFORE_DESTROY,
@@ -2830,6 +2851,28 @@ class DestroyOrchestrator(HookExecutionMixin):
                 "Could not read recorded deploy-time values for %s: %s", provider_name, exc
             )
             return resources
+
+    def _enforce_destroy_policies(
+        self,
+        env_name: str,
+        resources_by_provider: dict[str, list[ResourceConfig]],
+        resource_filter: list[str] | None,
+        provider_filter: list[str] | None,
+    ) -> None:
+        """Block the destroy on an error-level policy violation of a resource it removes (#2041).
+
+        Same check, same blocking and same events as ``infra plan --enforce-policies``, applied
+        to the resources the destroy is scoped to.
+
+        Raises:
+            Exception: If an error-level policy is violated.
+        """
+        if self._has_policies is None or self._check_policies is None or not self._has_policies():
+            return
+        wanted = set(resource_filter) if resource_filter else None
+        scoped = _apply_provider_filter(resources_by_provider, provider_filter)
+        in_scope = [r for rs in scoped.values() for r in rs if wanted is None or r.name in wanted]
+        self._check_policies(env_name, in_scope, True)
 
     def _emit_aggregate_destroying_events(
         self,

@@ -932,6 +932,50 @@ class TestOrchestratorLocking:
         apply_mock = cast(MagicMock, orchestrator.apply_orchestrator.apply)
         assert "planned_deletes" not in apply_mock.call_args.kwargs
 
+    def test_apply_enforce_policies_reaches_the_plan(self, tmp_path: Path) -> None:
+        """The policy check runs in the plan step, which precedes the apply (#2041)."""
+        orchestrator = self._make_orchestrator(tmp_path)
+
+        orchestrator.apply("dev", auto_approve=True, enforce_policies=True)
+
+        plan_mock = cast(MagicMock, orchestrator.plan_orchestrator.plan)
+        assert plan_mock.call_args.args[3] is True
+
+    def test_apply_does_not_enforce_policies_by_default(self, tmp_path: Path) -> None:
+        orchestrator = self._make_orchestrator(tmp_path)
+
+        orchestrator.apply("dev", auto_approve=True)
+
+        plan_mock = cast(MagicMock, orchestrator.plan_orchestrator.plan)
+        assert plan_mock.call_args.args[3] is False
+
+    def test_apply_stops_when_the_enforced_policy_check_fails(self, tmp_path: Path) -> None:
+        orchestrator = self._make_orchestrator(tmp_path)
+        cast(MagicMock, orchestrator.plan_orchestrator.plan).side_effect = Exception(
+            "Policy check failed with 1 error(s)."
+        )
+
+        with pytest.raises(Exception, match="Policy check failed"):
+            orchestrator.apply("dev", auto_approve=True, enforce_policies=True)
+
+        cast(MagicMock, orchestrator.apply_orchestrator.apply).assert_not_called()
+
+    def test_destroy_enforce_policies_reaches_the_destroy(self, tmp_path: Path) -> None:
+        orchestrator = self._make_orchestrator(tmp_path)
+
+        orchestrator.destroy("dev", auto_approve=True, enforce_policies=True)
+
+        destroy_mock = cast(MagicMock, orchestrator.destroy_orchestrator.destroy)
+        assert destroy_mock.call_args.kwargs["enforce_policies"] is True
+
+    def test_destroy_does_not_pass_enforce_policies_by_default(self, tmp_path: Path) -> None:
+        orchestrator = self._make_orchestrator(tmp_path)
+
+        orchestrator.destroy("dev", auto_approve=True)
+
+        destroy_mock = cast(MagicMock, orchestrator.destroy_orchestrator.destroy)
+        assert "enforce_policies" not in destroy_mock.call_args.kwargs
+
     def test_strict_reaches_the_plan(self, tmp_path: Path) -> None:
         orchestrator = self._make_orchestrator(tmp_path)
 

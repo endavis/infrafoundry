@@ -125,7 +125,7 @@ class PolicyChecker:
             if enforce:
                 raise Exception(
                     f"Policy check failed with {len(errors)} error(s). "
-                    "Fix violations or use --skip-policies to bypass."
+                    "Fix the violations, or run without --enforce-policies."
                 )
 
         return passed, violations

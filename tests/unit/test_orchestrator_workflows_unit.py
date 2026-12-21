@@ -370,6 +370,89 @@ def test_destroy_orchestrator_requires_confirmation(console: Console) -> None:
     )
 
 
+def _enforcing_destroy(
+    console: Console, check: MagicMock, *, has_policies: bool = True
+) -> tuple[DestroyOrchestrator, MagicMock, MagicMock]:
+    """A destroy of ``vm1`` (proxmox) and ``vm2`` (aws) with a policy check wired in."""
+    state_manager = MagicMock()
+    state_manager.create_deployment.return_value = 4
+    event_manager = MagicMock()
+    runner_registry = MagicMock()
+    runner_registry.list_runners.return_value = []
+    by_provider = {
+        "proxmox": [_resource("vm1", provider="proxmox")],
+        "aws": [_resource("vm2", provider="aws")],
+    }
+    orchestrator = DestroyOrchestrator(
+        console,
+        state_manager,
+        event_manager,
+        runner_registry,
+        get_providers=lambda: {"proxmox": MagicMock(), "aws": MagicMock()},
+        load_resources=lambda env: ([r for rs in by_provider.values() for r in rs], by_provider),
+        iter_provider_batches=lambda *args: [],
+        get_current_user=lambda: "tester",
+        has_policies=lambda: has_policies,
+        check_policies=check,
+    )
+    return orchestrator, state_manager, event_manager
+
+
+def test_destroy_enforce_policies_blocks_before_anything_changes(console: Console) -> None:
+    """An error-level violation stops the destroy before events, prompt and deletion (#2041)."""
+    check = MagicMock(side_effect=Exception("Policy check failed with 1 error(s)."))
+    orchestrator, state_manager, event_manager = _enforcing_destroy(console, check)
+    confirm = MagicMock(return_value=True)
+
+    with pytest.raises(Exception, match="Policy check failed"):
+        orchestrator.destroy(
+            "dev", None, auto_approve=False, confirm_callback=confirm, enforce_policies=True
+        )
+
+    check.assert_called_once()
+    assert check.call_args.args[0] == "dev"
+    assert check.call_args.args[2] is True
+    emitted = [c.args[0] for c in event_manager.emit_event.call_args_list]
+    assert EventType.BEFORE_DESTROY not in emitted
+    assert EventType.DESTROY_FAILED in emitted
+    confirm.assert_not_called()
+    assert state_manager.update_deployment_status.call_args.args[1] == DeploymentStatus.FAILED
+
+
+def test_destroy_enforce_policies_checks_only_the_resources_in_scope(console: Console) -> None:
+    check = MagicMock()
+    orchestrator, _, _ = _enforcing_destroy(console, check)
+
+    orchestrator.destroy("dev", ["vm1"], auto_approve=True, enforce_policies=True)
+
+    assert [r.name for r in check.call_args.args[1]] == ["vm1"]
+
+    check.reset_mock()
+    orchestrator.destroy(
+        "dev", None, auto_approve=True, provider_filter=["aws"], enforce_policies=True
+    )
+
+    assert [r.name for r in check.call_args.args[1]] == ["vm2"]
+
+
+def test_destroy_without_enforce_policies_does_not_check(console: Console) -> None:
+    check = MagicMock()
+    orchestrator, _, _ = _enforcing_destroy(console, check)
+
+    orchestrator.destroy("dev", None, auto_approve=True)
+
+    check.assert_not_called()
+
+
+def test_destroy_enforce_policies_without_policies_checks_nothing(console: Console) -> None:
+    check = MagicMock()
+    orchestrator, _, _ = _enforcing_destroy(console, check, has_policies=False)
+
+    orchestrator.destroy("dev", None, auto_approve=True, enforce_policies=True)
+
+    check.assert_not_called()
+
+
 def test_validation_orchestrator_warns_on_missing_provider(console: Console) -> None:
     """Validation skips missing providers without crashing."""
     config_manager = MagicMock()

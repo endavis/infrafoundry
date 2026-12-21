@@ -78,6 +78,8 @@ def test_policy_checker_enforce_errors_raises() -> None:
         checker.check("dev", [{"name": "r"}], enforce=True)
     except Exception as exc:
         assert "Policy check failed" in str(exc)
+        assert "--skip-policies" not in str(exc)
+        assert "--enforce-policies" in str(exc)
     else:
         raise AssertionError("Expected exception not raised")
 
