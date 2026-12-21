@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797882398580,
+  "lastUpdate": 1797882801448,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -14634,6 +14634,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000005096522476664232",
             "extra": "mean: 76.3293767706688 usec\nrounds: 14120"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "14804a7661098f5151edd34520e2f9caaa5af983",
+          "message": "refactor: keep esxi connection settings out of the ovf deployment triggers (merges PR #2095, addresses #2092)\n\ntriggers_replace of an OVF deployment held the host's address, user and\npassword, so changing one of them planned a replacement of the VM. It now\nholds only what describes the deployment: vm_name, ovf_source, host and the\nMAC addresses.\n\nThe provisioners, destroy included, read the connection settings from the\nenvironment of the Terraform process. The provider passes the hostname and\nusername of every configured host there; the password already came from the\nenvironment. A missing setting stops the step with the variable's name. The\nSSH steps use sshpass -e. ovftool still takes its login in the target URL.\n\nThe first plan after this change replaces existing OVF deployments. The ESXi\npage describes how to update the state first, so the VMs are kept.\n\nAddresses #2092\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T19:52:20Z",
+          "tree_id": "24962ac0762dfaa69b5ef681cd10032574fd5852",
+          "url": "https://github.com/endavis/infrafoundry/commit/14804a7661098f5151edd34520e2f9caaa5af983"
+        },
+        "date": 1797882800119,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 45.63861170291994,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0005025643345754822",
+            "extra": "mean: 21.91127123912975 msec\nrounds: 46"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6220.804601734976,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000011714958606556437",
+            "extra": "mean: 160.75090989372998 usec\nrounds: 6681"
           }
         ]
       }
