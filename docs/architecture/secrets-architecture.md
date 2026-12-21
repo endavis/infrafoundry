@@ -70,7 +70,7 @@ manager.save_secret("envs/dev/settings.yaml", data)
 - **Rotate encryption keys:**
   ```python
   manager = SecretManager(env_name="prod")
-  # Generate new key and rotate all secrets
+  # Generate a new key (outside the config repo) and rotate every SOPS file
   result = manager.rotate_secrets(generate_new_key=True)
 
   # Or use existing new key
@@ -84,15 +84,12 @@ InfraFoundry supports safe rotation of age encryption keys for compliance and se
 ### Rotation Process
 
 The rotation workflow:
-1. **Backup**: Creates timestamped backup of all encrypted files
-2. **Generate/Use Key**: Generates new age key or uses provided key
-3. **Decrypt**: Decrypts all secrets with old key
-4. **Update Config**: Updates .sops.yaml with new public key
-5. **Re-encrypt**: Re-encrypts all secrets with new key
-6. **Verify**: Verifies decryption works with new key (optional)
-7. **Cleanup**: Keeps backup by default, removes on request
+1. **Plan**: find the old key (`envs/<env>/age.key`, else `SOPS_AGE_KEY_FILE`), every SOPS file of the environment (packages included, any format), the `.sops.yaml` rule that governs them and any file outside the environment the same rule governs. Refusals happen here; nothing is created or changed.
+2. **Stage**: `sops rotate --add-age NEW --rm-age OLD` re-encrypts each file to a temporary copy with a new data key. The new key must decrypt the copy to the same content and the old key must no longer do so.
+3. **Back up and swap**: the originals are backed up, then the staged files and the edited `.sops.yaml` (only the old recipient of the governing rule changes) replace the real ones atomically.
+4. **Verify**: the swapped files are checked again. Success is reported only after this.
 
-On failure, automatically rolls back to the backup.
+On any failure, including an interrupt, every file and `.sops.yaml` is restored byte for byte. The old key file is never deleted or overwritten, no decrypted value is written to disk or logged, and nothing is committed.
 
 ### CLI Usage
 
@@ -104,12 +101,12 @@ foundry secrets rotate --env dev --generate-new-key
 foundry secrets rotate --env prod --new-key-file /path/to/new_age.key
 
 # Rotate specific files only
-foundry secrets rotate --env dev --generate-new-key --files proxmox.yaml --files opnsense.yaml
+foundry secrets rotate --env dev --generate-new-key --files secrets.yaml --files "packages/*/secrets.yaml"
 
 # Dry run to preview rotation
 foundry secrets rotate --env dev --generate-new-key --dry-run
 
-# Skip verification (not recommended)
+# Skip the decrypt checks (not recommended; recipient checks still run)
 foundry secrets rotate --env dev --generate-new-key --no-verify
 
 # Don't keep backup after rotation (not recommended)
@@ -119,19 +116,20 @@ foundry secrets rotate --env dev --generate-new-key --no-backup
 ### Post-Rotation Steps
 
 After successful rotation:
-1. Update `SOPS_AGE_KEY_FILE` environment variable to point to new key
-2. Test decryption with new key
-3. Securely delete or archive the old key
-4. Distribute new key to team members (if applicable)
-5. Update CI/CD pipelines with new key
+1. Make the new key the environment's key: copy it to `envs/<env>/age.key` (archive the old one first), or point `SOPS_AGE_KEY_FILE` at it. A generated key is at `~/.infrafoundry/age-keys/`.
+2. Review and commit the changed files (the command commits nothing) and test a decryption.
+3. Distribute the new key to team members and update CI/CD pipelines.
+4. Delete the backup once the result is committed and tested.
+
+The old key still decrypts the old git history. After a key compromise, change the secrets themselves too.
 
 ### Safety Features
 
-- **Automatic backup**: All encrypted files are backed up before rotation
-- **Transaction-like semantics**: All-or-nothing operation
-- **Verification**: Optional verification that re-encrypted secrets match originals
-- **Rollback**: Automatic rollback to backup on any failure
-- **Dry-run mode**: Preview rotation without making changes
+- **Staged and checked before any change**: no real file changes until every re-encrypted copy was checked.
+- **Backup**: the originals are backed up before the swap (`--no-backup` deletes it after success).
+- **Rollback**: any failure restores every file and `.sops.yaml` byte for byte.
+- **Recipients preserved**: only the old recipient is replaced; other recipients, rules and comments stay.
+- **Dry-run mode**: preview the plan without making changes.
 
 ## Secrets Transport: No Secrets on Disk
 
@@ -210,9 +208,9 @@ keys are not secret and are passed to scripts as `ssh_known_hosts`.
 - **Symptom:** Decryption fails. **Fix:** Point `SOPS_AGE_KEY_FILE` to the correct env key; verify `.sops.yaml` rules.
 - **Symptom:** Wrong backend used. **Fix:** Inject the intended `SecretProvider` when initializing `SecretManager`.
 - **Symptom:** Secrets committed to git. **Fix:** Ensure keys and encrypted files are git-ignored; rotate keys and re-encrypt.
-- **Symptom:** Rotation fails during re-encryption. **Fix:** Check that `SOPS_AGE_KEY_FILE` points to the old key before rotation; verify new key is valid; check backup was created.
-- **Symptom:** Can't decrypt after rotation. **Fix:** Ensure `SOPS_AGE_KEY_FILE` points to the new key; verify rotation completed successfully; restore from backup if needed.
-- **Symptom:** Rotation rolled back unexpectedly. **Fix:** Check rotation error messages; verify age-keygen is installed; ensure sufficient disk space for backups.
+- **Symptom:** Rotation fails during re-encryption. **Fix:** Check that `envs/<env>/age.key` (or `SOPS_AGE_KEY_FILE`) is the old key and decrypts every file; the error names the file and step. Everything is restored on failure.
+- **Symptom:** Can't decrypt after rotation. **Fix:** Ensure the environment's key (`envs/<env>/age.key` or `SOPS_AGE_KEY_FILE`) is now the new key; the command does not replace the old key file.
+- **Symptom:** Rotation rolled back unexpectedly. **Fix:** Check rotation error messages; verify `sops` and `age-keygen` are installed; ensure sufficient disk space for backups.
 
 ---
 

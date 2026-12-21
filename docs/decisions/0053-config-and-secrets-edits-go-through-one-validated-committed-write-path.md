@@ -24,6 +24,8 @@ Issue #1880 adds `foundry config set` and `foundry secrets set`. A planned web s
 - **Offline validation:** `Orchestrator.validate_offline_errors(env)` clears the config cache, loads the environment and returns the providers' offline errors; a load failure is one error.
 - **Backend references (#1882):** a `secret://` target is a second write target. It goes through `BackendSecretEditor` in `core/config_edit`, writes one field in the backend, reads it back and compares, makes no commit (the backend's item history is the record) and runs no offline validation, because the config is unchanged.
 
+- **Exception, key rotation (#2027):** `foundry secrets rotate` changes the recipients of many SOPS files and of `.sops.yaml` at once, not one value, so it does not use `ConfigEditor`. It keeps the same guarantees in its own path (`core/secrets/rotation.py`): it plans and refuses before any change, `sops rotate` re-encrypts each file to a staged copy that is checked first, the swap is atomic, any failure restores every file byte for byte, no decrypted value reaches disk, and it commits nothing.
+
 ## Rationale
 One layer keeps the safety rules in one place, so a browser edit cannot skip validation or rollback. The result is always either "committed" or "unchanged". The span edit keeps hand-written config readable in diffs without adding ruamel.
 
@@ -31,8 +33,11 @@ One layer keeps the safety rules in one place, so a browser edit cannot skip val
 - Issue #1880: add config set and secrets set commands with validation and git commit
 - Issue #1882: let secrets set write one field of a secret-backend reference
 - Issue #1759: web service that will reuse the config-edit layer
+- Issue #2027: make secrets rotate work with sops and age
 
 ## Related Documentation
 - [CLI reference: config set](../usage/cli-reference.md#config-set)
 - [CLI reference: secrets set](../usage/cli-reference.md#secrets-set)
+- [CLI reference: secrets rotate](../usage/cli-reference.md#secrets-rotate)
+- [Secrets architecture: rotation](../architecture/secrets-architecture.md#secrets-rotation)
 - [Vaultwarden / Bitwarden secrets: setting one field](../configuration/secrets-vaultwarden.md#setting-one-field-from-the-cli)

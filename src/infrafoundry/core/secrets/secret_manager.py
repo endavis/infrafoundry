@@ -323,13 +323,16 @@ class SecretManager(PathBasedManager):
     ) -> dict[str, Any]:
         """Rotate secrets with a new age encryption key.
 
-        This re-encrypts all secrets with a new age key, providing safe key rotation
-        with automatic backup and rollback capabilities.
+        Every SOPS file of the environment (packages included) is re-encrypted by
+        ``sops rotate`` for the new key, the old recipient is replaced in the governing
+        ``.sops.yaml`` rule, and any failure restores every file byte for byte. The old key
+        is ``<secrets_dir>/age.key`` or the file ``SOPS_AGE_KEY_FILE`` names.
 
         Args:
             new_key_file: Path to new age key file (required if generate_new_key=False)
             generate_new_key: Generate a new age key automatically
-            file_patterns: Optional file patterns to rotate (default: all .yaml files)
+            file_patterns: Optional glob patterns, relative to the environment directory
+                (default: every SOPS file)
             verify: Verify re-encryption was successful (default: True)
             keep_backup: Keep backup after successful rotation (default: True)
 
@@ -337,12 +340,14 @@ class SecretManager(PathBasedManager):
             Dictionary with rotation results:
                 - success: bool
                 - files_rotated: list[str]
+                - outside_files: list[str] (governed by the same rule, outside the env)
                 - new_public_key: str
+                - new_key_file: str
                 - backup_path: str
                 - errors: list[str] (if any)
 
         Raises:
-            SecretError: If rotation fails
+            SecretError: If rotation is refused or fails; everything was restored
 
         Example:
             # Generate new key and rotate all secrets
@@ -352,10 +357,7 @@ class SecretManager(PathBasedManager):
             # Rotate with existing new key
             result = manager.rotate_secrets(new_key_file=Path("new_age.key"))
         """
-        rotator = SecretsRotator(
-            secrets_dir=self.secrets_dir,
-            provider=self.provider,
-        )
+        rotator = SecretsRotator(secrets_dir=self.secrets_dir)
 
         return rotator.rotate(
             new_key_file=new_key_file,
