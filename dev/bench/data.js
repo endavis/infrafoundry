@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797857956195,
+  "lastUpdate": 1797858324122,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -13760,6 +13760,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000014401589830225704",
             "extra": "mean: 159.94341155291625 usec\nrounds: 6665"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b57325c60a6a88e06d1c7ca2f3879f119301293e",
+          "message": "fix: compare the categories of opnsense firewall rules (merges PR #2064, addresses #2043)\n\nfix: compare the categories of opnsense firewall rules and report cloned tags\n\nThe categories of a firewall rule were written but never compared, so changing\nonly categories in YAML planned nothing. They are now compared with the live\nvalue reduced to a set of UUIDs (the live value may be a comma-separated\nstring, a list or an options dict, with UUIDs or names), without the\ninfrafoundry marker category and regardless of order. The category list is read\nwithout creating anything. A rule that declares no categories means none, like\nevery other omitted field, so a category set by hand on a managed rule is\nreported and removed on the next apply. When the category list cannot be read,\ncategories are not compared.\n\nTwo live rules with one identity tag (a rule cloned in the web interface) hid\nall but the last. The plan now compares the first copy that matches the desired\nrule and warns naming every other copy by UUID and sequence. The clone is not\ndeleted. When the name is no longer in YAML, every copy is deleted.\n\nThe test fake of the box now answers the read-only category search.\n\nAddresses #2043\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T13:04:28Z",
+          "tree_id": "fbf0f62609b185f9d62363c291f13e7c3202c43a",
+          "url": "https://github.com/endavis/infrafoundry/commit/b57325c60a6a88e06d1c7ca2f3879f119301293e"
+        },
+        "date": 1797858322493,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 61.69069724633679,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0004542826509230107",
+            "extra": "mean: 16.20989946031742 msec\nrounds: 63"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 9684.184101195167,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000008167187761932143",
+            "extra": "mean: 103.26115133195223 usec\nrounds: 10586"
           }
         ]
       }
