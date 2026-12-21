@@ -67,8 +67,10 @@ To balance test coverage with CI efficiency:
 
 | PR State | Python Versions Tested | Jobs |
 |----------|----------------------|------|
-| Default | Bookends only (oldest + newest) × 3 OSes | 6 |
-| `full-matrix` label | Middle versions only × 3 OSes | 3 per middle version |
+| Default | Bookends only (oldest + newest) on Linux | 2 |
+| `full-matrix` label | Every supported version, oldest through newest, on Linux | 1 per version |
+
+CI is Linux-only ([ADR-0001](../decisions/0001-linux-only-ci-testing.md)), so no run adds Windows or macOS entries.
 
 The **bookend strategy** tests the oldest and newest supported versions. If both pass, intermediate versions are assumed compatible. Use the `full-matrix` label when:
 - Making changes that might affect version compatibility
@@ -88,7 +90,7 @@ Python versions are configured in `.github/python-versions.json`:
 
 The CI workflow automatically derives:
 - **Bookends**: oldest + newest (tested on every PR)
-- **Middle versions**: everything between (tested when `full-matrix` label is added)
+- **Every version**: oldest through newest (tested when the `full-matrix` label is added, which passes `full_matrix: true` and `all_os: true`; `full_matrix` alone tests only the middle versions, and fails setup when there are none)
 
 When updating supported versions, edit this config file - no workflow changes needed.
 
@@ -131,11 +133,11 @@ versions, raw `pytest` instead of `doit`, and mutable action tags this project's
 | Job | What it runs |
 | :--- | :--- |
 | `setup` | Builds the test matrix from `.github/python-versions.json` |
-| `test` | `pytest`, called directly, on each Python version in the matrix on `ubuntu-latest` (Linux only, [ADR-0001](../decisions/0001-linux-only-ci-testing.md)), after installing Terraform, OpenTofu, age and sops. It does not measure coverage. It prints the duration of each test over 0.05s (`--durations-min=0.05`), writes a JUnit report and uploads it as the `junit-test-<python>` artifact (see [Run diagnostics](#run-diagnostics)). |
-| `coverage` | `pytest --cov` on the newest Python on `ubuntu-latest`, in parallel with `test`, after the same tool installs, plus the opt-in Codecov upload (the only job holding `id-token: write`). It logs which coverage core ran (`COVERAGE_DEBUG=core`) and prints the duration of each test over 0.05s (`--durations-min=0.05`), and uploads its JUnit report as the `junit-coverage` artifact. Skipped on `full_matrix` runs, which test only the middle versions. |
+| `test` | `pytest`, called directly, on each Python version in the matrix on `ubuntu-latest` (Linux only, [ADR-0001](../decisions/0001-linux-only-ci-testing.md)), after installing Terraform, OpenTofu, age and sops. It does not measure coverage. It prints the duration of each test over 0.05s (`--durations-min=0.05`), writes a JUnit report and uploads it as the `junit-test-<os>-<python>` artifact (see [Run diagnostics](#run-diagnostics)). |
+| `coverage` | `pytest --cov` on the newest Python on `ubuntu-latest`, in parallel with `test`, after the same tool installs, plus the opt-in Codecov upload (the only job holding `id-token: write`). It logs which coverage core ran (`COVERAGE_DEBUG=core`) and prints the duration of each test over 0.05s (`--durations-min=0.05`), and uploads its JUnit report as the `junit-coverage` artifact. Skipped on `full_matrix` runs. |
 | `lint` | `doit deps_check`, `doit code_format_check`, `doit code_lint`, `doit code_lint_blueprints`, `doit code_type_check`, `doit code_deadcode`, `doit code_security`, `doit code_spell_check`, `doit deps_audit` and `doit package_wheel_check`, on `ubuntu-latest`. Each runs even when one before it failed, so CI reports every failing check at once. A failure in any of them fails CI. |
 | `docs` | `doit docs_build`, described below |
-| `ci-complete` | Fails if any other job (`test`, `coverage`, `lint`, `docs`) failed; a skipped job passes. It gives the run one result to require ([ADR-9013](../decisions/9013-python-version-support-policy.md)). |
+| `ci-complete` | Fails unless `setup`, `test`, `lint` and `docs` succeeded and `coverage` succeeded or was skipped (a `full_matrix` run). A skipped `test`, `lint` or `docs` means `setup` failed. It gives the run one result to require ([ADR-9013](../decisions/9013-python-version-support-policy.md)). |
 
 `tests/test_ci_jobs_doc.py` checks this table against `ci.yml`: the same jobs, and the same `doit` tasks in each.
 
@@ -648,7 +650,7 @@ gh pr edit <PR-NUMBER> --add-label "full-matrix"
 Adding the label triggers the dedicated `.github/workflows/ci-full-matrix.yml`
 workflow. That workflow is a thin dispatcher: it fires only on the `labeled`
 event, confirms the label name is `full-matrix`, and then calls `ci.yml` via
-`workflow_call` with `full_matrix: true`. The main `ci.yml` no longer fires on
+`workflow_call` with `full_matrix: true` and `all_os: true`. The main `ci.yml` no longer fires on
 label events itself, which keeps the per-PR `CI` check from being duplicated
 every time a label is added to a PR.
 

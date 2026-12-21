@@ -5,10 +5,26 @@ on:
     branches: [main]
     types: [opened, synchronize, reopened]
   workflow_dispatch:
+    inputs:
+      full_matrix:
+        description: 'Run the full Python-version matrix: every version from oldest through newest when all_os is true, otherwise only the middle versions.'
+        required: false
+        type: boolean
+        default: false
+      all_os:
+        description: 'With full_matrix, test every Python version, oldest through newest, instead of only the middle versions. Linux only (ADR-0001): adds no operating systems.'
+        required: false
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       full_matrix:
-        description: 'Run the full Python-version matrix (middle versions) instead of the bookend versions.'
+        description: 'Run the full Python-version matrix: every version from oldest through newest when all_os is true, otherwise only the middle versions.'
+        required: false
+        type: boolean
+        default: false
+      all_os:
+        description: 'With full_matrix, test every Python version, oldest through newest, instead of only the middle versions. Linux only (ADR-0001): adds no operating systems.'
         required: false
         type: boolean
         default: false
@@ -39,11 +55,13 @@ jobs:
       - id: pv
         uses: ./.github/actions/python-versions
 
-      - name: Set matrix based on config and input
+      - name: Set matrix based on config and label
         id: set-matrix
         env:
           OLDEST: ${{ steps.pv.outputs.oldest }}
           NEWEST: ${{ steps.pv.outputs.newest }}
+          FULL_MATRIX: ${{ inputs.full_matrix }}
+          ALL_OS: ${{ inputs.all_os }}
         run: |
           oldest="$OLDEST"
           newest="$NEWEST"
@@ -51,37 +69,43 @@ jobs:
           oldest_minor=${oldest#3.}
           newest_minor=${newest#3.}
 
-          if [[ "${{ inputs.full_matrix }}" == "true" ]]; then
-            # Middle versions only (bookends already tested)
-            versions=""
-            for ((i=oldest_minor+1; i<newest_minor; i++)); do
-              if [[ -n "$versions" ]]; then
-                versions="$versions,"
-              fi
-              versions="$versions\"3.$i\""
+          # Versions to test: full_matrix with all_os (what the full-matrix label
+          # passes, via ci-full-matrix.yml) tests every
+          # version, oldest through newest; full_matrix alone tests only the
+          # middle versions; else the bookends.
+          versions=()
+          if [[ "$FULL_MATRIX" == "true" && "$ALL_OS" == "true" ]]; then
+            for ((i=oldest_minor; i<=newest_minor; i++)); do
+              versions+=("3.$i")
             done
-
-            if [[ -z "$versions" ]]; then
-              echo "No middle versions to test (oldest=$oldest, newest=$newest)"
-              echo 'matrix={"include":[]}' >> $GITHUB_OUTPUT
-            else
-              echo "Middle versions: $versions"
-              echo "matrix={\"python-version\":[$versions]}" >> $GITHUB_OUTPUT
-            fi
+          elif [[ "$FULL_MATRIX" == "true" ]]; then
+            for ((i=oldest_minor+1; i<newest_minor; i++)); do
+              versions+=("3.$i")
+            done
           elif [[ "$oldest" == "$newest" ]]; then
             # One supported version: list it once, not as both bookends (#1459).
-            echo "Single version: $newest"
-            echo "matrix={\"python-version\":[\"$newest\"]}" >> $GITHUB_OUTPUT
+            versions=("$newest")
           else
-            # Bookend versions (oldest + newest)
-            echo "Bookend versions: $oldest, $newest"
-            echo "matrix={\"python-version\":[\"$oldest\",\"$newest\"]}" >> $GITHUB_OUTPUT
+            versions=("$oldest" "$newest")
           fi
+
+          if [[ ${#versions[@]} -eq 0 ]]; then
+            echo "::error::No middle versions to test (oldest=$oldest, newest=$newest); full_matrix without all_os tests only the versions between them. Pass all_os: true to test every version."
+            exit 1
+          fi
+
+          # Linux only (ADR-0001): every version runs on ubuntu-latest, and
+          # all_os adds no Windows or macOS entries.
+          include=""
+          for v in "${versions[@]}"; do
+            include="${include:+$include,}{\"os\":\"ubuntu-latest\",\"python-version\":\"$v\"}"
+          done
+          echo "Matrix: $include"
+          echo "matrix={\"include\":[$include]}" >> $GITHUB_OUTPUT
 
   test:
     needs: setup
-    if: ${{ needs.setup.outputs.matrix != '{"include":[]}' }}
-    # Linux only (ADR-0001).
+    # Linux only (ADR-0001): every matrix entry is ubuntu-latest.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -152,22 +176,22 @@ jobs:
         if: ${{ always() && steps.install.outcome == 'success' }}
         shell: bash
         env:
-          TITLE: Tests (Python ${{ matrix.python-version }})
+          TITLE: Tests (${{ matrix.os }}, Python ${{ matrix.python-version }})
         run: uv run python tools/junit_summary.py tmp/junit.xml --title "$TITLE"
 
       - name: Upload the JUnit report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: junit-test-${{ matrix.python-version }}
+          name: junit-test-${{ matrix.os }}-${{ matrix.python-version }}
           path: tmp/junit.xml
           if-no-files-found: warn
           retention-days: 14
           overwrite: true
 
   # Coverage runs in its own job so the slower measured run does not make one
-  # matrix entry the slowest Linux job (#1260). Skipped on full_matrix runs,
-  # which test only the middle versions.
+  # matrix entry the slowest Linux job (#1260). Skipped on full_matrix runs: it
+  # measures the newest Python, which the PR's own CI run already covers.
   coverage:
     needs: setup
     if: ${{ !inputs.full_matrix }}
@@ -276,7 +300,6 @@ jobs:
 
   docs:
     needs: setup
-    if: ${{ needs.setup.outputs.matrix != '{"include":[]}' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -324,7 +347,6 @@ jobs:
 
   lint:
     needs: setup
-    if: ${{ needs.setup.outputs.matrix != '{"include":[]}' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -437,8 +459,8 @@ jobs:
             exit 1
           fi
 
-          # Test must succeed or be skipped (skipped = no middle versions)
-          if [[ "$test_result" != "success" && "$test_result" != "skipped" ]]; then
+          # Test must succeed. A skip means setup failed, reported above.
+          if [[ "$test_result" != "success" ]]; then
             echo "Test job failed"
             exit 1
           fi
@@ -449,14 +471,14 @@ jobs:
             exit 1
           fi
 
-          # Lint must succeed or be skipped (skipped = no middle versions)
-          if [[ "$lint_result" != "success" && "$lint_result" != "skipped" ]]; then
+          # Lint must succeed. A skip means setup failed, reported above.
+          if [[ "$lint_result" != "success" ]]; then
             echo "Lint job failed"
             exit 1
           fi
 
-          # Docs must succeed or be skipped (skipped = no middle versions)
-          if [[ "$docs_result" != "success" && "$docs_result" != "skipped" ]]; then
+          # Docs must succeed. A skip means setup failed, reported above.
+          if [[ "$docs_result" != "success" ]]; then
             echo "Docs job failed"
             exit 1
           fi
