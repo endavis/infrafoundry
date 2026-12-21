@@ -43,6 +43,14 @@ HIDDEN_NAME = "(name hidden)"
 _MARKERS: dict[str, str] = {"add": "+", "update": "~", "delete": "-"}
 _ACTIONS: tuple[Action, ...] = ("add", "update", "delete")
 
+# A field whose name matches never shows a value, even when someone adds it to a provider's
+# SAFE_FIELDS; ``core.stored_config`` also uses it to find fields that hold secrets.
+SECRET_NAME = re.compile(
+    r"password|passwd|secret|token|psk|hmac|private_?key|credential|seed|api_?keys?"
+    r"|auth_?key|authorizedkeys|(^|_)(key|prv|crt|csr)$",
+    re.IGNORECASE,
+)
+
 _BASE64_RUN = re.compile(r"[A-Za-z0-9+/_=-]{32,}")
 _SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
 

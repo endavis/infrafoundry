@@ -175,3 +175,17 @@ def test_failure_leaves_no_new_rows(manager: StateManager) -> None:
 
     assert len(_rows(manager)) == 2
     assert _reconcile_deployments(manager) == []
+
+
+def test_reconcile_copies_the_stored_config_unchanged(manager: StateManager) -> None:
+    """A marker stays a marker, and a row from an earlier version keeps its content (#2088)."""
+    for config in ({"a": "<package-secret>"}, {"a": "text kept from an earlier version"}):
+        dep = manager.create_deployment("prod", "apply")
+        manager.update_deployment_status(dep, DeploymentStatus.COMPLETED)
+        manager.track_resource(dep, "prod", "p", "vm", "web-01", S.ACTIVE, config=config)
+        dep2 = manager.create_deployment("prod", "plan")
+        manager.update_deployment_status(dep2, DeploymentStatus.COMPLETED)
+        manager.track_resource(dep2, "prod", "p", "vm", "web-01", S.PLANNED, config=config)
+        manager.reconcile_planned("prod")
+        (row,) = manager.get_managed_resources("prod", "p")
+        assert row.config == config

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 
 class ProxmoxProviderSettings(TypedDict, total=False):
@@ -222,16 +222,20 @@ class ResourceOutcome:
 
 
 class RollbackResourceSnapshot(TypedDict):
-    """Snapshot of a single resource for rollback purposes."""
+    """A resource the deployment declared, by provider, type and name.
+
+    The configuration is not part of the snapshot: ``infra rollback to`` applies the
+    checked-out configuration. Snapshots written by earlier versions also hold ``config``.
+    """
 
     provider: str
     type: str
     name: str
-    config: dict[str, Any]
+    config: NotRequired[dict[str, Any]]  # only in snapshots of earlier versions
 
 
 class RollbackData(TypedDict):
-    """Snapshot data stored for deployment rollback."""
+    """Snapshot data stored for deployment rollback: the resources a deployment declared."""
 
     environment: str
     timestamp: str  # ISO format datetime string

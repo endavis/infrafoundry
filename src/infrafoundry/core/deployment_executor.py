@@ -29,6 +29,7 @@ from infrafoundry.core.runners.base_runner import BaseRunner
 from infrafoundry.core.runners.terraform_runner import TerraformRunner
 from infrafoundry.core.state import ResourceState, StateManager
 from infrafoundry.core.state.pending_on_create import PendingKind, PendingOnCreate
+from infrafoundry.core.stored_config import stored_config
 from infrafoundry.core.types import ResourceEventData, ResourceOutcome, RunnerEventData
 
 logger = logging.getLogger(__name__)
@@ -776,7 +777,7 @@ class DeploymentExecutor:
                     resource_type=resource.type,
                     name=resource.name,
                     state=ResourceState.CREATING,
-                    config=resource.config,
+                    config=stored_config(resource),
                     metadata=metadata,
                 )
             else:
@@ -787,7 +788,7 @@ class DeploymentExecutor:
                     resource_type=resource.type,
                     name=resource.name,
                     state=ResourceState.CREATING,
-                    config=resource.config,
+                    config=stored_config(resource),
                 )
             resource_ids[resource.name] = tracked_resource.id
             creating_event: ResourceEventData = {
