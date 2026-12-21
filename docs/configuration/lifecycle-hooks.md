@@ -282,11 +282,20 @@ instance:
 
 | Scenario | Behavior |
 |----------|----------|
-| Script not found | Operation fails with clear error message |
-| Script not executable | Operation fails with clear error message |
+| Script not found | Operation fails (unless `continue_on_error: true`) |
+| Script not executable | Operation fails (unless `continue_on_error: true`) |
 | Script exits non-zero | Operation fails (unless `continue_on_error: true`) |
 | Script times out | Operation fails (unless `continue_on_error: true`). The script's whole process group gets SIGTERM, then SIGKILL after 10 seconds. On a jumphost run a second ssh signals the remote process group, best effort. |
 | Secret not found | Warning logged, empty string used |
+| Permission denied or OS error starting the script | Operation fails (unless `continue_on_error: true`) |
+| Python handler cannot be imported, function missing, or the function raises or returns a failed result | Operation fails (unless `continue_on_error: true`) |
+| Webhook returns an HTTP error, cannot be reached, times out or fails otherwise | Operation fails (unless `continue_on_error: true`) |
+
+Every failure of an `on_*` or lifecycle event handler follows `continue_on_error` the same way:
+without it the workflow stops, and an `on_create` handler stays pending for the next apply. A
+handler or webhook that is allowed to fail (a chat notification, a best-effort registration)
+needs `continue_on_error: true`. Notifiers in `health.notify` are not event handlers: a failed
+notification is logged and never stops a run.
 
 ## Validation
 

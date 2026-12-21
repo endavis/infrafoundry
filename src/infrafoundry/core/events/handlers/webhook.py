@@ -105,7 +105,7 @@ class WebhookHandler(BaseHandler):
         except SecretUriError as exc:
             return EventResult(
                 success=False,
-                abort=not self.config.get("continue_on_error", False),
+                abort=self.abort_on_failure,
                 reason=f"Cannot resolve webhook secret: {exc}",
                 handler_name=self.name,
             )
@@ -142,6 +142,7 @@ class WebhookHandler(BaseHandler):
             duration = time.monotonic() - start_time
             return EventResult(
                 success=False,
+                abort=self.abort_on_failure,
                 reason=f"HTTP error {e.code}: {e.reason}",
                 stderr=e.read().decode("utf-8") if e.fp else "",
                 duration_seconds=duration,
@@ -153,6 +154,7 @@ class WebhookHandler(BaseHandler):
             duration = time.monotonic() - start_time
             return EventResult(
                 success=False,
+                abort=self.abort_on_failure,
                 reason=f"URL error: {e.reason}",
                 duration_seconds=duration,
                 handler_name=self.name,
@@ -162,6 +164,7 @@ class WebhookHandler(BaseHandler):
             duration = time.monotonic() - start_time
             return EventResult(
                 success=False,
+                abort=self.abort_on_failure,
                 reason=f"Request timeout after {timeout} seconds",
                 duration_seconds=duration,
                 handler_name=self.name,
@@ -172,6 +175,7 @@ class WebhookHandler(BaseHandler):
             detail = f"{type(e).__name__} for {redact_url(url)}" if url_is_secret else str(e)
             return EventResult(
                 success=False,
+                abort=self.abort_on_failure,
                 reason=f"Webhook error: {detail}",
                 duration_seconds=duration,
                 handler_name=self.name,

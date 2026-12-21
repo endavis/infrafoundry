@@ -31,6 +31,16 @@ class BaseHandler(ABC):
         return str(self._name)
 
     @property
+    def abort_on_failure(self) -> bool:
+        """Whether a failure of this handler stops the workflow.
+
+        True unless the handler config sets ``continue_on_error``. Every failure
+        result a handler builds takes its ``abort`` flag from here, so the rule
+        lives in one place.
+        """
+        return not self.config.get("continue_on_error", False)
+
+    @property
     def is_resource_scoped(self) -> bool:
         """Whether this handler is scoped to a specific resource.
 

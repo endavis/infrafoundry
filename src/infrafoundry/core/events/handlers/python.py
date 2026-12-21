@@ -90,6 +90,9 @@ class PythonHandler(BaseHandler):
                     data={"return_value": result} if result is not None else {},
                 )
 
+            if not result.success and not result.abort:
+                # A failure the function reports follows continue_on_error too.
+                result.abort = self.abort_on_failure
             result.handler_name = self.name
             result.duration_seconds = time.monotonic() - start_time
             return result
@@ -97,6 +100,7 @@ class PythonHandler(BaseHandler):
         except ImportError as e:
             return EventResult(
                 success=False,
+                abort=self.abort_on_failure,
                 reason=f"Failed to import module: {e}",
                 handler_name=self.name,
                 duration_seconds=time.monotonic() - start_time,
@@ -105,6 +109,7 @@ class PythonHandler(BaseHandler):
         except AttributeError as e:
             return EventResult(
                 success=False,
+                abort=self.abort_on_failure,
                 reason=f"Function not found: {e}",
                 handler_name=self.name,
                 duration_seconds=time.monotonic() - start_time,
@@ -113,6 +118,7 @@ class PythonHandler(BaseHandler):
         except Exception as e:
             return EventResult(
                 success=False,
+                abort=self.abort_on_failure,
                 reason=f"Handler error: {e}",
                 stderr=traceback.format_exc(),
                 handler_name=self.name,

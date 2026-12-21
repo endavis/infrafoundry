@@ -392,6 +392,7 @@ class ScriptHandler(BaseHandler):
         if not script_path.exists():
             return EventResult(
                 success=False,
+                abort=self.abort_on_failure,
                 reason=f"Script not found: {script_path}",
                 handler_name=self.name,
             )
@@ -400,6 +401,7 @@ class ScriptHandler(BaseHandler):
         if not os.access(script_path, os.X_OK):
             return EventResult(
                 success=False,
+                abort=self.abort_on_failure,
                 reason=f"Script not executable: {script_path}",
                 handler_name=self.name,
             )
@@ -412,7 +414,7 @@ class ScriptHandler(BaseHandler):
         except _EnvSecretError as exc:
             return EventResult(
                 success=False,
-                abort=not self.config.get("continue_on_error", False),
+                abort=self.abort_on_failure,
                 reason=f"Cannot resolve package variable: {exc}",
                 handler_name=self.name,
             )
@@ -425,7 +427,7 @@ class ScriptHandler(BaseHandler):
         except ValueError as exc:
             return EventResult(
                 success=False,
-                abort=not self.config.get("continue_on_error", False),
+                abort=self.abort_on_failure,
                 reason=str(exc),
                 handler_name=self.name,
             )
@@ -437,7 +439,7 @@ class ScriptHandler(BaseHandler):
         if parent_failure is not None:
             return EventResult(
                 success=False,
-                abort=not self.config.get("continue_on_error", False),
+                abort=self.abort_on_failure,
                 reason=parent_failure,
                 handler_name=self.name,
             )
@@ -448,7 +450,7 @@ class ScriptHandler(BaseHandler):
         except _EnvSecretError as exc:
             return EventResult(
                 success=False,
-                abort=not self.config.get("continue_on_error", False),
+                abort=self.abort_on_failure,
                 reason=f"Cannot resolve handler env: {exc}",
                 handler_name=self.name,
             )
@@ -663,7 +665,7 @@ class ScriptHandler(BaseHandler):
                 duration = time.monotonic() - start_time
                 return EventResult(
                     success=False,
-                    abort=not self.config.get("continue_on_error", False),
+                    abort=self.abort_on_failure,
                     reason=f"Timeout after {timeout} seconds",
                     stdout="\n".join(stdout_lines),
                     stderr="\n".join(stderr_lines),
@@ -690,7 +692,7 @@ class ScriptHandler(BaseHandler):
                     if output_errors:
                         return EventResult(
                             success=False,
-                            abort=not self.config.get("continue_on_error", False),
+                            abort=self.abort_on_failure,
                             reason="; ".join(output_errors),
                             stdout="\n".join(stdout_lines),
                             stderr="\n".join(stderr_lines),
@@ -700,7 +702,7 @@ class ScriptHandler(BaseHandler):
                         )
             return EventResult(
                 success=success,
-                abort=not success and not self.config.get("continue_on_error", False),
+                abort=not success and self.abort_on_failure,
                 reason=None if success else f"Exit code: {process.returncode}",
                 stdout="\n".join(stdout_lines),
                 stderr="\n".join(stderr_lines),
@@ -712,6 +714,7 @@ class ScriptHandler(BaseHandler):
         except PermissionError:
             return EventResult(
                 success=False,
+                abort=self.abort_on_failure,
                 reason=f"Permission denied: {script_path}",
                 handler_name=self.name,
                 duration_seconds=time.monotonic() - start_time,
@@ -720,6 +723,7 @@ class ScriptHandler(BaseHandler):
         except OSError as e:
             return EventResult(
                 success=False,
+                abort=self.abort_on_failure,
                 reason=f"OS error: {e}",
                 handler_name=self.name,
                 duration_seconds=time.monotonic() - start_time,
@@ -841,7 +845,7 @@ class ScriptHandler(BaseHandler):
         except (OSError, subprocess.TimeoutExpired) as e:
             return EventResult(
                 success=False,
-                abort=not self.config.get("continue_on_error", False),
+                abort=self.abort_on_failure,
                 reason=f"remote mkdir failed: {e}",
                 duration_seconds=time.monotonic() - start_time,
                 handler_name=self.name,
@@ -849,7 +853,7 @@ class ScriptHandler(BaseHandler):
         if mkdir_result.returncode != 0:
             return EventResult(
                 success=False,
-                abort=not self.config.get("continue_on_error", False),
+                abort=self.abort_on_failure,
                 reason=_with_host_key_hint(
                     f"remote mkdir failed: {mkdir_result.stderr.strip()}",
                     mkdir_result.stderr,
@@ -890,7 +894,7 @@ class ScriptHandler(BaseHandler):
             except OSError as e:
                 return EventResult(
                     success=False,
-                    abort=not self.config.get("continue_on_error", False),
+                    abort=self.abort_on_failure,
                     reason=f"failed to launch remote ssh: {e}",
                     duration_seconds=time.monotonic() - start_time,
                     handler_name=self.name,
@@ -928,7 +932,7 @@ class ScriptHandler(BaseHandler):
                 duration = time.monotonic() - start_time
                 return EventResult(
                     success=False,
-                    abort=not self.config.get("continue_on_error", False),
+                    abort=self.abort_on_failure,
                     reason=f"Timeout after {timeout} seconds",
                     stdout="\n".join(stdout_lines),
                     stderr="\n".join(stderr_lines),
@@ -947,7 +951,7 @@ class ScriptHandler(BaseHandler):
             success = process.returncode == 0
             result = EventResult(
                 success=success,
-                abort=not success and not self.config.get("continue_on_error", False),
+                abort=not success and self.abort_on_failure,
                 reason=None if success else f"Exit code: {process.returncode}",
                 stdout="\n".join(stdout_lines),
                 stderr="\n".join(stderr_lines),
@@ -986,7 +990,7 @@ class ScriptHandler(BaseHandler):
             return dataclasses.replace(
                 result,
                 success=False,
-                abort=not self.config.get("continue_on_error", False),
+                abort=self.abort_on_failure,
                 reason="; ".join(output_errors),
             )
         return result
@@ -1034,7 +1038,7 @@ class ScriptHandler(BaseHandler):
             self._cleanup_remote(cleanup_cmd)
             return EventResult(
                 success=False,
-                abort=not self.config.get("continue_on_error", False),
+                abort=self.abort_on_failure,
                 reason=f"rsync setup failed: {e}",
                 duration_seconds=time.monotonic() - start_time,
                 handler_name=self.name,
@@ -1043,7 +1047,7 @@ class ScriptHandler(BaseHandler):
             self._cleanup_remote(cleanup_cmd)
             return EventResult(
                 success=False,
-                abort=not self.config.get("continue_on_error", False),
+                abort=self.abort_on_failure,
                 reason=_with_host_key_hint(
                     f"rsync setup failed: {rsync_result.stderr.strip()}",
                     rsync_result.stderr,

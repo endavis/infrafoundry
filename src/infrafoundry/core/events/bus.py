@@ -294,6 +294,7 @@ class UnifiedEventBus(BaseManager):
         self._log_debug(f"Emitting event: {event_type.value}")
 
         results: list[EventResult] = []
+        aborted: EventResult | None = None
         event = Event(context)
 
         # Execute registered handlers
@@ -316,16 +317,21 @@ class UnifiedEventBus(BaseManager):
             results.append(result)
             self._print_handler_result(handler, result)
 
-            # Check for abort
+            # A configured handler's abort stops the later handlers; subscribers
+            # (audit, notifications, health) still see the event before it raises.
             if result.abort and abort_on_failure and event_type in ABORTABLE_EVENTS:
-                raise EventAbortedError(event_type, result)
+                aborted = result
+                break
 
-        # Execute legacy callbacks
+        # Execute subscriber callbacks; their errors are logged, never raised
         for callback in self._callbacks[event_type]:
             self._invoke_callback(callback, event)
 
         for callback in self._global_callbacks:
             self._invoke_callback(callback, event)
+
+        if aborted is not None:
+            raise EventAbortedError(event_type, aborted)
 
         return results
 
@@ -393,6 +399,7 @@ class UnifiedEventBus(BaseManager):
             )
             return EventResult(
                 success=False,
+                abort=handler.abort_on_failure,
                 reason=f"Handler error: {e}",
                 handler_name=handler.name,
             )
