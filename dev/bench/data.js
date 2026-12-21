@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797848328448,
+  "lastUpdate": 1797848721137,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -13228,6 +13228,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.0000055212266421888905",
             "extra": "mean: 76.71385531445176 usec\nrounds: 14141"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1bb095a64fa2746f0a4ef482eb6b61bb5b3ce920",
+          "message": "fix: fail infra doctor when a validator crashes (merges PR #2023, addresses #2012)\n\nfix: fail infra doctor and plan when a validator crashes\n\nA crash in a provider's connectivity or reference validation was printed\nbut never added to the report, so infra doctor passed the provider and\nexited 0. The offline validation that infra plan runs recorded a crash\nonly as a warning, so a crashed validator did not stop the plan.\n\nBoth now add an error-severity check naming the validation and the\nexception, scrubbed with scrub_message so a URL credential or secret\nvalue is not stored or printed. A crash in the offline validation now\nblocks plan and apply, and is returned as an error by the config-editing\ncommands. ADR 0023 and the validation docs are updated to match.\n\nTest fixtures that used a bare Mock resource had been hiding a crash in\nthe package-variable check behind the old warning; they now set\npackage_variables.\n\nAddresses #2012\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T10:24:13Z",
+          "tree_id": "a1658bb9aaac021fae4b94420ad4d76a7a206496",
+          "url": "https://github.com/endavis/infrafoundry/commit/1bb095a64fa2746f0a4ef482eb6b61bb5b3ce920"
+        },
+        "date": 1797848719971,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 63.67577847668642,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0011988008475105607",
+            "extra": "mean: 15.704558686567601 msec\nrounds: 67"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10546.779985662624,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00000634576993789777",
+            "extra": "mean: 94.815668987066 usec\nrounds: 11205"
           }
         ]
       }
