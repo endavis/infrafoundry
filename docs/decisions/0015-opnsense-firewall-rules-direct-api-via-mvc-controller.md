@@ -76,7 +76,7 @@ The field-set is finalized at ADR-acceptance time; new fields surfacing in later
 
 - **`gateway`** field — value must resolve to either a managed `gateways` YAML resource or a live system gateway name (`WAN_DHCP`, `WAN_DHCP6`, `Null4`, `Null6`, etc.). Same pattern as `static_routes` ([ADR-0014](0014-opnsense-direct-api-apply-mechanism.md#per-component-decisions) §`static_routes`).
 - **`source_net` / `destination_net`** — accepts `any`, a CIDR, an IP, an alias name (managed in YAML or live), or an interface sentinel (`<iface>` / `<iface>net`). Validator confirms alias references resolve.
-- **`categories`** — initially accepts UUIDs only. Operator-friendly category names (`firewall_categories` resource type with name → UUID resolution at apply time) is a follow-up issue.
+- **`categories`** — initially accepts UUIDs only. Operator-friendly category names (`firewall_categories` resource type with name → UUID resolution at apply time) is a follow-up issue. `categories` is compared on every plan (#2043): the live value (UUIDs or names, as a comma-separated string, a list or an options dict) is reduced to a set of UUIDs using the box's read-only category list, the `infrafoundry` marker is left out on both sides and order does not matter. A rule that declares no `categories` means none, like every other omitted field, so a category added to a managed rule by hand is reported and removed on the next apply. If the category list cannot be read, `categories` is not compared.
 - **`sched`** — accept the field but defer cross-reference validation; document that managed schedules are not yet supported.
 
 ## Identity and ownership

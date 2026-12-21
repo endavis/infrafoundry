@@ -413,7 +413,8 @@ _COMPONENT = "infrafoundry.providers.opnsense.components.firewall_rule"
 class _RecordingClient:
     """Fake OPNsense client that allows only the read-only calls migrate makes.
 
-    ``searchRule`` is a POST on the wire but read-only; every other request raises.
+    ``searchRule`` and the category ``searchItem`` are POSTs on the wire but read-only;
+    every other request raises.
     """
 
     def __init__(self, rows: list[dict[str, Any]], backup: str | Exception) -> None:
@@ -432,6 +433,8 @@ class _RecordingClient:
         self.requests.append((method, endpoint))
         if (method, endpoint) == ("POST", "firewall/filter/searchRule"):
             return {"rows": self.rows}
+        if (method, endpoint) == ("POST", "firewall/category/searchItem"):
+            return {"rows": [{"name": "infrafoundry", "uuid": "marker-uuid"}]}
         raise AssertionError(f"unexpected call {method} {endpoint}")
 
     def get_text(self, endpoint: str, params: dict[str, Any] | None = None) -> str:

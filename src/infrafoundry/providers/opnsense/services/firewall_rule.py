@@ -46,6 +46,7 @@ use the underscored form in YAML.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -427,6 +428,7 @@ class Diff:
     updates: list[tuple[LiveFirewallRule, FirewallRuleConfig]] = field(default_factory=list)
     deletes: list[LiveFirewallRule] = field(default_factory=list)
     locked: list[tuple[FirewallRuleConfig, LiveFirewallRule | None]] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
 
     @property
     def is_empty(self) -> bool:
@@ -444,6 +446,7 @@ def compute_diff(
     current: list[LiveFirewallRule],
     *,
     add_only: bool = False,
+    categories: Mapping[str, str] | None = None,
 ) -> Diff:
     """Compare desired YAML state to live state.
 
@@ -452,54 +455,104 @@ def compute_diff(
     ``[infrafoundry:...]`` but malformed are surfaced as
     ``OpnsenseDriftError`` at parse time, before this function runs.
 
+    Several live rows can carry one tag (a rule cloned in the web interface keeps
+    it). The first copy whose fields match the desired rule is the one compared (the
+    first copy when none does); every other copy is named in a warning with its UUID
+    and sequence and is left alone, because a clone may be deliberate (#2043). When
+    the name is no longer desired, every copy is planned for deletion.
+
     Args:
         desired: Firewall rules the operator wants to exist.
         current: Firewall rules currently on the box.
         add_only: If True, never emit deletes for managed live rules
             that don't appear in ``desired``. Adds and updates still
             happen.
+        categories: The box's category names mapped to their UUIDs. When given,
+            ``categories`` are compared, order-independent and without the
+            ``infrafoundry`` marker category. ``None`` leaves them out of the comparison.
 
     Returns:
-        ``Diff`` with adds/updates/deletes plus locked entries.
+        ``Diff`` with adds/updates/deletes plus locked entries and warnings.
     """
     desired_by_name: dict[str, FirewallRuleConfig] = {d.name: d for d in desired}
-    current_managed: dict[str, LiveFirewallRule] = {
-        live.managed_name: live for live in current if live.managed_name is not None
-    }
+    copies_by_name: dict[str, list[LiveFirewallRule]] = {}
+    for live in current:
+        if live.managed_name is not None:
+            copies_by_name.setdefault(live.managed_name, []).append(live)
     locked_names: set[str] = {d.name for d in desired if d.lock}
 
     adds: list[FirewallRuleConfig] = []
     updates: list[tuple[LiveFirewallRule, FirewallRuleConfig]] = []
     deletes: list[LiveFirewallRule] = []
     locked: list[tuple[FirewallRuleConfig, LiveFirewallRule | None]] = []
+    warnings: list[str] = []
 
     for name, want in desired_by_name.items():
-        have = current_managed.get(name)
+        copies = copies_by_name.get(name, [])
+        have = _pick_copy(copies, want, categories)
+        if copies and len(copies) > 1:
+            warnings.append(_duplicate_warning(name, have, copies))
         if want.lock:
             locked.append((want, have))
             continue
         if have is None:
             adds.append(want)
-        elif _needs_update(have, want):
+        elif _needs_update(have, want, categories):
             updates.append((have, want))
 
     if not add_only:
-        for name, have in current_managed.items():
-            if name in locked_names:
+        for name, copies in copies_by_name.items():
+            if name in locked_names or name in desired_by_name:
                 continue
-            if name not in desired_by_name:
-                deletes.append(have)
+            deletes.extend(copies)
 
-    return Diff(adds=adds, updates=updates, deletes=deletes, locked=locked)
+    return Diff(adds=adds, updates=updates, deletes=deletes, locked=locked, warnings=warnings)
 
 
-def _needs_update(have: LiveFirewallRule, want: FirewallRuleConfig) -> bool:
+def _pick_copy(
+    copies: list[LiveFirewallRule],
+    want: FirewallRuleConfig,
+    categories: Mapping[str, str] | None,
+) -> LiveFirewallRule | None:
+    """Pick the live copy to compare: the first that already matches, else the first."""
+    for copy in copies:
+        if not _needs_update(copy, want, categories):
+            return copy
+    return copies[0] if copies else None
+
+
+def _duplicate_warning(
+    name: str, kept: LiveFirewallRule | None, copies: list[LiveFirewallRule]
+) -> str:
+    """Name the copies of one tag, saying which one the plan compares."""
+    others = [c for c in copies if c is not kept]
+    described = ", ".join(
+        f"{c.uuid} (sequence {_normalize_field(c.raw.get('sequence')) or 'unknown'})"
+        for c in others
+    )
+    kept_text = f"{kept.uuid}" if kept is not None else "none"
+    return (
+        f"firewall.rules: '{name}' has {len(copies)} live rules with the same identity tag. "
+        f"Compared with {kept_text}; not compared, not deleted: {described}. "
+        "Delete the clone in the web interface, or remove its tag."
+    )
+
+
+def _needs_update(
+    have: LiveFirewallRule,
+    want: FirewallRuleConfig,
+    categories: Mapping[str, str] | None = None,
+) -> bool:
     """Return True if the live row's fields differ from the desired payload.
 
     Fields in ``_DIFF_IGNORED_FIELDS`` (``sort_order``, ``prio_group``) are
     skipped: OPNsense auto-computes them on save, so comparing the live
     server-assigned value against the empty default ``to_payload`` emits
     would force a spurious update on every run (#884).
+
+    ``categories`` are compared when the box's category index is given: a rule
+    that declares none is compared with none, like every other omitted field, so
+    categories set by hand on a managed rule are reported and cleared (#2043).
     """
     payload = want.to_payload()["rule"]
     for key, want_value in payload.items():
@@ -508,7 +561,23 @@ def _needs_update(have: LiveFirewallRule, want: FirewallRuleConfig) -> bool:
         have_value = _normalize_field(have.raw.get(key))
         if str(want_value) != have_value:
             return True
+    if categories is not None:
+        marker = categories.get(_SHARED_CATEGORY_NAME)
+        live_set = _resolve_categories(
+            _normalize_categories(have.raw.get("categories")), categories
+        )
+        want_set = set(want.categories)
+        if marker is not None:
+            live_set.discard(marker)
+            want_set.discard(marker)
+        if live_set != want_set:
+            return True
     return False
+
+
+def _resolve_categories(tokens: set[str], categories: Mapping[str, str]) -> set[str]:
+    """Map category names to their UUIDs; a UUID (or an unknown token) stays as it is."""
+    return {categories.get(token, token) for token in tokens}
 
 
 def _normalize_field(value: Any) -> str:
@@ -828,6 +897,28 @@ class FirewallRuleService(BaseService):
         # both live in ``_category_marker``.
         self._category_uuid: str | None = None
 
+    def _category_index(self) -> dict[str, str] | None:
+        """Read the box's categories as ``{name: uuid}``, without creating anything.
+
+        Returns:
+            The category names mapped to their UUIDs, or ``None`` when the list cannot
+            be read, in which case the plan leaves ``categories`` out of the comparison.
+        """
+        ep = endpoints.CATEGORY_SEARCH
+        try:
+            response = self.client.request(ep.method, ep.path())
+        except APIError as exc:
+            logger.warning("Could not read the firewall categories (%s); not comparing them", exc)
+            return None
+        rows = response.get("rows") if isinstance(response, dict) else None
+        if not isinstance(rows, list):
+            return None
+        return {
+            str(row["name"]): str(row["uuid"])
+            for row in rows
+            if isinstance(row, dict) and row.get("name") and row.get("uuid")
+        }
+
     # ------------------------------------------------------------------
     # Category bootstrap (fleet-wide marker)
     # ------------------------------------------------------------------
@@ -992,8 +1083,13 @@ class FirewallRuleService(BaseService):
         *,
         add_only: bool = False,
     ) -> Diff:
-        """Compute the add/update/delete diff."""
-        return compute_diff(desired, live, add_only=add_only)
+        """Compute the add/update/delete diff.
+
+        ``categories`` are compared against the box's category list, read here
+        without creating anything. When the list cannot be read they are not compared.
+        """
+        index = self._category_index() if any(r.managed_name for r in live) else None
+        return compute_diff(desired, live, add_only=add_only, categories=index)
 
     def apply_diff(self, diff: Diff) -> dict[str, int]:
         """Dispatch the operations in ``diff`` and apply pending changes.

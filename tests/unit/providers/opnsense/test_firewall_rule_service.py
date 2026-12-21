@@ -1392,3 +1392,120 @@ class TestApplyDiffSurfacesFailures:
         counts = svc.apply_diff(Diff(adds=[_rule("r")]))
         assert counts == {"created": 1, "updated": 0, "deleted": 0}
         apply_changes.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# Categories are compared; clones of one tag are reported (#2043)
+# ---------------------------------------------------------------------------
+
+_MARKER = "11111111-1111-1111-1111-111111111111"
+_CAT_A = "22222222-2222-2222-2222-222222222222"
+_CAT_B = "33333333-3333-3333-3333-333333333333"
+_CATEGORIES = {"infrafoundry": _MARKER, "dmz": _CAT_A, "lab": _CAT_B}
+
+
+def _live_with(rule: FirewallRuleConfig, categories: Any, uuid: str = "u1") -> LiveFirewallRule:
+    raw: dict[str, Any] = {"uuid": uuid, **rule.to_payload()["rule"], "categories": categories}
+    return LiveFirewallRule(uuid=uuid, managed_name=rule.name, description="", raw=raw)
+
+
+class TestCategoriesCompared:
+    def test_changed_categories_alone_plan_an_update(self) -> None:
+        live = _live_with(_rule("foo"), f"{_CAT_A},{_MARKER}")
+        want = _rule("foo", categories=(_CAT_B,))
+        assert compute_diff([want], [live], categories=_CATEGORIES).updates == [(live, want)]
+
+    @pytest.mark.parametrize(
+        "live_value",
+        [
+            f"{_CAT_A},{_CAT_B},{_MARKER}",
+            f"{_MARKER},{_CAT_B},{_CAT_A}",
+            f" {_CAT_B} , {_CAT_A} ",
+            [_CAT_B, _MARKER, _CAT_A],
+            "dmz,lab,infrafoundry",
+            {
+                _MARKER: {"value": "infrafoundry", "selected": 1},
+                _CAT_A: {"value": "dmz", "selected": 1},
+                _CAT_B: {"value": "lab", "selected": "1"},
+                "44444444-4444-4444-4444-444444444444": {"value": "other", "selected": 0},
+            },
+        ],
+    )
+    def test_unchanged_rule_shows_no_diff(self, live_value: Any) -> None:
+        want = _rule("foo", categories=(_CAT_A, _CAT_B))
+        assert compute_diff([want], [_live_with(want, live_value)], categories=_CATEGORIES).is_empty
+
+    def test_marker_in_yaml_is_not_a_difference(self) -> None:
+        want = _rule("foo", categories=(_MARKER, _CAT_A))
+        live = _live_with(want, f"{_CAT_A},{_MARKER}")
+        assert compute_diff([want], [live], categories=_CATEGORIES).is_empty
+
+    def test_marker_alone_equals_no_categories(self) -> None:
+        want = _rule("foo")
+        values: tuple[Any, ...] = (_MARKER, "", None, {})
+        for value in values:
+            assert compute_diff([want], [_live_with(want, value)], categories=_CATEGORIES).is_empty
+
+    def test_categories_set_by_hand_are_reported_like_any_omitted_field(self) -> None:
+        want = _rule("foo")
+        live = _live_with(want, f"{_CAT_A},{_MARKER}")
+        assert len(compute_diff([want], [live], categories=_CATEGORIES).updates) == 1
+
+    def test_without_the_category_list_they_are_not_compared(self) -> None:
+        want = _rule("foo", categories=(_CAT_B,))
+        assert compute_diff([want], [_live_with(want, _CAT_A)]).is_empty
+
+
+class TestDuplicateTags:
+    def _pair(self) -> tuple[FirewallRuleConfig, LiveFirewallRule, LiveFirewallRule]:
+        want = _rule("foo", sequence=10)
+        first = _live_with(want, _MARKER, "u-original")
+        clone = _live_with(want, _MARKER, "u-clone")
+        clone.raw["sequence"] = "11"
+        return want, first, clone
+
+    def test_clone_is_reported_with_uuids_and_sequence_and_not_deleted(self) -> None:
+        want, first, clone = self._pair()
+        diff = compute_diff([want], [first, clone], categories=_CATEGORIES)
+        assert diff.deletes == []
+        assert len(diff.warnings) == 1
+        text = diff.warnings[0]
+        assert "u-original" in text and "u-clone" in text and "sequence 11" in text
+
+    def test_the_copy_that_matches_is_the_one_compared(self) -> None:
+        want, first, clone = self._pair()
+        first.raw["action"] = "block"
+        clone.raw["sequence"] = "10"
+        diff = compute_diff([want], [first, clone], categories=_CATEGORIES)
+        assert diff.updates == []
+        assert len(diff.warnings) == 1
+
+    def test_no_warning_for_a_single_copy(self) -> None:
+        want, first, _ = self._pair()
+        assert compute_diff([want], [first], categories=_CATEGORIES).warnings == []
+
+    def test_every_copy_of_a_removed_name_is_deleted(self) -> None:
+        _, first, clone = self._pair()
+        assert compute_diff([], [first, clone]).deletes == [first, clone]
+
+
+class TestServiceCategoryIndex:
+    def test_compute_diff_reads_the_list_without_creating_the_marker(self) -> None:
+        client = MagicMock()
+        client.request.return_value = {
+            "rows": [{"name": n, "uuid": u} for n, u in _CATEGORIES.items()]
+        }
+        want = _rule("foo", categories=(_CAT_A,))
+        diff = FirewallRuleService(client).compute_diff(
+            [want], [_live_with(want, f"{_CAT_A},{_MARKER}")]
+        )
+        assert diff.is_empty
+        assert [c.args[1] for c in client.request.call_args_list] == [
+            "firewall/category/searchItem"
+        ]
+
+    def test_unreadable_list_leaves_categories_out(self) -> None:
+        client = MagicMock()
+        client.request.side_effect = APIError("boom", status_code=500)
+        want = _rule("foo", categories=(_CAT_B,))
+        assert FirewallRuleService(client).compute_diff([want], [_live_with(want, _CAT_A)]).is_empty
