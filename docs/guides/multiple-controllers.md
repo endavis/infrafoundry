@@ -180,7 +180,7 @@ A scheduled job on a controller without direnv:
 INFRAFOUNDRY_CONFIG_REPO=/srv/infra-config foundry infra drift detect --env prod
 ```
 
-The state database on PostgreSQL is backed up with the server's own tools, not `state backup`, which copies only the SQLite file:
+The state database on PostgreSQL is backed up with the server's own tools, not `state backup`, which backs up only a SQLite file and exits 1 on any other backend:
 
 ```bash
 pg_dump -h db.example.com -U infrafoundry infrafoundry > infrafoundry-state-$(date +%Y%m%d).sql

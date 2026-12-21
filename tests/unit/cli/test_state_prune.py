@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -252,17 +253,25 @@ def test_copy_state_db_never_overwrites(tmp_path: Path) -> None:
     from infrafoundry.cli.commands.state.state import copy_state_db
 
     src = tmp_path / "src.db"
-    src.write_bytes(b"one")
+    with sqlite3.connect(src) as conn:
+        conn.execute("CREATE TABLE t (v TEXT)")
+        conn.execute("INSERT INTO t VALUES ('one')")
     out = tmp_path / "out"
     out.mkdir()
     first = copy_state_db(src, out, "20260101_000000")
-    src.write_bytes(b"two")
+    with sqlite3.connect(src) as conn:
+        conn.execute("UPDATE t SET v = 'two'")
+    conn.close()
     second = copy_state_db(src, out, "20260101_000000")
+
+    def value(path: Path) -> str:
+        with closing(sqlite3.connect(path)) as db:
+            return str(db.execute("SELECT v FROM t").fetchone()[0])
 
     assert first != second
     assert second.name == "infrafoundry_state_20260101_000000-1.db"
-    assert first.read_bytes() == b"one"
-    assert second.read_bytes() == b"two"
+    assert value(first) == "one"
+    assert value(second) == "two"
 
 
 def test_default_backup_dir_is_next_to_state_db(
