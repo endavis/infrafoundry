@@ -1,5 +1,6 @@
 """CLI tests for ``infra apply --run-handler`` (#1974)."""
 
+from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
@@ -57,9 +58,19 @@ def test_selection_error_exits_2_with_message(orch: Mock) -> None:
 
 
 def test_preview_line_shown_before_confirmation(orch: Mock) -> None:
+    answers: list[bool] = []
+
+    def apply(*_args: object, approve: Any = None, **_kwargs: object) -> dict[str, Any]:
+        answers.append(bool(approve()))
+        return {}
+
+    orch.apply.side_effect = apply
     result = _invoke(orch, ["-p", "cluster1", "--run-handler", "setup"], input_="n\n")
-    assert "After the apply, runs handler(s): on_create:setup" in result.output
-    orch.apply.assert_not_called()
+    preview = "After the apply, runs handler(s): on_create:setup"
+    assert preview in result.output
+    # The line is shown ahead of the question, which is asked after the plan.
+    assert result.output.index(preview) < result.output.index("Do you want to continue?")
+    assert answers == [False]  # the orchestrator got a refusal, so it applies nothing
 
 
 def test_plain_package_apply_passes_no_run_handlers(orch: Mock) -> None:

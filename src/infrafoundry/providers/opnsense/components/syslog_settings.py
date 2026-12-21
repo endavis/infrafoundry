@@ -15,6 +15,7 @@ from typing import Any, ClassVar
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.types import ResourceOutcome
 
+from ..plan_details import Delta
 from ..services.syslog_settings import SyslogSettingsService
 from ._singleton import SingletonDiff, enforce_singleton
 from .base import BaseComponentManager
@@ -29,13 +30,15 @@ class SyslogSettingsManager(BaseComponentManager):
 
     def _drift(
         self, env_name: str, resources: list[ResourceConfig], provider_name: str
-    ) -> tuple[SyslogSettingsService, dict[str, Any], dict[str, str] | None]:
+    ) -> tuple[SyslogSettingsService, dict[str, Any], dict[str, str] | None, list[Delta]]:
         enforce_singleton(resources, "syslog.settings")
         service = SyslogSettingsService.from_environment(env_name, provider_name, self.config_dir)
         desired = service.build_desired(resources[0])
         general = service.live_general(service.get_settings())
-        diff = service.drift(service.extract_live(general, desired), desired)
-        return service, general, diff
+        live_fields = service.extract_live(general, desired)
+        diff = service.drift(live_fields, desired)
+        deltas = service.deltas(live_fields, desired) if diff else []
+        return service, general, diff, deltas
 
     def plan(
         self,
@@ -47,8 +50,8 @@ class SyslogSettingsManager(BaseComponentManager):
     ) -> SingletonDiff:
         """Compute the singleton diff for the declared fields."""
         del add_only
-        _, _, diff = self._drift(env_name, resources, provider_name)
-        return SingletonDiff(diff)
+        _, _, diff, deltas = self._drift(env_name, resources, provider_name)
+        return SingletonDiff(diff, deltas=deltas)
 
     def apply(
         self,
@@ -64,7 +67,7 @@ class SyslogSettingsManager(BaseComponentManager):
         Reconfigure is not called here; the ``syslog_reconfigure`` hook fires.
         """
         del auto_approve, add_only
-        service, general, diff = self._drift(env_name, resources, provider_name)
+        service, general, diff, _ = self._drift(env_name, resources, provider_name)
         outcomes: list[ResourceOutcome] = []
         if diff is not None:
             logger.info("syslog.settings: updating fields %s", sorted(diff))

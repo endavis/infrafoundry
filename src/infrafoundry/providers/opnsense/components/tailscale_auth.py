@@ -20,6 +20,7 @@ from infrafoundry.core.exceptions import APIError
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.types import ResourceOutcome
 
+from ..plan_details import make_delta
 from ..services.tailscale_auth import (
     MINT_PLACEHOLDER,
     MintSpec,
@@ -128,12 +129,18 @@ class TailscaleAuthManager(BaseComponentManager):
             shown = redacted(desired) if drift else {}
             if not running:
                 shown = {**redacted(desired), "pre_auth_key": MINT_PLACEHOLDER}
-            return SingletonDiff(shown or None)
+            return SingletonDiff(
+                shown or None, deltas=[make_delta(key, None, None) for key in drift]
+            )
         warnings: list[str] = []
         if "pre_auth_key" in desired and not update_key and key_unreadable(live):
             warnings.append(KEY_WRITE_ONLY_WARNING)
         changed = service.changed_fields(live, desired, update_key)
-        return SingletonDiff(redacted(desired) if changed else None, warnings=warnings or None)
+        return SingletonDiff(
+            redacted(desired) if changed else None,
+            warnings=warnings or None,
+            deltas=[make_delta(key, None, None) for key in changed],
+        )
 
     def apply(
         self,

@@ -189,7 +189,12 @@ def apply(
             except HandlerSelectionError as exc:
                 raise click.UsageError(f"--run-handler: {exc}") from exc
 
-        # If not auto-approve, ask for confirmation at InfraFoundry level
+        # Without --auto-approve the heading prints first, then the plan runs and prints, and
+        # only then is the question asked, so the operator sees the plan before approving
+        # (#2080). The orchestrator asks it with the environment lock held, always, also
+        # when nothing was planned. The apply compares with the live state again, so a
+        # change made while the question waits can change what is applied.
+        declined = False
         if not auto_approve:
             if package_name:
                 resource_desc = f" (package: {package_name})"
@@ -205,12 +210,13 @@ def apply(
                 labels = ", ".join(h.label for h in run_handlers)
                 console.warning(f"After the apply, runs handler(s): {labels}")
 
-            if not click.confirm("Do you want to continue?", default=False):
-                console.warning("Apply cancelled.")
-                return
-
-            # User confirmed, so pass auto_approve=True to Terraform
-            auto_approve = True
+        def approve() -> bool:
+            """Ask after the plan has printed; False cancels the apply."""
+            nonlocal declined
+            if click.confirm("Do you want to continue?", default=False):
+                return True
+            declined = True
+            return False
 
         extra: dict[str, Any] = {}
         if strict:
@@ -219,6 +225,8 @@ def apply(
             extra["run_handlers"] = run_handlers
         if enforce_policies:
             extra["enforce_policies"] = True
+        if not auto_approve:
+            extra["approve"] = approve
 
         with OperationTimer() as timer, connect_addresses(overrides):
             orchestrator.apply(
@@ -235,4 +243,7 @@ def apply(
                 **extra,
             )
 
+    if declined:
+        console.warning("Apply cancelled.")
+        return
     console.success(f"Apply complete! ({timer.elapsed_str})")

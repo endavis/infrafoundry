@@ -14,11 +14,12 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, override
 
 from infrafoundry.core.provider import ResourceConfig
 
 from .. import endpoints
+from ..plan_details import Delta, DescribesChanges, make_delta
 from .base import BaseService, raise_on_failed_write
 from .system_users import LiveUser, row_to_live, search_rows
 
@@ -82,7 +83,7 @@ class LiveGroup:
 
 
 @dataclass
-class Diff:
+class Diff(DescribesChanges):
     """Result of comparing desired groups to live groups.
 
     ``members`` maps a group name to its resolved member uids; apply writes them.
@@ -94,11 +95,19 @@ class Diff:
     unmanaged: list[LiveGroup] = field(default_factory=list)
     locked: list[tuple[GroupConfig, LiveGroup | None]] = field(default_factory=list)
     members: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    pending: set[str] = field(default_factory=set, repr=False)
 
     @property
     def is_empty(self) -> bool:
         """Return True if there is nothing to add, update or delete."""
         return not (self.adds or self.updates or self.deletes)
+
+    @override
+    def _update_deltas(self, have: Any, want: Any) -> list[Delta]:
+        """List the changed fields and membership of an update."""
+        return field_deltas(
+            have, want, self.members.get(want.diff_key), want.diff_key in self.pending
+        )
 
 
 def _uid_sort(uid: str) -> tuple[int, str]:
@@ -113,22 +122,37 @@ def _member_set(value: Any) -> frozenset[str]:
     return frozenset(m.strip() for m in str(value).split(",") if m.strip())
 
 
-def _needs_update(
+def field_deltas(
     have: LiveGroup, want: GroupConfig, members: Sequence[str] | None, pending: bool
-) -> bool:
-    """Return True if a field the operator set, or the membership, differs."""
+) -> list[Delta]:
+    """Return the fields, or the membership, that differ from the live group."""
+    deltas: list[Delta] = []
     for key, value in want.fields:
         live_value = have.raw.get(key)
         if key == "priv":
             if _member_set(value) != _member_set(live_value):
-                return True
+                deltas.append(
+                    make_delta(key, sorted(_member_set(live_value)), sorted(_member_set(value)))
+                )
         elif value != ("" if live_value is None else str(live_value)):
-            return True
+            deltas.append(make_delta(key, "" if live_value is None else str(live_value), value))
     if want.member_refs is None:
-        return False
+        return deltas
+    live_members = _member_set(have.raw.get("member"))
     if pending:
-        return True
-    return members is not None and frozenset(members) != _member_set(have.raw.get("member"))
+        deltas.append(
+            make_delta("member", sorted(live_members), sorted(members or ()) if members else None)
+        )
+    elif members is not None and frozenset(members) != live_members:
+        deltas.append(make_delta("member", sorted(live_members), sorted(members)))
+    return deltas
+
+
+def _needs_update(
+    have: LiveGroup, want: GroupConfig, members: Sequence[str] | None, pending: bool
+) -> bool:
+    """Return True if a field the operator set, or the membership, differs."""
+    return bool(field_deltas(have, want, members, pending))
 
 
 def compute_diff(
@@ -158,7 +182,7 @@ def compute_diff(
     desired_by_key = {g.diff_key: g for g in desired}
     current_by_key = {g.diff_key: g for g in current}
     locked_keys = {g.diff_key for g in desired if g.lock}
-    diff = Diff()
+    diff = Diff(pending=set(pending))
 
     for key, want in desired_by_key.items():
         have = current_by_key.get(key)

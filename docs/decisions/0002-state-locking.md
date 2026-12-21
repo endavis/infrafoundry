@@ -26,7 +26,7 @@ We need a correctness primitive that:
 - Leaves `plan` unlocked (CI plan jobs should never queue behind an apply).
 - Offers an audited escape hatch for emergencies.
 
-Addresses #246. One holder at a time: #2046 (part of #2008).
+Addresses #246. One holder at a time: #2046 (part of #2008). Held through the confirmation: #2080.
 
 ## Decision
 
@@ -46,6 +46,8 @@ Management surface:
 - `foundry infra unlock --env <name> --force` force-releases (with confirm prompt unless `--yes`).
 - `foundry infra unlock --list` shows all current locks.
 - `INFRAFOUNDRY_SKIP_LOCK=1` environment variable bypasses locking entirely, with a loud warning. Used only in emergencies when the state DB is inaccessible.
+
+`infra apply` holds the lock from its plan through the confirmation question to the apply (#2080), because it plans first, shows the plan, and then asks (see ADR-0023). A refusal, Ctrl-C or end of input at the question releases the lock like any other exit, and nothing is applied. This is the order `infra rollback to` already used. The standalone `plan` command stays unlocked.
 
 `plan` is intentionally **not** locked - it only reads state and generates files, so running it in parallel with an active apply on the same env is safe and useful.
 

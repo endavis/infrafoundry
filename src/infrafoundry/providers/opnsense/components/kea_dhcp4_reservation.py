@@ -59,6 +59,7 @@ from infrafoundry.core.exceptions import ReferenceValidationError
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.types import ResourceOutcome
 
+from ..plan_details import Delta, KeaDescribes, field_differences
 from ..services.kea_dhcp import (
     KeaDHCPService,
     _build_desired_reservation4_fields,
@@ -71,7 +72,7 @@ from .base import BaseComponentManager
 logger = logging.getLogger(__name__)
 
 
-class _Diff:
+class _Diff(KeaDescribes):
     """Add/update/delete plan for DHCPv4 reservations.
 
     Same shape as :class:`.kea_dhcp4_subnet._Diff` so the runner's
@@ -88,6 +89,7 @@ class _Diff:
         deletes: list[tuple[str, str]] | None = None,
         unmanaged: list[tuple[str, str]] | None = None,
         unresolved_managed: set[str] | None = None,
+        update_deltas: dict[str, list[Delta]] | None = None,
     ) -> None:
         self.adds: list[dict[str, Any]] = adds or []
         self.updates: list[tuple[str, dict[str, Any]]] = updates or []
@@ -96,6 +98,8 @@ class _Diff:
         # Managed names whose key could not be resolved; the runner keeps them managed.
         self.unresolved_managed: set[str] = unresolved_managed or set()
         self.locked: list[Any] = []
+        # Changed fields of each update, by uuid, for the plan details (#2080).
+        self.update_deltas: dict[str, list[Delta]] = update_deltas or {}
 
     @property
     def is_empty(self) -> bool:
@@ -454,6 +458,7 @@ class KeaDHCPv4ReservationManager(BaseComponentManager):
 
         adds: list[dict[str, Any]] = []
         updates: list[tuple[str, dict[str, Any]]] = []
+        update_deltas: dict[str, list[Delta]] = {}
         seen_keys: set[tuple[str, str]] = set()
 
         for resource in resources:
@@ -480,6 +485,7 @@ class KeaDHCPv4ReservationManager(BaseComponentManager):
                 current_fields = _extract_reservation4_fields(current)
                 desired_fields = _build_desired_reservation4_fields(reservation_data)
                 if current_fields != desired_fields:
+                    update_deltas[existing_uuid] = field_differences(current_fields, desired_fields)
                     _log_field_diff(
                         f"DHCPv4 reservation {resource.name}",
                         current_fields,
@@ -538,6 +544,7 @@ class KeaDHCPv4ReservationManager(BaseComponentManager):
             deletes=deletes,
             unmanaged=unmanaged,
             unresolved_managed=unresolved,
+            update_deltas=update_deltas,
         )
 
 

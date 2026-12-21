@@ -34,12 +34,13 @@ import binascii
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, override
 
 from infrafoundry.core.exceptions import ReferenceValidationError
 from infrafoundry.core.provider import ResourceConfig
 
 from .. import endpoints
+from ..plan_details import Delta, DescribesChanges, make_delta
 from ._identity import OpnsenseDriftError
 from .base import BaseService, raise_on_failed_write
 
@@ -234,7 +235,7 @@ class LiveTrustObject:
 
 
 @dataclass
-class Diff[C: (TrustCaConfig, TrustCertConfig)]:
+class Diff[C: (TrustCaConfig, TrustCertConfig)](DescribesChanges):
     """Result of comparing desired YAML state to live state.
 
     ``blocked`` holds managed live objects that would be deleted but must stay
@@ -249,11 +250,27 @@ class Diff[C: (TrustCaConfig, TrustCertConfig)]:
     locked: list[tuple[C, LiveTrustObject | None]] = field(default_factory=list)
     blocked: list[tuple[LiveTrustObject, str]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    ca_refids: Mapping[str, str] = field(default_factory=dict, repr=False)
 
     @property
     def is_empty(self) -> bool:
         """Return True if there are no add/update/delete operations to apply."""
         return not (self.adds or self.updates or self.deletes)
+
+    @override
+    def _update_deltas(self, have: Any, want: Any) -> list[Delta]:
+        """List the changed fields of an update."""
+        return field_deltas(have, want, self.ca_refids)
+
+    @override
+    def _want_name(self, want: Any) -> Any:
+        """Name a desired object by its description, the identity on the box."""
+        return want.diff_key
+
+    @override
+    def _have_name(self, have: Any) -> Any:
+        """Name a live object by its description."""
+        return have.diff_key
 
 
 # ---------------------------------------------------------------------------
@@ -355,7 +372,7 @@ def compute_diff[C: (TrustCaConfig, TrustCertConfig)](
     locked_keys = {c.diff_key for c in desired if c.lock}
     refids = ca_refids or {}
 
-    diff: Diff[C] = Diff()
+    diff: Diff[C] = Diff(ca_refids=refids)
     for key, want in desired_by_key.items():
         have = current_by_key.get(key)
         if want.lock:
@@ -392,23 +409,32 @@ def _delete_block_reason(live: LiveTrustObject, kind: TrustKind) -> str:
     return ""
 
 
-def _needs_update(have: LiveTrustObject, want: TrustConfig, ca_refids: Mapping[str, str]) -> bool:
-    """Return True if the live object differs from the desired one.
+def field_deltas(
+    have: LiveTrustObject, want: TrustConfig, ca_refids: Mapping[str, str]
+) -> list[Delta]:
+    """List the fields that differ between the live object and the desired one.
 
     ``crt`` always compares. ``prv`` and ``csr`` compare only when both sides
     are non-empty, because the box may not return them. ``type`` is not compared.
+    PEM material never goes into a delta: the deltas name the field only.
     """
+    deltas: list[Delta] = []
     if normalize_pem(have.crt) != normalize_pem(want.crt):
-        return True
+        deltas.append(make_delta("crt", None, None))
     if want.prv and have.prv and normalize_pem(have.prv) != normalize_pem(want.prv):
-        return True
+        deltas.append(make_delta("prv", None, None))
     if isinstance(want, TrustCertConfig):
         if want.csr and have.csr and normalize_pem(have.csr) != normalize_pem(want.csr):
-            return True
+            deltas.append(make_delta("csr", None, None))
         wanted_caref = ca_refids.get(want.ca_ref, "") if want.ca_ref else ""
         if wanted_caref and have.caref != wanted_caref:
-            return True
-    return False
+            deltas.append(make_delta("ca_ref", have.caref, wanted_caref))
+    return deltas
+
+
+def _needs_update(have: LiveTrustObject, want: TrustConfig, ca_refids: Mapping[str, str]) -> bool:
+    """Return True if the live object differs from the desired one."""
+    return bool(field_deltas(have, want, ca_refids))
 
 
 # ---------------------------------------------------------------------------

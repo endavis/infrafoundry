@@ -45,6 +45,7 @@ from typing import Any, ClassVar
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.types import ResourceOutcome
 
+from ..plan_details import Delta, KeaDescribes, field_differences
 from ..services.kea_dhcp import (
     KeaDHCPService,
     _build_desired_subnet_fields,
@@ -61,7 +62,7 @@ from .kea_dhcp6_reservation import _build_subnet_name_to_cidr, reservations_kept
 logger = logging.getLogger(__name__)
 
 
-class _Diff:
+class _Diff(KeaDescribes):
     """Add/update/delete plan for DHCPv6 subnets.
 
     Lightweight container shaped after the other direct-API services'
@@ -82,6 +83,7 @@ class _Diff:
         unmanaged: list[tuple[str, str]] | None = None,
         blocked: list[tuple[str, str, list[str]]] | None = None,
         warnings: list[str] | None = None,
+        update_deltas: dict[str, list[Delta]] | None = None,
     ) -> None:
         self.adds: list[dict[str, Any]] = adds or []
         self.updates: list[tuple[str, dict[str, Any]]] = updates or []
@@ -92,6 +94,8 @@ class _Diff:
         self.blocked: list[tuple[str, str, list[str]]] = blocked or []
         self.warnings: list[str] = warnings or []
         self.locked: list[Any] = []
+        # Changed fields of each update, by uuid, for the plan details (#2080).
+        self.update_deltas: dict[str, list[Delta]] = update_deltas or {}
 
     @property
     def is_empty(self) -> bool:
@@ -431,6 +435,7 @@ class KeaDHCPv6SubnetManager(BaseComponentManager):
 
         adds: list[dict[str, Any]] = []
         updates: list[tuple[str, dict[str, Any]]] = []
+        update_deltas: dict[str, list[Delta]] = {}
         seen_subnets: set[str] = set()
 
         for resource in resources:
@@ -451,6 +456,7 @@ class KeaDHCPv6SubnetManager(BaseComponentManager):
                     returned_fields=set(current.get("subnet6") or {}),
                 )
                 if current_fields != desired_fields:
+                    update_deltas[existing_uuid] = field_differences(current_fields, desired_fields)
                     _log_field_diff(
                         f"DHCPv6 subnet {resource.name}", current_fields, desired_fields
                     )
@@ -503,6 +509,7 @@ class KeaDHCPv6SubnetManager(BaseComponentManager):
             unmanaged=unmanaged,
             blocked=blocked,
             warnings=warnings,
+            update_deltas=update_deltas,
         )
 
 

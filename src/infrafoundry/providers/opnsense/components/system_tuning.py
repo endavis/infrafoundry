@@ -12,9 +12,11 @@ from __future__ import annotations
 from typing import Any, ClassVar
 
 from infrafoundry.core.exceptions import InvalidConfigurationError
+from infrafoundry.core.plan_details import ResourceChange, safe_name
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.types import ResourceOutcome
 
+from ..plan_details import Delta, compare, safe_changes
 from ..services.system_tuning import SystemTuningService
 from ._singleton import enforce_singleton
 from .base import BaseComponentManager
@@ -23,10 +25,16 @@ from .base import BaseComponentManager
 class _TuningDiff:
     """Plan-shape diff with the same surface as ``SingletonDiff``."""
 
-    def __init__(self, adds: list[dict[str, Any]], updates: list[dict[str, Any]]) -> None:
-        """Initialize with per-tunable adds and updates."""
+    def __init__(
+        self,
+        adds: list[dict[str, Any]],
+        updates: list[dict[str, Any]],
+        live: dict[str, dict[str, str]] | None = None,
+    ) -> None:
+        """Initialize with per-tunable adds and updates and the live tunables by name."""
         self.adds = adds
         self.updates = updates
+        self.live: dict[str, dict[str, str]] = live or {}
         self.deletes: list[Any] = []
         self.locked: list[Any] = []
 
@@ -34,6 +42,26 @@ class _TuningDiff:
     def is_empty(self) -> bool:
         """Return True when there is nothing to add or update."""
         return not self.adds and not self.updates
+
+    def describe_changes(self, type_name: str) -> list[ResourceChange]:
+        """List the tunables to add and the fields of the ones to update (#2080)."""
+        changes = [
+            ResourceChange("add", safe_name(entry.get("tunable"), f"{type_name} #{index}"))
+            for index, entry in enumerate(self.adds, start=1)
+        ]
+        for index, entry in enumerate(self.updates, start=1):
+            current = self.live.get(str(entry.get("tunable")), {})
+            deltas: list[Delta] = []
+            compare(deltas, "value", current.get("value"), entry.get("value"))
+            compare(deltas, "descr", current.get("descr"), entry.get("descr"))
+            changes.append(
+                ResourceChange(
+                    "update",
+                    safe_name(entry.get("tunable"), f"{type_name} #{index}"),
+                    safe_changes(type_name, deltas),
+                )
+            )
+        return changes
 
 
 class SystemTuningManager(BaseComponentManager):
@@ -45,7 +73,7 @@ class SystemTuningManager(BaseComponentManager):
 
     def _changes(
         self, env_name: str, resources: list[ResourceConfig], provider_name: str
-    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, dict[str, str]]]:
         enforce_singleton(resources, "system.tuning")
         service = SystemTuningService.from_environment(env_name, provider_name, self.config_dir)
         desired = service.build_desired_tunables(resources[0])
@@ -56,7 +84,8 @@ class SystemTuningManager(BaseComponentManager):
                 f"system.tuning lists tunable(s) more than once: {', '.join(duplicates)}"
             )
         live = service.extract_live_tunables(service.get_tunables())
-        return service.compute_changes(desired, live)
+        adds, updates = service.compute_changes(desired, live)
+        return adds, updates, live
 
     def plan(
         self,
@@ -68,8 +97,8 @@ class SystemTuningManager(BaseComponentManager):
     ) -> _TuningDiff:
         """Compute per-tunable adds and updates; live-only tunables are ignored."""
         del add_only
-        adds, updates = self._changes(env_name, resources, provider_name)
-        return _TuningDiff(adds, updates)
+        adds, updates, live = self._changes(env_name, resources, provider_name)
+        return _TuningDiff(adds, updates, live)
 
     def apply(
         self,
@@ -86,7 +115,7 @@ class SystemTuningManager(BaseComponentManager):
         finalization hook fires once when anything changed.
         """
         del auto_approve, add_only
-        adds, updates = self._changes(env_name, resources, provider_name)
+        adds, updates, _live = self._changes(env_name, resources, provider_name)
         service = SystemTuningService.from_environment(env_name, provider_name, self.config_dir)
         outcomes: list[ResourceOutcome] = []
         for entry in adds:

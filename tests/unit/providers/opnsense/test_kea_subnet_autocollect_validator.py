@@ -57,7 +57,10 @@ def test_all_keys_named_in_order() -> None:
 
 
 def test_auto_collect_false_no_warning() -> None:
-    assert _warnings(_subnet(auto_collect=False, dns_servers=["198.51.100.53"])) == []
+    # With routers set the entry keeps its gateway, and auto_collect: false gives no
+    # auto-collect warning for the explicit options (#2080 added the routers check).
+    res = _subnet(auto_collect=False, dns_servers=["198.51.100.53"], routers=["192.0.2.1"])
+    assert _warnings(res) == []
 
 
 def test_auto_collect_absent_no_warning() -> None:
@@ -92,3 +95,26 @@ def test_two_subnets_two_warnings() -> None:
     warnings = _warnings(a, b)
     assert len(warnings) == 2
     assert len({w.check_name for w in warnings}) == 2
+
+
+def test_auto_collect_false_without_routers_warns() -> None:
+    """An ``auto_collect: false`` entry without ``routers`` clears the live router (#2080)."""
+    warnings = _warnings(_subnet(auto_collect=False, dns_servers=["198.51.100.53"]))
+    assert len(warnings) == 1
+    assert "lan" in warnings[0].message
+    assert "192.0.2.0/24" in warnings[0].message
+    assert "routers" in warnings[0].message
+    assert "auto_collect: true" in warnings[0].message
+
+
+def test_auto_collect_false_with_empty_routers_is_deliberate() -> None:
+    assert _warnings(_subnet(auto_collect=False, routers=[])) == []
+
+
+def test_auto_collect_unset_or_true_without_routers_does_not_warn() -> None:
+    assert _warnings(_subnet()) == []
+    assert _warnings(_subnet(auto_collect=True)) == []
+
+
+def test_routers_warning_is_for_dhcp4_subnets_only() -> None:
+    assert _warnings(_subnet(type_="kea.dhcp6.subnets", auto_collect=False)) == []

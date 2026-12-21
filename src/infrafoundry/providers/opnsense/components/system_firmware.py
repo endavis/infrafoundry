@@ -40,6 +40,7 @@ from infrafoundry.core.exceptions import APIError
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.types import ResourceOutcome
 
+from ..plan_details import make_delta, mapping_deltas
 from ..services.system_firmware import PendingUpdate, SystemFirmwareService
 from ._singleton import SingletonDiff, enforce_singleton
 from .base import BaseComponentManager
@@ -143,10 +144,20 @@ class SystemFirmwareManager(BaseComponentManager):
         desired_settings = service.build_desired_firmware_settings_fields(resources[0])
         settings_diff = service.settings_drift(live_settings, desired_settings)
 
+        deltas = (
+            mapping_deltas(
+                {key: live_settings.get(key, "") for key in desired_settings}, desired_settings
+            )
+            if settings_diff is not None
+            else []
+        )
+        if pending is not None:
+            deltas.insert(0, make_delta("version", pending.from_version, pending.to_version))
         diff = SingletonDiff(
             {"settings": settings_diff} if settings_diff is not None else None,
             adds=[{"plugin": name} for name in install_missing],
             warnings=warnings,
+            deltas=deltas,
         )
         if pending is not None:
             diff.updates.insert(

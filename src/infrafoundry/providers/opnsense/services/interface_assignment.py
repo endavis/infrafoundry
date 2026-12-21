@@ -43,12 +43,13 @@ import ipaddress
 import logging
 import re
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, override
 
 from infrafoundry.core.exceptions import APIError
 from infrafoundry.core.provider import ResourceConfig
 
 from .. import endpoints
+from ..plan_details import Delta, DescribesChanges, compare, make_delta
 from ._nested_emit import emit_nested_list_yaml
 from .base import BaseService
 
@@ -216,7 +217,7 @@ class InterfaceAssignmentConfig:
 
 
 @dataclass
-class Diff:
+class Diff(DescribesChanges):
     """Result of comparing desired YAML state to live OPNsense state.
 
     Attributes:
@@ -256,6 +257,16 @@ class Diff:
     def is_empty(self) -> bool:
         """Return ``True`` if there are no add/update/delete operations to apply."""
         return not (self.adds or self.updates or self.deletes)
+
+    @override
+    def _update_deltas(self, have: Any, want: Any) -> list[Delta]:
+        """List the changed fields of an update."""
+        return field_deltas(have, want)
+
+    @override
+    def _have_name(self, have: Any) -> Any:
+        """Name a live assignment by its logical interface."""
+        return have.identifier
 
     @property
     def cutover_note(self) -> str | None:
@@ -707,8 +718,8 @@ def _looks_like_mode_keyword(value: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def _needs_update(have: LiveInterfaceAssignment, want: InterfaceAssignmentConfig) -> bool:
-    """Return ``True`` if a live assignment differs enough from desired to setItem.
+def field_deltas(have: LiveInterfaceAssignment, want: InterfaceAssignmentConfig) -> list[Delta]:
+    """List the fields where a live assignment differs enough from desired to setItem.
 
     Compares typed-vs-typed values on the fields the controller can write.
     Device, description and the enabled flag are compared; an unknown live enabled
@@ -722,33 +733,61 @@ def _needs_update(have: LiveInterfaceAssignment, want: InterfaceAssignmentConfig
         want: Desired-state config from YAML.
 
     Returns:
-        ``True`` if the live row differs from ``want`` on any controller-writable
-        field the config manages.
+        One delta per controller-writable field the config manages that differs.
 
     Raises:
         ValueError: If a managed stack's live mode is unmapped (operator must
             add support explicitly).
     """
-    if have.device != want.device or have.description != want.description:
-        return True
+    deltas: list[Delta] = []
+    compare(deltas, "device", have.device, want.device)
+    compare(deltas, "description", have.description, want.description)
 
-    if have.enabled is not None and have.enabled != want.enabled:
-        return True
+    if have.enabled is not None:
+        compare(deltas, "enabled", have.enabled, want.enabled)
 
-    if want.spoof_mac is not None and _project_live_spoof_mac(have) != want.spoof_mac:
-        return True
+    if want.spoof_mac is not None:
+        compare(deltas, "spoof_mac", _project_live_spoof_mac(have), want.spoof_mac)
 
+    # An unmapped live mode raises only when nothing earlier differed, as before: a plan
+    # that already has a change to make never needed the projection.
     if want.ipv4_type is not None:
-        v4 = _project_live_ipv4(have)
-        if v4 != (want.ipv4_type, want.ipv4_address, want.ipv4_subnet):
-            return True
+        try:
+            v4 = _project_live_ipv4(have)
+        except ValueError:
+            if not deltas:
+                raise
+            deltas.append(make_delta("ipv4_type", None, None))
+        else:
+            wanted4 = (want.ipv4_type, want.ipv4_address, want.ipv4_subnet)
+            for name, old, new in zip(
+                ("ipv4_type", "ipv4_address", "ipv4_subnet"), v4, wanted4, strict=True
+            ):
+                compare(deltas, name, old, new)
 
     if want.ipv6_type is not None:
-        v6 = _project_live_ipv6(have)
-        if v6 != (want.ipv6_type, want.ipv6_address, want.ipv6_subnet, want.ipv6_track):
-            return True
+        try:
+            v6 = _project_live_ipv6(have)
+        except ValueError:
+            if not deltas:
+                raise
+            deltas.append(make_delta("ipv6_type", None, None))
+        else:
+            wanted6 = (want.ipv6_type, want.ipv6_address, want.ipv6_subnet, want.ipv6_track)
+            for name, old, new in zip(
+                ("ipv6_type", "ipv6_address", "ipv6_subnet", "ipv6_track"),
+                v6,
+                wanted6,
+                strict=True,
+            ):
+                compare(deltas, name, old, new)
 
-    return False
+    return deltas
+
+
+def _needs_update(have: LiveInterfaceAssignment, want: InterfaceAssignmentConfig) -> bool:
+    """Return ``True`` if a live assignment differs enough from desired to setItem."""
+    return bool(field_deltas(have, want))
 
 
 def _address_only_family(

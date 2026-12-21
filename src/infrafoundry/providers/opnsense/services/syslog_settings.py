@@ -32,6 +32,7 @@ from infrafoundry.core.exceptions import APIError, InvalidConfigurationError
 from infrafoundry.core.provider import ResourceConfig
 
 from .. import endpoints
+from ..plan_details import Delta, mapping_deltas
 from ._nested_emit import emit_nested_singleton_yaml
 from .base import BaseService, raise_on_failed_write
 
@@ -172,10 +173,11 @@ class SyslogSettingsService(BaseService):
 
     def drift(self, live: dict[str, str], desired: dict[str, str]) -> dict[str, str] | None:
         """Compare declared keys; return ``desired`` on any difference."""
-        for key, value in desired.items():
-            if live.get(key) != value:
-                return desired
-        return None
+        return desired if self.deltas(live, desired) else None
+
+    def deltas(self, live: dict[str, str], desired: dict[str, str]) -> list[Delta]:
+        """List the declared keys whose live value differs (the plan details, #2080)."""
+        return mapping_deltas(live, desired)
 
     def build_set_payload(self, general: dict[str, Any], desired: dict[str, str]) -> dict[str, Any]:
         """Build the write body: the whole flattened live ``general`` with declared fields set.

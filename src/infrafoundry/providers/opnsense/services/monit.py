@@ -53,7 +53,7 @@ import logging
 import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, ClassVar
+from typing import Any, ClassVar, override
 
 from infrafoundry.core.exceptions import (
     APIError,
@@ -63,6 +63,7 @@ from infrafoundry.core.exceptions import (
 from infrafoundry.core.provider import ResourceConfig
 
 from .. import endpoints
+from ..plan_details import Delta, DescribesChanges, make_delta
 from ._identity import OpnsenseDriftError
 from ._nested_emit import emit_nested_list_yaml
 from .acmeclient import (
@@ -483,7 +484,7 @@ class LiveMonitItem:
 
 
 @dataclass
-class Diff:
+class Diff(DescribesChanges):
     """Result of comparing desired monit rows to live ones.
 
     ``blocked`` holds managed live rows whose delete would break a reference from a
@@ -498,11 +499,27 @@ class Diff:
     matched: list[tuple[LiveMonitItem, MonitItemConfig]] = field(default_factory=list)
     blocked: list[tuple[LiveMonitItem, str]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    ref_uuids: Mapping[tuple[str, str], str] = field(default_factory=dict, repr=False)
 
     @property
     def is_empty(self) -> bool:
         """Return True if there is nothing to add, update or delete."""
         return not (self.adds or self.updates or self.deletes)
+
+    @override
+    def _update_deltas(self, have: Any, want: Any) -> list[Delta]:
+        """List the changed fields of an update."""
+        return field_deltas(have, want, self.ref_uuids)
+
+    @override
+    def _want_name(self, want: Any) -> Any:
+        """Name a desired row by its wire identity."""
+        return want.diff_key
+
+    @override
+    def _have_name(self, have: Any) -> Any:
+        """Name a live row by its wire identity."""
+        return have.diff_key
 
 
 # ---------------------------------------------------------------------------
@@ -515,6 +532,42 @@ def _live_value(have: LiveMonitItem, wire: str, kind: str) -> str:
     if kind == BOOL:
         return "1" if flat == "1" else "0"
     return flat
+
+
+def field_deltas(
+    have: LiveMonitItem,
+    want: MonitItemConfig,
+    ref_uuids: Mapping[tuple[str, str], str] | None = None,
+) -> list[Delta]:
+    """Return the fields whose live value differs from the desired one.
+
+    Args:
+        have: Live row.
+        want: Desired row.
+        ref_uuids: ``(sub, handle)`` -> live UUID. A reference with no entry is pending
+            and counts as changed.
+
+    Returns:
+        One delta per differing wire key; a reference carries no values (live UUIDs).
+    """
+    known = ref_uuids or {}
+    deltas: list[Delta] = []
+    for wire, value, kind in want.fields:
+        live = _live_value(have, wire, kind)
+        if kind == LIST:
+            old_set, new_set = frozenset(_split(live)), frozenset(_split(value))
+            if old_set != new_set:
+                deltas.append(make_delta(wire, sorted(old_set), sorted(new_set)))
+        elif live != value:
+            deltas.append(make_delta(wire, live, value))
+    for wire, sub, handles in want.refs:
+        resolved = [known[(sub, h)] for h in handles if (sub, h) in known]
+        if len(resolved) != len(handles):
+            deltas.append(make_delta(wire, None, None))
+            continue
+        if frozenset(_split(flatten_option(have.raw.get(wire)))) != frozenset(resolved):
+            deltas.append(make_delta(wire, None, None))
+    return deltas
 
 
 def changed_fields(
@@ -533,23 +586,7 @@ def changed_fields(
     Returns:
         Field names only, never values.
     """
-    known = ref_uuids or {}
-    changed: list[str] = []
-    for wire, value, kind in want.fields:
-        live = _live_value(have, wire, kind)
-        if kind == LIST:
-            if frozenset(_split(live)) != frozenset(_split(value)):
-                changed.append(wire)
-        elif live != value:
-            changed.append(wire)
-    for wire, sub, handles in want.refs:
-        resolved = [known[(sub, h)] for h in handles if (sub, h) in known]
-        if len(resolved) != len(handles):
-            changed.append(wire)
-            continue
-        if frozenset(_split(flatten_option(have.raw.get(wire)))) != frozenset(resolved):
-            changed.append(wire)
-    return changed
+    return [d.field for d in field_deltas(have, want, ref_uuids)]
 
 
 def compute_diff(
@@ -589,7 +626,7 @@ def compute_diff(
     desired_by_key = {c.diff_key: c for c in desired}
     locked_keys = {c.diff_key for c in desired if c.lock}
 
-    diff = Diff()
+    diff = Diff(ref_uuids=ref_uuids or {})
     for key, want in desired_by_key.items():
         have = live_by_key.get(key)
         if want.lock:

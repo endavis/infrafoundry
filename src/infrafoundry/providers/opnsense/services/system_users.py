@@ -42,11 +42,12 @@ import binascii
 import logging
 import re
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, override
 
 from infrafoundry.core.provider import ResourceConfig
 
 from .. import endpoints
+from ..plan_details import Delta, DescribesChanges, make_delta
 from .base import BaseService, raise_on_failed_write
 
 logger = logging.getLogger(__name__)
@@ -153,7 +154,7 @@ class LiveUser:
 
 
 @dataclass
-class Diff:
+class Diff(DescribesChanges):
     """Result of comparing desired users to live users."""
 
     adds: list[UserConfig] = field(default_factory=list)
@@ -167,6 +168,41 @@ class Diff:
         """Return True if there is nothing to add, update or delete."""
         return not (self.adds or self.updates or self.deletes)
 
+    @override
+    def _update_deltas(self, have: Any, want: Any) -> list[Delta]:
+        """List the changed fields of an update."""
+        return field_deltas(have, want)
+
+
+def field_deltas(have: LiveUser, want: UserConfig) -> list[Delta]:
+    """Return the fields whose live value differs from the desired one.
+
+    Args:
+        have: Live user.
+        want: Desired user.
+
+    Returns:
+        One delta per differing field. Secret fields carry no values. ``password`` appears
+        only when ``update_password`` is set and a password was supplied: the live value
+        is write-only, so it is never compared.
+    """
+    deltas: list[Delta] = []
+    for key, value in want.fields:
+        live_value = _normalize(have.raw.get(key))
+        if key == "priv":
+            if _priv_set(value) != _priv_set(live_value):
+                deltas.append(
+                    make_delta(key, sorted(_priv_set(live_value)), sorted(_priv_set(value)))
+                )
+        elif key == "authorizedkeys":
+            if _normalize_keys(value) != _normalize_keys(_decode_authorizedkeys(live_value)):
+                deltas.append(make_delta(key, None, None))
+        elif value != live_value:
+            deltas.append(make_delta(key, live_value, value))
+    if want.update_password and want.password:
+        deltas.append(make_delta("password", None, None))
+    return deltas
+
 
 def changed_fields(have: LiveUser, want: UserConfig) -> list[str]:
     """Return the wire keys whose live value differs from the desired one.
@@ -176,24 +212,9 @@ def changed_fields(have: LiveUser, want: UserConfig) -> list[str]:
         want: Desired user.
 
     Returns:
-        Field names only, never values (some are secrets). ``password`` appears only
-        when ``update_password`` is set and a password was supplied: the live value
-        is write-only, so it is never compared.
+        Field names only, never values (some are secrets).
     """
-    changed: list[str] = []
-    for key, value in want.fields:
-        live_value = _normalize(have.raw.get(key))
-        if key == "priv":
-            if _priv_set(value) != _priv_set(live_value):
-                changed.append(key)
-        elif key == "authorizedkeys":
-            if _normalize_keys(value) != _normalize_keys(_decode_authorizedkeys(live_value)):
-                changed.append(key)
-        elif value != live_value:
-            changed.append(key)
-    if want.update_password and want.password:
-        changed.append("password")
-    return changed
+    return [d.field for d in field_deltas(have, want)]
 
 
 def _needs_update(have: LiveUser, want: UserConfig) -> bool:

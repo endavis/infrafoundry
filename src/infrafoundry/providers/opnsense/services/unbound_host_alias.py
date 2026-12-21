@@ -63,11 +63,12 @@ Identity contract recap:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, override
 
 from infrafoundry.core.provider import ResourceConfig
 
 from .. import endpoints
+from ..plan_details import Delta, DescribesChanges, payload_deltas
 from ._nested_emit import emit_nested_list_yaml
 from .base import BaseService, raise_on_failed_write
 
@@ -194,7 +195,7 @@ class LiveUnboundHostAlias:
 
 
 @dataclass
-class Diff:
+class Diff(DescribesChanges):
     """Result of comparing desired YAML state to live OPNsense state.
 
     Mirrors ``services.static_route.Diff``: adds / updates / deletes /
@@ -220,6 +221,16 @@ class Diff:
     def is_empty(self) -> bool:
         """Return True if there are no add/update/delete operations to apply."""
         return not (self.adds or self.updates or self.deletes)
+
+    @override
+    def _update_deltas(self, have: Any, want: Any) -> list[Delta]:
+        """List the changed fields of an update."""
+        return field_deltas(have, want)
+
+    @override
+    def _have_name(self, have: Any) -> Any:
+        """Name a live host alias by its host name."""
+        return have.hostname
 
 
 # ---------------------------------------------------------------------------
@@ -283,7 +294,7 @@ def compute_diff(
     return Diff(adds=adds, updates=updates, deletes=deletes, locked=locked, unmanaged=unmanaged)
 
 
-def _needs_update(have: LiveUnboundHostAlias, want: UnboundHostAliasConfig) -> bool:
+def field_deltas(have: LiveUnboundHostAlias, want: UnboundHostAliasConfig) -> list[Delta]:
     """Return True if the live row's fields differ from the desired payload.
 
     Compares the inner ``alias`` payload from ``want.to_payload()`` against
@@ -292,12 +303,15 @@ def _needs_update(have: LiveUnboundHostAlias, want: UnboundHostAliasConfig) -> b
     ``want.to_payload()`` — so ``_normalize_field`` is mostly pass-through,
     but it keeps update detection robust if the API surface changes.
     """
-    payload = want.to_payload()["alias"]
-    for key, want_value in payload.items():
-        have_value = _normalize_field(have.raw.get(key))
-        if str(want_value) != have_value:
-            return True
-    return False
+    return payload_deltas(
+        want.to_payload()["alias"],
+        lambda key: _normalize_field(have.raw.get(key)),
+    )
+
+
+def _needs_update(have: LiveUnboundHostAlias, want: UnboundHostAliasConfig) -> bool:
+    """Return True if the live row's fields differ from the desired payload."""
+    return bool(field_deltas(have, want))
 
 
 def _normalize_field(value: Any) -> str:

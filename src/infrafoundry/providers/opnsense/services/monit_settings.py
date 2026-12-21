@@ -48,6 +48,7 @@ from infrafoundry.core.exceptions import APIError, InvalidConfigurationError
 from infrafoundry.core.provider import ResourceConfig
 
 from .. import endpoints
+from ..plan_details import Delta, make_delta
 from ._nested_emit import emit_nested_singleton_yaml
 from .acmeclient import BOOL, ENUM, INT, STR, FieldSpec
 from .base import BaseService, raise_on_failed_write
@@ -204,20 +205,28 @@ class MonitSettingsService(BaseService):
             live[key] = flat
         return live
 
+    def deltas(self, live: Mapping[str, str], desired: Mapping[str, str]) -> list[Delta]:
+        """List the declared keys whose live value differs.
+
+        Lists compare as sets. A secret field carries no values.
+        """
+        found: list[Delta] = []
+        for key, value in desired.items():
+            have = live.get(key, "")
+            if FIELDS[key].kind == LIST:
+                old_set, new_set = frozenset(_split(have)), frozenset(_split(value))
+                if old_set != new_set:
+                    found.append(make_delta(key, sorted(old_set), sorted(new_set)))
+            elif have != value:
+                found.append(make_delta(key, have, value))
+        return found
+
     def drift(self, live: Mapping[str, str], desired: Mapping[str, str]) -> list[str]:
         """Return the YAML keys whose live value differs from the desired one.
 
         Lists compare as sets. Field names only, never values.
         """
-        changed: list[str] = []
-        for key, value in desired.items():
-            have = live.get(key, "")
-            if FIELDS[key].kind == LIST:
-                if frozenset(_split(have)) != frozenset(_split(value)):
-                    changed.append(key)
-            elif have != value:
-                changed.append(key)
-        return changed
+        return [d.field for d in self.deltas(live, desired)]
 
     def build_set_payload(
         self, general: Mapping[str, Any], desired: Mapping[str, str]

@@ -14,6 +14,7 @@ from typing import Any, ClassVar
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.types import ResourceOutcome
 
+from ..plan_details import Delta
 from ..services.source_nat import SourceNatService
 from ._singleton import SingletonDiff, enforce_singleton
 from .base import BaseComponentManager
@@ -28,13 +29,15 @@ class SourceNatManager(BaseComponentManager):
 
     def _drift(
         self, env_name: str, resources: list[ResourceConfig], provider_name: str
-    ) -> tuple[SourceNatService, dict[str, str] | None]:
+    ) -> tuple[SourceNatService, dict[str, str] | None, list[Delta]]:
         enforce_singleton(resources, "firewall.source_nat")
         service = SourceNatService.from_environment(env_name, provider_name, self.config_dir)
         desired = service.build_desired(resources[0])
         general = service.live_general(service.get_settings())
-        diff = service.drift(service.extract_live(general, desired), desired)
-        return service, diff
+        live_fields = service.extract_live(general, desired)
+        diff = service.drift(live_fields, desired)
+        deltas = service.deltas(live_fields, desired) if diff else []
+        return service, diff, deltas
 
     def plan(
         self,
@@ -46,8 +49,8 @@ class SourceNatManager(BaseComponentManager):
     ) -> SingletonDiff:
         """Compute the singleton diff for the declared fields."""
         del add_only
-        _, diff = self._drift(env_name, resources, provider_name)
-        return SingletonDiff(diff)
+        _, diff, deltas = self._drift(env_name, resources, provider_name)
+        return SingletonDiff(diff, deltas=deltas)
 
     def apply(
         self,
@@ -63,7 +66,7 @@ class SourceNatManager(BaseComponentManager):
         The apply call is not made here; the ``source_nat_apply`` hook fires it.
         """
         del auto_approve, add_only
-        service, diff = self._drift(env_name, resources, provider_name)
+        service, diff, _ = self._drift(env_name, resources, provider_name)
         outcomes: list[ResourceOutcome] = []
         if diff is not None:
             logger.info("firewall.source_nat: updating fields %s", sorted(diff))
