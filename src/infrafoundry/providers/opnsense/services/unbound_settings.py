@@ -28,6 +28,7 @@ from infrafoundry.core.exceptions import APIError, InvalidConfigurationError
 from infrafoundry.core.provider import ResourceConfig
 
 from .. import endpoints
+from ..plan_details import Delta, compare
 from ._nested_emit import emit_nested_singleton_yaml
 from .base import BaseService, raise_on_failed_write
 from .unbound_advanced import FIELD_MAP as ADVANCED_FIELD_MAP
@@ -369,11 +370,15 @@ class UnboundSettingsService(BaseService):
 
     def drift(self, live: Desired, desired: Desired) -> Desired | None:
         """Compare declared fields; return ``desired`` on any difference."""
+        return desired if self.deltas(live, desired) else None
+
+    def deltas(self, live: Desired, desired: Desired) -> list[Delta]:
+        """List the declared fields whose live value differs (the plan details, #2080)."""
+        deltas: list[Delta] = []
         for section, values in desired.items():
             for wire, value in values.items():
-                if live.get(section, {}).get(wire) != value:
-                    return desired
-        return None
+                compare(deltas, f"{section}.{wire}", live.get(section, {}).get(wire), value)
+        return deltas
 
     def build_set_payload(
         self, live: dict[str, dict[str, Any]], desired: Desired

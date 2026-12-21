@@ -48,12 +48,13 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, override
 
 from infrafoundry.core.exceptions import APIError
 from infrafoundry.core.provider import ResourceConfig
 
 from .. import endpoints
+from ..plan_details import Delta, DescribesChanges, compare
 from ._category_marker import INFRAFOUNDRY_CATEGORY_NAME as _SHARED_CATEGORY_NAME
 from ._category_marker import ensure_infrafoundry_category
 from ._identity import OpnsenseDriftError as OpnsenseDriftError
@@ -415,7 +416,7 @@ class LiveFirewallRule:
 
 
 @dataclass
-class Diff:
+class Diff(DescribesChanges):
     """Result of comparing desired YAML state to live OPNsense state.
 
     Mirrors the surface of ``services.nat_rule.Diff``
@@ -429,11 +430,17 @@ class Diff:
     deletes: list[LiveFirewallRule] = field(default_factory=list)
     locked: list[tuple[FirewallRuleConfig, LiveFirewallRule | None]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    categories: Mapping[str, str] | None = field(default=None, repr=False)
 
     @property
     def is_empty(self) -> bool:
         """Return True if there are no add/update/delete operations to apply."""
         return not (self.adds or self.updates or self.deletes)
+
+    @override
+    def _update_deltas(self, have: Any, want: Any) -> list[Delta]:
+        """List the changed fields of an update."""
+        return field_deltas(have, want, self.categories)
 
 
 # ---------------------------------------------------------------------------
@@ -506,7 +513,14 @@ def compute_diff(
                 continue
             deletes.extend(copies)
 
-    return Diff(adds=adds, updates=updates, deletes=deletes, locked=locked, warnings=warnings)
+    return Diff(
+        adds=adds,
+        updates=updates,
+        deletes=deletes,
+        locked=locked,
+        warnings=warnings,
+        categories=categories,
+    )
 
 
 def _pick_copy(
@@ -538,11 +552,11 @@ def _duplicate_warning(
     )
 
 
-def _needs_update(
+def field_deltas(
     have: LiveFirewallRule,
     want: FirewallRuleConfig,
     categories: Mapping[str, str] | None = None,
-) -> bool:
+) -> list[Delta]:
     """Return True if the live row's fields differ from the desired payload.
 
     Fields in ``_DIFF_IGNORED_FIELDS`` (``sort_order``, ``prio_group``) are
@@ -554,13 +568,12 @@ def _needs_update(
     that declares none is compared with none, like every other omitted field, so
     categories set by hand on a managed rule are reported and cleared (#2043).
     """
+    deltas: list[Delta] = []
     payload = want.to_payload()["rule"]
     for key, want_value in payload.items():
         if key in _DIFF_IGNORED_FIELDS:
             continue
-        have_value = _normalize_field(have.raw.get(key))
-        if str(want_value) != have_value:
-            return True
+        compare(deltas, key, _normalize_field(have.raw.get(key)), str(want_value))
     if categories is not None:
         marker = categories.get(_SHARED_CATEGORY_NAME)
         live_set = _resolve_categories(
@@ -570,9 +583,17 @@ def _needs_update(
         if marker is not None:
             live_set.discard(marker)
             want_set.discard(marker)
-        if live_set != want_set:
-            return True
-    return False
+        compare(deltas, "categories", sorted(live_set), sorted(want_set))
+    return deltas
+
+
+def _needs_update(
+    have: LiveFirewallRule,
+    want: FirewallRuleConfig,
+    categories: Mapping[str, str] | None = None,
+) -> bool:
+    """Return True if the live row's fields differ from the desired payload."""
+    return bool(field_deltas(have, want, categories))
 
 
 def _resolve_categories(tokens: set[str], categories: Mapping[str, str]) -> set[str]:

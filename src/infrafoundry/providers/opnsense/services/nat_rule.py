@@ -61,12 +61,13 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, override
 
 from infrafoundry.core.exceptions import APIError
 from infrafoundry.core.provider import ResourceConfig
 
 from .. import endpoints
+from ..plan_details import Delta, DescribesChanges, payload_deltas
 from ._category_marker import INFRAFOUNDRY_CATEGORY_NAME as _SHARED_CATEGORY_NAME
 from ._category_marker import ensure_infrafoundry_category
 from ._identity import OpnsenseDriftError as OpnsenseDriftError
@@ -383,7 +384,7 @@ def snat_mode_from_model(filter_model: dict[str, Any]) -> str | None:
 
 
 @dataclass
-class Diff:
+class Diff(DescribesChanges):
     """Result of comparing desired YAML state to live OPNsense state.
 
     Mirrors the surface of ``services.vlan.Diff`` (``adds``/``updates``/
@@ -403,6 +404,11 @@ class Diff:
     def is_empty(self) -> bool:
         """Return True if there are no add/update/delete operations to apply."""
         return not (self.adds or self.updates or self.deletes)
+
+    @override
+    def _update_deltas(self, have: Any, want: Any) -> list[Delta]:
+        """List the changed fields of an update."""
+        return field_deltas(have, want)
 
 
 # ---------------------------------------------------------------------------
@@ -539,7 +545,7 @@ def _compute_diff_for_kind(
     return Diff(adds=adds, updates=updates, deletes=deletes, locked=locked, warnings=warnings)
 
 
-def _needs_update(have: LiveNATRule, want: NATRuleConfig) -> bool:
+def field_deltas(have: LiveNATRule, want: NATRuleConfig) -> list[Delta]:
     """Return True if the live row's fields differ from the desired payload.
 
     Compares the inner ``rule`` payload from ``want.to_payload()`` against
@@ -548,12 +554,15 @@ def _needs_update(have: LiveNATRule, want: NATRuleConfig) -> bool:
     ``selected`` indicators; ``_normalize_field`` collapses both shapes
     to a comparable string.
     """
-    payload = want.to_payload()["rule"]
-    for key, want_value in payload.items():
-        have_value = _normalize_field(have.raw.get(key))
-        if str(want_value) != have_value:
-            return True
-    return False
+    return payload_deltas(
+        want.to_payload()["rule"],
+        lambda key: _normalize_field(have.raw.get(key)),
+    )
+
+
+def _needs_update(have: LiveNATRule, want: NATRuleConfig) -> bool:
+    """Return True if the live row's fields differ from the desired payload."""
+    return bool(field_deltas(have, want))
 
 
 def _normalize_field(value: Any) -> str:

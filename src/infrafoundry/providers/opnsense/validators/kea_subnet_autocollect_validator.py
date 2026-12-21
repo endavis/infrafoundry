@@ -8,6 +8,11 @@ OPNsense, which overwrites those values. The fix is ``auto_collect: false``.
 It is a WARNING, never an ERROR, because the combination is accepted by OPNsense and the
 explicit values can be correct until the next save.
 
+A subnet with ``auto_collect: false`` that does not mention ``routers`` gets a WARNING too
+(#2080): an entry clears the options it leaves out, so applying it clears the router the
+box has and clients get no default gateway. ``routers: []`` says the clearing is deliberate and
+silences it.
+
 The list of keys auto-collect fills is the issue's assumption (routers, DNS, NTP); it is
 not verified against OPNsense source.
 """
@@ -48,6 +53,8 @@ class KeaSubnetAutoCollectValidator(SpecializedValidator[OPNsenseValidationConte
             if resource.type != _SUBNETS:
                 continue
             config = resource.config
+            if config.get("auto_collect") is False and "routers" not in config:
+                self._warn_missing_routers(resource.name, config.get("subnet"))
             if config.get("auto_collect") is not True:
                 continue
             conflicts = [key for key in _AUTO_COLLECTED_KEYS if config.get(key)]
@@ -65,3 +72,18 @@ class KeaSubnetAutoCollectValidator(SpecializedValidator[OPNsenseValidationConte
                     "and overwrites these values. Set auto_collect: false to keep them."
                 ),
             )
+
+    def _warn_missing_routers(self, name: str, cidr: object) -> None:
+        """Warn that an ``auto_collect: false`` subnet without ``routers`` clears the router."""
+        where = f"kea subnet '{name}'" + (f" ({cidr})" if cidr else "")
+        self.report.add_check(
+            check_name=f"kea_subnet_{name}_routers_cleared",
+            passed=False,
+            level=ValidationLevel.WARNING,
+            message=(
+                f"{where} sets auto_collect: false and no routers; applying it clears the "
+                "routers option the box has, so clients get no default gateway. Set routers "
+                "to keep a gateway, set auto_collect: true to have it filled with the "
+                "interface address, or routers: [] to clear it on purpose."
+            ),
+        )

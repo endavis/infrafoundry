@@ -28,12 +28,13 @@ import logging
 import re
 from collections.abc import Collection
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, override
 
 from infrafoundry.core.exceptions import APIError
 from infrafoundry.core.provider import ResourceConfig
 
 from .. import endpoints
+from ..plan_details import Delta, DescribesChanges, compare
 from ._identity import OpnsenseDriftError
 from ._nested_emit import emit_nested_list_yaml
 from .base import BaseService, raise_on_failed_write
@@ -124,7 +125,7 @@ class LiveTailscaleSubnet:
 
 
 @dataclass
-class Diff:
+class Diff(DescribesChanges):
     """Result of comparing desired subnets to live ones."""
 
     adds: list[TailscaleSubnetConfig] = field(default_factory=list)
@@ -141,10 +142,32 @@ class Diff:
         """Return True if there is nothing to add, update or delete."""
         return not (self.adds or self.updates or self.deletes)
 
+    @override
+    def _update_deltas(self, have: Any, want: Any) -> list[Delta]:
+        """List the changed fields of an update."""
+        return field_deltas(have, want)
+
+    @override
+    def _want_name(self, want: Any) -> Any:
+        """Name a desired entry by its identity."""
+        return want.diff_key
+
+    @override
+    def _have_name(self, have: Any) -> Any:
+        """Name a live entry by its identity."""
+        return have.diff_key
+
+
+def field_deltas(have: LiveTailscaleSubnet, want: TailscaleSubnetConfig) -> list[Delta]:
+    """Return the fields whose live value differs; the CIDR is the identity."""
+    deltas: list[Delta] = []
+    compare(deltas, "description", have.description, want.description)
+    return deltas
+
 
 def changed_fields(have: LiveTailscaleSubnet, want: TailscaleSubnetConfig) -> list[str]:
     """Return the field names whose live value differs; the CIDR is the identity."""
-    return ["description"] if have.description != want.description else []
+    return [d.field for d in field_deltas(have, want)]
 
 
 def compute_diff(

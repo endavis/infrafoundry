@@ -50,11 +50,12 @@ from __future__ import annotations
 import logging
 from collections.abc import Collection
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, override
 
 from infrafoundry.core.provider import ResourceConfig
 
 from .. import endpoints
+from ..plan_details import Delta, DescribesChanges, compare, make_delta
 from ._identity import OpnsenseDriftError
 from .base import BaseService, raise_on_failed_write
 from .openvpn_instances import description_of, flatten_option, search_uuids
@@ -200,7 +201,7 @@ class LiveStaticKey:
 
 
 @dataclass
-class Diff:
+class Diff(DescribesChanges):
     """Result of comparing desired static keys to live ones.
 
     ``blocked`` holds managed live keys that would be deleted but must stay because
@@ -220,14 +221,29 @@ class Diff:
         """Return True if there is nothing to add, update or delete."""
         return not (self.adds or self.updates or self.deletes)
 
+    @override
+    def _update_deltas(self, have: Any, want: Any) -> list[Delta]:
+        """List the changed fields of an update."""
+        return field_deltas(have, want)
+
+    @override
+    def _want_name(self, want: Any) -> Any:
+        """Name a desired key by its description."""
+        return want.diff_key
+
+    @override
+    def _have_name(self, have: Any) -> Any:
+        """Name a live key by its description."""
+        return have.diff_key
+
 
 # ---------------------------------------------------------------------------
 # Diff engine
 # ---------------------------------------------------------------------------
 
 
-def changed_fields(have: LiveStaticKey, want: OpenVpnStaticKeyConfig) -> list[str]:
-    """Return the field names whose live value differs from the desired one.
+def field_deltas(have: LiveStaticKey, want: OpenVpnStaticKeyConfig) -> list[Delta]:
+    """Return the fields whose live value differs from the desired one.
 
     ``description`` is the identity and never a change. ``mode`` always compares.
     ``key`` compares only when the live row returns a non-empty value; otherwise it
@@ -238,17 +254,29 @@ def changed_fields(have: LiveStaticKey, want: OpenVpnStaticKeyConfig) -> list[st
         want: Desired key, with the key material resolved.
 
     Returns:
-        Field names only, never values.
+        One delta per differing field; ``key`` carries no values.
     """
-    changed: list[str] = []
-    if have.mode != want.mode:
-        changed.append("mode")
+    deltas: list[Delta] = []
+    compare(deltas, "mode", have.mode, want.mode)
     if have.key.strip():
         if key_block(have.key) != key_block(want.key):
-            changed.append("key")
+            deltas.append(make_delta("key", None, None))
     elif want.update_key and want.key:
-        changed.append("key")
-    return changed
+        deltas.append(make_delta("key", None, None))
+    return deltas
+
+
+def changed_fields(have: LiveStaticKey, want: OpenVpnStaticKeyConfig) -> list[str]:
+    """Return the field names whose live value differs from the desired one.
+
+    Args:
+        have: Live key.
+        want: Desired key, with the key material resolved.
+
+    Returns:
+        Field names only, never values.
+    """
+    return [d.field for d in field_deltas(have, want)]
 
 
 def compute_diff(

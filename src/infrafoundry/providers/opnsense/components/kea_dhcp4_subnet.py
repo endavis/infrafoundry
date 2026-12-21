@@ -46,10 +46,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, ClassVar, Final, Literal
 
+from infrafoundry.core.plan_details import safe_name
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.result_types import MovedDhcpClient
 from infrafoundry.core.types import ResourceOutcome
 
+from ..plan_details import Delta, KeaDescribes, field_differences
 from ..services.interface_assignment import (
     InterfaceAssignmentService,
     LiveInterfaceAssignment,
@@ -94,7 +96,7 @@ class _Renumber:
     reserved_macs: frozenset[str] = frozenset()
 
 
-class _Diff:
+class _Diff(KeaDescribes):
     """Add/update/delete plan for DHCPv4 subnets.
 
     Lightweight container shaped after the other direct-API services'
@@ -116,6 +118,7 @@ class _Diff:
         blocked: list[tuple[str, str, list[str]]] | None = None,
         warnings: list[str] | None = None,
         renumbered: list[_Renumber] | None = None,
+        update_deltas: dict[str, list[Delta]] | None = None,
     ) -> None:
         self.adds: list[dict[str, Any]] = adds or []
         self.updates: list[tuple[str, dict[str, Any]]] = updates or []
@@ -128,6 +131,8 @@ class _Diff:
         # Deleted or blocked subnets that a new subnet on the same interface replaces.
         self.renumbered: list[_Renumber] = renumbered or []
         self.locked: list[Any] = []
+        # Changed fields of each update, by uuid, for the plan details (#2080).
+        self.update_deltas: dict[str, list[Delta]] = update_deltas or {}
 
     @property
     def is_empty(self) -> bool:
@@ -528,6 +533,7 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
 
         adds: list[dict[str, Any]] = []
         updates: list[tuple[str, dict[str, Any]]] = []
+        update_deltas: dict[str, list[Delta]] = {}
         seen_subnets: set[str] = set()
         fill_warnings: list[str] = []
         new_by_interface: dict[str, tuple[str, ResourceConfig]] = {}
@@ -570,6 +576,12 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
                     current_fields, desired_fields, returned_fields=returned_fields
                 )
                 if current_fields != desired_fields:
+                    router_warning = _router_loss_warning(
+                        resource, subnet_address, current_fields, desired_fields
+                    )
+                    if router_warning:
+                        fill_warnings.append(router_warning)
+                    update_deltas[existing_uuid] = field_differences(current_fields, desired_fields)
                     _log_field_diff(
                         f"DHCPv4 subnet {resource.name}", current_fields, desired_fields
                     )
@@ -647,7 +659,42 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
             blocked=blocked,
             warnings=warnings,
             renumbered=renumbered,
+            update_deltas=update_deltas,
         )
+
+
+def _router_loss_warning(
+    resource: ResourceConfig,
+    subnet_address: str,
+    current_fields: dict[str, str],
+    desired_fields: dict[str, str],
+) -> str | None:
+    """Warn when an update of an ``auto_collect: false`` subnet would clear its router (#2080).
+
+    An entry that sets ``auto_collect: false`` and leaves out ``routers`` clears the router
+    option the box has, so clients get no default gateway. Names and the CIDR come from the
+    YAML and are sanitized.
+
+    Args:
+        resource: The subnet entry.
+        subnet_address: The subnet CIDR.
+        current_fields: Live fields.
+        desired_fields: Desired fields.
+
+    Returns:
+        The warning, or ``None`` when the router is kept.
+    """
+    if resource.config.get("auto_collect") is not False:
+        return None
+    if not current_fields.get("option_data.routers") or desired_fields.get("option_data.routers"):
+        return None
+    name = safe_name(resource.name, "(name hidden)")
+    cidr = safe_name(subnet_address, "(subnet hidden)")
+    return (
+        f"kea subnet '{name}' ({cidr}): the change clears the live routers option, so clients "
+        "would get no default gateway. Declare routers on the entry to keep it, or use "
+        "auto_collect: true to have it filled with the interface address."
+    )
 
 
 def _find_renumbered(

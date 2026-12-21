@@ -73,6 +73,14 @@ Source of truth for "supported": `OPNsenseProvider.get_resource_types()` in `src
 
 Sections intentionally **out of IaC scope** (per ADR-0013): `<gres>`, `<gifs>`, `<laggs>`, `<bridges>`, `<ppps>`, `<wireless>`. These are set-once items and are migrated via selective `config.xml` import on the target box.
 
+## Plan details for a new component (#2080)
+
+`infra plan` lists the resources a type adds, updates and deletes, and the changed fields of an update ([Reading the plan](../providers/opnsense.md#reading-the-plan)). A new direct-API component needs three things, and the secrets test fails without the first and last:
+
+1. An entry for its type in `SAFE_FIELDS` in `providers/opnsense/plan_details.py`: the literal names of the fields whose values may print. Leave a field out when it can carry a secret, a key, a certificate, a token or a password; it then prints as `(changed)`. An empty `frozenset()` hides every value.
+2. A diff that describes itself: a list `Diff` takes the `DescribesChanges` mixin and a `field_deltas(have, want)` that `_needs_update` returns `bool()` of, keeping its normalization; a singleton passes `deltas` to `SingletonDiff`; a private diff implements `describe_changes`. A secret field is built with `make_delta(name, None, None)`. Without it the resources are listed by name only.
+3. A case in `_CASES` of `tests/unit/providers/opnsense/test_plan_details_secrets.py`, building the real diff with a sentinel in every field the allow-list does not name.
+
 ## Trust CAs and certificates (#807)
 
 `trust.cas` and `trust.certs` import existing certificate authorities and certificates into the OPNsense trust store through `trust/ca/*` and `trust/cert/*`. They are list-shape, managed-set types ([ADR-0018](../decisions/0018-opnsense-direct-api-deletes-are-limited-to-the-managed-set.md)); `trust.certs` is the child of `trust.cas`.

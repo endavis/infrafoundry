@@ -118,11 +118,12 @@ Identity contract recap:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, override
 
 from infrafoundry.core.provider import ResourceConfig
 
 from .. import endpoints
+from ..plan_details import Delta, DescribesChanges, compare
 from ._nested_emit import emit_nested_list_yaml
 from .base import BaseService, raise_on_failed_write
 
@@ -242,7 +243,7 @@ class LiveAlias:
 
 
 @dataclass
-class Diff:
+class Diff(DescribesChanges):
     """Result of comparing desired YAML state to live OPNsense state.
 
     Mirrors ``services.unbound_host_alias.Diff``: adds / updates /
@@ -261,6 +262,11 @@ class Diff:
     def is_empty(self) -> bool:
         """Return True if there are no add/update/delete operations to apply."""
         return not (self.adds or self.updates or self.deletes)
+
+    @override
+    def _update_deltas(self, have: Any, want: Any) -> list[Delta]:
+        """List the changed fields of an update."""
+        return field_deltas(have, want)
 
 
 # ---------------------------------------------------------------------------
@@ -330,8 +336,8 @@ def compute_diff(
     return Diff(adds=adds, updates=updates, deletes=deletes, locked=locked, unmanaged=unmanaged)
 
 
-def _needs_update(have: LiveAlias, want: AliasConfig) -> bool:
-    """Return True if the live row differs from the desired payload.
+def field_deltas(have: LiveAlias, want: AliasConfig) -> list[Delta]:
+    """List the fields whose live value differs from the desired alias.
 
     Compares each field independently against the appropriate wire
     representation on ``have.raw`` — ``searchItem`` returns ``type`` /
@@ -342,24 +348,22 @@ def _needs_update(have: LiveAlias, want: AliasConfig) -> bool:
     that other simpler resources can get away with.
     """
     raw = have.raw
+    deltas: list[Delta] = []
+    compare(deltas, "type", _normalize_field(raw.get("type")), want.type)
+    compare(deltas, "description", _normalize_field(raw.get("description")), want.description)
+    compare(deltas, "content", _split_content(raw.get("content")), list(want.content))
+    compare(deltas, "enabled", _normalize_field(raw.get("enabled")), _bool_str(want.enabled))
+    compare(deltas, "proto", _normalize_field(raw.get("proto")), want.proto)
+    compare(deltas, "updatefreq", _normalize_field(raw.get("updatefreq")), want.updatefreq)
+    compare(deltas, "categories", _selected_uuids(raw.get("categories")), list(want.categories))
+    compare(deltas, "counters", _normalize_field(raw.get("counters")), _bool_str(want.counters))
+    compare(deltas, "interface", _normalize_field(raw.get("interface")), want.interface)
+    return deltas
 
-    if want.type != _normalize_field(raw.get("type")):
-        return True
-    if want.description != _normalize_field(raw.get("description")):
-        return True
-    if list(want.content) != _split_content(raw.get("content")):
-        return True
-    if _bool_str(want.enabled) != _normalize_field(raw.get("enabled")):
-        return True
-    if want.proto != _normalize_field(raw.get("proto")):
-        return True
-    if want.updatefreq != _normalize_field(raw.get("updatefreq")):
-        return True
-    if list(want.categories) != _selected_uuids(raw.get("categories")):
-        return True
-    if _bool_str(want.counters) != _normalize_field(raw.get("counters")):
-        return True
-    return want.interface != _normalize_field(raw.get("interface"))
+
+def _needs_update(have: LiveAlias, want: AliasConfig) -> bool:
+    """Return True if the live row differs from the desired payload."""
+    return bool(field_deltas(have, want))
 
 
 # ---------------------------------------------------------------------------

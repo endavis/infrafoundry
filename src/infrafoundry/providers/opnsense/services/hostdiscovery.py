@@ -37,6 +37,7 @@ from infrafoundry.core.exceptions import APIError, InvalidConfigurationError
 from infrafoundry.core.provider import ResourceConfig
 
 from .. import endpoints
+from ..plan_details import Delta, mapping_deltas
 from ._nested_emit import emit_nested_singleton_yaml
 from .base import BaseService, raise_on_failed_write
 
@@ -230,13 +231,11 @@ class HostDiscoveryService(BaseService):
 
     def drift(self, live: dict[str, Any], desired: dict[str, Any]) -> dict[str, Any] | None:
         """Compare declared keys (lists as sets); return ``desired`` on any difference."""
-        for key, value in desired.items():
-            if key in LIST_FIELDS:
-                if frozenset(value) != live.get(key, frozenset()):
-                    return desired
-            elif live.get(key) != value:
-                return desired
-        return None
+        return desired if self.deltas(live, desired) else None
+
+    def deltas(self, live: dict[str, Any], desired: dict[str, Any]) -> list[Delta]:
+        """List the declared keys whose live value differs (the plan details, #2080)."""
+        return mapping_deltas(live, desired, set_fields=LIST_FIELDS)
 
     def build_set_payload(self, general: dict[str, Any], desired: dict[str, Any]) -> dict[str, Any]:
         """Build the write body: the whole flattened live section with declared fields set."""

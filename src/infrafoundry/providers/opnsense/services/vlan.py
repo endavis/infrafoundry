@@ -20,11 +20,12 @@ over it.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, override
 
 from infrafoundry.core.provider import ResourceConfig
 
 from .. import endpoints
+from ..plan_details import Delta, DescribesChanges, compare
 from ._nested_emit import emit_nested_list_yaml
 from .base import BaseService, raise_on_failed_write
 
@@ -100,7 +101,7 @@ class LiveVlan:
 
 
 @dataclass
-class Diff:
+class Diff(DescribesChanges):
     """Result of comparing desired YAML state to live OPNsense state."""
 
     adds: list[VlanConfig] = field(default_factory=list)
@@ -117,10 +118,28 @@ class Diff:
         """Return True if there are no add/update/delete operations to apply."""
         return not (self.adds or self.updates or self.deletes)
 
+    @override
+    def _update_deltas(self, have: Any, want: Any) -> list[Delta]:
+        """List the changed fields of an update."""
+        return field_deltas(have, want)
+
+    @override
+    def _have_name(self, have: Any) -> Any:
+        """Name a live VLAN by its parent NIC and tag."""
+        return f"{have.device}.{have.tag}"
+
 
 # ---------------------------------------------------------------------------
 # Diff engine (lifted from the VLAN spike with no behavioral changes)
 # ---------------------------------------------------------------------------
+
+
+def field_deltas(have: LiveVlan, want: VlanConfig) -> list[Delta]:
+    """List the fields whose live value differs from the desired VLAN."""
+    deltas: list[Delta] = []
+    compare(deltas, "description", have.description, want.description)
+    compare(deltas, "priority", have.priority, want.priority)
+    return deltas
 
 
 def compute_diff(
@@ -164,7 +183,7 @@ def compute_diff(
             continue
         if have is None:
             adds.append(want)
-        elif (have.description, have.priority) != (want.description, want.priority):
+        elif field_deltas(have, want):
             updates.append((have, want))
 
     if not add_only:

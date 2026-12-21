@@ -313,6 +313,28 @@ Deletes are limited to the **managed set**: the runner deletes only objects Infr
 
 `foundry infra plan` and `foundry infra apply` take `--add-only`. It suppresses deletes for live resources that are not in your YAML, which suits a partial migration where the YAML does not yet describe everything on the box. Only OPNsense direct-API resources honour it; other runners accept the flag and ignore it. It is implied for OPNsense resources when `-r` or `-p` filters the run.
 
+## Reading the Plan
+
+Below each type's count line, `infra plan` lists every OPNsense resource it adds (`+`), updates (`~`) or deletes (`-`). An update also lists the fields that change, old value first (#2080):
+
+```
+opnsense_direct: kea.dhcp4.subnets: 0 to add, 1 to update, 0 to delete, 0 locked.
+    ~ guest-dhcp
+        option_data.ntp_servers: 192.0.2.123 -> (empty)
+        option_data.routers: 192.0.2.1 -> (empty)
+```
+
+- Field names are the names the type compares: the OPNsense wire names for most list types (`descr`, `source_net`), the YAML names for the Kea types and the singletons, `section.field` for `unbound.settings`. A list shows both sides when each has at most five items, otherwise `+added, -removed`; the same items in another order show `order changed`.
+- **Secret values never print.** A value shows only when its field is on the per-type allow-list in `providers/opnsense/plan_details.py` (`SAFE_FIELDS`), its name does not look like a secret (`password`, `token`, `key` and similar) and the value itself passes a check (no certificate or key block, no `tskey-` key, no URL with credentials, query or path, no long base64-like string, one line). Anything else prints as `field: (changed)`. Passwords, keys, certificates, tokens and similar fields are never on the list, and neither is a field whose value can carry a credential (a command line, a free-form condition or match expression, a mail format, a client allow list, an option string, a remote or URL). Text that assigns a credential keyword (`password`, `username`, `authorization`, `token` followed by a value) prints as `(changed)` even in a listed field.
+- Resource names and values come from the YAML and the box, so control characters and bidirectional marks are dropped, a newline becomes a space, text is cut at 200 characters and nothing is read as markup. A name that looks like secret material prints as `<type> #<n>` instead.
+- At most 20 resources per action are listed; the rest are named on one line (`+ and 3 more: a, b, c`), and an update lists at most 20 fields. `--verbose` lifts both caps.
+- A resource of a type that cannot say what changes is listed by name only. The count line, the plan summary and the counts [drift detection](../guides/drift-detection.md#opnsense-and-the-other-direct-api-providers) reads are the same as before.
+- `infra apply` plans first, prints this plan, and only then asks `Do you want to continue?`; the apply compares with the live device again, so a change made outside InfraFoundry while the question waits can change what is applied. `--auto-approve` asks nothing. See [`infra apply`](../usage/cli-reference.md#infra-apply).
+
+### A router that an update would clear
+
+A write to a Kea DHCPv4 subnet that sets `auto_collect: false` clears the options the entry leaves out, so an entry that lists only `dns_servers` takes the live `routers` option away and clients get no default gateway (#2048). The plan now says so: when such an update clears a live `routers`, a warning names the subnet and says to set `routers` on the entry, or `auto_collect: true` to have it filled with the interface address. An entry that leaves `auto_collect` out is not touched (its options stay unmanaged), and an entry with `auto_collect: true` keeps the filled values, so neither warns. The `infra plan` details above show the cleared `option_data.*` fields. `infra doctor` gives the same warning offline for an entry with `auto_collect: false` and no `routers`; `routers: []` says the clearing is deliberate and silences it.
+
 ## Migrating an Existing Firewall
 
 `foundry config migrate` reads the live configuration through the API and writes InfraFoundry YAML:
@@ -483,7 +505,7 @@ The check tests connectivity to the API (`validate_connectivity`), that referenc
 
 `source_net`, `destination_net` and `target` in firewall and NAT rules accept `<iface>` and `<iface>ip` for every managed or live interface assignment, such as `opt1` and `opt1ip`. `infra doctor` also reads the box's rule network options (`firewall/filter/listNetworkSelectOptions`) to accept the keywords the installed version offers, such as `lo0`, and falls back to the built-in set when that read fails. A keyword for an interface that is not assigned still warns.
 
-`infra doctor` also warns when a `kea.dhcp4.subnets` entry sets `auto_collect: true` together with `routers`, `dns_servers` or `ntp_servers`. Saving the Kea DHCPv4 settings re-runs auto-collect and overwrites those values; set `auto_collect: false` to keep them. A subnet with `auto_collect: true` and no `routers` or `dns_servers` gets the interface address, see [Kea DHCPv4 subnet options](#kea-dhcpv4-subnet-options). See [Kea DHCPv4 high availability](../development/opnsense-resource-coverage.md#kea-dhcpv4-high-availability-1392).
+`infra doctor` also warns when a `kea.dhcp4.subnets` entry sets `auto_collect: false` and no `routers`: applying it clears the router the box has (see [Reading the plan](#reading-the-plan)). It also warns when an entry sets `auto_collect: true` together with `routers`, `dns_servers` or `ntp_servers`. Saving the Kea DHCPv4 settings re-runs auto-collect and overwrites those values; set `auto_collect: false` to keep them. A subnet with `auto_collect: true` and no `routers` or `dns_servers` gets the interface address, see [Kea DHCPv4 subnet options](#kea-dhcpv4-subnet-options). See [Kea DHCPv4 high availability](../development/opnsense-resource-coverage.md#kea-dhcpv4-high-availability-1392).
 
 `infra plan`, `infra apply` and `infra doctor` warn when a CARP `vhid` is reused on more than one interface, and fail when a CARP virtual IP lies outside the static subnet of its interface in config (or outside the subnet of an `ipalias` virtual IP on that interface). The subnet check is skipped when the interface address is not static in config, and for `ipalias` and `proxyarp` virtual IPs.
 

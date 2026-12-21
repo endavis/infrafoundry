@@ -25,6 +25,7 @@ from typing import Any, Final
 
 from .. import endpoints
 from ..api_client import KeaClient, OPNsenseClient
+from ..plan_details import field_differences
 from ._nested_emit import emit_nested_multi_yaml
 from .acmeclient import next_free_handle, slug_handle
 from .base import BaseService, raise_on_failed_write
@@ -361,18 +362,14 @@ def _log_field_diff(
     if not logger.isEnabledFor(logging.DEBUG):
         return
 
-    all_keys = sorted(set(current_fields) | set(desired_fields))
-    for key in all_keys:
-        current_val = current_fields.get(key, "<missing>")
-        desired_val = desired_fields.get(key, "<missing>")
-        if current_val != desired_val:
-            logger.debug(
-                "%s field %r differs: current=%r desired=%r",
-                resource_name,
-                key,
-                current_val,
-                desired_val,
-            )
+    for delta in field_differences(current_fields, desired_fields):
+        logger.debug(
+            "%s field %r differs: current=%r desired=%r",
+            resource_name,
+            delta.field,
+            "<missing>" if delta.old is None else delta.old,
+            "<missing>" if delta.new is None else delta.new,
+        )
 
 
 # ---------------------------------------------------------------------------

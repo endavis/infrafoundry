@@ -77,12 +77,13 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, override
 
 from infrafoundry.core.exceptions import ReferenceValidationError
 from infrafoundry.core.provider import ResourceConfig
 
 from .. import endpoints
+from ..plan_details import Delta, DescribesChanges, make_delta
 from ._identity import OpnsenseDriftError
 from .base import BaseService, raise_on_failed_write
 
@@ -356,7 +357,7 @@ class LiveOpenVpnInstance:
 
 
 @dataclass
-class Diff:
+class Diff(DescribesChanges):
     """Result of comparing desired client instances to live ones."""
 
     adds: list[OpenVpnInstanceConfig] = field(default_factory=list)
@@ -368,11 +369,35 @@ class Diff:
     )
     warnings: list[str] = field(default_factory=list)
     live_vpnids: list[int] = field(default_factory=list)
+    ca_refids: Mapping[str, str] = field(default_factory=dict, repr=False)
+    cert_refids: Mapping[str, str] = field(default_factory=dict, repr=False)
+    static_key_uuids: Mapping[str, str] = field(default_factory=dict, repr=False)
 
     @property
     def is_empty(self) -> bool:
         """Return True if there is nothing to add, update or delete."""
         return not (self.adds or self.updates or self.deletes)
+
+    @override
+    def _update_deltas(self, have: Any, want: Any) -> list[Delta]:
+        """List the changed fields of an update."""
+        return field_deltas(
+            have,
+            want,
+            self.ca_refids.get(want.ca_ref, "") if want.ca_ref else "",
+            self.cert_refids.get(want.cert_ref, "") if want.cert_ref else "",
+            self.static_key_uuids.get(want.tls_key_ref, "") if want.tls_key_ref else "",
+        )
+
+    @override
+    def _want_name(self, want: Any) -> Any:
+        """Name a desired instance by its description."""
+        return want.diff_key
+
+    @override
+    def _have_name(self, have: Any) -> Any:
+        """Name a live instance by its description."""
+        return have.diff_key
 
 
 # ---------------------------------------------------------------------------
@@ -386,6 +411,54 @@ def _live_value(have: LiveOpenVpnInstance, wire: str) -> str:
     if wire in _BOOL_WIRE_KEYS:
         return "1" if flat == "1" else "0"
     return flat
+
+
+def field_deltas(
+    have: LiveOpenVpnInstance,
+    want: OpenVpnInstanceConfig,
+    ca_refid: str = "",
+    cert_refid: str = "",
+    tls_key_uuid: str = "",
+) -> list[Delta]:
+    """Return the fields whose live value differs from the desired one.
+
+    Args:
+        have: Live instance.
+        want: Desired instance.
+        ca_refid: Resolved refid of ``want.ca_ref``; empty skips the CA comparison.
+        cert_refid: Resolved refid of ``want.cert_ref``; empty skips the certificate
+            comparison.
+        tls_key_uuid: Resolved uuid of ``want.tls_key_ref``; empty skips the static
+            key comparison.
+
+    Returns:
+        One delta per differing wire key. The reference fields and ``password`` carry no
+        values. ``password`` appears only with ``update_password`` and a supplied
+        password: the live value is write-only, so it is never compared.
+    """
+    deltas: list[Delta] = []
+    for wire, value in want.fields:
+        live = _live_value(have, wire)
+        if wire in _SET_WIRE_KEYS:
+            old_set, new_set = frozenset(_split(live)), frozenset(_split(value))
+            if old_set != new_set:
+                deltas.append(make_delta(wire, sorted(old_set), sorted(new_set)))
+        elif wire == "remote":
+            if _split(live) != _split(value):
+                deltas.append(make_delta(wire, _split(live), _split(value)))
+        elif live != value:
+            deltas.append(make_delta(wire, live, value))
+    if ca_refid and flatten_option(have.raw.get("ca")).strip() != ca_refid:
+        deltas.append(make_delta("ca", None, None))
+    if cert_refid and flatten_option(have.raw.get("cert")).strip() != cert_refid:
+        deltas.append(make_delta("cert", None, None))
+    if tls_key_uuid and flatten_option(have.raw.get("tls_key")).strip() != tls_key_uuid:
+        deltas.append(make_delta("tls_key", None, None))
+    if want.username and flatten_option(have.raw.get("username")).strip() != want.username:
+        deltas.append(make_delta("username", None, None))
+    if want.update_password and want.password:
+        deltas.append(make_delta("password", None, None))
+    return deltas
 
 
 def changed_fields(
@@ -407,32 +480,9 @@ def changed_fields(
             key comparison.
 
     Returns:
-        Field names only, never values (some are secrets). ``password`` appears
-        only with ``update_password`` and a supplied password: the live value is
-        write-only, so it is never compared.
+        Field names only, never values (some are secrets).
     """
-    changed: list[str] = []
-    for wire, value in want.fields:
-        live = _live_value(have, wire)
-        if wire in _SET_WIRE_KEYS:
-            if frozenset(_split(live)) != frozenset(_split(value)):
-                changed.append(wire)
-        elif wire == "remote":
-            if _split(live) != _split(value):
-                changed.append(wire)
-        elif live != value:
-            changed.append(wire)
-    if ca_refid and flatten_option(have.raw.get("ca")).strip() != ca_refid:
-        changed.append("ca")
-    if cert_refid and flatten_option(have.raw.get("cert")).strip() != cert_refid:
-        changed.append("cert")
-    if tls_key_uuid and flatten_option(have.raw.get("tls_key")).strip() != tls_key_uuid:
-        changed.append("tls_key")
-    if want.username and flatten_option(have.raw.get("username")).strip() != want.username:
-        changed.append("username")
-    if want.update_password and want.password:
-        changed.append("password")
-    return changed
+    return [d.field for d in field_deltas(have, want, ca_refid, cert_refid, tls_key_uuid)]
 
 
 def compute_diff(
@@ -493,7 +543,12 @@ def compute_diff(
         )
     locked_keys = {c.diff_key for c in desired if c.lock}
 
-    diff = Diff(live_vpnids=[int(v) for v in (x.vpnid for x in current) if v.isdigit()])
+    diff = Diff(
+        live_vpnids=[int(v) for v in (x.vpnid for x in current) if v.isdigit()],
+        ca_refids=refids,
+        cert_refids=cert_ids,
+        static_key_uuids=key_uuids,
+    )
     for key, want in desired_by_key.items():
         have = clients.get(key)
         if want.lock:

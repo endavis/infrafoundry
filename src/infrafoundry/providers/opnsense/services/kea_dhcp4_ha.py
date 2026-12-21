@@ -40,12 +40,13 @@ import logging
 import re
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, override
 
 from infrafoundry.core.exceptions import APIError, InvalidConfigurationError
 from infrafoundry.core.provider import ResourceConfig
 
 from .. import endpoints
+from ..plan_details import Delta, DescribesChanges, compare, mapping_deltas
 from ._identity import OpnsenseDriftError
 from ._nested_emit import emit_nested_list_yaml, emit_nested_singleton_yaml
 from .base import BaseService, raise_on_failed_write
@@ -182,10 +183,11 @@ class KeaHASettingsService(BaseService):
 
     def drift(self, live: dict[str, str], desired: dict[str, str]) -> dict[str, str] | None:
         """Compare declared keys; return ``desired`` on any difference."""
-        for key, value in desired.items():
-            if live.get(key) != value:
-                return desired
-        return None
+        return desired if self.deltas(live, desired) else None
+
+    def deltas(self, live: dict[str, str], desired: dict[str, str]) -> list[Delta]:
+        """List the declared keys whose live value differs (the plan details, #2080)."""
+        return mapping_deltas(live, desired)
 
     def build_set_payload(self, ha: dict[str, Any], desired: dict[str, str]) -> dict[str, Any]:
         """Build the write body: the flattened live ``ha`` section, declared fields set.
@@ -259,7 +261,7 @@ class LiveKeaHAPeer:
 
 
 @dataclass
-class Diff:
+class Diff(DescribesChanges):
     """Result of comparing desired peers to live ones."""
 
     adds: list[KeaHAPeerConfig] = field(default_factory=list)
@@ -274,15 +276,33 @@ class Diff:
         """Return True if there is nothing to add, update or delete."""
         return not (self.adds or self.updates or self.deletes)
 
+    @override
+    def _update_deltas(self, have: Any, want: Any) -> list[Delta]:
+        """List the changed fields of an update."""
+        return field_deltas(have, want)
+
+    @override
+    def _want_name(self, want: Any) -> Any:
+        """Name a desired entry by its identity."""
+        return want.diff_key
+
+    @override
+    def _have_name(self, have: Any) -> Any:
+        """Name a live entry by its identity."""
+        return have.diff_key
+
+
+def field_deltas(have: LiveKeaHAPeer, want: KeaHAPeerConfig) -> list[Delta]:
+    """Return the fields whose live value differs; the name is the identity."""
+    deltas: list[Delta] = []
+    compare(deltas, "role", have.role, want.role)
+    compare(deltas, "url", have.url, want.url)
+    return deltas
+
 
 def changed_fields(have: LiveKeaHAPeer, want: KeaHAPeerConfig) -> list[str]:
     """Return the field names whose live value differs; the name is the identity."""
-    changed: list[str] = []
-    if have.role != want.role:
-        changed.append("role")
-    if have.url != want.url:
-        changed.append("url")
-    return changed
+    return [d.field for d in field_deltas(have, want)]
 
 
 def compute_diff(

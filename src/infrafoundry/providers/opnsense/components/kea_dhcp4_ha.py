@@ -15,6 +15,7 @@ from typing import Any, ClassVar
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.types import ResourceOutcome
 
+from ..plan_details import Delta
 from ..services.kea_dhcp4_ha import KeaHASettingsService
 from ._singleton import SingletonDiff, enforce_singleton
 from .base import BaseComponentManager
@@ -31,13 +32,17 @@ class KeaDHCPv4HAManager(BaseComponentManager):
 
     def _drift(
         self, env_name: str, resources: list[ResourceConfig], provider_name: str
-    ) -> tuple[KeaHASettingsService, dict[str, Any], dict[str, str], dict[str, str] | None]:
+    ) -> tuple[
+        KeaHASettingsService, dict[str, Any], dict[str, str], dict[str, str] | None, list[Delta]
+    ]:
         enforce_singleton(resources, _TYPE)
         service = KeaHASettingsService.from_environment(env_name, provider_name, self.config_dir)
         desired = service.build_desired(resources[0])
         ha = service.live_ha(service.get_settings())
-        diff = service.drift(service.extract_live(ha, desired), desired)
-        return service, ha, desired, diff
+        live_fields = service.extract_live(ha, desired)
+        diff = service.drift(live_fields, desired)
+        deltas = service.deltas(live_fields, desired) if diff else []
+        return service, ha, desired, diff, deltas
 
     def plan(
         self,
@@ -49,8 +54,8 @@ class KeaDHCPv4HAManager(BaseComponentManager):
     ) -> SingletonDiff:
         """Compute the singleton diff for the declared fields."""
         del add_only
-        _, _, _, diff = self._drift(env_name, resources, provider_name)
-        return SingletonDiff(diff)
+        _, _, _, diff, deltas = self._drift(env_name, resources, provider_name)
+        return SingletonDiff(diff, deltas=deltas)
 
     def apply(
         self,
@@ -66,7 +71,7 @@ class KeaDHCPv4HAManager(BaseComponentManager):
         Reconfigure is not called here; the ``kea_reconfigure`` hook fires.
         """
         del auto_approve, add_only
-        service, ha, _, diff = self._drift(env_name, resources, provider_name)
+        service, ha, _, diff, _ = self._drift(env_name, resources, provider_name)
         outcomes: list[ResourceOutcome] = []
         if diff is not None:
             logger.info("%s: updating fields %s", _TYPE, sorted(diff))

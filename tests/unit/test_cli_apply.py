@@ -31,38 +31,82 @@ def mock_orchestrator() -> Mock:
     return mock
 
 
+def _asking(answers: list[bool]) -> Any:
+    """An ``Orchestrator.apply`` stand-in that asks the ``approve`` callback, like the real one."""
+
+    def apply(*_args: Any, approve: Any = None, **_kwargs: Any) -> dict[str, Any]:
+        answers.append(bool(approve()))
+        return {}
+
+    return apply
+
+
 def test_apply_with_confirmation(cli_runner: CliRunner, mock_orchestrator: Mock) -> None:
-    """Test apply command with user confirmation."""
+    """Test apply command with user confirmation: the plan runs, then the question is asked."""
+    answers: list[bool] = []
+    mock_orchestrator.apply.side_effect = _asking(answers)
     with patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator):
         # User confirms
         result = cli_runner.invoke(main, ["infra", "apply", "--env", "test"], input="y\n")
 
         assert result.exit_code == 0
         assert "About to apply infrastructure for environment: test" in result.output
+        assert "Do you want to continue?" in result.output
         assert "Apply complete!" in result.output
-        mock_orchestrator.apply.assert_called_once_with(
-            "test",
-            auto_approve=True,  # Becomes True after confirmation
-            resource_filter=None,
-            parallel=False,
-            max_workers=4,
-            package_filter=None,
-            lock_timeout=0,
-            lock_ttl=600,
-            add_only=False,
-            provider_filter=None,
-        )
+        assert answers == [True]
+        mock_orchestrator.apply.assert_called_once()
+        kwargs = dict(mock_orchestrator.apply.call_args.kwargs)
+        assert callable(kwargs.pop("approve"))  # the question is asked after the plan
+        assert mock_orchestrator.apply.call_args.args == ("test",)
+        assert kwargs == {
+            "auto_approve": False,  # the orchestrator applies what the question approved
+            "resource_filter": None,
+            "parallel": False,
+            "max_workers": 4,
+            "package_filter": None,
+            "lock_timeout": 0,
+            "lock_ttl": 600,
+            "add_only": False,
+            "provider_filter": None,
+        }
 
 
 def test_apply_user_cancels(cli_runner: CliRunner, mock_orchestrator: Mock) -> None:
-    """Test apply command when user cancels confirmation."""
+    """Test apply command when user cancels confirmation: nothing is applied."""
+    answers: list[bool] = []
+    mock_orchestrator.apply.side_effect = _asking(answers)
     with patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator):
         # User cancels
         result = cli_runner.invoke(main, ["infra", "apply", "--env", "test"], input="n\n")
 
         assert result.exit_code == 0
         assert "Apply cancelled." in result.output
-        mock_orchestrator.apply.assert_not_called()
+        assert "Apply complete!" not in result.output
+        assert answers == [False]  # the orchestrator got a refusal, so it applies nothing
+
+
+def test_apply_ctrl_c_at_the_question_aborts(
+    cli_runner: CliRunner, mock_orchestrator: Mock
+) -> None:
+    """Ctrl-C or end of input at the question aborts: no completion message."""
+    mock_orchestrator.apply.side_effect = _asking([])
+    with patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator):
+        result = cli_runner.invoke(main, ["infra", "apply", "--env", "test"], input="")
+
+        assert result.exit_code != 0
+        assert "Apply complete!" not in result.output
+
+
+def test_apply_with_auto_approve_asks_nothing(
+    cli_runner: CliRunner, mock_orchestrator: Mock
+) -> None:
+    """--auto-approve passes no callback and prints no heading."""
+    with patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator):
+        result = cli_runner.invoke(main, ["infra", "apply", "--env", "test", "--auto-approve"])
+
+        assert result.exit_code == 0
+        assert "About to apply" not in result.output
+        assert "approve" not in mock_orchestrator.apply.call_args.kwargs
 
 
 def test_apply_with_auto_approve(cli_runner: CliRunner, mock_orchestrator: Mock) -> None:

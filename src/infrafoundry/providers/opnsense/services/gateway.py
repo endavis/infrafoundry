@@ -54,11 +54,12 @@ provider's resources); on serialization that's flipped to OPNsense's
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, override
 
 from infrafoundry.core.provider import ResourceConfig
 
 from .. import endpoints
+from ..plan_details import Delta, DescribesChanges, compare
 from ._nested_emit import emit_nested_list_yaml
 from .base import BaseService, raise_on_failed_write
 
@@ -199,7 +200,7 @@ class LiveGateway:
 
 
 @dataclass
-class Diff:
+class Diff(DescribesChanges):
     """Result of comparing desired YAML state to live OPNsense state.
 
     Mirrors ``services.vlan.Diff`` and ``services.nat_rule.Diff``: adds /
@@ -218,6 +219,11 @@ class Diff:
     def is_empty(self) -> bool:
         """Return True if there are no add/update/delete operations to apply."""
         return not (self.adds or self.updates or self.deletes)
+
+    @override
+    def _update_deltas(self, have: Any, want: Any) -> list[Delta]:
+        """List the changed fields of an update."""
+        return field_deltas(have, want)
 
 
 # ---------------------------------------------------------------------------
@@ -285,7 +291,7 @@ def compute_diff(
     return Diff(adds=adds, updates=updates, deletes=deletes, locked=locked, unmanaged=unmanaged)
 
 
-def _needs_update(have: LiveGateway, want: GatewayConfig) -> bool:
+def field_deltas(have: LiveGateway, want: GatewayConfig) -> list[Delta]:
     """Return True if the live row's fields differ from the desired payload.
 
     Compares the inner ``gateway_item`` payload from ``want.to_payload()``
@@ -296,15 +302,20 @@ def _needs_update(have: LiveGateway, want: GatewayConfig) -> bool:
     pass-through, but it keeps update detection robust if the API surface
     changes.
     """
+    deltas: list[Delta] = []
     payload = want.to_payload()["gateway_item"]
     for key, want_value in payload.items():
         have_value = _normalize_field(have.raw.get(key))
         if key == "monitor" and want_value == "" and have_value == want.gateway:
             # Unset monitor: OPNsense monitors the gateway address (#1151).
             continue
-        if str(want_value) != have_value:
-            return True
-    return False
+        compare(deltas, key, have_value, str(want_value))
+    return deltas
+
+
+def _needs_update(have: LiveGateway, want: GatewayConfig) -> bool:
+    """Return True if the live row's fields differ from the desired payload."""
+    return bool(field_deltas(have, want))
 
 
 def _normalize_field(value: Any) -> str:

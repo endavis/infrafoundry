@@ -70,6 +70,12 @@ from infrafoundry.core.exceptions import ConnectionError as InfraConnectionError
 from infrafoundry.core.exceptions import TimeoutError as InfraTimeoutError
 from infrafoundry.core.exceptions import UnsupportedVersionError
 from infrafoundry.core.managed_set import ManagedResources, ReleasedResource
+from infrafoundry.core.plan_details import (
+    DEFERRED_NOTE,
+    clean_multiline,
+    describe,
+    render_changes,
+)
 from infrafoundry.core.provider import ProviderBase, ResourceConfig
 from infrafoundry.core.provider_instances import split_provider_id
 from infrafoundry.core.result_types import (
@@ -698,6 +704,8 @@ class OPNsenseDirectRunner(BaseRunner):
                   database (ADR-0018). Managers with a delete scope delete
                   only these; a type with no YAML entries is dispatched when
                   it has managed rows. ``None`` keeps the legacy behaviour.
+                - verbose: If True, the plan details list every changed resource and
+                  field instead of at most 20 resources per action (#2080).
                 - read_only: If True (drift runs, #2029), a manager that would start a
                   job on the box to plan (``system.firmware`` with ``update: true``)
                   reads the cached result instead. Every plan reads only; this only
@@ -740,6 +748,7 @@ class OPNsenseDirectRunner(BaseRunner):
         types_in_scope = [type_name for type_name, _, _ in selected]
         skip_update = bool(kwargs.get("skip_firmware_update", False))
         read_only = bool(kwargs.get("read_only", False))
+        verbose = bool(kwargs.get("verbose", False))
         self._note_skipped_update(provider, selected, skip_update)
         update_run = self._firmware_update_requested(selected) and not skip_update
         deferred: set[str] = set()
@@ -802,6 +811,7 @@ class OPNsenseDirectRunner(BaseRunner):
             type_summary = self._format_plan_summary(type_name, diff, add_only=add_only)
             summary_parts.append(type_summary)
             self.console.print(f"  [dim]{label}: {type_summary}[/dim]")
+            self._print_changes(type_name, diff, verbose=verbose)
             self._print_warnings(getattr(diff, "warnings", None), label)
 
             if not diff.is_empty:
@@ -949,7 +959,7 @@ class OPNsenseDirectRunner(BaseRunner):
 
     def _note_deferred(self, type_name: str, label: str, summary_parts: list[str]) -> None:
         """Record that a type waits for the firmware update (#1458)."""
-        note = f"{type_name}: deferred until the firmware update"
+        note = f"{type_name}: {DEFERRED_NOTE}"
         summary_parts.append(note)
         self.console.print(f"  [dim]{label}: {note}[/dim]")
 
@@ -1538,13 +1548,35 @@ class OPNsenseDirectRunner(BaseRunner):
         )
         return None
 
+    def _print_changes(self, type_name: str, diff: Any, *, verbose: bool) -> None:
+        """Print the resources one type adds, updates and deletes, with changed fields (#2080).
+
+        Below the count line. Nothing prints for an empty or read-only diff, which keeps
+        the count line alone. The text is built as ``rich.text.Text``, so device text is
+        never read as markup, and secret fields show only that they change.
+
+        Args:
+            type_name: Resource type of the diff.
+            diff: The component's diff.
+            verbose: Lift the per-action cap.
+        """
+        if getattr(diff, "read_only", False) or diff.is_empty:
+            return
+        for line in render_changes(describe(diff, type_name), verbose=verbose):
+            self.console.print(line)
+
     def _print_warnings(self, warnings: Any, label: str = "opnsense_direct") -> None:
-        """Print a manager's warnings in yellow; ignore anything but a list of strings."""
+        """Print a manager's warnings in yellow; ignore anything but a list of strings.
+
+        A warning can carry device text (names, descriptions), so control characters are
+        dropped and ``[`` is escaped before it goes into the markup.
+        """
         if not isinstance(warnings, list):
             return
         for warning in warnings:
             if isinstance(warning, str):
-                self.console.print(f"  [yellow]{label}: {warning}[/yellow]")
+                text = escape(clean_multiline(warning))
+                self.console.print(f"  [yellow]{label}: {text}[/yellow]")
 
     def _fire_finalization_hooks(
         self,

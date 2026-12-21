@@ -1114,6 +1114,7 @@ class PlanOrchestrator(HookExecutionMixin):
                                         if skip_firmware_update
                                         else {}
                                     ),
+                                    **({"verbose": True} if verbose else {}),
                                 )
                                 provider_results[f"{tool_name}_plan"] = runner_result
 

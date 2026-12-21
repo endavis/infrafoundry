@@ -20,6 +20,7 @@ from infrafoundry.core.exceptions import APIError, InvalidConfigurationError
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.types import ResourceOutcome
 
+from ..plan_details import Delta
 from ..services.tailscale_settings import TailscaleSettingsService
 from ._singleton import SingletonDiff, enforce_singleton
 from .base import BaseComponentManager
@@ -37,15 +38,19 @@ class TailscaleSettingsManager(BaseComponentManager):
 
     def _drift(
         self, env_name: str, resources: list[ResourceConfig], provider_name: str
-    ) -> tuple[TailscaleSettingsService, dict[str, Any], dict[str, str], dict[str, str] | None]:
+    ) -> tuple[
+        TailscaleSettingsService, dict[str, Any], dict[str, str], dict[str, str] | None, list[Delta]
+    ]:
         enforce_singleton(resources, "tailscale.settings")
         service = TailscaleSettingsService.from_environment(
             env_name, provider_name, self.config_dir
         )
         desired = service.build_desired(resources[0])
         settings = service.live_settings(service.get_settings())
-        diff = service.drift(service.extract_live(settings, desired), desired)
-        return service, settings, desired, diff
+        live_fields = service.extract_live(settings, desired)
+        diff = service.drift(live_fields, desired)
+        deltas = service.deltas(live_fields, desired) if diff else []
+        return service, settings, desired, diff, deltas
 
     @staticmethod
     def _exit_node_problem(
@@ -73,7 +78,9 @@ class TailscaleSettingsManager(BaseComponentManager):
         """
         del add_only
         try:
-            service, settings, desired, diff = self._drift(env_name, resources, provider_name)
+            service, settings, desired, diff, deltas = self._drift(
+                env_name, resources, provider_name
+            )
         except APIError as exc:
             if exc.status_code != 404:
                 raise
@@ -83,7 +90,7 @@ class TailscaleSettingsManager(BaseComponentManager):
             desired = service.build_desired(resources[0])
             return SingletonDiff(desired or None, warnings=[PLUGIN_MISSING_WARNING])
         problem = self._exit_node_problem(service, settings, desired)
-        return SingletonDiff(diff, warnings=[problem] if problem else None)
+        return SingletonDiff(diff, warnings=[problem] if problem else None, deltas=deltas)
 
     def apply(
         self,
@@ -102,7 +109,7 @@ class TailscaleSettingsManager(BaseComponentManager):
             InvalidConfigurationError: If ``use_exit_node`` is not offered by the box.
         """
         del auto_approve, add_only
-        service, settings, desired, diff = self._drift(env_name, resources, provider_name)
+        service, settings, desired, diff, _ = self._drift(env_name, resources, provider_name)
         problem = self._exit_node_problem(service, settings, desired)
         if problem:
             raise InvalidConfigurationError(problem)

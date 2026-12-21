@@ -72,6 +72,7 @@ Identity contract (#776):
 
 from __future__ import annotations
 
+import typing
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any
@@ -79,6 +80,7 @@ from typing import Any
 from infrafoundry.core.provider import ResourceConfig
 
 from .. import endpoints
+from ..plan_details import Delta, DescribesChanges, payload_deltas
 from ._nested_emit import emit_nested_list_yaml
 from .base import BaseService, raise_on_failed_write
 
@@ -188,7 +190,7 @@ class LiveUnboundHostOverride:
 
 
 @dataclass
-class Diff:
+class Diff(DescribesChanges):
     """Result of comparing desired YAML state to live OPNsense state.
 
     Mirrors ``services.unbound_host_alias.Diff``: adds / updates / deletes /
@@ -215,6 +217,16 @@ class Diff:
     def is_empty(self) -> bool:
         """Return True if there are no add/update/delete operations to apply."""
         return not (self.adds or self.updates or self.deletes)
+
+    @typing.override
+    def _update_deltas(self, have: Any, want: Any) -> list[Delta]:
+        """List the changed fields of an update."""
+        return field_deltas(have, want)
+
+    @typing.override
+    def _have_name(self, have: Any) -> Any:
+        """Name a live host override by its host name and domain."""
+        return f"{have.hostname}.{have.domain}"
 
 
 # ---------------------------------------------------------------------------
@@ -281,7 +293,7 @@ def compute_diff(
     return Diff(adds=adds, updates=updates, deletes=deletes, locked=locked, unmanaged=unmanaged)
 
 
-def _needs_update(have: LiveUnboundHostOverride, want: UnboundHostOverrideConfig) -> bool:
+def field_deltas(have: LiveUnboundHostOverride, want: UnboundHostOverrideConfig) -> list[Delta]:
     """Return True if the live row's fields differ from the desired payload.
 
     Compares the inner ``host`` payload from ``want.to_payload()`` against
@@ -290,12 +302,15 @@ def _needs_update(have: LiveUnboundHostOverride, want: UnboundHostOverrideConfig
     dict — ``_normalize_field`` collapses both shapes to a comparable
     string.
     """
-    payload = want.to_payload()["host"]
-    for key, want_value in payload.items():
-        have_value = _normalize_field(have.raw.get(key))
-        if str(want_value) != have_value:
-            return True
-    return False
+    return payload_deltas(
+        want.to_payload()["host"],
+        lambda key: _normalize_field(have.raw.get(key)),
+    )
+
+
+def _needs_update(have: LiveUnboundHostOverride, want: UnboundHostOverrideConfig) -> bool:
+    """Return True if the live row's fields differ from the desired payload."""
+    return bool(field_deltas(have, want))
 
 
 def _normalize_field(value: Any) -> str:

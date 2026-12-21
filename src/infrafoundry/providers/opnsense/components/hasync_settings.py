@@ -18,6 +18,7 @@ from infrafoundry.core.exceptions import InvalidConfigurationError
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.types import ResourceOutcome
 
+from ..plan_details import make_delta
 from ..services.hasync_settings import (
     HasyncSettingsService,
     password_unreadable,
@@ -75,7 +76,11 @@ class HasyncSettingsManager(BaseComponentManager):
             and password_unreadable(live)
         ):
             warnings.append(PASSWORD_WRITE_ONLY_WARNING)
-        return SingletonDiff(redacted(desired) if changed else None, warnings=warnings or None)
+        return SingletonDiff(
+            redacted(desired) if changed else None,
+            warnings=warnings or None,
+            deltas=[make_delta(key, None, None) for key in changed],
+        )
 
     def apply(
         self,

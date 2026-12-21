@@ -17,6 +17,7 @@ from typing import Any, ClassVar
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.types import ResourceOutcome
 
+from ..plan_details import Delta
 from ..services.monit_settings import MonitSettingsService, redacted
 from ._secrets import resolve_resource_secrets
 from ._singleton import SingletonDiff, enforce_singleton
@@ -34,14 +35,15 @@ class MonitSettingsManager(BaseComponentManager):
 
     def _drift(
         self, env_name: str, resources: list[ResourceConfig], provider_name: str
-    ) -> tuple[MonitSettingsService, dict[str, Any], dict[str, str], list[str]]:
+    ) -> tuple[MonitSettingsService, dict[str, Any], dict[str, str], list[str], list[Delta]]:
         enforce_singleton(resources, _TYPE)
         resolved = resolve_resource_secrets(self.config_dir, env_name, resources, _TYPE)
         service = MonitSettingsService.from_environment(env_name, provider_name, self.config_dir)
         desired = service.build_desired(resolved[0])
         general = service.live_general(service.get_model())
-        changed = service.drift(service.extract_live(general, desired), desired)
-        return service, general, desired, changed
+        live_fields = service.extract_live(general, desired)
+        changed = service.drift(live_fields, desired)
+        return service, general, desired, changed, service.deltas(live_fields, desired)
 
     def plan(
         self,
@@ -53,8 +55,8 @@ class MonitSettingsManager(BaseComponentManager):
     ) -> SingletonDiff:
         """Compute the singleton diff for the declared fields; secrets are redacted."""
         del add_only
-        _, _, desired, changed = self._drift(env_name, resources, provider_name)
-        return SingletonDiff(redacted(desired) if changed else None)
+        _, _, desired, changed, deltas = self._drift(env_name, resources, provider_name)
+        return SingletonDiff(redacted(desired) if changed else None, deltas=deltas)
 
     def apply(
         self,
@@ -70,7 +72,7 @@ class MonitSettingsManager(BaseComponentManager):
         Reconfigure is not called here; the ``monit_reconfigure`` hook fires.
         """
         del auto_approve, add_only
-        service, general, desired, changed = self._drift(env_name, resources, provider_name)
+        service, general, desired, changed, _ = self._drift(env_name, resources, provider_name)
         outcomes: list[ResourceOutcome] = []
         if changed:
             logger.info("monit.settings: updating fields %s", sorted(changed))

@@ -10,6 +10,7 @@ tags:
 # ADR-0014: OPNsense Direct-API Apply Mechanism
 
 **Date:** 2026-04-30
+**Amended:** 2026-12-21 (#2080) — plan details: below its count line the runner lists every resource a type adds, updates or deletes and the changed fields of an update, from a per-type literal allow-list; secrets never print (see "Plan details (#2080)").
 **Amended:** 2026-12-11 (#1903) — interface_assignments: `setAddress` changes only `ipaddr`/`subnet`; the runner applies a change to the management address last (`CUTOVER` / `AFTER_ADDRESS_CUTOVER`). See ADR-0056.
 **Amended:** 2026-12-11 (#1902) — interface_assignments: addresses read from the interfacesInfo row's config node; an absent/empty ipv4/ipv6 block is unmanaged and sent as `keep`; `setItem` updates the node in place, keeping children it does not model. See ADR-0056.
 **Amended:** 2026-11-19 (#1509) — `config migrate --include-legacy` also exports legacy outbound NAT rules (`<nat><outbound><rule>`) for `firewall.nat`, reusing the read-only configuration backup download from #1497; no write path changes.
@@ -749,6 +750,15 @@ A provider may also expose `post_apply_hook(env_name, changed) -> str` (#1390), 
 
 Future components with shared post-apply work register their own key here.
 
+### Plan details (#2080)
+
+`infra plan` printed only counts per type. The runner now lists what changes below each count line, built from the same comparison that decides an update, so the list can never disagree with the count.
+
+- **Shape.** A `Diff` can implement `describe_changes(type_name)` (the `DescribesChanges` mixin in `providers/opnsense/plan_details.py`, or a method on the component-private diffs). It returns `ResourceChange(action, name, fields)` entries; the runner prints them with `rich.text.Text`, never as a markup string, caps the output at 20 resources per action unless `--verbose`, and falls back to names only when a diff has no method, the method raises (only the exception class is logged) or it returns anything else. The count line, `PlanResult["changes_summary"]` and the JSON counts in `PlanResult["output"]` that drift detection reads are unchanged.
+- **One comparison.** Each service's `_needs_update` is now `bool(field_deltas(...))`, with every comparison keeping its own normalization, so what counts as a change did not change. `changed_fields` of the list services is derived from the same deltas. The Kea managers build their update deltas from the field maps `_log_field_diff` compares.
+- **Secrets.** A value prints only when its field is on `SAFE_FIELDS[type]`, a literal list written per dispatch type and never derived from a service's field map, so a new field is hidden until someone adds it. Secret-named fields (`password`, `token`, `key`, `psk`, ...) are never printed even when listed, and a value that looks like secret material (key or certificate block, `tskey-`, URL with credentials, query or path, long base64-like run, multi-line text, or text that assigns a credential keyword) prints `(changed)` too. A field whose valid values can embed a credential (command lines, free-form expressions, option strings, URLs) is left off the list. Secret fields are built without values. Names go through the same guard: a name that looks secret prints `<type> #<n>`. Device text is cleaned of control and bidirectional characters. `tests/unit/providers/opnsense/test_plan_details_secrets.py` has a case per dispatch type that puts a sentinel in every field the allow-list does not name and requires it in no output; a new component needs an allow-list entry and a case there.
+- **Kea router warning.** An update of a `kea.dhcp4.subnets` entry with `auto_collect: false` that clears a live `routers` option adds a plan warning naming the subnet and both remedies (`routers`, `auto_collect: true`); `infra doctor` warns offline for the same entry. See [Reading the plan](../providers/opnsense.md#reading-the-plan).
+
 ### Marker bootstrap (#746, amended 2026-05-05)
 
 The `infrafoundry` category UUID is resolved via a shared, thread-safe helper (`src/infrafoundry/providers/opnsense/services/_category_marker.py`) rather than per-service lazy lookup. The helper holds a process-local cache keyed by OPNsense client `base_url` and serializes the search+create critical section under a `threading.Lock`. This closes a theoretical race that would surface if `OPNsenseDirectRunner.apply()` ever dispatched components concurrently — `addItem` is not idempotent by category name on OPNsense's side, so two concurrent first-apply dispatches would create two distinct `infrafoundry` rows. The runner's responsibility is unchanged; the fix lives entirely in the service layer.
@@ -819,6 +829,7 @@ The runner integration via ADR-0010 protocols keeps the CLI surface consistent: 
 
 ## Related Issues
 
+- Issue [#2080](https://github.com/endavis/infrafoundry/issues/2080): feat — show which OPNsense resources and fields a plan changes. Recorded under "Plan details (#2080)" above.
 - Issue [#1903](https://github.com/endavis/infrafoundry/issues/1903): feat: change an OPNsense interface address in place with a management address cutover.
 - Issue [#2033](https://github.com/endavis/infrafoundry/issues/2033): fix: run the service reloads of applied components when a later one fails; owed reloads are kept in a `deployment_events` ledger. Recorded under "Finalization hooks" above.
 - Issue [#2034](https://github.com/endavis/infrafoundry/issues/2034): fix: record and clean up each resource by its own outcome in `infra destroy`; a failed OPNsense destroy leaves the HA sync owed in the reload ledger. Behaviour in [Lifecycle hooks](../configuration/lifecycle-hooks.md#a-destroy-that-fails-partway).

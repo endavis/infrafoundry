@@ -91,7 +91,11 @@ from ._firewall import (
     "--verbose",
     "-v",
     is_flag=True,
-    help="Show full terraform plan diff in addition to the per-provider summary.",
+    help=(
+        "Show full terraform plan diff in addition to the per-provider summary, and list "
+        "every changed OPNsense resource and field (without it at most 20 resources per "
+        "action are listed)."
+    ),
 )
 @click.option(
     "--strict",

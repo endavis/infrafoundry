@@ -50,12 +50,13 @@ import logging
 import re
 from collections.abc import Collection
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, override
 
 from infrafoundry.core.exceptions import APIError
 from infrafoundry.core.provider import ResourceConfig
 
 from .. import endpoints
+from ..plan_details import Delta, DescribesChanges, compare
 from ._category_marker import INFRAFOUNDRY_CATEGORY_NAME
 from ._identity import OpnsenseDriftError
 from ._nested_emit import emit_nested_list_yaml
@@ -185,7 +186,7 @@ class LiveFirewallCategory:
 
 
 @dataclass
-class Diff:
+class Diff(DescribesChanges):
     """Result of comparing desired categories to live ones.
 
     ``blocked`` holds managed live categories whose delete the box refused because
@@ -207,14 +208,19 @@ class Diff:
         """Return True if there is nothing to add, update or delete."""
         return not (self.adds or self.updates or self.deletes)
 
+    @override
+    def _update_deltas(self, have: Any, want: Any) -> list[Delta]:
+        """List the changed fields of an update."""
+        return field_deltas(have, want)
+
 
 # ---------------------------------------------------------------------------
 # Diff engine
 # ---------------------------------------------------------------------------
 
 
-def changed_fields(have: LiveFirewallCategory, want: FirewallCategoryConfig) -> list[str]:
-    """Return the field names whose live value differs from the desired one.
+def field_deltas(have: LiveFirewallCategory, want: FirewallCategoryConfig) -> list[Delta]:
+    """Return the fields whose live value differs from the desired one.
 
     ``name`` is the identity and never a change.
 
@@ -223,14 +229,25 @@ def changed_fields(have: LiveFirewallCategory, want: FirewallCategoryConfig) -> 
         want: Desired category.
 
     Returns:
+        Deltas, in ``auto``, ``color`` order.
+    """
+    deltas: list[Delta] = []
+    compare(deltas, "auto", have.auto, want.auto)
+    compare(deltas, "color", normalize_color(have.color), normalize_color(want.color))
+    return deltas
+
+
+def changed_fields(have: LiveFirewallCategory, want: FirewallCategoryConfig) -> list[str]:
+    """Return the field names whose live value differs from the desired one.
+
+    Args:
+        have: Live category.
+        want: Desired category.
+
+    Returns:
         Field names, in ``auto``, ``color`` order.
     """
-    changed: list[str] = []
-    if have.auto != want.auto:
-        changed.append("auto")
-    if normalize_color(have.color) != normalize_color(want.color):
-        changed.append("color")
-    return changed
+    return [d.field for d in field_deltas(have, want)]
 
 
 def compute_diff(

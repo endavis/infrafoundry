@@ -1336,3 +1336,92 @@ class TestRemovedFields:
             svc_cls.from_environment.return_value = service
             diff = KeaDHCPv4SubnetManager(tmp_path).plan("test-env", [bare])
         assert set(diff.adds[0]) == {"subnet", "interface", "__name__"}
+
+
+# ---------------------------------------------------------------------------
+# Plan details and the lost-router warning (#2080)
+# ---------------------------------------------------------------------------
+
+
+def _plan_diff(tmp_path: Path, live: dict[str, Any], resource: ResourceConfig) -> Any:
+    manager = KeaDHCPv4SubnetManager(tmp_path)
+    with patch(SERVICE_PATH) as svc_cls:
+        svc_cls.from_environment.return_value = _FakeBox(live).service()
+        return manager.plan("test-env", [resource])
+
+
+def _lines(diff: Any) -> list[str]:
+    from infrafoundry.core.plan_details import describe, render_changes
+
+    return [line.plain for line in render_changes(describe(diff, "kea.dhcp4.subnets"))]
+
+
+class TestPlanDetails:
+    def test_the_issue_scenario_names_the_subnet_and_the_cleared_options(
+        self, tmp_path: Path
+    ) -> None:
+        resource = _subnet(
+            "guest-dhcp",
+            auto_collect=False,
+            description="lan desc",
+            pools=["192.0.2.10-192.0.2.99"],
+            valid_lifetime=7200,
+            dns_servers=["192.0.2.53"],
+            domain_search=["example.com"],
+            domain_name="example.com",
+        )
+        diff = _plan_diff(tmp_path, _live4(), resource)
+        assert _lines(diff) == [
+            "    ~ guest-dhcp",
+            "        option_data.ntp_servers: 192.0.2.123 -> (empty)",
+            "        option_data.routers: 192.0.2.1 -> (empty)",
+        ]
+        assert len(diff.warnings) == 1
+        warning = diff.warnings[0]
+        assert "guest-dhcp" in warning and "192.0.2.0/24" in warning
+        assert "routers" in warning and "auto_collect: true" in warning
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"auto_collect": True},
+            {},
+            {"auto_collect": False, "routers": ["192.0.2.1"]},
+        ],
+        ids=["auto-collect-true", "auto-collect-unset", "routers-kept"],
+    )
+    def test_no_warning_when_the_router_is_kept_or_filled(
+        self, tmp_path: Path, overrides: dict[str, Any]
+    ) -> None:
+        resource = _subnet(
+            "lan",
+            description="lan desc",
+            pools=["192.0.2.10-192.0.2.99"],
+            valid_lifetime=7200,
+            dns_servers=["192.0.2.53"],
+            ntp_servers=["192.0.2.124"],
+            domain_search=["example.com"],
+            domain_name="example.com",
+            **overrides,
+        )
+        diff = _plan_diff(tmp_path, _live4(), resource)
+        assert diff.warnings == []
+
+    def test_no_warning_when_the_live_router_is_empty(self, tmp_path: Path) -> None:
+        live = _live4(option_data={"routers": "", "domain_name_servers": "192.0.2.53"})
+        resource = _subnet("lan", auto_collect=False, description="lan desc")
+        assert _plan_diff(tmp_path, live, resource).warnings == []
+
+    def test_no_warning_for_an_add(self, tmp_path: Path) -> None:
+        manager = KeaDHCPv4SubnetManager(tmp_path)
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = _make_service_mock(existing=[])
+            diff = manager.plan("test-env", [_subnet("lan", auto_collect=False)])
+        assert diff.warnings == []
+        assert _lines(diff) == ["    + lan"]
+
+    def test_names_in_the_warning_are_sanitized(self, tmp_path: Path) -> None:
+        resource = _subnet("[bold]x\x1b[0m", auto_collect=False, description="lan desc")
+        diff = _plan_diff(tmp_path, _live4(), resource)
+        assert diff.warnings
+        assert "\x1b" not in diff.warnings[0]

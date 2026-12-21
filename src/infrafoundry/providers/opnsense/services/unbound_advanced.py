@@ -36,6 +36,7 @@ from infrafoundry.core.exceptions import APIError, InvalidConfigurationError
 from infrafoundry.core.provider import ResourceConfig
 
 from .. import endpoints
+from ..plan_details import Delta, mapping_deltas
 from .base import BaseService, raise_on_failed_write
 
 #: YAML key -> wire key under ``unbound.advanced``.
@@ -170,10 +171,11 @@ class UnboundAdvancedService(BaseService):
         self, live: dict[str, frozenset[str]], desired: dict[str, list[str]]
     ) -> dict[str, list[str]] | None:
         """Compare declared keys as sets; return ``desired`` on any difference."""
-        for key, values in desired.items():
-            if frozenset(values) != live.get(key, frozenset()):
-                return desired
-        return None
+        return desired if self.deltas(live, desired) else None
+
+    def deltas(self, live: dict[str, frozenset[str]], desired: dict[str, list[str]]) -> list[Delta]:
+        """List the declared keys whose live set differs (the plan details, #2080)."""
+        return mapping_deltas(live, desired, set_fields=desired)
 
     def build_set_payload(
         self, advanced: dict[str, Any], desired: dict[str, list[str]]

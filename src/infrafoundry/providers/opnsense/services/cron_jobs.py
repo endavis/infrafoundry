@@ -48,11 +48,12 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, override
 
 from infrafoundry.core.provider import ResourceConfig
 
 from ..api_client import CronClient, OPNsenseClient
+from ..plan_details import Delta, DescribesChanges, payload_deltas
 from ._identity import OpnsenseDriftError as OpnsenseDriftError
 from ._identity import encode_identity as encode_identity
 from ._identity import has_identity_marker
@@ -164,7 +165,7 @@ class LiveCronJob:
 
 
 @dataclass
-class Diff:
+class Diff(DescribesChanges):
     """Result of comparing desired YAML state to live OPNsense state.
 
     Attributes:
@@ -183,6 +184,11 @@ class Diff:
     def is_empty(self) -> bool:
         """Return True if there are no add/update/delete operations to apply."""
         return not (self.adds or self.updates or self.deletes)
+
+    @override
+    def _update_deltas(self, have: Any, want: Any) -> list[Delta]:
+        """List the changed fields of an update."""
+        return field_deltas(have, want)
 
 
 # ---------------------------------------------------------------------------
@@ -242,8 +248,8 @@ def compute_diff(
     return Diff(adds=adds, updates=updates, deletes=deletes, locked=locked)
 
 
-def _needs_update(have: LiveCronJob, want: CronJobConfig) -> bool:
-    """Return True if the live row's fields differ from the desired payload.
+def field_deltas(have: LiveCronJob, want: CronJobConfig) -> list[Delta]:
+    """List the fields whose live value differs from the desired payload.
 
     Compares the payload fields we write against the live raw row.
 
@@ -252,20 +258,22 @@ def _needs_update(have: LiveCronJob, want: CronJobConfig) -> bool:
         want: Desired configuration.
 
     Returns:
-        True if any comparable field differs.
+        One delta per differing field; empty when the job is in sync.
     """
-    payload = want.to_payload()["job"]
-    for wire_key, want_value in payload.items():
-        # origin is always forced to "cron" on write (see to_payload) but the
-        # live record may carry a plugin origin (e.g. "AcmeClient").  Comparing
-        # origin would cause perpetual spurious updates for YAML jobs whose
-        # operator-supplied origin differs from the live record's origin.
-        if wire_key == "origin":
-            continue
-        have_value = _normalize_field(have.raw.get(wire_key))
-        if str(want_value) != have_value:
-            return True
-    return False
+    # origin is always forced to "cron" on write (see to_payload) but the
+    # live record may carry a plugin origin (e.g. "AcmeClient").  Comparing
+    # origin would cause perpetual spurious updates for YAML jobs whose
+    # operator-supplied origin differs from the live record's origin.
+    return payload_deltas(
+        want.to_payload()["job"],
+        lambda key: _normalize_field(have.raw.get(key)),
+        skip=("origin",),
+    )
+
+
+def _needs_update(have: LiveCronJob, want: CronJobConfig) -> bool:
+    """Return True if the live row's fields differ from the desired payload."""
+    return bool(field_deltas(have, want))
 
 
 def _normalize_field(value: Any) -> str:

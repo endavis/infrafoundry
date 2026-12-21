@@ -33,9 +33,11 @@ import logging
 from typing import Any, ClassVar
 
 from infrafoundry.core.exceptions import InvalidConfigurationError
+from infrafoundry.core.plan_details import ResourceChange, safe_name
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.types import ResourceOutcome
 
+from ..plan_details import field_differences, safe_changes
 from ..services.radvd import RadvdService
 from ._singleton import enforce_singleton
 from .base import BaseComponentManager
@@ -85,6 +87,23 @@ class _RadvdDiff:
     def is_empty(self) -> bool:
         """Return True when there are no add/update/delete operations to apply."""
         return not (self.adds or self.updates or self.deletes)
+
+    def describe_changes(self, type_name: str) -> list[ResourceChange]:
+        """List the interfaces to add, update and delete, and the fields of an update."""
+        changes: list[ResourceChange] = []
+        for index, (name, _desired) in enumerate(self.adds, start=1):
+            changes.append(ResourceChange("add", safe_name(name, f"{type_name} #{index}")))
+        for index, (name, desired, live) in enumerate(self.updates, start=1):
+            changes.append(
+                ResourceChange(
+                    "update",
+                    safe_name(name, f"{type_name} #{index}"),
+                    safe_changes(type_name, field_differences(live, desired)),
+                )
+            )
+        for index, (name, _live) in enumerate(self.deletes, start=1):
+            changes.append(ResourceChange("delete", safe_name(name, f"{type_name} #{index}")))
+        return changes
 
 
 class RadvdManager(BaseComponentManager):

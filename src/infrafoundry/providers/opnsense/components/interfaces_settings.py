@@ -15,6 +15,7 @@ from typing import Any, ClassVar
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.types import ResourceOutcome
 
+from ..plan_details import Delta
 from ..services.interfaces_settings import InterfacesSettingsService
 from ._singleton import SingletonDiff, enforce_singleton
 from .base import BaseComponentManager
@@ -29,15 +30,17 @@ class InterfacesSettingsManager(BaseComponentManager):
 
     def _drift(
         self, env_name: str, resources: list[ResourceConfig], provider_name: str
-    ) -> tuple[InterfacesSettingsService, dict[str, Any], dict[str, str] | None]:
+    ) -> tuple[InterfacesSettingsService, dict[str, Any], dict[str, str] | None, list[Delta]]:
         enforce_singleton(resources, "interfaces.settings")
         service = InterfacesSettingsService.from_environment(
             env_name, provider_name, self.config_dir
         )
         desired = service.build_desired(resources[0])
         settings = service.live_settings(service.get_settings())
-        diff = service.drift(service.extract_live(settings, desired), desired)
-        return service, settings, diff
+        live_fields = service.extract_live(settings, desired)
+        diff = service.drift(live_fields, desired)
+        deltas = service.deltas(live_fields, desired) if diff else []
+        return service, settings, diff, deltas
 
     def plan(
         self,
@@ -49,8 +52,8 @@ class InterfacesSettingsManager(BaseComponentManager):
     ) -> SingletonDiff:
         """Compute the singleton diff for the declared fields."""
         del add_only
-        _, _, diff = self._drift(env_name, resources, provider_name)
-        return SingletonDiff(diff)
+        _, _, diff, deltas = self._drift(env_name, resources, provider_name)
+        return SingletonDiff(diff, deltas=deltas)
 
     def apply(
         self,
@@ -67,7 +70,7 @@ class InterfacesSettingsManager(BaseComponentManager):
         hook fires.
         """
         del auto_approve, add_only
-        service, settings, diff = self._drift(env_name, resources, provider_name)
+        service, settings, diff, _ = self._drift(env_name, resources, provider_name)
         outcomes: list[ResourceOutcome] = []
         if diff is not None:
             logger.info("interfaces.settings: updating fields %s", sorted(diff))

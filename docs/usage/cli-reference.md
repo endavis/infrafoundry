@@ -576,7 +576,7 @@ foundry infra plan --env dev --verbose
 
 **`-P/--provider`:** Limit the operation to one or more providers. Cross-provider dependencies pointing at filtered-out providers are silently skipped for this run. Unknown provider names raise an error.
 
-**`-v/--verbose`:** Print the full captured terraform plan diff for each provider in addition to the per-provider summary line. Without `--verbose`, `infra plan` always prints a single summary line per terraform-emitting provider (e.g. `terraform: 21 to add, 0 to change, 0 to destroy` or `terraform: No changes`) so the operator can confirm what would change without re-running with extra flags. The opnsense direct-API runner's existing per-component diff lines are unaffected by this flag.
+**`-v/--verbose`:** Print the full captured terraform plan diff for each provider in addition to the per-provider summary line. Without `--verbose`, `infra plan` always prints a single summary line per terraform-emitting provider (e.g. `terraform: 21 to add, 0 to change, 0 to destroy` or `terraform: No changes`) so the operator can confirm what would change without re-running with extra flags. For OPNsense direct-API resources the plan lists, below each type's count line, every resource it adds, updates or deletes and the changed fields of an update, with secret values never printed (see [Reading the plan](../providers/opnsense.md#reading-the-plan)); without `--verbose` at most 20 resources per action are listed, with it every one.
 
 **Validation:** before any file is generated, each provider's offline validation runs. Warnings are printed; errors stop the plan with [IF-VALIDATION-007](../reference/errors.md#if-validation-007-configuration-validation-failed). Live checks stay in `infra doctor`. See [Validation during plan and apply](validation.md#validation-during-plan-and-apply).
 
@@ -589,6 +589,8 @@ Note: `--resource`, `--package`, and `--provider` are mutually exclusive.
 ### `infra apply`
 
 Deploy infrastructure changes.
+
+Without `--auto-approve` the command prints what it is about to apply, then plans and prints the plan (for OPNsense, each changed resource and field), and only then asks `Do you want to continue?`. The environment lock is held from the plan through the answer, which keeps other InfraFoundry runs out until the apply ends. The apply is not a replay of the plan that was shown: InfraFoundry runs its plan step once, but Terraform plans again and the OPNsense runner compares with the live device again, and the apply reads the configuration again. A change made outside InfraFoundry, or an edit to the configuration, while the question waits can therefore change what is applied. Answering no, or pressing Ctrl-C or ending the input at the question, releases the lock and applies nothing: no handler runs and no run is left in progress. The question is always asked once the plan step has finished without an error; when nothing was planned (every provider skipped as offline) the output says so above it, and a refusal then still runs no hook and no handler. A type that waits for earlier changes (an OPNsense type deferred until the firmware update) is called out above the question. `--auto-approve` asks nothing.
 
 ```bash
 foundry infra apply --env dev
@@ -627,7 +629,7 @@ foundry infra apply --env dev --package cluster1 --run-handler cluster1-setup
 - A bare name is looked up across the package's `on_create` and `on_update` handlers. When a name is declared under both, write `<event>:<name>` (for example `on_update:setup`). An unknown, ambiguous or unnamed handler, or one declared under another event, exits with code 2 before anything is changed, and the message lists the valid names.
 - The handler's own `requires` does not gate the run, because you named it. The handler runs after the package's apply succeeded, so those resources exist.
 - A forced run does not write to the `on_create` ledger. If the same apply also fires the handler, it runs twice.
-- Without `--auto-approve` the confirmation prompt first shows `After the apply, runs handler(s): ...`. `infra plan` and `infra destroy` do not take the option.
+- Without `--auto-approve` the heading shows `After the apply, runs handler(s): ...` before the plan, so it is on screen when the question is asked. `infra plan` and `infra destroy` do not take the option.
 
 See [Running a package handler on demand](../development/event-system.md#running-a-package-handler-on-demand).
 

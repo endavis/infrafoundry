@@ -77,11 +77,12 @@ Secrets:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, override
 
 from infrafoundry.core.provider import ResourceConfig
 
 from .. import endpoints
+from ..plan_details import Delta, DescribesChanges, compare
 from ._nested_emit import emit_nested_list_yaml
 from .base import BaseService, raise_on_failed_write
 
@@ -247,7 +248,7 @@ class LiveVirtualIP:
 
 
 @dataclass
-class Diff:
+class Diff(DescribesChanges):
     """Result of comparing desired YAML state to live OPNsense state.
 
     Mirrors ``services.static_route.Diff`` and
@@ -271,6 +272,16 @@ class Diff:
     def is_empty(self) -> bool:
         """Return True if there are no add/update/delete operations to apply."""
         return not (self.adds or self.updates or self.deletes)
+
+    @override
+    def _update_deltas(self, have: Any, want: Any) -> list[Delta]:
+        """List the changed fields of an update."""
+        return field_deltas(have, want)
+
+    @override
+    def _have_name(self, have: Any) -> Any:
+        """Name a live virtual IP by its mode and address."""
+        return f"{have.mode} {have.address}"
 
 
 # ---------------------------------------------------------------------------
@@ -337,7 +348,7 @@ def compute_diff(
     return Diff(adds=adds, updates=updates, deletes=deletes, locked=locked, unmanaged=unmanaged)
 
 
-def _needs_update(have: LiveVirtualIP, want: VirtualIPConfig) -> bool:
+def field_deltas(have: LiveVirtualIP, want: VirtualIPConfig) -> list[Delta]:
     """Return True if the live row's fields differ from the desired payload.
 
     Compares the inner ``vip`` payload from ``want.to_payload()`` against
@@ -350,6 +361,7 @@ def _needs_update(have: LiveVirtualIP, want: VirtualIPConfig) -> bool:
     (and combined in live rows), so it is skipped; ``network`` is compared
     in its combined ``"<address>/<bits>"`` form.
     """
+    deltas: list[Delta] = []
     payload = want.to_payload()["vip"]
     for key, want_value in payload.items():
         if key in ("password", "address"):
@@ -357,13 +369,15 @@ def _needs_update(have: LiveVirtualIP, want: VirtualIPConfig) -> bool:
         if key == "network":
             have_addr, have_bits = _split_address_network(have.raw)
             have_value = f"{have_addr}/{have_bits}" if have_bits else have_addr
-            if str(want_value) != have_value:
-                return True
-            continue
-        have_value = _normalize_field(have.raw.get(key))
-        if str(want_value) != have_value:
-            return True
-    return False
+        else:
+            have_value = _normalize_field(have.raw.get(key))
+        compare(deltas, key, have_value, str(want_value))
+    return deltas
+
+
+def _needs_update(have: LiveVirtualIP, want: VirtualIPConfig) -> bool:
+    """Return True if the live row's fields differ from the desired payload."""
+    return bool(field_deltas(have, want))
 
 
 def _split_address_network(item: dict[str, Any]) -> tuple[str, str]:

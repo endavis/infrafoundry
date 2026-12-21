@@ -47,6 +47,7 @@ from infrafoundry.core.orchestrator_workflows import (
     planned_deletes,
 )
 from infrafoundry.core.paths import output_root
+from infrafoundry.core.plan_details import has_deferred
 from infrafoundry.core.policy import PolicyEngine, PolicyViolation
 from infrafoundry.core.policy_checker import PolicyChecker
 from infrafoundry.core.protocols import HasSnippetStrictness
@@ -844,6 +845,7 @@ class Orchestrator:
         run_handlers: Sequence[RunHandler] = (),
         skip_firmware_update: bool = False,
         enforce_policies: bool = False,
+        approve: Callable[[], bool] | None = None,
     ) -> dict[str, Any]:
         """Apply infrastructure changes.
 
@@ -877,9 +879,20 @@ class Orchestrator:
             enforce_policies: If True, an error-level policy violation stops the run during
                 the plan step, before ``before_apply`` hooks, handlers or any device change
                 (#2041). Default False: violations are not checked.
+            approve: Asked after the plan has printed and before anything is applied, with
+                the environment lock held (#2080). It is always asked once the plan step
+                returned without raising, also when nothing was planned (every provider
+                skipped as offline); the output then says so above the question. The apply
+                compares with the live state again, so a change made outside InfraFoundry
+                while the question waits can change what is applied. False stops the run:
+                nothing is applied, no hook or handler runs and ``{}`` is returned. An
+                exception it raises (``click.Abort`` on Ctrl-C or end of input) propagates
+                after the lock is released. When it is given the apply runs without a
+                further approval, as in a rollback. Without it nothing is asked here and
+                ``auto_approve`` behaves as before.
 
         Returns:
-            Dict with apply results per provider
+            Dict with apply results per provider; empty when ``approve`` declined.
 
         Raises:
             Exception: If ``enforce_policies`` is set and an error-level policy is violated.
@@ -897,7 +910,7 @@ class Orchestrator:
         ):
             results = self._plan_and_apply(
                 env_name,
-                auto_approve=auto_approve,
+                auto_approve=auto_approve or approve is not None,
                 resource_filter=resource_filter,
                 parallel=parallel,
                 max_workers=max_workers,
@@ -908,6 +921,8 @@ class Orchestrator:
                 run_handlers=run_handlers,
                 skip_firmware_update=skip_firmware_update,
                 enforce_policies=enforce_policies,
+                approve=approve,
+                review_plan=approve is not None,
             )
         return results if results is not None else {}  # None only when an approval declines
 
@@ -928,6 +943,7 @@ class Orchestrator:
         approve: Callable[[], bool] | None = None,
         rollback_from: int | None = None,
         enforce_policies: bool = False,
+        review_plan: bool = False,
     ) -> dict[str, Any] | None:
         """Plan, then apply. The caller holds the environment lock.
 
@@ -946,6 +962,9 @@ class Orchestrator:
             approve: Asked after the plan, before the apply; False stops the run.
             rollback_from: Deployment id the apply rolls back to (#2026).
             enforce_policies: Block on error-level policy violations in the plan step (#2041).
+            review_plan: The plan is shown for the operator to review (``infra apply``,
+                #2080): say what could not be planned yet, and say so when nothing was
+                planned. The question is asked either way.
 
         Returns:
             The apply results, or None when ``approve`` returned False.
@@ -962,8 +981,27 @@ class Orchestrator:
             **({"skip_firmware_update": True} if skip_firmware_update else {}),
             **({"enforce_policies": True} if enforce_policies else {}),
         )
-        if approve is not None and not approve():
-            return None
+        if approve is not None:
+            if review_plan and (
+                not isinstance(plan_results, dict)
+                or not plan_results
+                or all(
+                    isinstance(r, dict) and bool(r.get("skipped")) for r in plan_results.values()
+                )
+            ):
+                self.console.print(
+                    "[yellow]Nothing was planned: no provider produced a plan (all were "
+                    "skipped or there is nothing to do). The apply compares with the live "
+                    "state again.[/yellow]"
+                )
+            if review_plan and has_deferred(plan_results):
+                self.console.print(
+                    "[yellow]Some resources cannot be planned until earlier changes are "
+                    "applied (listed above as deferred). They are not part of the plan "
+                    "shown.[/yellow]"
+                )
+            if not approve():
+                return None
         # Offline transient instances the plan skipped are left out of the apply (#1753).
         skipped = skipped_offline(plan_results)
         # Instances the plan deletes or replaces lose their tailnet device first (#1771).

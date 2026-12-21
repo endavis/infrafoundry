@@ -31,7 +31,10 @@ from __future__ import annotations
 from typing import Any
 
 from infrafoundry.core.exceptions import InvalidConfigurationError
+from infrafoundry.core.plan_details import ResourceChange, safe_name
 from infrafoundry.core.provider import ResourceConfig
+
+from ..plan_details import Delta, safe_changes
 
 
 def enforce_singleton(
@@ -116,6 +119,8 @@ class SingletonDiff:
             (``system.firmware`` plugins). Defaults to none.
         warnings: Plan warnings the runner prints (``acmeclient.settings`` uses
             one for a plugin that is not installed yet, #790). Defaults to none.
+        deltas: The changed fields of the update, for the plan details (#2080). A
+            secret field is passed without values. ``None`` lists the update without fields.
     """
 
     def __init__(
@@ -123,8 +128,11 @@ class SingletonDiff:
         update: dict[str, Any] | None,
         adds: list[dict[str, Any]] | None = None,
         warnings: list[str] | None = None,
+        *,
+        deltas: list[Delta] | None = None,
     ) -> None:
         """Initialize the singleton diff."""
+        self.deltas: list[Delta] | None = deltas
         self.warnings: list[str] = list(warnings) if warnings else []
         self.adds: list[dict[str, Any]] = list(adds) if adds else []
         self.updates: list[dict[str, Any]] = [update] if update is not None else []
@@ -135,3 +143,32 @@ class SingletonDiff:
     def is_empty(self) -> bool:
         """Return True when there are no updates or adds to apply."""
         return not self.updates and not self.adds
+
+    def describe_changes(self, type_name: str) -> list[ResourceChange]:
+        """List the changes for the plan details: named adds, then the update's fields.
+
+        Args:
+            type_name: Resource type, which names the singleton and keys the allow-list.
+
+        Returns:
+            The changes; the update is named after the type.
+        """
+        changes = [
+            ResourceChange("add", safe_name(_entry_name(entry), f"{type_name} #{index}"))
+            for index, entry in enumerate(self.adds, start=1)
+        ]
+        if self.updates:
+            changes.append(
+                ResourceChange("update", type_name, safe_changes(type_name, self.deltas or []))
+            )
+        return changes
+
+
+def _entry_name(entry: Any) -> Any:
+    """Name an add entry of a singleton (a plugin of ``system.firmware``)."""
+    if isinstance(entry, dict):
+        for key in ("name", "plugin", "package"):
+            if isinstance(entry.get(key), str):
+                return entry[key]
+        return None
+    return entry if isinstance(entry, str) else None
