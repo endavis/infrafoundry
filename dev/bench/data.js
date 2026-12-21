@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797860552022,
+  "lastUpdate": 1797860949077,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -13988,6 +13988,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000004979485563401671",
             "extra": "mean: 76.90354303439449 usec\nrounds: 13861"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6441c5c90e1ca22dfd6f0649ccf4e92b746fe6a0",
+          "message": "fix: escape values in the kubernetes terraform templates (merges PR #2070, addresses #2045)\n\nThe Kubernetes templates wrote YAML values into Terraform strings and\nheredocs as they were. A quote, backslash or newline in a label,\nannotation, name or env value made the file invalid. A \"${...}\" or\n\"%{...}\" in a value (common in shell scripts held in a ConfigMap) was\nevaluated by Terraform, and a ConfigMap value with a line \"EOT\" ended\nits heredoc.\n\nEvery quoted value in the templates now goes through the hcl_string\nfilter, and the heredocs (ConfigMap data, Helm values, manifest spec)\nbecame string literals. The filter moved to infrafoundry.core.hcl; the\nold infrafoundry.providers.tailscale.hcl import keeps working. The\nfilter now writes non-ASCII text as written and escapes control\ncharacters with sequences HCL accepts: JSON's surrogate pairs and \\b and\n\\f are not valid HCL, so an emoji or a form feed failed before.\n\nPlain values render as before. A ConfigMap value keeps the one trailing\nnewline the heredoc added, so existing ConfigMaps do not change. Secret\n\"var.\" references and depends_on entries are still written as\nreferences. A value whose every line is indented was stripped of that\nindent by the old \"<<-\" heredoc; it is now kept as written.\n\nBREAKING CHANGE: \"${...}\" in a Kubernetes YAML value is now passed to\nthe cluster literally instead of being evaluated by Terraform, so a\n\"$${...}\" written to work around it is now sent as \"$${...}\". Migration:\nwrite the value as it should reach the cluster. No such workaround\nexists in the repository's docs, examples or blueprints.\n\nAddresses #2045\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T13:48:02Z",
+          "tree_id": "61b0cb0b3cf780d93cfd129784ec9fae72c3fcdb",
+          "url": "https://github.com/endavis/infrafoundry/commit/6441c5c90e1ca22dfd6f0649ccf4e92b746fe6a0"
+        },
+        "date": 1797860947856,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 44.11708538777317,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0007890594238131764",
+            "extra": "mean: 22.666955244444708 msec\nrounds: 45"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6200.049576884444,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000011037211321630931",
+            "extra": "mean: 161.2890328697186 usec\nrounds: 6541"
           }
         ]
       }
