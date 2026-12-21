@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797858897667,
+  "lastUpdate": 1797859322069,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -13836,6 +13836,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000005500915910516728",
             "extra": "mean: 116.40860442615684 usec\nrounds: 8992"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3dbacb2ebef75a0971a658f526d62f385a989f7d",
+          "message": "fix: refuse opnsense rule and cron job names the identity tag cannot carry (merges PR #2066, addresses #2044)\n\nFirewall rules, NAT rules and cron jobs carry their resource name in the\ndescription as [infrafoundry:<name>], and the tag is read back with a pattern\nthat allows only [a-z0-9-]. The validators did not check the name, so a name\nsuch as Allow_DNS was written and every later read rejected the tag as\nmalformed.\n\nOffline validation now reports such a name as an error that names the allowed\npattern, for all three types, before anything is written. encode_identity also\nrefuses a name it could not read back, as a last guard.\n\nA tag that is already malformed on a box still stops every plan and apply that\nreads it, until the description is repaired in the web interface; that is\nunchanged.\n\nOne existing test used a name with an underscore; it now uses a valid one.\n\nAddresses #2044\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T13:21:06Z",
+          "tree_id": "f5f03b7c3322676cbbeb12928a6ade93ede7d13b",
+          "url": "https://github.com/endavis/infrafoundry/commit/3dbacb2ebef75a0971a658f526d62f385a989f7d"
+        },
+        "date": 1797859320279,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 56.88320871443844,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0009055955739876222",
+            "extra": "mean: 17.57988029508212 msec\nrounds: 61"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 8998.73392269779,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000018006890447288536",
+            "extra": "mean: 111.12674389423478 usec\nrounds: 10359"
           }
         ]
       }
