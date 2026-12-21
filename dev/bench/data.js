@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797851426656,
+  "lastUpdate": 1797851758662,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -13456,6 +13456,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00001087159729557696",
             "extra": "mean: 96.48825281199481 usec\nrounds: 11024"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "92eb5d4192c6834c84d0fed4e91e4cfba06236d0",
+          "message": "fix: make secrets rotate work with sops and age (merges PR #2056, addresses #2027)\n\n* fix: make secrets rotate work with sops and age\n\nKey generation read the public key from a stderr line the installed\nage-keygen does not print. Rotation also overwrote .sops.yaml with one\nrule, rotated only top-level files and treated plain YAML as encrypted.\n\nRotation now plans first, stages sops rotate output outside the config\nrepo, verifies it, then swaps files and the governing .sops.yaml rule in\nplace. The public key comes from age-keygen -y, generated keys go to\n~/.infrafoundry/age-keys with mode 0600, every SOPS file under the\nenvironment (packages included) is covered, files governed by the same\nrule outside the environment are rotated and listed, and any failure\nrestores every file byte for byte. Help, docs and closing steps are\nupdated, including the warning that old git history stays readable with\nthe old key.\n\nExisting tests that asserted the old behavior were replaced or removed;\nnew tests use real sops and age with throwaway keys, plus mocked tests.\n\nBREAKING CHANGE: SecretsRotator no longer takes a provider argument and\nno longer has create_backup, restore_backup, update_sops_config or\nget_encrypted_files. Call SecretsRotator.plan() and rotate() instead; the\nCLI options of secrets rotate are unchanged.\n\nAddresses #2027\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n* fix: list what still depends on the old key after a secrets rotation\n\nA rotation now reports files whose SOPS data could not be read and\n.sops.yaml rules that still name the old key, reads multi-document YAML\nand unknown tags, and finishes a run that was interrupted before\n.sops.yaml was swapped. It skips the backups of earlier rotations, and it\nsays when other environments need the new key too.\n\nAddresses #2027\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T11:15:06Z",
+          "tree_id": "3ea850860163a0673ecdaa6ecc1a85076e7f115c",
+          "url": "https://github.com/endavis/infrafoundry/commit/92eb5d4192c6834c84d0fed4e91e4cfba06236d0"
+        },
+        "date": 1797851756996,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 89.30298259129536,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0003028163938638755",
+            "extra": "mean: 11.197834282608532 msec\nrounds: 92"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12684.27420596513,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000004207861219391149",
+            "extra": "mean: 78.83777847767769 usec\nrounds: 13335"
           }
         ]
       }
