@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797858324122,
+  "lastUpdate": 1797858897667,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -13798,6 +13798,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000008167187761932143",
             "extra": "mean: 103.26115133195223 usec\nrounds: 10586"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7f6ff7a80372fdcabd5baa336540fffc495b344c",
+          "message": "fix: record and clean up each resource by its own outcome in infra destroy (merges PR #2065, addresses #2034)\n\n* fix: record and clean up each resource by its own outcome in infra destroy\n\nDestroyOrchestrator recorded all or nothing. After a success it marked every\nresource of a provider deleted whatever the runner reported. After a failure\nit marked every resource failed, including those that were deleted, and the\nexception skipped the on_destroy handlers, after_destroy hooks, known_hosts\nand tailnet removal and group handler events of the deleted ones, in this\nprovider and in the providers destroyed before it. A second destroy finds\nthose resources gone, so the work was never done.\n\nEach provider is now settled resource by resource. A resource is deleted when\na runner reported a delete outcome for its primary object and no verifier\nfinds any of its objects in state, so a half-deleted resource of several\nTerraform objects is not deleted. Runners without per-resource outcomes\ncount all resources as deleted after a success and as failed after a\nfailure. A success whose outcomes do not cover a resource records it gone,\nsays so, and runs no cleanup for it. What was deleted gets its cleanup once\nper resource even when a later resource or provider fails. The command still\nfails with the original error first; a cleanup error is added as a note and\nstops no other cleanup. The environment-level after_destroy hooks and event\nstill wait for a destroy that succeeded as a whole, like after_apply.\n\nA destroy handler that cannot be built now fails before anything is\ndestroyed unless it sets continue_on_error, as apply does since #2035\n(check_resource_handlers gains destroy=, raise_on_invalid_handlers gains\nevent_types=, both optional).\n\nA failed OPNsense destroy leaves the HA sync owed in the reload ledger of\n#2033, so the next apply or destroy runs it.\n\nAddresses #2034\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n* fix: clean up earlier providers when a later destroy cannot start\n\nWhen a provider failed before its own destroy began, for example while its\nfiles were generated or in a before_destroy hook, the resources already\ndeleted in earlier providers lost their known_hosts, tailnet and group\nhandler cleanup. That preparation is now a step of its own whose failure is\nhandled like a failed destroy.\n\nA cleanup error, such as an on_destroy handler that aborts, stops the run\nbefore the next provider is destroyed, as it did before.\n\nBREAKING CHANGE: `infra destroy` now stops before anything is destroyed when a\ndestroy handler cannot be built, for example because its script is not set or\nits type is unknown. It used to skip that handler. Fix the handler, or set\n`continue_on_error: true` on it to keep skipping it.\n\nAddresses #2034\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T13:13:59Z",
+          "tree_id": "b7604e0aaf29cf8b0826e1772ae071f8ab4ce3b0",
+          "url": "https://github.com/endavis/infrafoundry/commit/7f6ff7a80372fdcabd5baa336540fffc495b344c"
+        },
+        "date": 1797858896455,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 55.41911001209901,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0002257045596770155",
+            "extra": "mean: 18.044317199999814 msec\nrounds: 55"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 8590.430277294017,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000005500915910516728",
+            "extra": "mean: 116.40860442615684 usec\nrounds: 8992"
           }
         ]
       }
