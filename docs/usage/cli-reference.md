@@ -953,6 +953,33 @@ foundry state prune --env prod --provider opnsense@fw-b --dry-run   # one provid
 !!! note
     `state list --env <env>` reads the YAML config, not the state database. `config envs` and `config doctor` read the state database.
 
+### `state prune-history`
+
+Delete old history from the state database while keeping everything still in use. Nothing is deleted automatically; run it when the database or its queries get slow. A backup is taken first and the prune is recorded as a `state_history_pruned` audit entry.
+
+```bash
+foundry state prune-history --keep-days 90 --dry-run   # row counts per table, deletes nothing
+foundry state prune-history --env prod --keep-days 90  # backs up, asks to confirm, deletes
+foundry state prune-history --keep-days 90 --yes --vacuum
+```
+
+**Options:** `-e/--env TEXT` (default: every environment), `--keep-days INTEGER` (required), `--keep-rollback-points INTEGER` (default 10), `--include-audit`, `--dry-run`, `--yes` (alias `--auto-approve`), `--no-backup`, `--backup-dir DIRECTORY`, `--vacuum`
+
+Only rows older than `--keep-days` are candidates, and these always stay:
+
+- Resources: the newest row of each resource, its newest `ACTIVE` row, its newest `ACTIVE`/`DELETED` row (the managed set), its newest non-`planned` row with the `planned` rows after it (`state reconcile`), and the rows a kept resource depends on.
+- Deployments: those that hold an environment lock, are still running or planned, or that a kept resource or ledger row points at; the newest `--keep-rollback-points` rollback points of each environment (so `infra rollback list` shows the same list up to that limit); the newest deployment of each environment and of each command kind. `infra rollback to <id>` of a deleted id fails with a message naming this command.
+- Deployment events: the newest `on_create_pending`/`on_create_done` and `reload_pending`/`reload_done` row of each key, so no pending `on_create` or reload obligation is lost.
+- Health results: per target the newest result and the newest non-`skipped` one, which decide whether a status change is notified.
+- Audit entries: all of them, unless `--include-audit` is given. Each entry carries its own checksum and refers to no other, so deleting old ones leaves `state audit verify` valid for the rest. Export them first with `state audit export` if you may need them.
+
+Other notes:
+
+- Refuses to run while the environment (or, without `--env`, any environment) has an unexpired deployment lock. Once it starts writing, it holds the lock of every affected environment until the rows are deleted, so an `apply` cannot start in between.
+- Backups behave as in [`state prune`](#state-prune), including `pg_dump` and `--no-backup` for non-SQLite backends. If the backup fails nothing is deleted.
+- Everything is deleted in one transaction, in batches of ids, so a failure leaves the database unchanged.
+- On SQLite the file keeps its size until `VACUUM` rewrites it. `--vacuum` runs it afterwards; it needs free disk space about the size of the database and blocks other writers meanwhile. On PostgreSQL autovacuum reuses the space.
+
 ### `state rename-env`
 
 Rename an environment in the state database and move its `generated/<env>` directory, so a renamed config environment keeps its deployment history, tracked resources and rollback snapshots. It renames `resources`, `deployments`, `deployment_locks` and `health_check_results`, and rewrites the `environment` key inside each deployment's `rollback_data`, in one transaction. A `state_env_renamed` entry is written to the audit trail.

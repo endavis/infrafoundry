@@ -34,6 +34,7 @@ We will use the **Repository Pattern** to abstract data access logic.
 ## Related Issues
 - [#1175](https://github.com/endavis/infrafoundry/issues/1175): `state prune` deletes an environment's rows through `StateManager` in one transaction.
 - [#1203](https://github.com/endavis/infrafoundry/issues/1203): `state rename-env` renames an environment's rows through `StateManager` in one transaction.
+- [#2049](https://github.com/endavis/infrafoundry/issues/2049): `state prune-history` deletes old history through `StateManager` in one transaction, keeping what current readers use.
 - [#1423](https://github.com/endavis/infrafoundry/issues/1423): `state reconcile` appends `ACTIVE` rows over stale `PLANNED` rows through `StateManager` in one transaction.
 
 - [#1762](https://github.com/endavis/infrafoundry/issues/1762): `state copy-db` copies the state database to another backend with SQLAlchemy Core in one transaction ([ADR-0048](0048-state-database-moves-between-backends-by-a-core-copy-command.md)); `StateManager()` reads `INFRAFOUNDRY_STATE_CONNECTION`.

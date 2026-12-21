@@ -214,8 +214,9 @@ class HealthCheckResult(Base):
 
     ``status`` is a plain string, not a database enum, so a new status never needs a schema
     change. ``expected`` marks an outcome that is not a failure, such as a transient device
-    that is offline. Rows are only ever appended; only ``state prune`` deletes them and
-    ``state rename-env`` rewrites ``environment`` (#1874).
+    that is offline. Rows are only ever appended; only ``state prune`` and
+    ``state prune-history`` delete them and ``state rename-env`` rewrites ``environment``
+    (#1874).
     """
 
     __tablename__ = "health_check_results"

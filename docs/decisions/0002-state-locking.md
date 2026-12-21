@@ -84,6 +84,7 @@ Schema change is delivered through `Base.metadata.create_all()` - the existing i
   | `infra reset` | yes | Wipes a component on the device. |
   | `infra move-package` | yes, both environments, in name order; not with `--dry-run` | Moves files, Terraform state and state rows between two environments. |
   | `state prune`, `state rename-env`, `state reconcile` | yes, around the write; not with `--dry-run` | They rewrite the state rows an apply reads and writes. The early "unexpired lock" refusal stays so a held lock is reported before the prompts. `rename-env` leaves its own lock row under the old name until it is released; `prune` may delete it, which the release accepts. |
+  | `state prune-history` | yes, every affected environment in name order, around the write; not with `--dry-run` | It deletes old rows of the tables an apply reads and writes (#2049). |
   | `state backend migrate` | yes, not with `--dry-run` | Moves Terraform state. |
   | `certs issue`, `certs renew` | yes | They install certificates on devices. `renew` is unattended: it takes no lock when nothing is due and exits `75` when the lock is held. |
   | `provider openwrt upgrade`, `provider mikrotik upgrade`, `provider qnap upgrade` | yes | Firmware changes. |

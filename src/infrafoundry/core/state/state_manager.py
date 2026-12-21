@@ -14,6 +14,8 @@ from sqlalchemy.orm import sessionmaker
 
 from infrafoundry.core.base_manager import BaseManager
 from infrafoundry.core.state.deployment_repository import DeploymentRepository
+from infrafoundry.core.state.history_prune import DEFAULT_KEEP_ROLLBACK_POINTS
+from infrafoundry.core.state.history_prune import prune_history as _prune_history
 from infrafoundry.core.state.indexes import ensure_indexes as _ensure_indexes
 from infrafoundry.core.state.lock_repository import LockRepository
 from infrafoundry.core.state.models import (
@@ -274,6 +276,43 @@ class StateManager(BaseManager):
             Row count per table
         """
         return _prune_providers(self.SessionLocal, environment, providers, dry_run=dry_run)
+
+    def prune_history(
+        self,
+        cutoff: datetime,
+        environment: str | None = None,
+        *,
+        keep_rollback_points: int = DEFAULT_KEEP_ROLLBACK_POINTS,
+        include_audit: bool = False,
+        dry_run: bool = False,
+    ) -> dict[str, int]:
+        """Delete history older than ``cutoff`` that nothing reads, in one transaction.
+
+        See :mod:`infrafoundry.core.state.history_prune` for what always stays.
+
+        Args:
+            cutoff: Naive-UTC instant; only older rows can be deleted
+            environment: Limit to one environment; ``None`` covers all
+            keep_rollback_points: Newest rollback points of each environment that stay
+            include_audit: Also delete audit entries older than the cutoff
+            dry_run: Count the rows without deleting
+
+        Returns:
+            Row count per table
+        """
+        return _prune_history(
+            self.SessionLocal,
+            cutoff,
+            environment,
+            keep_rollback_points=keep_rollback_points,
+            include_audit=include_audit,
+            dry_run=dry_run,
+        )
+
+    def vacuum(self) -> None:
+        """Run ``VACUUM`` on a SQLite state database to give freed pages back to the disk."""
+        with self.engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            conn.exec_driver_sql("VACUUM")
 
     def list_provider_resources(
         self, environment: str, providers: Sequence[str]
