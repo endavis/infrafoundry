@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797848721137,
+  "lastUpdate": 1797849057986,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -13266,6 +13266,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00000634576993789777",
             "extra": "mean: 94.815668987066 usec\nrounds: 11205"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "85d3df02323878104af1ff630f933c253bbe6258",
+          "message": "fix: print decrypted secrets and json output without console formatting (merges PR #2024, addresses #2013)\n\n* fix: write decrypted secrets and machine-readable output without console formatting\n\nsecrets decrypt, infra security/test --output json, config show yaml/json\nand the mermaid graph outputs went through the Rich console, which strips\nbracketed text and wraps long lines at 80 columns. Write them byte for byte\nwith click.echo, and in json mode send the heading and status lines to\nstderr so stdout is valid JSON. Exit codes are unchanged.\n\nAddresses #2013\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n* fix: print empty json and yaml documents and keep chatter off stdout\n\ninfra test --output json with no resources and config show with a filter\nthat matches nothing now print the normal document with an empty result.\nThe stderr console sits behind one stderr_console helper. Dry-run diffs of\nconfig set and secrets set, the completion fallback script and a debug\ncredentials line no longer pass through the wrapping Rich console.\n\nAddresses #2013\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T10:30:05Z",
+          "tree_id": "a7239e94684d49ea1c4b0957fe2b919c590cee6f",
+          "url": "https://github.com/endavis/infrafoundry/commit/85d3df02323878104af1ff630f933c253bbe6258"
+        },
+        "date": 1797849057009,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 44.21765737732102,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0019719117188259816",
+            "extra": "mean: 22.61539980435269 msec\nrounds: 46"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6181.5325270020885,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00000920267345217032",
+            "extra": "mean: 161.77218119160793 usec\nrounds: 6529"
           }
         ]
       }
