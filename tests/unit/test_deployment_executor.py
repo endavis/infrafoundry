@@ -12,7 +12,8 @@ from infrafoundry.core.config.models import IaCTool
 from infrafoundry.core.deployment_executor import DeploymentExecutor, default_max_workers
 from infrafoundry.core.events import EventAbortedError, EventType
 from infrafoundry.core.events.context import EventResult
-from infrafoundry.core.exceptions import ResourceFilterError, TerraformError
+from infrafoundry.core.exceptions import DeploymentError, ResourceFilterError, TerraformError
+from infrafoundry.core.execution_planner import ProviderBatch
 from infrafoundry.core.provider import ProviderBase, ResourceConfig
 from infrafoundry.core.state import ResourceState
 from infrafoundry.core.types import ResourceOutcome
@@ -101,8 +102,18 @@ def test_apply_serial_orders_providers_and_tracks_states() -> None:
     )
 
 
+def _plan_single_batch(
+    executor: DeploymentExecutor, resources_by_provider: dict[str, list[ResourceConfig]]
+) -> None:
+    """Make the planner put every provider in one batch (as a dependency graph can)."""
+    batch = ProviderBatch(
+        providers=sorted(resources_by_provider), resources_by_provider=resources_by_provider
+    )
+    executor.execution_planner.plan_apply = MagicMock(return_value=[batch])  # type: ignore[method-assign]
+
+
 def test_apply_parallel_uses_executor_and_handles_runner_errors() -> None:
-    """Parallel apply aggregates results and captures runner exceptions."""
+    """Parallel apply finishes the running batch, then raises naming the failed provider."""
     runner_registry = MagicMock()
     runner_registry.list_runners.return_value = ["terraform"]
     tf_runner = MagicMock()
@@ -144,18 +155,24 @@ def test_apply_parallel_uses_executor_and_handles_runner_errors() -> None:
         providers=providers,
     )
 
-    results = executor.apply_parallel(
-        env_name="dev",
-        deployment_id=20,
-        resources_by_provider=resources_by_provider,
-        resource_filter=None,
-        auto_approve=True,
-        max_workers=2,
-    )
+    # Both providers share one batch, so the failing one cannot stop the other.
+    _plan_single_batch(executor, resources_by_provider)
 
-    # Successful provider returns runner results
-    assert results["proxmox"]["terraform"]["success"] is True
-    assert results["opnsense"]["error"] == "boom"
+    with pytest.raises(DeploymentError, match="opnsense") as exc_info:
+        executor.apply_parallel(
+            env_name="dev",
+            deployment_id=20,
+            resources_by_provider=resources_by_provider,
+            resource_filter=None,
+            auto_approve=True,
+            max_workers=2,
+        )
+
+    # The error names the failed provider only and carries the runner error.
+    assert exc_info.value.context["failed_providers"] == ["opnsense"]
+    assert exc_info.value.context["errors"]["opnsense"] == "boom"
+    # The successful provider of the same batch was still applied and recorded.
+    assert state_manager.track_resource.called
 
 
 def test_apply_single_provider_tracks_resources_and_emits_events() -> None:
@@ -399,7 +416,7 @@ def test_apply_serial_with_empty_resources() -> None:
 
 
 def test_apply_parallel_with_all_providers_failing() -> None:
-    """Parallel apply captures all provider failures."""
+    """Parallel apply raises one error naming all failed providers."""
     runner_registry = MagicMock()
     runner_registry.list_runners.return_value = ["terraform"]
 
@@ -433,20 +450,23 @@ def test_apply_parallel_with_all_providers_failing() -> None:
         providers=providers,
     )
 
-    results = executor.apply_parallel(
-        env_name="dev",
-        deployment_id=1,
-        resources_by_provider=resources_by_provider,
-        resource_filter=None,
-        auto_approve=True,
-        max_workers=2,
-    )
+    _plan_single_batch(executor, resources_by_provider)
 
-    # Both providers should have error entries
-    assert "error" in results["proxmox"]
-    assert "Connection timeout" in results["proxmox"]["error"]
-    assert "error" in results["opnsense"]
-    assert "Connection timeout" in results["opnsense"]["error"]
+    with pytest.raises(DeploymentError) as exc_info:
+        executor.apply_parallel(
+            env_name="dev",
+            deployment_id=1,
+            resources_by_provider=resources_by_provider,
+            resource_filter=None,
+            auto_approve=True,
+            max_workers=2,
+        )
+
+    # The raised error names every failed provider and keeps each cause.
+    assert exc_info.value.context["failed_providers"] == ["opnsense", "proxmox"]
+    assert "opnsense, proxmox" in exc_info.value.message
+    for name in ("proxmox", "opnsense"):
+        assert "Connection timeout" in exc_info.value.context["errors"][name]
 
 
 def test_apply_single_provider_handles_multiple_resources() -> None:
@@ -2036,3 +2056,98 @@ def test_apply_is_silent_when_a_first_boot_address_is_unchanged() -> None:
     _apply_opnsense(executor, [_guest_vm("192.0.2.10")])
 
     assert "first boot" not in console.export_text()
+
+
+def test_apply_parallel_failure_starts_no_later_batch() -> None:
+    """A failed provider stops the run: the dependent provider's batch never starts."""
+    runner_registry = MagicMock()
+    runner_registry.list_runners.return_value = ["terraform"]
+    applied: list[Any] = []
+    tf_runner = MagicMock()
+    tf_runner.priority = 0
+
+    def runner_apply(provider: Any, auto_approve: Any = True, **kwargs: Any) -> dict[str, Any]:
+        applied.append(provider)
+        if provider is providers["opnsense"]:
+            raise RuntimeError("boom")
+        return {"success": True, "resource_outcomes": []}
+
+    tf_runner.apply = MagicMock(side_effect=runner_apply)
+    tf_runner.plan = MagicMock()
+    tf_runner.destroy = MagicMock()
+    tf_runner.get_resource_ids = MagicMock()
+    runner_registry.create_runner.return_value = tf_runner
+
+    providers: dict[str, ProviderBase] = {"opnsense": MagicMock(), "proxmox": MagicMock()}
+    resources_by_provider: dict[str, list[ResourceConfig]] = {
+        "opnsense": [_resource("fw1", provider="opnsense")],
+        "proxmox": [_resource("vm1", provider="proxmox")],
+    }
+    # Default order puts opnsense in batch 1 and proxmox in batch 2.
+    executor = DeploymentExecutor(
+        runner_registry=runner_registry,
+        state_manager=MagicMock(),
+        event_manager=MagicMock(),
+        providers=providers,
+    )
+
+    with pytest.raises(DeploymentError, match="opnsense"):
+        executor.apply_parallel(
+            env_name="dev",
+            deployment_id=1,
+            resources_by_provider=resources_by_provider,
+            resource_filter=None,
+            auto_approve=True,
+            max_workers=2,
+        )
+
+    assert applied == [providers["opnsense"]]
+
+
+def test_apply_parallel_failure_keeps_applied_results_recorded() -> None:
+    """The successful provider of the failed batch is recorded before the error is raised."""
+    runner_registry = MagicMock()
+    runner_registry.list_runners.return_value = ["terraform"]
+    tf_runner = MagicMock()
+    tf_runner.priority = 0
+    providers: dict[str, ProviderBase] = {"opnsense": MagicMock(), "proxmox": MagicMock()}
+
+    def runner_apply(provider: Any, auto_approve: Any = True, **kwargs: Any) -> dict[str, Any]:
+        if provider is providers["opnsense"]:
+            raise RuntimeError("boom")
+        return {"success": True, "resource_outcomes": []}
+
+    tf_runner.apply = MagicMock(side_effect=runner_apply)
+    tf_runner.plan = MagicMock()
+    tf_runner.destroy = MagicMock()
+    tf_runner.get_resource_ids = MagicMock()
+    runner_registry.create_runner.return_value = tf_runner
+    state_manager = MagicMock()
+    resources_by_provider: dict[str, list[ResourceConfig]] = {
+        "opnsense": [_resource("fw1", provider="opnsense")],
+        "proxmox": [_resource("vm1", provider="proxmox")],
+    }
+    executor = DeploymentExecutor(
+        runner_registry=runner_registry,
+        state_manager=state_manager,
+        event_manager=MagicMock(),
+        providers=providers,
+    )
+    _plan_single_batch(executor, resources_by_provider)
+
+    with pytest.raises(DeploymentError):
+        executor.apply_parallel(
+            env_name="dev",
+            deployment_id=1,
+            resources_by_provider=resources_by_provider,
+            resource_filter=None,
+            auto_approve=True,
+            max_workers=2,
+        )
+
+    # vm1 was tracked and then moved to ACTIVE, even though the batch failed.
+    assert any(c.kwargs.get("name") == "vm1" for c in state_manager.track_resource.call_args_list)
+    assert any(
+        c.kwargs.get("state") == ResourceState.ACTIVE
+        for c in state_manager.update_resource_state.call_args_list
+    )
