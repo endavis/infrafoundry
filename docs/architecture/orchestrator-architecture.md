@@ -220,7 +220,7 @@ sequenceDiagram
     RollbackOrchestrator->>StateManager: get_deployment_by_id(deployment_id)
     StateManager-->>RollbackOrchestrator: deployment (rollback_data, commit_sha)
 
-    RollbackOrchestrator->>RollbackOrchestrator: require_checkout(commit_sha, git HEAD and tracked changes)
+    RollbackOrchestrator->>RollbackOrchestrator: require_checkout(commit_sha, git HEAD and uncommitted changes, untracked included)
     alt wrong commit, uncommitted changes or unreadable
         RollbackOrchestrator-->>CLI: RollbackError naming the commit and git checkout
     end

@@ -185,7 +185,8 @@ ERROR_CATALOG: dict[str, ErrorInfo] = {
         suggestions=[
             "Check out the commit the message names in the configuration repository "
             "(git checkout <sha>), then run the rollback again",
-            "Commit or discard uncommitted changes to the environment's tracked files",
+            "Commit, move or discard the uncommitted files the message lists "
+            "(untracked files included)",
             "Check the state database for valid rollback points (infra rollback list)",
             "Verify the target deployment ID exists",
         ],

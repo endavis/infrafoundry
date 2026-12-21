@@ -103,30 +103,36 @@ def test_head_is_none_for_output_that_is_not_a_full_sha() -> None:
     assert git.head(Path(".")) is None
 
 
-def test_has_tracked_changes_ignores_untracked_files(repo: Path) -> None:
+def test_dirty_paths_counts_untracked_files_and_lists_them(repo: Path) -> None:
     git = ConfigRepoGit()
-    assert not git.has_tracked_changes(repo, ".")
-    (repo / "new.yaml").write_text("x: 1\n")
-    assert not git.has_tracked_changes(repo, ".")
+    assert git.dirty_paths(repo, ".") == []
+    (repo / "sub").mkdir()
+    (repo / "sub" / "new.yaml").write_text("x: 1\n")
+    assert git.dirty_paths(repo, ".") == ["sub/new.yaml"]
     (repo / "a.yaml").write_text("k: 2\n")
-    assert git.has_tracked_changes(repo, ".")
+    assert sorted(git.dirty_paths(repo, ".")) == ["a.yaml", "sub/new.yaml"]
 
 
-def test_has_tracked_changes_is_scoped_to_the_path(repo: Path) -> None:
+def test_dirty_paths_ignores_git_ignored_files(repo: Path) -> None:
+    (repo / ".git" / "info" / "exclude").write_text("*.bak\n")
+    (repo / "a.bak").write_text("x\n")
+    assert ConfigRepoGit().dirty_paths(repo, ".") == []
+
+
+def test_dirty_paths_is_scoped_to_the_path(repo: Path) -> None:
     (repo / "a.yaml").write_text("k: 2\n")
-    assert ConfigRepoGit().has_tracked_changes(repo, "a.yaml")
-    assert not ConfigRepoGit().has_tracked_changes(repo, "b.yaml")
+    assert ConfigRepoGit().dirty_paths(repo, "a.yaml") == ["a.yaml"]
+    assert ConfigRepoGit().dirty_paths(repo, "b.yaml") == []
 
 
-def test_has_tracked_changes_counts_staged_changes(repo: Path) -> None:
-    (repo / "a.yaml").write_text("k: 2\n")
-    _git(repo, "add", "a.yaml")
-    assert ConfigRepoGit().has_tracked_changes(repo, "a.yaml")
+def test_dirty_paths_counts_staged_changes_and_names_a_rename_once(repo: Path) -> None:
+    _git(repo, "mv", "a.yaml", "c.yaml")
+    assert ConfigRepoGit().dirty_paths(repo, ".") == ["c.yaml"]
 
 
-def test_has_tracked_changes_raises_when_git_fails(tmp_path: Path) -> None:
+def test_dirty_paths_raises_when_git_fails(tmp_path: Path) -> None:
     git = ConfigRepoGit(
         run=lambda *_a, **_k: subprocess.CompletedProcess([], 128, stdout="", stderr="fatal: x\n")
     )
     with pytest.raises(ConfigEditError, match="status failed"):
-        git.has_tracked_changes(tmp_path, ".")
+        git.dirty_paths(tmp_path, ".")

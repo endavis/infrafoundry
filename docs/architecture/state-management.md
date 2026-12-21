@@ -91,7 +91,7 @@ InfraFoundry tracks deployments and resources through well-defined state transit
 
 **Typical flow:** `PLANNED` → `IN_PROGRESS` → `COMPLETED` or `FAILED` → (optionally) `ROLLED_BACK`
 
-**Configuration commit.** `infra apply` stores the configuration repository's HEAD commit in the deployment's `commit_sha` (empty when tracked files under `envs/<env>` have uncommitted changes, or there is no git repository). `infra rollback to <id>` requires the configuration to be checked out at that commit. A rollback is recorded as one `apply` row, whose metadata carries `rollback: true` and `rollback_from: <id>`, so its status matches the apply that ran.
+**Configuration commit.** `infra apply` stores the configuration repository's HEAD commit in the deployment's `commit_sha` (empty when `envs/<env>` has uncommitted changes, untracked files that git does not ignore included, or there is no git repository). `infra rollback to <id>` requires the configuration to be checked out at that commit. A rollback is recorded as one `apply` row, whose metadata carries `rollback: true` and `rollback_from: <id>`, so its status matches the apply that ran.
 
 ### Resource State
 

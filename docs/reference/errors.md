@@ -188,11 +188,11 @@ InfraFoundry uses structured error codes to help you quickly identify and resolv
 
 ### IF-RUNNER-004: Rollback Failed
 
-**Cause:** The rollback operation failed. The usual cause is that the configuration repository is not at the commit the deployment was applied at: it is at another commit, has uncommitted changes to the environment's tracked files, or could not be read. The message names the full commit.
+**Cause:** The rollback operation failed. The usual cause is that the configuration repository is not at the commit the deployment was applied at: it is at another commit, has uncommitted changes under the environment's directory (modified, staged or untracked files that git does not ignore), or could not be read. The message names the full commit.
 
 **Solutions:**
 1. Run `git checkout <commit>` in the configuration repository with the commit the message names, then run the rollback again
-2. Commit or discard uncommitted changes to the environment's tracked files
+2. Commit, move or discard the uncommitted files the message lists
 3. Check state database for valid rollback points (`foundry infra rollback list --env <env>`)
 4. Verify target deployment ID exists
 

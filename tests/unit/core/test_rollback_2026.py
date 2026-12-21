@@ -206,10 +206,24 @@ def test_dirty_tracked_change_is_refused(world: World) -> None:
     assert len(world.rows()) == 1
 
 
-def test_untracked_and_other_env_changes_are_allowed(world: World) -> None:
+def test_untracked_file_under_the_env_is_refused_and_listed(world: World) -> None:
     world.checkout(world.first_sha)
     (world.envs / "dev" / "scratch.yaml").write_text("x: 1\n")
+
+    with pytest.raises(RollbackError, match="uncommitted") as excinfo:
+        world.orchestrator.rollback(world.deployment_id, auto_approve=True)
+
+    assert "envs/dev/scratch.yaml" in str(excinfo.value)
+    assert world.calls == []
+    assert len(world.rows()) == 1
+
+
+def test_git_ignored_file_and_other_env_changes_are_allowed(world: World) -> None:
+    world.checkout(world.first_sha)
+    (world.repo / ".git" / "info" / "exclude").write_text("*.bak\n")
+    (world.envs / "dev" / "scratch.bak").write_text("x: 1\n")
     (world.envs / "prod" / "resources.yaml").write_text("size: 99\n")
+    (world.envs / "prod" / "new.yaml").write_text("x: 1\n")
 
     world.orchestrator.rollback(world.deployment_id, auto_approve=True)
 

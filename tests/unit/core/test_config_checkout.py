@@ -52,6 +52,22 @@ def test_read_checkout_dirty_only_for_the_environment(envs: Path) -> None:
     assert read_checkout(envs, "prod").dirty is False
 
 
+def test_read_checkout_counts_untracked_files_and_lists_them(envs: Path) -> None:
+    (envs / "dev" / "scratch.yaml").write_text("x: 1\n")
+    checkout = read_checkout(envs, "dev")
+    assert checkout.dirty is True
+    assert checkout.dirty_paths == ("envs/dev/scratch.yaml",)
+    assert read_checkout(envs, "prod").dirty is False
+
+
+def test_read_checkout_ignores_git_ignored_files(envs: Path) -> None:
+    (envs.parent / ".gitignore").write_text("*.bak\n")
+    (envs / "dev" / "a.bak").write_text("x\n")
+    _git(envs.parent, "add", ".gitignore")
+    _git(envs.parent, "commit", "-q", "-m", "ignore")
+    assert read_checkout(envs, "dev").dirty is False
+
+
 def test_read_checkout_without_a_repository(tmp_path: Path) -> None:
     plain = tmp_path / "plain"
     plain.mkdir()
@@ -86,6 +102,23 @@ def test_recordable_commit_is_head_when_clean(envs: Path) -> None:
 def test_recordable_commit_is_none_when_dirty(envs: Path) -> None:
     (envs / "dev" / "a.yaml").write_text("k: 2\n")
     assert recordable_commit(envs, "dev") is None
+
+
+def test_recordable_commit_is_none_with_an_untracked_file(envs: Path) -> None:
+    (envs / "dev" / "scratch.yaml").write_text("x: 1\n")
+    assert recordable_commit(envs, "dev") is None
+
+
+def test_recordable_commit_ignores_a_git_ignored_file(envs: Path) -> None:
+    (envs.parent / ".git" / "info" / "exclude").write_text("*.bak\n")
+    (envs / "dev" / "a.bak").write_text("x\n")
+    assert recordable_commit(envs, "dev") == read_checkout(envs, "dev").head
+
+
+def test_recordable_commit_allows_a_change_under_another_environment(envs: Path) -> None:
+    (envs / "prod").mkdir()
+    (envs / "prod" / "new.yaml").write_text("x: 1\n")
+    assert recordable_commit(envs, "dev") == read_checkout(envs, "dev").head
 
 
 def test_recordable_commit_is_none_for_a_missing_directory(tmp_path: Path) -> None:
@@ -128,3 +161,23 @@ def test_require_refuses_an_unreadable_checkout_naming_the_commit() -> None:
     with pytest.raises(RollbackError, match="Cannot read") as excinfo:
         require_checkout(SHA_A, ConfigCheckout(None, False), "dev", 7)
     assert f"git checkout {SHA_A}" in str(excinfo.value)
+
+
+def test_require_lists_the_offending_files() -> None:
+    paths = ("envs/dev/a.yaml", "envs/dev/b.yaml")
+    with pytest.raises(RollbackError) as excinfo:
+        require_checkout(SHA_A, ConfigCheckout(SHA_A, True, paths), "dev", 7)
+    message = str(excinfo.value)
+    assert "envs/dev/a.yaml, envs/dev/b.yaml" in message
+    assert "more" not in message
+    assert "commit, move or discard" in message.lower()
+
+
+def test_require_caps_the_listed_files_with_an_and_n_more_note() -> None:
+    paths = tuple(f"envs/dev/f{i}.yaml" for i in range(8))
+    with pytest.raises(RollbackError) as excinfo:
+        require_checkout(SHA_A, ConfigCheckout(SHA_A, True, paths), "dev", 7)
+    message = str(excinfo.value)
+    assert "envs/dev/f4.yaml" in message
+    assert "envs/dev/f5.yaml" not in message
+    assert "and 3 more" in message

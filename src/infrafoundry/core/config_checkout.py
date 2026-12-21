@@ -23,17 +23,20 @@ class ConfigCheckout:
 
     Attributes:
         head: The HEAD commit, or None when it cannot be read (no repository, no commit).
-        dirty: Whether tracked files under the environment's directory have uncommitted changes.
+        dirty: Whether the environment's directory has uncommitted changes: modified or staged
+            tracked files, or untracked files that git does not ignore.
+        dirty_paths: Those files, relative to the repository, in git's order.
     """
 
     head: str | None
     dirty: bool
+    dirty_paths: tuple[str, ...] = ()
 
 
 def read_checkout(
     envs_dir: Path, env_name: str, git: ConfigRepoGit | None = None
 ) -> ConfigCheckout:
-    """Read the configuration repository's HEAD and the environment's tracked changes.
+    """Read the configuration repository's HEAD and the environment's uncommitted changes.
 
     Args:
         envs_dir: The ``envs/`` directory (git runs from there).
@@ -48,7 +51,8 @@ def read_checkout(
         head = helper.head(envs_dir)
         if head is None:
             return ConfigCheckout(head=None, dirty=False)
-        return ConfigCheckout(head=head, dirty=helper.has_tracked_changes(envs_dir, env_name))
+        paths = tuple(helper.dirty_paths(envs_dir, env_name))
+        return ConfigCheckout(head=head, dirty=bool(paths), dirty_paths=paths)
     except (ConfigEditError, OSError) as exc:
         logger.debug("could not read the configuration checkout: %s", exc)
         return ConfigCheckout(head=None, dirty=False)
@@ -57,7 +61,8 @@ def read_checkout(
 def recordable_commit(envs_dir: Path, env_name: str) -> str | None:
     """Return the commit to record for a deployment, or None when it would not describe it.
 
-    None when there is no repository or the environment has uncommitted tracked changes.
+    None when there is no repository or the environment has uncommitted changes, untracked
+    files git does not ignore included (the loader reads them like committed ones).
     Never raises: recording a commit must not fail an apply.
 
     Args:
@@ -70,6 +75,18 @@ def recordable_commit(envs_dir: Path, env_name: str) -> str | None:
         logger.debug("could not determine the configuration commit", exc_info=True)
         return None
     return None if checkout.dirty else checkout.head
+
+
+_LISTED_PATHS = 5
+
+
+def _describe(paths: tuple[str, ...]) -> str:
+    """Name the offending files, a few of them, with an "and N more" note."""
+    if not paths:
+        return ""
+    shown = ", ".join(paths[:_LISTED_PATHS])
+    more = len(paths) - _LISTED_PATHS
+    return f" ({shown}{f' and {more} more' if more > 0 else ''})"
 
 
 def require_checkout(
@@ -87,7 +104,8 @@ def require_checkout(
 
     Raises:
         RollbackError: If the checkout is unreadable, at another commit or has uncommitted
-            tracked changes; the message names the full commit and ``git checkout <sha>``.
+            changes, untracked files included; the message names the full commit and
+            ``git checkout <sha>``.
     """
     if recorded is None:
         return
@@ -104,8 +122,8 @@ def require_checkout(
         )
     if checkout.dirty:
         raise RollbackError(
-            f"Environment '{env_name}' has uncommitted changes to tracked files; deployment "
-            f"{deployment_id} was applied at {recorded}. Commit or discard them so the "
-            f"configuration matches that commit (git checkout {recorded}), then run the "
+            f"Environment '{env_name}' has uncommitted changes{_describe(checkout.dirty_paths)}; "
+            f"deployment {deployment_id} was applied at {recorded}. Commit, move or discard them "
+            f"so the configuration matches that commit (git checkout {recorded}), then run the "
             "rollback again."
         )

@@ -79,37 +79,49 @@ class ConfigRepoGit:
         sha = str(result.stdout).strip()
         return sha if _FULL_SHA.fullmatch(sha) else None
 
-    def has_tracked_changes(self, cwd: Path, rel: str) -> bool:
-        """Tell whether tracked files under ``rel`` are modified or staged.
+    def dirty_paths(self, cwd: Path, rel: str) -> list[str]:
+        """List the paths under ``rel`` with modified, staged or untracked changes.
 
-        Untracked files are not counted.
+        Untracked files count unless git ignores them, and are listed one by one rather than
+        as their directory. This is the one definition of "clean" (see :meth:`is_clean`).
 
         Args:
             cwd: A directory inside the work tree; ``rel`` is relative to it.
             rel: The path to check.
 
+        Returns:
+            The paths relative to the repository root, in git's order; empty when clean.
+
         Raises:
             ConfigEditError: If git fails.
         """
-        result = self._git(cwd, "status", "--porcelain", "--untracked-files=no", "--", rel)
+        result = self._git(cwd, "status", "--porcelain", "-z", "--untracked-files=all", "--", rel)
         if result.returncode != 0:
             raise self._fail("status", result)
-        return bool(str(result.stdout).strip())
+        entries = str(result.stdout).split("\0")
+        paths: list[str] = []
+        index = 0
+        while index < len(entries):
+            entry = entries[index]
+            index += 1
+            if len(entry) < 4:
+                continue
+            paths.append(entry[3:])
+            if entry[0] in "RC" or entry[1] in "RC":
+                index += 1  # a rename or copy is followed by its source path
+        return paths
 
     def is_clean(self, top: Path, rel: str) -> bool:
-        """Tell whether ``rel`` has no modified, staged or untracked changes.
+        """Tell whether ``rel`` has no modified, staged or untracked (not ignored) changes.
 
         Args:
             top: The work tree root.
-            rel: The file path relative to ``top``.
+            rel: The path relative to ``top``.
 
         Raises:
             ConfigEditError: If git fails.
         """
-        result = self._git(top, "status", "--porcelain", "--", rel)
-        if result.returncode != 0:
-            raise self._fail("status", result)
-        return not str(result.stdout).strip()
+        return not self.dirty_paths(top, rel)
 
     def commit_file(self, top: Path, rel: str, message: str, author: str | None = None) -> None:
         """Commit only ``rel``, leaving anything else staged untouched.
