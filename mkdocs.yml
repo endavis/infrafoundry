@@ -144,7 +144,6 @@ nav:
     - Event System: architecture/events.md
     - Graphing: architecture/graphing.md
     - Design Principles: architecture/principles.md
-    - Principles Assessment: architecture/design-principles-assessment.md
     - Architectural Patterns: architecture/architectural-patterns.md
 
   - Decisions:

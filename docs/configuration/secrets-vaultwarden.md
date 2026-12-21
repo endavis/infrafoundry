@@ -50,7 +50,8 @@ provider_settings:
 
 Provider settings resolve for every provider, wherever the provider reads them: the API clients, the Terraform environment variables and the live validators. The values are resolved in memory when they are read, never when the environment config loads, so `bw` starts only when a `secret://bitwarden/...` value is actually used.
 
-- `infra plan` and the offline validation, plus validators that only check a setting is present, check a settings URI offline: its shape and that its backend is configured. No vault is contacted.
+- The offline validation that `infra plan` and `infra apply` run first, plus validators that only check a setting is present, check a settings URI offline: its shape and that its backend is configured. No vault is contacted.
+- The runner's plan that follows reads live state, so it resolves the settings it needs. A bitwarden URI queries the vault there. `infra plan --dry-run` runs no runner.
 - `infra doctor` runs live checks against the provider APIs, so it resolves the settings first. A bitwarden URI queries the vault there.
 - The Terraform environment variable builder resolves only the settings keys it maps to a variable.
 - For a provider with instances (OPNsense `firewalls:`, Kubernetes `clusters:`), only the shared top-level keys and the checked instance's entry are resolved. A URI that cannot be resolved is reported once per instance, labelled with the instance name, and never fails a sibling instance.
@@ -129,7 +130,7 @@ Only `sops` and (when configured) `bitwarden` are allowed in these bridges; `env
 
 The Terraform variable is named `secret_<backend>_<slug(key)>`, where the slug lowercases the key and turns each run of non-alphanumeric characters into `_`. `secret://bitwarden/Router Admin/password` becomes `secret_bitwarden_router_admin_password`, declared `sensitive` and passed as `TF_VAR_*`. Two URIs that give the same name fail with a message naming only the references.
 
-Plan-time validation and `infra doctor` stay offline. A `sops` URI is checked against the decrypted secrets. A `bitwarden` URI is checked only for shape and a configured backend, and `infra doctor` lists it as apply time. The vault is queried at apply time, and only when such a reference is present. A `data_secrets` value must already be base64, as with SOPS secrets; that is not checked for a URI at plan time.
+Plan-time validation and `infra doctor` stay offline. A `sops` URI is checked against the decrypted secrets. A `bitwarden` URI is checked only for shape and a configured backend, and `infra doctor` lists it as apply time. The vault is queried when Terraform runs, for a plan as well as an apply, and only when such a reference is present. A `data_secrets` value must already be base64, as with SOPS secrets; that is not checked for a URI at plan time.
 
 ## Package variables
 

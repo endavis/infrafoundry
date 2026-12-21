@@ -155,7 +155,7 @@ Keep `aiqum_cluster_user` if you set it.
 
 ## Checks
 
-`infra doctor` checks the settings, the secrets, the spec file and that AIQUM answers (it reports how many cluster data sources it lists). `infra plan` runs the schema and settings checks offline.
+`infra doctor` checks the settings, the secrets, the spec file and that AIQUM answers (it reports how many cluster data sources it lists). `infra plan` runs the schema and settings checks offline, then plans against the live AIQUM.
 
 ## Changing the address
 
