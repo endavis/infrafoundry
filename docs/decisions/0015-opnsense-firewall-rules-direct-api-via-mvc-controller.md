@@ -30,7 +30,7 @@ A live REST-surface survey of `fw-prod` running `26.1.6_2` (2026-05-05) is captu
 The implementation pattern is identical to `nat_rules` (PR #719 for outbound + 1:1; PR #725 for port_forward as a third `kind`):
 
 - Stock REST against `firewall/filter/{searchRule, getRule, addRule, setRule/<uuid>, delRule/<uuid>, toggleRule/<uuid>/<enabled>, apply, savepoint}` (all confirmed live on `26.1.6_2` during the survey).
-- Identity scheme: `<operator description> [infrafoundry:<name>]` suffix on `description`, plus the `infrafoundry` UUID in the rule's `categories` list as a fleet-wide marker so unmanaged rules are ignored by the diff.
+- Identity scheme: `<operator description> [infrafoundry:<name>]` suffix on `description`, plus the `infrafoundry` UUID in the rule's `categories` list as a fleet-wide marker so unmanaged rules are ignored by the diff. The tag is read back with a pattern that allows only `[a-z0-9-]+` for `<name>`, so offline validation refuses any other rule name (#2044); the same holds for NAT rules and cron jobs, which share the scheme.
 - `categories` field is multi-valued in MVC (vs legacy's single `<category>`), so the identity marker can coexist with operator-set categories without collision.
 - Reconfigure on apply via POST `firewall/filter/apply`.
 - Transactional rollback via `firewall/filter/savepoint` (15-revision retention, same as the nat_rules pattern).

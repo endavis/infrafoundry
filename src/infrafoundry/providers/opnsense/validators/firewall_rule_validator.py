@@ -47,7 +47,7 @@ from infrafoundry.providers.opnsense.validators._net_keywords import accepted_ne
 from infrafoundry.providers.opnsense.validators._xref import XRefIndex, resolve_xref
 from infrafoundry.providers.opnsense.validators.context import OPNsenseValidationContext
 
-from ..services._identity import encode_identity, has_identity_marker
+from ..services._identity import encode_identity, has_identity_marker, identity_name_error
 from ..services.firewall_rule import (
     ACTION_CHOICES,
     DIRECTION_CHOICES,
@@ -127,6 +127,7 @@ class FirewallRuleValidator(SpecializedValidator[OPNsenseValidationContext]):
         net_keywords: frozenset[str],
     ) -> None:
         """Run all checks for a single firewall-rule entry."""
+        self._validate_name(rule)
         self._validate_description(rule)
         self._validate_lock(rule)
         self._validate_log(rule)
@@ -191,6 +192,17 @@ class FirewallRuleValidator(SpecializedValidator[OPNsenseValidationContext]):
     # description / boolean / int helpers
     # ------------------------------------------------------------------
 
+    def _validate_name(self, rule: ResourceConfig) -> None:
+        """Reject a name the identity tag cannot carry (#2044)."""
+        error = identity_name_error(rule.name, record_label="firewall_rule")
+        if error is not None:
+            self.report.add_check(
+                check_name=f"firewall_rule_{rule.name}_name",
+                passed=False,
+                message=error,
+                level=ValidationLevel.ERROR,
+            )
+
     def _validate_description(self, rule: ResourceConfig) -> None:
         """Reject operator-set descriptions that forge the InfraFoundry tag,
         and warn when the encoded form is too long."""
@@ -220,6 +232,8 @@ class FirewallRuleValidator(SpecializedValidator[OPNsenseValidationContext]):
                 level=ValidationLevel.ERROR,
             )
             return
+        if identity_name_error(rule.name, record_label="firewall_rule") is not None:
+            return  # reported by _validate_name; the tag cannot be built from this name
         encoded = encode_identity(rule.name, description)
         if len(encoded) > _DESCRIPTION_MAX_LENGTH:
             self.report.add_check(

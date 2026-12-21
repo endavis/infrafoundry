@@ -1353,8 +1353,8 @@ class TestStatetypeWireKey:
     def test_loader_accepts_option_keys_and_labels(self) -> None:
         cfgs = firewall_rule_configs_from_resources(
             [
-                _resource("by_key", {"interface": "lan", "statetype": "keep"}),
-                _resource("by_label", {"interface": "lan", "statetype": "keep state"}),
+                _resource("by-key", {"interface": "lan", "statetype": "keep"}),
+                _resource("by-label", {"interface": "lan", "statetype": "keep state"}),
             ]
         )
         assert [c.to_payload()["rule"]["statetype"] for c in cfgs] == ["keep", "keep"]

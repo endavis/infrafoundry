@@ -79,3 +79,25 @@ def test_services_share_one_definition(module: object) -> None:
     assert module.OpnsenseDriftError is _identity.OpnsenseDriftError  # type: ignore[attr-defined]
     assert module.encode_identity is _identity.encode_identity  # type: ignore[attr-defined]
     assert module.parse_identity is _identity.parse_identity  # type: ignore[attr-defined]
+
+
+class TestIdentityNameError:
+    """The name must fit the pattern the tag is read back with (#2044)."""
+
+    @pytest.mark.parametrize("name", ["allow-dns", "a", "rule-2", "0", "-", "a--b"])
+    def test_valid_names(self, name: str) -> None:
+        assert _identity.identity_name_error(name, record_label="firewall_rule") is None
+        # what is written can be read back
+        written = _identity.encode_identity(name, "text")
+        assert _identity.parse_identity(written) == (name, "text")
+
+    @pytest.mark.parametrize("name", ["Allow_DNS", "allow_dns", "allow dns", "", "a]", "a\n", "é"])
+    def test_invalid_names_name_the_pattern(self, name: str) -> None:
+        message = _identity.identity_name_error(name, record_label="firewall_rule")
+        assert message is not None
+        assert "[a-z0-9-]+" in message
+        assert "firewall_rule" in message
+
+    def test_encode_refuses_a_name_it_could_not_read_back(self) -> None:
+        with pytest.raises(ValueError, match=r"\[a-z0-9-\]\+"):
+            _identity.encode_identity("Allow_DNS", "")

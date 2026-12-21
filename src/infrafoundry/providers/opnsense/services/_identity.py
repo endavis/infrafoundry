@@ -24,7 +24,9 @@ from infrafoundry.core.exceptions import InfraFoundryError
 # detector used both by the parser (to flag malformed tags) and by the
 # validators (to reject operator-set descriptions that include the tag
 # pattern, since InfraFoundry adds it automatically).
-_IDENTITY_PATTERN = re.compile(r"^(?:(.+?)\s+)?\[infrafoundry:([a-z0-9-]+)\]\s*$")
+IDENTITY_NAME_REGEX = "[a-z0-9-]+"
+_IDENTITY_NAME = re.compile(IDENTITY_NAME_REGEX)
+_IDENTITY_PATTERN = re.compile(rf"^(?:(.+?)\s+)?\[infrafoundry:({IDENTITY_NAME_REGEX})\]\s*$")
 _IDENTITY_PROBE = re.compile(r"\[infrafoundry:[^\]]*\]")
 
 
@@ -38,6 +40,28 @@ class OpnsenseDriftError(InfraFoundryError):
     """
 
 
+def identity_name_error(resource_name: str, *, record_label: str) -> str | None:
+    """Return why a resource name cannot be written into the identity tag, if it cannot.
+
+    The tag is read back with a pattern that allows only ``[a-z0-9-]``, so any other
+    name would be written and then rejected as malformed on the next read (#2044).
+
+    Args:
+        resource_name: Operator-facing YAML name.
+        record_label: Resource type that opens the message, for example ``"firewall_rule"``.
+
+    Returns:
+        A message naming the allowed pattern, or ``None`` when the name is valid.
+    """
+    if _IDENTITY_NAME.fullmatch(resource_name) is not None:
+        return None
+    return (
+        f"{record_label} name {resource_name!r} is not valid: the name is written into the "
+        f"description as '[infrafoundry:<name>]' and must match {IDENTITY_NAME_REGEX} "
+        "(lowercase letters, digits and hyphens only, not empty)"
+    )
+
+
 def encode_identity(resource_name: str, user_description: str) -> str:
     """Encode the description with the InfraFoundry identity suffix.
 
@@ -48,7 +72,14 @@ def encode_identity(resource_name: str, user_description: str) -> str:
     Returns:
         ``"<user_description> [infrafoundry:<name>]"`` when the user
         description is non-empty; ``"[infrafoundry:<name>]"`` otherwise.
+
+    Raises:
+        ValueError: If ``resource_name`` does not match ``[a-z0-9-]+``; the tag
+            would be unreadable (#2044). Offline validation reports it earlier.
     """
+    error = identity_name_error(resource_name, record_label="resource")
+    if error is not None:
+        raise ValueError(error)
     if user_description:
         return f"{user_description} [infrafoundry:{resource_name}]"
     return f"[infrafoundry:{resource_name}]"

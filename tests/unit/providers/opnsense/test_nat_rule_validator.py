@@ -967,3 +967,30 @@ class TestInterfaceNetKeywords:
             )
         )
         assert not _failures(report, "nat_rule_ok_target")
+
+
+class TestResourceName:
+    """The name is written into the identity tag, so it must match ``[a-z0-9-]+`` (#2044)."""
+
+    def _validate(self, validator: NATRuleValidator, name: str) -> None:
+        validator.validate(
+            OPNsenseValidationContext(
+                nat_rules=[_outbound(name)],
+                alias_names=set(),
+                interface_assignment_names=set(),
+                existing_interfaces={"wan": {}},
+                existing_aliases={},
+            )
+        )
+
+    def test_invalid_name_is_an_error(
+        self, validator: NATRuleValidator, report: ValidationReport
+    ) -> None:
+        self._validate(validator, "Out_Bound")
+        failures = _failures(report, "nat_rule_Out_Bound_name")
+        assert len(failures) == 1
+        assert "[a-z0-9-]+" in failures[0].message
+
+    def test_valid_name_passes(self, validator: NATRuleValidator, report: ValidationReport) -> None:
+        self._validate(validator, "out-bound")
+        assert not _failures(report, "nat_rule_out-bound_name")
