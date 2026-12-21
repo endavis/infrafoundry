@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797855566083,
+  "lastUpdate": 1797856349549,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -13570,6 +13570,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000004597834621068701",
             "extra": "mean: 77.22523561664133 usec\nrounds: 14044"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a0ecf55919d41ed26d312c8c32e9fa1225986c0c",
+          "message": "feat: detect opnsense drift through the api (merges PR #2059, addresses #2029)\n\n* feat: detect opnsense drift through the api\n\nOPNsenseDirectRunner is now DriftDetectable. infra drift detect plans each\nOPNsense provider instance add-only and read-only through the runner and\ncounts the adds and updates of the component diffs, instead of reading the\nTerraform scaffold, which holds no resources. A declared object that is\nmissing or different on the firewall is drift; a live managed object the YAML\ndropped is not, as for the other direct runners. A failed plan, such as an\nunreachable firewall, is a check that failed and the command exits 1.\n\nThe plan reads only. system.firmware with update: true reads the cached\nfirmware status on a drift run instead of starting a firmware check job.\n\nAmends ADR-0014 and ADR-0026, and updates the drift guide and the OPNsense\nprovider page. The test that asserted OPNsense keeps its Terraform path now\nasserts the direct runner is used.\n\nAddresses #2029\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n* fix: never update firmware in drift remediation and report unchecked firmware as not checked\n\nDrift remediation applies with a new skip_firmware_update keyword, threaded\nfrom DriftRemediator through Orchestrator.apply, the workflow and deployment\nexecutor to the OPNsense runner and SystemFirmwareManager. With it,\nsystem.firmware update: true starts no firmware check and no update, the run\nsays so, and plugins and settings are still applied. Types are no longer\ndeferred until an update: one the box cannot serve fails with its normal\nerror. The keyword defaults to False and is only forwarded when set, so\ninfra apply and infra apply --add-only behave as before.\n\nA drift plan no longer reports no drift for what it did not check. With\nupdate: true, a missing or erroring cached firmware status makes the provider\nnot checked, with the reason and a hint to run infra plan; so does a type\nthat would wait for the firmware update. The drift guide and the OPNsense\nprovider page describe both, and that a cached \"no update\" may be old.\n\nAddresses #2029\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T12:31:36Z",
+          "tree_id": "2597e2fa7d8ac021075ac30f7500e05e5cf848e6",
+          "url": "https://github.com/endavis/infrafoundry/commit/a0ecf55919d41ed26d312c8c32e9fa1225986c0c"
+        },
+        "date": 1797856348561,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 56.19871346079657,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000153665150869914",
+            "extra": "mean: 17.79400164912291 msec\nrounds: 57"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 8735.282081505204,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000005562143927843928",
+            "extra": "mean: 114.47827221484378 usec\nrounds: 9048"
           }
         ]
       }
