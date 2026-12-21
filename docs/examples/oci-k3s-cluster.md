@@ -145,7 +145,7 @@ Edit `envs/oci-k3s/k3s-cluster/infrafoundry.yml`:
 ### 3. Encrypt Settings
 
 ```bash
-foundry secrets init --env oci-k3s
+foundry secrets init
 sops --encrypt --in-place envs/oci-k3s/settings.yaml
 ```
 

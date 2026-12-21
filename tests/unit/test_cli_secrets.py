@@ -1,10 +1,13 @@
 """Unit tests for the 'secrets' CLI command group."""
 
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
+import yaml
 from click.testing import CliRunner
 
 from infrafoundry.cli.main import main
@@ -16,50 +19,117 @@ def cli_runner() -> CliRunner:
     return CliRunner()
 
 
-def test_secrets_init_basic(cli_runner: CliRunner, tmp_path: Path) -> None:
-    """Test secrets init command."""
-    key_file = tmp_path / "age.key"
+PUBLIC_KEY = "age1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 
-    # Mock subprocess.run for age-keygen
-    mock_result = Mock()
-    mock_result.returncode = 0
-    mock_result.stderr = "# public key: age1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 
+def fake_age_keygen(argv: list[str], **_kwargs: Any) -> Mock:
+    """Stand in for age-keygen 1.2: -o writes the key, -y prints the public key."""
+    if argv[1] == "-o":
+        Path(argv[2]).write_text("AGE-SECRET-KEY-FAKE\n", encoding="utf-8")
+        return Mock(returncode=0, stdout="", stderr=f"Public key: {PUBLIC_KEY}\n")
+    return Mock(returncode=0, stdout=f"{PUBLIC_KEY}\n", stderr="")
+
+
+def run_init(cli_runner: CliRunner, key_file: Path, run: Any = fake_age_keygen) -> Any:
     with (
-        patch("subprocess.run", return_value=mock_result),
-        patch("infrafoundry.cli.commands.secrets.secrets.create_sops_config"),
+        patch("subprocess.run", side_effect=run),
+        patch("shutil.which", return_value="/usr/bin/age-keygen"),
     ):
-        result = cli_runner.invoke(main, ["secrets", "init", "--key-file", str(key_file)])
+        return cli_runner.invoke(main, ["secrets", "init", "--key-file", str(key_file)])
 
-        assert result.exit_code == 0
-        assert "Created age key:" in result.output
-        assert "Created .sops.yaml" in result.output
+
+def test_secrets_init_basic(cli_runner: CliRunner, tmp_path: Path) -> None:
+    """The key and a .sops.yaml for its public key are created."""
+    key_file = tmp_path / "envs" / "age.key"
+
+    result = run_init(cli_runner, key_file)
+
+    assert result.exit_code == 0, result.output
+    assert "Created age key:" in result.output
+    assert "Created .sops.yaml" in result.output
+    assert key_file.exists()
+    config = yaml.safe_load((key_file.parent / ".sops.yaml").read_text(encoding="utf-8"))
+    assert config["creation_rules"][0]["age"] == PUBLIC_KEY
 
 
 def test_secrets_init_key_exists(cli_runner: CliRunner, tmp_path: Path) -> None:
-    """Test secrets init when key file already exists."""
+    """With the key and .sops.yaml in place, nothing changes."""
     key_file = tmp_path / "age.key"
-    key_file.touch()
+    key_file.write_text("AGE-SECRET-KEY-OLD\n", encoding="utf-8")
+    sops_config = tmp_path / ".sops.yaml"
+    sops_config.write_text("creation_rules: []\n", encoding="utf-8")
 
-    result = cli_runner.invoke(main, ["secrets", "init", "--key-file", str(key_file)])
+    result = run_init(cli_runner, key_file)
 
     assert result.exit_code == 0
     assert "Key file already exists" in result.output
+    assert key_file.read_text(encoding="utf-8") == "AGE-SECRET-KEY-OLD\n"
+    assert sops_config.read_text(encoding="utf-8") == "creation_rules: []\n"
+
+
+def test_secrets_init_completes_a_missing_sops_config(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    """A run that stopped after creating the key is finished by the next one."""
+    key_file = tmp_path / "age.key"
+    key_file.write_text("AGE-SECRET-KEY-OLD\n", encoding="utf-8")
+
+    result = run_init(cli_runner, key_file)
+
+    assert result.exit_code == 0, result.output
+    assert key_file.read_text(encoding="utf-8") == "AGE-SECRET-KEY-OLD\n"
+    assert PUBLIC_KEY in (tmp_path / ".sops.yaml").read_text(encoding="utf-8")
+
+
+def test_secrets_init_keeps_an_existing_sops_config(cli_runner: CliRunner, tmp_path: Path) -> None:
+    """A new key never replaces the rules of an existing .sops.yaml."""
+    sops_config = tmp_path / ".sops.yaml"
+    sops_config.write_text("creation_rules:\n  - age: age1other\n", encoding="utf-8")
+
+    result = run_init(cli_runner, tmp_path / "age.key")
+
+    assert result.exit_code == 0, result.output
+    assert "was not changed" in result.output
+    assert PUBLIC_KEY in result.output
+    assert sops_config.read_text(encoding="utf-8") == "creation_rules:\n  - age: age1other\n"
+
+
+def test_secrets_init_leaves_no_key_when_the_public_key_cannot_be_read(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    """A failed run can be repeated."""
+
+    def broken(argv: list[str], **kwargs: Any) -> Mock:
+        if argv[1] == "-y":
+            return Mock(returncode=1, stdout="", stderr="malformed key")
+        return fake_age_keygen(argv, **kwargs)
+
+    result = run_init(cli_runner, tmp_path / "age.key", broken)
+
+    assert result.exit_code != 0
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_secrets_init_age_keygen_failure(cli_runner: CliRunner, tmp_path: Path) -> None:
-    """Test secrets init when age-keygen fails."""
-    key_file = tmp_path / "age.key"
+    """A failing age-keygen is reported."""
 
-    mock_result = Mock()
-    mock_result.returncode = 1
-    mock_result.stderr = "age-keygen: command not found"
+    def failing(argv: list[str], **_kwargs: Any) -> Mock:
+        raise subprocess.CalledProcessError(1, argv, stderr="cannot write")
 
-    with patch("subprocess.run", return_value=mock_result):
-        result = cli_runner.invoke(main, ["secrets", "init", "--key-file", str(key_file)])
+    result = run_init(cli_runner, tmp_path / "age.key", failing)
 
-        assert result.exit_code != 0
-        assert "Failed to generate key" in result.output
+    assert result.exit_code != 0
+    assert "Failed to generate age key" in result.output
+
+
+@pytest.mark.skipif(shutil.which("age-keygen") is None, reason="needs age-keygen")
+def test_secrets_init_with_the_real_age_keygen(cli_runner: CliRunner, tmp_path: Path) -> None:
+    """The installed age-keygen is understood (throwaway key)."""
+    result = cli_runner.invoke(main, ["secrets", "init", "--key-file", str(tmp_path / "age.key")])
+
+    assert result.exit_code == 0, result.output
+    config = yaml.safe_load((tmp_path / ".sops.yaml").read_text(encoding="utf-8"))
+    assert config["creation_rules"][0]["age"].startswith("age1")
 
 
 def test_secrets_encrypt_basic(cli_runner: CliRunner, tmp_path: Path) -> None:

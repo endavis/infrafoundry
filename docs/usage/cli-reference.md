@@ -1094,7 +1094,7 @@ SOPS/age secret lifecycle management.
 
 ### `secrets init`
 
-Initialize secrets with a new age key.
+Create an age key and a `.sops.yaml` that encrypts for it, both in the directory of the key file (`envs/` by default). An existing key is kept; when only `.sops.yaml` is missing, it is written for that key. An existing `.sops.yaml` is never changed: the command prints the public key to add to its rules.
 
 ```bash
 foundry secrets init

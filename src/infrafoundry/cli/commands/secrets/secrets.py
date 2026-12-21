@@ -22,7 +22,11 @@ from infrafoundry.core.jumphost_preflight import deployment_state
 from infrafoundry.core.orchestrator import Orchestrator
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.provider_instances import declared_instances, instance_provider_id
-from infrafoundry.core.secrets.age_key_manager import create_sops_config
+from infrafoundry.core.secrets.age_key_manager import (
+    create_sops_config,
+    generate_key_file,
+    public_keys,
+)
 from infrafoundry.core.secrets.rotation import SecretsRotator
 
 from ...decorators import with_orchestrator
@@ -44,7 +48,11 @@ def secrets() -> None:
 )
 @click.pass_context
 def secrets_init(ctx: click.Context, key_file: str | None) -> None:
-    """Initialize secrets with a new age key."""
+    """Create an age key and the .sops.yaml that encrypts for it.
+
+    Both go into the directory of the key file. An existing key is kept: when only .sops.yaml
+    is missing, it is written for that key. An existing .sops.yaml is never changed.
+    """
     if key_file:
         key_path = Path(key_file)
     else:
@@ -56,37 +64,29 @@ def secrets_init(ctx: click.Context, key_file: str | None) -> None:
 
         key_path = base_dir / "envs" / "age.key"
 
-    if key_path.exists():
-        console.warning(f"Key file already exists: {key_path}")
-        return
-
-    key_path.parent.mkdir(parents=True, exist_ok=True)
-
-    # Generate age key using subprocess with hardcoded command (not user input)
-    result = subprocess.run(  # fixed age-keygen/sops argv, no shell
-        ["age-keygen", "-o", str(key_path)],
-        capture_output=True,
-        text=True,
-    )
-
-    if result.returncode != 0:
-        raise click.ClickException(f"Failed to generate key: {result.stderr}")
-
-    # Extract public key from output
-    for line in result.stderr.split("\n"):
-        if line.startswith("# public key:"):
-            public_key = line.split(": ")[1]
-
-            # Create .sops.yaml (call directly - SecretManager requires SOPS_AGE_KEY_FILE)
-            create_sops_config(key_path.parent, public_key)
-
+    sops_config = key_path.parent / ".sops.yaml"
+    try:
+        if key_path.exists():
+            console.warning(f"Key file already exists: {key_path}")
+            if sops_config.exists():
+                return
+            public_key = public_keys(key_path, subprocess.run)[0]
+        else:
+            public_key = generate_key_file(key_path, subprocess.run)
             console.success(f"Created age key: {key_path}")
-            console.success(f"Created .sops.yaml with public key: {public_key}")
-            console.info("Add to .env:")
-            console.info(f"SOPS_AGE_KEY_FILE={key_path}")
-            return
 
-    raise click.ClickException("Failed to extract age public key from age-keygen output")
+        if sops_config.exists():
+            console.warning(f"{sops_config} already exists and was not changed.")
+            console.info(f"Add this public key to its rules: {public_key}")
+        else:
+            # Call directly: SecretManager requires SOPS_AGE_KEY_FILE.
+            create_sops_config(key_path.parent, public_key)
+            console.success(f"Created .sops.yaml with public key: {public_key}")
+    except (SecretError, OSError) as exc:
+        raise_cli_error("Secrets initialization failed", exc)
+
+    console.info("Add to .env:")
+    console.info(f"SOPS_AGE_KEY_FILE={key_path}")
 
 
 @secrets.command("encrypt")

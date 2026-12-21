@@ -32,7 +32,11 @@ from pathlib import Path
 from typing import Any
 
 from infrafoundry.core.exceptions import SecretError
-from infrafoundry.core.secrets.age_key_manager import environment_age_key_file, public_keys
+from infrafoundry.core.secrets.age_key_manager import (
+    environment_age_key_file,
+    generate_key_file,
+    public_keys,
+)
 from infrafoundry.core.secrets.sops_rules import (
     BACKUP_DIR_NAME,
     SopsConfig,
@@ -207,36 +211,7 @@ class SecretsRotator:
         Raises:
             SecretError: If the file exists or key generation fails.
         """
-        if key_file.exists():
-            raise SecretError(f"Key file already exists: {key_file}")
-        tool = shutil.which("age-keygen")
-        if tool is None:
-            raise SecretError(
-                "age-keygen not found. Install with: brew install age (macOS) "
-                "or see https://github.com/FiloSottile/age"
-            )
-        if not key_file.parent.exists():
-            key_file.parent.mkdir(mode=0o700, parents=True)
-        try:
-            result = self._run(  # fixed age-keygen argv, no shell
-                [tool, "-o", str(key_file)],
-                capture_output=True,
-                text=True,
-                check=True,
-                timeout=60,
-            )
-            del result
-        except subprocess.CalledProcessError as exc:
-            raise SecretError(f"Failed to generate age key: {exc.stderr}") from None
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            raise SecretError(f"Failed to generate age key: {exc}") from None
-        try:
-            os.chmod(key_file, 0o600)
-            keys = public_keys(key_file, self._run)
-        except (OSError, SecretError):
-            key_file.unlink(missing_ok=True)
-            raise
-        return keys[0]
+        return generate_key_file(key_file, self._run)
 
     def _generated_key_path(self) -> Path:
         base = self.key_dir or Path.home() / ".infrafoundry" / "age-keys"
