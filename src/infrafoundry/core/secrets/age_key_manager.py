@@ -108,3 +108,47 @@ def public_keys(key_file: Path, run: Run = subprocess.run) -> list[str]:
     if not keys:
         raise SecretError(f"No age identity found in {key_file.name}")
     return keys
+
+
+def generate_key_file(key_file: Path, run: Run = subprocess.run) -> str:
+    """Generate an age key pair with ``age-keygen -o`` and return its public key.
+
+    Args:
+        key_file: Path where the private key is saved (mode 0600).
+        run: ``subprocess.run`` or a stand-in.
+
+    Returns:
+        The public key, read back with ``age-keygen -y``.
+
+    Raises:
+        SecretError: If the file exists or key generation fails. No key file is left behind.
+    """
+    if key_file.exists():
+        raise SecretError(f"Key file already exists: {key_file}")
+    tool = shutil.which("age-keygen")
+    if tool is None:
+        raise SecretError(
+            "age-keygen not found. Install with: brew install age (macOS) "
+            "or see https://github.com/FiloSottile/age"
+        )
+    if not key_file.parent.exists():
+        key_file.parent.mkdir(mode=0o700, parents=True)
+    try:
+        run(  # fixed age-keygen argv, no shell
+            [tool, "-o", str(key_file)],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=60,
+        )
+    except subprocess.CalledProcessError as exc:
+        raise SecretError(f"Failed to generate age key: {exc.stderr}") from None
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise SecretError(f"Failed to generate age key: {exc}") from None
+    try:
+        os.chmod(key_file, 0o600)
+        keys = public_keys(key_file, run)
+    except (OSError, SecretError):
+        key_file.unlink(missing_ok=True)
+        raise
+    return keys[0]

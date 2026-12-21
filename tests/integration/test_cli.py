@@ -123,12 +123,14 @@ class TestCLICommands:
         def fake_run(*args: Any, **kwargs: Any) -> MagicMock:
             key_path.parent.mkdir(parents=True, exist_ok=True)
             key_path.write_text("AGE-SECRET-KEY-TEST")
-            stderr = "# public key: age1test\n" if args and "age-keygen" in args[0][0] else ""
-            return MagicMock(returncode=0, stdout="", stderr=stderr)
+            return MagicMock(returncode=0, stdout="age1test\n", stderr="")
 
         env = {"SOPS_AGE_KEY_FILE": str(key_path)}
 
-        with patch("subprocess.run", side_effect=fake_run):
+        with (
+            patch("subprocess.run", side_effect=fake_run),
+            patch("shutil.which", return_value="/usr/bin/age-keygen"),
+        ):
             result = cli_runner.invoke(
                 cli, ["--config-dir", str(config_dir), "secrets", "init"], env=env
             )
