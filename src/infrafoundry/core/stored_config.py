@@ -17,6 +17,9 @@ The rule, in short:
 * Inside a secret-named field every value counts. Elsewhere only values of at least
   :data:`MIN_VALUE_LENGTH` characters count, and addresses and bare URLs never do.
 
+:func:`short_value_uses` walks a config by the same rule and reports where a value too short to
+be matched sits in a field that is stored as it is.
+
 The helpers here are pure: no I/O, and no logging of values.
 """
 
@@ -41,6 +44,9 @@ PACKAGE_SECRET_MARKER = "<package-secret>"  # nosec B105  # placeholder text, no
 
 MIN_VALUE_LENGTH = 8
 """Shortest value that is matched outside a secret-named field."""
+
+MIN_WARN_LENGTH = 4
+"""Shortest value :func:`short_value_uses` reports; shorter ones match ordinary text too easily."""
 
 KEPT_FIELDS = frozenset(
     {
@@ -139,14 +145,18 @@ def _is_address_like(text: str) -> bool:
     return bool(_MAC.match(text) or _BARE_URL.match(text))
 
 
-def _scalar_leaves(node: Any) -> list[str]:
+def _typed_leaves(node: Any) -> list[Any]:
     if isinstance(node, dict):
-        return [leaf for item in node.values() for leaf in _scalar_leaves(item)]
+        return [leaf for item in node.values() for leaf in _typed_leaves(item)]
     if isinstance(node, list | tuple):
-        return [leaf for item in node for leaf in _scalar_leaves(item)]
+        return [leaf for item in node for leaf in _typed_leaves(item)]
     if node is None or isinstance(node, bool):
         return []
-    return [str(node)]
+    return [node]
+
+
+def _scalar_leaves(node: Any) -> list[str]:
+    return [str(leaf) for leaf in _typed_leaves(node)]
 
 
 def _make_value(raw: str) -> _Value | None:
@@ -165,18 +175,24 @@ def _make_value(raw: str) -> _Value | None:
     return _Value(forms=forms, anywhere=anywhere)
 
 
-def _collect_values(resource: ResourceConfig) -> list[_Value]:
+def _secret_leaves(resource: ResourceConfig) -> list[tuple[str, Any]]:
+    """Return ``(variable, leaf)`` for each scalar leaf of the resource's package secrets."""
     secrets = resource.package_secrets
     if not isinstance(secrets, dict):
         return []
     variables = resource.package_variables
-    raws: list[str] = []
+    pairs: list[tuple[str, Any]] = []
     for key, value in secrets.items():
         if key in RESERVED_SECRETS:
             continue
-        raws.extend(_scalar_leaves(value))
+        pairs.extend((str(key), leaf) for leaf in _typed_leaves(value))
         if isinstance(variables, dict) and key in variables:
-            raws.extend(_scalar_leaves(variables[key]))
+            pairs.extend((str(key), leaf) for leaf in _typed_leaves(variables[key]))
+    return pairs
+
+
+def _collect_values(resource: ResourceConfig) -> list[_Value]:
+    raws = [str(leaf) for _key, leaf in _secret_leaves(resource)]
     values = [_make_value(raw) for raw in dict.fromkeys(raws)]
     return [value for value in values if value is not None]
 
@@ -265,3 +281,78 @@ def stored_config(resource: ResourceConfig) -> dict[str, Any]:
         else _walk(item, values, in_secret_field=_is_secret_name(key))
         for key, item in resource.config.items()
     }
+
+
+@dataclass(frozen=True)
+class ShortValueUse:
+    """A package secret value too short to be matched, found in a field stored as it is.
+
+    Attributes:
+        variable: Name of the package variable the value came from.
+        field: Path of the field, such as ``config.items[0].label``. Never the value.
+    """
+
+    variable: str
+    field: str
+
+
+def _short_candidates(resource: ResourceConfig) -> dict[str, list[str]]:
+    """Map each reportable short value (whitespace stripped) to the variables that hold it."""
+    found: dict[str, list[str]] = {}
+    for variable, leaf in _secret_leaves(resource):
+        if isinstance(leaf, int | float):
+            continue
+        raw = str(leaf)
+        text = raw.strip()
+        if not MIN_WARN_LENGTH <= len(_squash(text)) < MIN_VALUE_LENGTH:
+            continue
+        if _make_value(raw) is None or _is_address_like(text):
+            continue
+        names = found.setdefault(text, [])
+        if variable not in names:
+            names.append(variable)
+    return found
+
+
+def _short_uses(
+    node: Any, path: str, wanted: dict[str, list[str]], *, top_level: bool
+) -> list[ShortValueUse]:
+    if isinstance(node, dict):
+        uses: list[ShortValueUse] = []
+        for key, item in node.items():
+            if _is_secret_name(key) or (top_level and key in KEPT_FIELDS):
+                continue
+            child = f"{path}.{key}" if path else str(key)
+            uses.extend(_short_uses(item, child, wanted, top_level=False))
+        return uses
+    if isinstance(node, list | tuple):
+        return [
+            use
+            for index, item in enumerate(node)
+            for use in _short_uses(item, f"{path}[{index}]", wanted, top_level=False)
+        ]
+    if isinstance(node, str):
+        return [ShortValueUse(variable, path) for variable in wanted.get(node.strip(), [])]
+    return []
+
+
+def short_value_uses(resource: ResourceConfig) -> list[ShortValueUse]:
+    """Return where a short package secret value sits in a field that is stored as it is.
+
+    A value shorter than :data:`MIN_VALUE_LENGTH` is matched only in a secret-named field, so
+    anywhere else the state row keeps it. This finds the string fields whose whole content
+    (whitespace stripped) equals such a value, by the same rule as :func:`stored_config`: fields
+    in :data:`KEPT_FIELDS` and secret-named fields are skipped. Values shorter than
+    :data:`MIN_WARN_LENGTH`, numbers, secret URIs, addresses, MACs and bare URLs are not
+    reported. A short value inside a longer string is not reported either.
+
+    Args:
+        resource: The resource to inspect. It is never modified.
+
+    Returns:
+        One entry per ``(variable, field)``; empty when there is nothing to report.
+    """
+    wanted = _short_candidates(resource)
+    if not wanted:
+        return []
+    return list(dict.fromkeys(_short_uses(resource.config, "", wanted, top_level=True)))
