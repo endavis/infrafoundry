@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, override
 
 from infrafoundry.core.config.models import EnvironmentConfig
+from infrafoundry.core.hcl import hcl_string
 from infrafoundry.core.provider import ProviderBase, ResourceConfig
 from infrafoundry.core.provider_mixins import (
     ResourceGrouperMixin,
@@ -18,6 +19,7 @@ from infrafoundry.secrets.environment import resolve_secret_settings
 from infrafoundry.secrets.resolver import is_secret_uri
 
 from .validator import EsxiValidator
+from .vm_lookup import build_set_mac_script, build_vm_script, sq
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +45,10 @@ class EsxiProvider(
         """Initialize ESXi provider."""
         super().__init__("esxi", config_dir, output_dir)
         self._setup_template_environment()
+        self.jinja_env.globals["vm_script"] = build_vm_script
+        self.jinja_env.globals["set_mac_script"] = build_set_mac_script
+        self.jinja_env.filters["hcl_string"] = hcl_string
+        self.jinja_env.filters["sq"] = sq
 
     @staticmethod
     def _host_alias(name: str) -> str:
