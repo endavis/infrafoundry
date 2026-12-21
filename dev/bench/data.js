@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797871907173,
+  "lastUpdate": 1797872801361,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -14482,6 +14482,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000005519003787936266",
             "extra": "mean: 75.81060291523922 usec\nrounds: 14201"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9347b00ebc17640e7233498575fb03e1df37cf71",
+          "message": "docs: remove fixed gaps from the drift and opnsense coverage docs (merges PR #2087, addresses #2086)\n\nThe drift guide still listed three comparison gaps that are fixed (#2042,\n#2043, #2048). Replace them with what is still not compared.\n\nThe coverage page and ADR-0014 called the opnsense firmware update not yet\nverified live; the closing comment of #1452 records the live runs.\n\nUse generic interface wording in ADR-0013 and ADR-0014.\n\nAddresses #2086\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T17:05:30Z",
+          "tree_id": "1a55345eeee7e2ece998120d2721e2d8a8484337",
+          "url": "https://github.com/endavis/infrafoundry/commit/9347b00ebc17640e7233498575fb03e1df37cf71"
+        },
+        "date": 1797872800544,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 45.696869087756426,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0001758023035525459",
+            "extra": "mean: 21.883337304347844 msec\nrounds: 46"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6235.472834625736,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000010474978304264913",
+            "extra": "mean: 160.37276186129384 usec\nrounds: 6576"
           }
         ]
       }
