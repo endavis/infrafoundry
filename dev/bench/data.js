@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797860949077,
+  "lastUpdate": 1797861381710,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -14026,6 +14026,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000011037211321630931",
             "extra": "mean: 161.2890328697186 usec\nrounds: 6541"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "529308bba9b5ddb769115f65bae105167826917d",
+          "message": "fix: let infra apply and destroy enforce error-level policies (merges PR #2071, addresses #2041)\n\n* fix: let infra apply and destroy enforce error-level policies\n\nPolicies with level error blocked only infra plan --enforce-policies. The\napply and destroy commands had no such option, so nothing stopped an apply\nthat broke an error-level policy. infra apply and infra destroy now accept\n--enforce-policies with the meaning it has for plan. The default is\nunchanged: without the flag, violations are not checked.\n\nFor apply the check runs in the plan step that starts every apply, so it\ncomes before the before_apply hooks, handlers and any device change. For\ndestroy it checks the resources the destroy is scoped to, before the\nBEFORE_DESTROY event, hooks, the confirmation prompt and any deletion. The\nnew parameters of Orchestrator.apply and Orchestrator.destroy are optional.\n\nThe failed-check message no longer names --skip-policies, an option that\ndoes not exist; it points at running without --enforce-policies.\n\nAddresses #2041\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n* fix: refuse to enforce policies that were not fully loaded\n\nWith --enforce-policies, a policy file that failed to load (invalid YAML or\nstructure) was skipped with a warning, and a run with no loaded policies\nskipped the check entirely, so the run reported nothing wrong. A policy type\nwithout an evaluator was skipped the same way.\n\nPolicyEngine now records the files it could not load in load_errors and\nlists applicable policies without an evaluator through\nunevaluable_policies(). PolicyChecker.ensure_enforceable() is the one place\nthat acts on them: when enforcing, plan, apply and destroy raise a\nPolicyError naming the files or policies before any hook, prompt or\ndeletion. Enforcing with no policies at all is not an error; it prints a\nwarning naming the directory that was searched. The plan workflow now runs\nthe check whenever it enforces, and an enforcing destroy raises when no\npolicy check is wired in instead of returning.\n\nWithout --enforce-policies nothing changes, including the logged warnings.\n\nBREAKING CHANGE: infra plan --enforce-policies now fails when a policy file\ncannot be loaded or a policy type has no evaluator (allowed_regions has\nnone), where it used to skip them and pass. Fix or remove the broken file or\npolicy, or run without --enforce-policies.\n\nAddresses #2041\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n* fix: count ignored policy files as not loaded\n\nA policy file without a \"policies\" list, or named *.yml, was ignored without\na record, so an enforcing run passed as if the policies did not exist. Such\nfiles are now recorded as load errors. An empty file is still fine.\n\nThe evaluation and the list of applicable policies treated an empty\nenvironments list differently. Both now use the same rule: a policy without\nenvironments, or with an empty list, applies everywhere. One environment name\nmay also be written without a list; it used to match parts of the name.\n\nAddresses #2041\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T13:55:16Z",
+          "tree_id": "ac5707bb14e1b75b5b494716a1432e9ed7a43587",
+          "url": "https://github.com/endavis/infrafoundry/commit/529308bba9b5ddb769115f65bae105167826917d"
+        },
+        "date": 1797861380097,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 83.67915562423097,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00011102129863072085",
+            "extra": "mean: 11.950407392858898 msec\nrounds: 84"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 13172.165157923488,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00000493646818005001",
+            "extra": "mean: 75.91766334621664 usec\nrounds: 14255"
           }
         ]
       }
