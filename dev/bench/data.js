@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797859686963,
+  "lastUpdate": 1797860066094,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -13912,6 +13912,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000005137949194803749",
             "extra": "mean: 74.70020853672696 usec\nrounds: 14338"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "221127162d6bc40bcf262601b6c385f7179f9c3d",
+          "message": "fix: resolve secrets in lifecycle hooks as documented (merges PR #2068, addresses #2047)\n\nA hook's env value \"{{ secrets.a.b }}\" was looked up as key b in a file\na.yaml of the secrets directory. When that failed it logged a warning\nand gave the hook an empty string. The docs, and the event handlers,\ntreat a.b as a dotted path into the environment's secrets.yaml and fail\nwhen it is missing.\n\nHookManager now takes an env_config_loader (the orchestrator passes\nConfigManager.load_environment) and resolves the templates through the\nsame SecretRefLookup the event handlers use. A path that resolves\nnowhere, or an environment that cannot be loaded, fails the hook before\nthe script starts. The error names the env key and the template, never a\nvalue, and no value is logged. A failed hook is handled as before:\ncontinue_on_error decides whether the operation stops.\n\nThe old <file>.yaml lookup stays as a fallback when secrets.yaml has no\nsuch path. secrets.yaml wins, and the fallback logs a deprecation\nwarning naming the reference.\n\nBREAKING CHANGE: a hook whose \"{{ secrets.a.b }}\" does not resolve now\nfails instead of running with an empty value. Migration: put the value\nat a.b in the environment's secrets.yaml (the legacy a.yaml file still\nworks with a deprecation warning), or remove the template from the\nhook's env.\n\nAddresses #2047\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T13:33:29Z",
+          "tree_id": "f9fe7e4d71eafcd64a9abf41ec3876419d77b51a",
+          "url": "https://github.com/endavis/infrafoundry/commit/221127162d6bc40bcf262601b6c385f7179f9c3d"
+        },
+        "date": 1797860064818,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 60.95979384024587,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000529805294665273",
+            "extra": "mean: 16.404254952381358 msec\nrounds: 63"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 9791.74721138337,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000006438596585061634",
+            "extra": "mean: 102.12681949524317 usec\nrounds: 10659"
           }
         ]
       }
