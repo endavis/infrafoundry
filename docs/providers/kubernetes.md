@@ -138,6 +138,18 @@ resources:
 
 `name`, `namespace` (default `default`), `data` (a map of key to string; required).
 
+A ConfigMap value is stored with one trailing newline added to it.
+
+### Values are written literally
+
+Every value from YAML (names, labels, annotations, environment values, commands, arguments,
+ConfigMap and Secret data, Helm `values` and `set`, manifest specs) reaches the cluster exactly as
+written. Quotes, backslashes, newlines, dollar-brace and percent-brace sequences and a line `EOT`
+are escaped in the generated Terraform, so Terraform neither fails on them nor evaluates them.
+Do not double the dollar sign to protect a `${...}`: it is taken literally, and the cluster would
+receive the doubled text. Terraform references stay references: `*_secrets` entries and
+`value_secret` become `var.` references, and `depends_on` entries are written as given.
+
 ### Secrets
 
 `namespace` (default `default`), `labels`, `annotations`, `type` (default `Opaque`), `data`, `string_data`, `data_secrets`, `string_data_secrets`.

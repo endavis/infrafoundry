@@ -1,14 +1,14 @@
 {# Service Accounts #}
 {% for sa in serviceaccounts %}
-resource "kubernetes_service_account" "{{ sa.name | replace('-', '_') }}" {
+resource "kubernetes_service_account" {{ sa.name | replace('-', '_') | hcl_string }} {
   metadata {
-    name      = "{{ sa.name }}"
-    namespace = "{{ sa.config.namespace | default('default') }}"
+    name      = {{ sa.name | hcl_string }}
+    namespace = {{ sa.config.namespace | default('default') | hcl_string }}
 
     {% if sa.config.labels is defined %}
     labels = {
       {% for key, value in sa.config.labels.items() %}
-      "{{ key }}" = "{{ value }}"
+      {{ key | hcl_string }} = {{ value | hcl_string }}
       {% endfor %}
     }
     {% endif %}
@@ -16,7 +16,7 @@ resource "kubernetes_service_account" "{{ sa.name | replace('-', '_') }}" {
     {% if sa.config.annotations is defined %}
     annotations = {
       {% for key, value in sa.config.annotations.items() %}
-      "{{ key }}" = "{{ value }}"
+      {{ key | hcl_string }} = {{ value | hcl_string }}
       {% endfor %}
     }
     {% endif %}
@@ -25,7 +25,7 @@ resource "kubernetes_service_account" "{{ sa.name | replace('-', '_') }}" {
   {% if sa.config.image_pull_secrets is defined %}
   {% for secret in sa.config.image_pull_secrets %}
   image_pull_secret {
-    name = "{{ secret.name }}"
+    name = {{ secret.name | hcl_string }}
   }
   {% endfor %}
   {% endif %}
@@ -52,15 +52,15 @@ resource "kubernetes_service_account" "{{ sa.name | replace('-', '_') }}" {
 
 {# Roles #}
 {% for role in roles %}
-resource "kubernetes_role" "{{ role.name | replace('-', '_') }}" {
+resource "kubernetes_role" {{ role.name | replace('-', '_') | hcl_string }} {
   metadata {
-    name      = "{{ role.name }}"
-    namespace = "{{ role.config.namespace | default('default') }}"
+    name      = {{ role.name | hcl_string }}
+    namespace = {{ role.config.namespace | default('default') | hcl_string }}
 
     {% if role.config.labels is defined %}
     labels = {
       {% for key, value in role.config.labels.items() %}
-      "{{ key }}" = "{{ value }}"
+      {{ key | hcl_string }} = {{ value | hcl_string }}
       {% endfor %}
     }
     {% endif %}
@@ -68,7 +68,7 @@ resource "kubernetes_role" "{{ role.name | replace('-', '_') }}" {
     {% if role.config.annotations is defined %}
     annotations = {
       {% for key, value in role.config.annotations.items() %}
-      "{{ key }}" = "{{ value }}"
+      {{ key | hcl_string }} = {{ value | hcl_string }}
       {% endfor %}
     }
     {% endif %}
@@ -76,11 +76,11 @@ resource "kubernetes_role" "{{ role.name | replace('-', '_') }}" {
 
   {% for rule in role.config.rules %}
   rule {
-    api_groups = [{% for g in rule.api_groups %}"{{ g }}"{% if not loop.last %}, {% endif %}{% endfor %}]
-    resources  = [{% for r in rule.resources %}"{{ r }}"{% if not loop.last %}, {% endif %}{% endfor %}]
-    verbs      = [{% for v in rule.verbs %}"{{ v }}"{% if not loop.last %}, {% endif %}{% endfor %}]
+    api_groups = [{% for g in rule.api_groups %}{{ g | hcl_string }}{% if not loop.last %}, {% endif %}{% endfor %}]
+    resources  = [{% for r in rule.resources %}{{ r | hcl_string }}{% if not loop.last %}, {% endif %}{% endfor %}]
+    verbs      = [{% for v in rule.verbs %}{{ v | hcl_string }}{% if not loop.last %}, {% endif %}{% endfor %}]
     {% if rule.resource_names is defined %}
-    resource_names = [{% for n in rule.resource_names %}"{{ n }}"{% if not loop.last %}, {% endif %}{% endfor %}]
+    resource_names = [{% for n in rule.resource_names %}{{ n | hcl_string }}{% if not loop.last %}, {% endif %}{% endfor %}]
     {% endif %}
   }
   {% endfor %}
@@ -103,15 +103,15 @@ resource "kubernetes_role" "{{ role.name | replace('-', '_') }}" {
 
 {# Role Bindings #}
 {% for rb in rolebindings %}
-resource "kubernetes_role_binding" "{{ rb.name | replace('-', '_') }}" {
+resource "kubernetes_role_binding" {{ rb.name | replace('-', '_') | hcl_string }} {
   metadata {
-    name      = "{{ rb.name }}"
-    namespace = "{{ rb.config.namespace | default('default') }}"
+    name      = {{ rb.name | hcl_string }}
+    namespace = {{ rb.config.namespace | default('default') | hcl_string }}
 
     {% if rb.config.labels is defined %}
     labels = {
       {% for key, value in rb.config.labels.items() %}
-      "{{ key }}" = "{{ value }}"
+      {{ key | hcl_string }} = {{ value | hcl_string }}
       {% endfor %}
     }
     {% endif %}
@@ -119,7 +119,7 @@ resource "kubernetes_role_binding" "{{ rb.name | replace('-', '_') }}" {
     {% if rb.config.annotations is defined %}
     annotations = {
       {% for key, value in rb.config.annotations.items() %}
-      "{{ key }}" = "{{ value }}"
+      {{ key | hcl_string }} = {{ value | hcl_string }}
       {% endfor %}
     }
     {% endif %}
@@ -127,19 +127,19 @@ resource "kubernetes_role_binding" "{{ rb.name | replace('-', '_') }}" {
 
   role_ref {
     api_group = "rbac.authorization.k8s.io"
-    kind      = "{{ rb.config.role_ref.kind | default('Role') }}"
-    name      = "{{ rb.config.role_ref.name }}"
+    kind      = {{ rb.config.role_ref.kind | default('Role') | hcl_string }}
+    name      = {{ rb.config.role_ref.name | hcl_string }}
   }
 
   {% for subject in rb.config.subjects %}
   subject {
-    kind      = "{{ subject.kind }}"
-    name      = "{{ subject.name }}"
+    kind      = {{ subject.kind | hcl_string }}
+    name      = {{ subject.name | hcl_string }}
     {% if subject.namespace is defined %}
-    namespace = "{{ subject.namespace }}"
+    namespace = {{ subject.namespace | hcl_string }}
     {% endif %}
     {% if subject.api_group is defined %}
-    api_group = "{{ subject.api_group }}"
+    api_group = {{ subject.api_group | hcl_string }}
     {% endif %}
   }
   {% endfor %}
@@ -162,14 +162,14 @@ resource "kubernetes_role_binding" "{{ rb.name | replace('-', '_') }}" {
 
 {# Cluster Roles #}
 {% for cr in clusterroles %}
-resource "kubernetes_cluster_role" "{{ cr.name | replace('-', '_') }}" {
+resource "kubernetes_cluster_role" {{ cr.name | replace('-', '_') | hcl_string }} {
   metadata {
-    name = "{{ cr.name }}"
+    name = {{ cr.name | hcl_string }}
 
     {% if cr.config.labels is defined %}
     labels = {
       {% for key, value in cr.config.labels.items() %}
-      "{{ key }}" = "{{ value }}"
+      {{ key | hcl_string }} = {{ value | hcl_string }}
       {% endfor %}
     }
     {% endif %}
@@ -177,7 +177,7 @@ resource "kubernetes_cluster_role" "{{ cr.name | replace('-', '_') }}" {
     {% if cr.config.annotations is defined %}
     annotations = {
       {% for key, value in cr.config.annotations.items() %}
-      "{{ key }}" = "{{ value }}"
+      {{ key | hcl_string }} = {{ value | hcl_string }}
       {% endfor %}
     }
     {% endif %}
@@ -185,14 +185,14 @@ resource "kubernetes_cluster_role" "{{ cr.name | replace('-', '_') }}" {
 
   {% for rule in cr.config.rules %}
   rule {
-    api_groups = [{% for g in rule.api_groups %}"{{ g }}"{% if not loop.last %}, {% endif %}{% endfor %}]
-    resources  = [{% for r in rule.resources %}"{{ r }}"{% if not loop.last %}, {% endif %}{% endfor %}]
-    verbs      = [{% for v in rule.verbs %}"{{ v }}"{% if not loop.last %}, {% endif %}{% endfor %}]
+    api_groups = [{% for g in rule.api_groups %}{{ g | hcl_string }}{% if not loop.last %}, {% endif %}{% endfor %}]
+    resources  = [{% for r in rule.resources %}{{ r | hcl_string }}{% if not loop.last %}, {% endif %}{% endfor %}]
+    verbs      = [{% for v in rule.verbs %}{{ v | hcl_string }}{% if not loop.last %}, {% endif %}{% endfor %}]
     {% if rule.resource_names is defined %}
-    resource_names = [{% for n in rule.resource_names %}"{{ n }}"{% if not loop.last %}, {% endif %}{% endfor %}]
+    resource_names = [{% for n in rule.resource_names %}{{ n | hcl_string }}{% if not loop.last %}, {% endif %}{% endfor %}]
     {% endif %}
     {% if rule.non_resource_urls is defined %}
-    non_resource_urls = [{% for u in rule.non_resource_urls %}"{{ u }}"{% if not loop.last %}, {% endif %}{% endfor %}]
+    non_resource_urls = [{% for u in rule.non_resource_urls %}{{ u | hcl_string }}{% if not loop.last %}, {% endif %}{% endfor %}]
     {% endif %}
   }
   {% endfor %}
@@ -203,7 +203,7 @@ resource "kubernetes_cluster_role" "{{ cr.name | replace('-', '_') }}" {
     cluster_role_selectors {
       match_labels = {
         {% for key, value in selector.match_labels.items() %}
-        "{{ key }}" = "{{ value }}"
+        {{ key | hcl_string }} = {{ value | hcl_string }}
         {% endfor %}
       }
     }
@@ -229,14 +229,14 @@ resource "kubernetes_cluster_role" "{{ cr.name | replace('-', '_') }}" {
 
 {# Cluster Role Bindings #}
 {% for crb in clusterrolebindings %}
-resource "kubernetes_cluster_role_binding" "{{ crb.name | replace('-', '_') }}" {
+resource "kubernetes_cluster_role_binding" {{ crb.name | replace('-', '_') | hcl_string }} {
   metadata {
-    name = "{{ crb.name }}"
+    name = {{ crb.name | hcl_string }}
 
     {% if crb.config.labels is defined %}
     labels = {
       {% for key, value in crb.config.labels.items() %}
-      "{{ key }}" = "{{ value }}"
+      {{ key | hcl_string }} = {{ value | hcl_string }}
       {% endfor %}
     }
     {% endif %}
@@ -244,7 +244,7 @@ resource "kubernetes_cluster_role_binding" "{{ crb.name | replace('-', '_') }}" 
     {% if crb.config.annotations is defined %}
     annotations = {
       {% for key, value in crb.config.annotations.items() %}
-      "{{ key }}" = "{{ value }}"
+      {{ key | hcl_string }} = {{ value | hcl_string }}
       {% endfor %}
     }
     {% endif %}
@@ -253,18 +253,18 @@ resource "kubernetes_cluster_role_binding" "{{ crb.name | replace('-', '_') }}" 
   role_ref {
     api_group = "rbac.authorization.k8s.io"
     kind      = "ClusterRole"
-    name      = "{{ crb.config.role_ref.name }}"
+    name      = {{ crb.config.role_ref.name | hcl_string }}
   }
 
   {% for subject in crb.config.subjects %}
   subject {
-    kind      = "{{ subject.kind }}"
-    name      = "{{ subject.name }}"
+    kind      = {{ subject.kind | hcl_string }}
+    name      = {{ subject.name | hcl_string }}
     {% if subject.namespace is defined %}
-    namespace = "{{ subject.namespace }}"
+    namespace = {{ subject.namespace | hcl_string }}
     {% endif %}
     {% if subject.api_group is defined %}
-    api_group = "{{ subject.api_group }}"
+    api_group = {{ subject.api_group | hcl_string }}
     {% endif %}
   }
   {% endfor %}

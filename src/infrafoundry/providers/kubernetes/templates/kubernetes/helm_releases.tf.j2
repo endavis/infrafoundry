@@ -1,14 +1,14 @@
 {% for release in helm_releases %}
-resource "helm_release" "{{ release.name | replace('-', '_') }}" {
-  name       = "{{ release.name }}"
-  chart      = "{{ release.config.chart }}"
+resource "helm_release" {{ release.name | replace('-', '_') | hcl_string }} {
+  name       = {{ release.name | hcl_string }}
+  chart      = {{ release.config.chart | hcl_string }}
   {% if release.config.repository is defined %}
-  repository = "{{ release.config.repository }}"
+  repository = {{ release.config.repository | hcl_string }}
   {% endif %}
   {% if release.config.version is defined %}
-  version    = "{{ release.config.version }}"
+  version    = {{ release.config.version | hcl_string }}
   {% endif %}
-  namespace  = "{{ release.config.namespace | default('default') }}"
+  namespace  = {{ release.config.namespace | default('default') | hcl_string }}
 
   {% if release.config.create_namespace is defined %}
   create_namespace = {{ release.config.create_namespace | lower }}
@@ -71,19 +71,16 @@ resource "helm_release" "{{ release.name | replace('-', '_') }}" {
   {% endif %}
 
   {% if release.config.get('values') is defined %}
-  values = [<<-EOT
-{{ release.config.get('values') | toyaml }}
-EOT
-  ]
+  values = [{{ (release.config.get('values') | toyaml ~ "\n") | hcl_string }}]
   {% endif %}
 
   {% if release.config.set is defined %}
   {% for s in release.config.set %}
   set {
-    name  = "{{ s.name }}"
-    value = "{{ s.value }}"
+    name  = {{ s.name | hcl_string }}
+    value = {{ s.value | hcl_string }}
     {% if s.type is defined %}
-    type  = "{{ s.type }}"
+    type  = {{ s.type | hcl_string }}
     {% endif %}
   }
   {% endfor %}
@@ -92,11 +89,11 @@ EOT
   {% if release.config.set_sensitive is defined %}
   {% for s in release.config.set_sensitive %}
   set_sensitive {
-    name  = "{{ s.name }}"
+    name  = {{ s.name | hcl_string }}
     {% if s.value_secret is defined %}
     value = var.{{ s.value_secret | secret_tf_var(release) }}
     {% else %}
-    value = "{{ s.value }}"
+    value = {{ s.value | hcl_string }}
     {% endif %}
   }
   {% endfor %}

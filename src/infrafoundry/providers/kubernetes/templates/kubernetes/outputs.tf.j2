@@ -5,7 +5,7 @@ output "namespaces" {
   description = "Created namespaces"
   value = [
     {% for ns in resources_by_type['namespaces'] %}
-    "{{ ns.config.name }}",
+    {{ ns.config.name | hcl_string }},
     {% endfor %}
   ]
 }
@@ -16,8 +16,8 @@ output "deployments" {
   description = "Created deployments"
   value = {
     {% for deployment in resources_by_type['deployments'] %}
-    "{{ deployment.config.name }}" = {
-      namespace = "{{ deployment.config.namespace | default('default') }}"
+    {{ deployment.config.name | hcl_string }} = {
+      namespace = {{ deployment.config.namespace | default('default') | hcl_string }}
       replicas  = {{ deployment.config.replicas | default(1) }}
     }
     {% endfor %}
@@ -30,7 +30,7 @@ output "services" {
   description = "Created services"
   value = {
     {% for service in resources_by_type['services'] %}
-    "{{ service.config.name }}" = kubernetes_service.{{ service.config.name | replace('-', '_') }}.spec[0].cluster_ip
+    {{ service.config.name | hcl_string }} = kubernetes_service.{{ service.config.name | replace('-', '_') }}.spec[0].cluster_ip
     {% endfor %}
   }
 }

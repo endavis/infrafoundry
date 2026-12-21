@@ -1,13 +1,13 @@
 {% for deployment in deployments %}
-resource "kubernetes_deployment" "{{ deployment.config.name | replace('-', '_') }}" {
+resource "kubernetes_deployment" {{ deployment.config.name | replace('-', '_') | hcl_string }} {
   metadata {
-    name      = "{{ deployment.config.name }}"
-    namespace = "{{ deployment.config.namespace | default('default') }}"
+    name      = {{ deployment.config.name | hcl_string }}
+    namespace = {{ deployment.config.namespace | default('default') | hcl_string }}
 
     {% if deployment.config.labels is defined %}
     labels = {
       {% for key, value in deployment.config.labels.items() %}
-      "{{ key }}" = "{{ value }}"
+      {{ key | hcl_string }} = {{ value | hcl_string }}
       {% endfor %}
     }
     {% endif %}
@@ -18,22 +18,22 @@ resource "kubernetes_deployment" "{{ deployment.config.name | replace('-', '_') 
 
     selector {
       match_labels = {
-        app = "{{ deployment.config.name }}"
+        app = {{ deployment.config.name | hcl_string }}
       }
     }
     {% if deployment.config.strategy is defined %}
     strategy {
-      type = "{{ deployment.config.strategy.type }}"
+      type = {{ deployment.config.strategy.type | hcl_string }}
     }
     {% endif %}
 
     template {
       metadata {
         labels = {
-          app = "{{ deployment.config.name }}"
+          app = {{ deployment.config.name | hcl_string }}
           {% if deployment.config.labels is defined %}
           {% for key, value in deployment.config.labels.items() %}
-          "{{ key }}" = "{{ value }}"
+          {{ key | hcl_string }} = {{ value | hcl_string }}
           {% endfor %}
           {% endif %}
         }
@@ -42,13 +42,13 @@ resource "kubernetes_deployment" "{{ deployment.config.name | replace('-', '_') 
       spec {
         {% for container in deployment.config.containers %}
         container {
-          name  = "{{ container.name }}"
-          image = "{{ container.image }}"
+          name  = {{ container.name | hcl_string }}
+          image = {{ container.image | hcl_string }}
           {% if container.command is defined %}
-          command = [{% for c in container.command %}"{{ c }}"{% if not loop.last %}, {% endif %}{% endfor %}]
+          command = [{% for c in container.command %}{{ c | hcl_string }}{% if not loop.last %}, {% endif %}{% endfor %}]
           {% endif %}
           {% if container.args is defined %}
-          args = [{% for a in container.args %}"{{ a }}"{% if not loop.last %}, {% endif %}{% endfor %}]
+          args = [{% for a in container.args %}{{ a | hcl_string }}{% if not loop.last %}, {% endif %}{% endfor %}]
           {% endif %}
 
           {% if container.ports is defined %}
@@ -56,10 +56,10 @@ resource "kubernetes_deployment" "{{ deployment.config.name | replace('-', '_') 
           port {
             container_port = {{ port.containerPort }}
             {% if port.name is defined %}
-            name = "{{ port.name }}"
+            name = {{ port.name | hcl_string }}
             {% endif %}
             {% if port.protocol is defined %}
-            protocol = "{{ port.protocol }}"
+            protocol = {{ port.protocol | hcl_string }}
             {% endif %}
           }
           {% endfor %}
@@ -68,22 +68,22 @@ resource "kubernetes_deployment" "{{ deployment.config.name | replace('-', '_') 
           {% if container.env is defined %}
           {% for env in container.env %}
           env {
-            name  = "{{ env.name }}"
+            name  = {{ env.name | hcl_string }}
             {% if env.value is defined %}
-            value = "{{ env.value }}"
+            value = {{ env.value | hcl_string }}
             {% endif %}
             {% if env.value_from is defined %}
             value_from {
               {% if env.value_from.secret_key_ref is defined %}
               secret_key_ref {
-                name = "{{ env.value_from.secret_key_ref.name }}"
-                key  = "{{ env.value_from.secret_key_ref.key }}"
+                name = {{ env.value_from.secret_key_ref.name | hcl_string }}
+                key  = {{ env.value_from.secret_key_ref.key | hcl_string }}
               }
               {% endif %}
               {% if env.value_from.config_map_key_ref is defined %}
               config_map_key_ref {
-                name = "{{ env.value_from.config_map_key_ref.name }}"
-                key  = "{{ env.value_from.config_map_key_ref.key }}"
+                name = {{ env.value_from.config_map_key_ref.name | hcl_string }}
+                key  = {{ env.value_from.config_map_key_ref.key | hcl_string }}
               }
               {% endif %}
             }
@@ -97,14 +97,14 @@ resource "kubernetes_deployment" "{{ deployment.config.name | replace('-', '_') 
             {% if container.resources.limits is defined %}
             limits = {
               {% for key, value in container.resources.limits.items() %}
-              "{{ key }}" = "{{ value }}"
+              {{ key | hcl_string }} = {{ value | hcl_string }}
               {% endfor %}
             }
             {% endif %}
             {% if container.resources.requests is defined %}
             requests = {
               {% for key, value in container.resources.requests.items() %}
-              "{{ key }}" = "{{ value }}"
+              {{ key | hcl_string }} = {{ value | hcl_string }}
               {% endfor %}
             }
             {% endif %}
@@ -113,10 +113,10 @@ resource "kubernetes_deployment" "{{ deployment.config.name | replace('-', '_') 
           {% if container.volume_mounts is defined %}
           {% for vm in container.volume_mounts %}
           volume_mount {
-            name       = "{{ vm.name }}"
-            mount_path = "{{ vm.mount_path }}"
+            name       = {{ vm.name | hcl_string }}
+            mount_path = {{ vm.mount_path | hcl_string }}
             {% if vm.sub_path is defined %}
-            sub_path = "{{ vm.sub_path }}"
+            sub_path = {{ vm.sub_path | hcl_string }}
             {% endif %}
             {% if vm.read_only is defined %}
             read_only = {{ vm.read_only | lower }}
@@ -129,15 +129,15 @@ resource "kubernetes_deployment" "{{ deployment.config.name | replace('-', '_') 
         {% if deployment.config.volumes is defined %}
         {% for volume in deployment.config.volumes %}
         volume {
-          name = "{{ volume.name }}"
+          name = {{ volume.name | hcl_string }}
           {% if volume.config_map is defined %}
           config_map {
-            name = "{{ volume.config_map.name }}"
+            name = {{ volume.config_map.name | hcl_string }}
             {% if 'items' in volume.config_map %}
             {% for item in volume.config_map['items'] %}
             items {
-              key  = "{{ item.key }}"
-              path = "{{ item.path }}"
+              key  = {{ item.key | hcl_string }}
+              path = {{ item.path | hcl_string }}
             }
             {% endfor %}
             {% endif %}
@@ -145,12 +145,12 @@ resource "kubernetes_deployment" "{{ deployment.config.name | replace('-', '_') 
           {% endif %}
           {% if volume.secret is defined %}
           secret {
-            secret_name = "{{ volume.secret.secret_name }}"
+            secret_name = {{ volume.secret.secret_name | hcl_string }}
           }
           {% endif %}
           {% if volume.persistent_volume_claim is defined %}
           persistent_volume_claim {
-            claim_name = "{{ volume.persistent_volume_claim.claim_name }}"
+            claim_name = {{ volume.persistent_volume_claim.claim_name | hcl_string }}
           }
           {% endif %}
           {% if volume.empty_dir is defined %}
