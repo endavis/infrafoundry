@@ -213,7 +213,7 @@ def test_active_lock_refused(
     assert manager.list_environments() == ["old"]
 
 
-def test_expired_lock_is_renamed(
+def test_expired_lock_is_taken_over_and_released(
     manager: StateManager, config_dir: Path, backup_dir: Path, generated: Path
 ) -> None:
     _seed(manager, "old")
@@ -223,7 +223,9 @@ def test_expired_lock_is_renamed(
     result = _run(config_dir, "--yes", "--backup-dir", str(backup_dir))
 
     assert result.exit_code == 0, result.output
-    assert [lock.environment for lock in manager.list_locks()] == ["new"]
+    # The command takes the expired lock over, holds it while it renames, and releases
+    # it; no lock row is left under either name (#2046).
+    assert manager.list_locks() == []
 
 
 def test_existing_new_generated_dir_refused(
@@ -369,3 +371,31 @@ def test_rename_moves_health_rows_and_audits_count(
     entry = _audit(manager).query(action="state_env_renamed")[0]
     assert entry.changes_summary is not None
     assert entry.changes_summary["health_check_results"] == 2
+
+
+def test_rename_holds_the_old_environments_lock_and_leaves_none_behind(
+    manager: StateManager,
+    config_dir: Path,
+    backup_dir: Path,
+    generated: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The rename runs under the old name's lock; no lock row follows it to the new name."""
+    _seed(manager, "old")
+    seen: list[bool] = []
+    real = StateManager.rename_environment
+
+    def spy(
+        self: StateManager, old: str, new: str, *args: object, **kwargs: bool
+    ) -> dict[str, int]:
+        seen.append(manager.get_lock(old) is not None)
+        return real(self, old, new, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(StateManager, "rename_environment", spy)
+
+    result = _run(config_dir, "--yes", "--backup-dir", str(backup_dir))
+
+    assert result.exit_code == 0, result.output
+    assert seen == [True]
+    assert manager.list_environments() == ["new"]
+    assert manager.list_locks() == []

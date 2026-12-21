@@ -66,7 +66,8 @@ def reconcile(
         console.warning("Reconcile cancelled.")
         return
 
-    done, deployment_id = state_manager.reconcile_planned(env)
+    with orchestrator.environment_lock(env):
+        done, deployment_id = state_manager.reconcile_planned(env)
     console.success(f"Reconciled {len(done)} resource(s) in environment '{env}'.")
 
     orchestrator.audit_logger.log(

@@ -128,3 +128,25 @@ def test_nothing_to_reconcile(manager: StateManager, config_dir: Path) -> None:
     assert result.exit_code == 0, result.output
     assert "Nothing to reconcile" in result.output
     assert _audit(manager) == []
+
+
+def test_reconcile_holds_the_environment_lock_while_it_writes(
+    manager: StateManager, config_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The write happens under the environment lock, which is released after (#2046)."""
+    _seed(manager)
+    seen: list[bool] = []
+    real = StateManager.reconcile_planned
+
+    def spy(self: StateManager, env: str, dry_run: bool = False) -> Any:
+        if not dry_run:
+            seen.append(manager.get_lock(env) is not None)
+        return real(self, env, dry_run=dry_run)
+
+    monkeypatch.setattr(StateManager, "reconcile_planned", spy)
+
+    result = _run(config_dir, "--env", "prod", "--yes")
+
+    assert result.exit_code == 0, result.output
+    assert seen == [True]
+    assert manager.list_locks() == []

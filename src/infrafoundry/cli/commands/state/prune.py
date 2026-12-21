@@ -169,15 +169,17 @@ def prune(
         return
 
     backup_path: Path | None = None
-    if not no_backup and db_path is not None:
-        backup_path = backup_state_db(
-            db_path, backup_dir, copier=copy_state_db, unchanged="deleted"
-        )
-
-    if providers:
-        deleted = state_manager.prune_providers(env, providers)
-    else:
-        deleted = state_manager.prune_environment(env)
+    # Hold the lock from the backup to the delete: the early check above only
+    # answers quickly before the prompts, a run may start after it.
+    with orchestrator.environment_lock(env):
+        if not no_backup and db_path is not None:
+            backup_path = backup_state_db(
+                db_path, backup_dir, copier=copy_state_db, unchanged="deleted"
+            )
+        if providers:
+            deleted = state_manager.prune_providers(env, providers)
+        else:
+            deleted = state_manager.prune_environment(env)
     console.success(f"Pruned {sum(deleted.values())} state row(s) for {scope}.")
 
     orchestrator.audit_logger.log(

@@ -177,9 +177,11 @@ class TestEnvironmentLockHeartbeat:
         calls: list[tuple[str, str]] = []
         original = state_manager.extend_lock
 
-        def recording_extend(env_name: Any, locked_by: Any, new_expires_at: Any) -> Any:
+        def recording_extend(
+            env_name: Any, locked_by: Any, new_expires_at: Any, **kwargs: Any
+        ) -> Any:
             calls.append((env_name, locked_by))
-            return original(env_name, locked_by, new_expires_at)
+            return original(env_name, locked_by, new_expires_at, **kwargs)
 
         state_manager.extend_lock = recording_extend  # type: ignore[method-assign, assignment]
         try:
@@ -197,7 +199,7 @@ class TestEnvironmentLockHeartbeat:
         ev = RecordingEventManager()
         original = state_manager.extend_lock
         state_manager.extend_lock = (  # type: ignore[method-assign]
-            lambda env_name, locked_by, new_expires_at: False  # type: ignore[assignment]
+            lambda env_name, locked_by, new_expires_at, **kwargs: False
         )
         try:
             with environment_lock(
@@ -222,11 +224,11 @@ class TestEnvironmentLockHeartbeat:
         original = state_manager.extend_lock
         call_count = {"n": 0}
 
-        def flaky_extend(env_name: Any, locked_by: Any, new_expires_at: Any) -> Any:
+        def flaky_extend(env_name: Any, locked_by: Any, new_expires_at: Any, **kwargs: Any) -> Any:
             call_count["n"] += 1
             if call_count["n"] == 1:
                 return False  # transient failure
-            return original(env_name, locked_by, new_expires_at)
+            return original(env_name, locked_by, new_expires_at, **kwargs)
 
         state_manager.extend_lock = flaky_extend  # type: ignore[method-assign, assignment]
         try:
@@ -267,3 +269,104 @@ class TestEnvironmentLockHeartbeat:
                 assert expires > now
                 time.sleep(0.3)
         assert state_manager.get_lock("dev") is None
+
+
+class TestOneHolderAtATime:
+    """A run releases only its own lock (#2046)."""
+
+    def test_release_leaves_a_lock_taken_over_after_expiry(
+        self, state_manager: StateManager, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        from datetime import datetime, timedelta
+
+        with (
+            caplog.at_level("WARNING"),
+            environment_lock(state_manager, "dev", ttl=600, locked_by="first@h:1"),
+        ):
+            # The first run's lock expires and a second run takes it over.
+            state_manager.extend_lock("dev", "first@h:1", datetime.now(UTC) - timedelta(1))
+            state_manager.acquire_lock("dev", 600, "second@h:2")
+
+        row = state_manager.get_lock("dev")
+        assert row is not None
+        assert row.locked_by == "second@h:2"
+        assert "taken over by second@h:2" in caplog.text
+
+    def test_release_of_a_row_that_is_already_gone_is_quiet(
+        self, state_manager: StateManager, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with (
+            caplog.at_level("WARNING"),
+            environment_lock(state_manager, "dev", ttl=600, locked_by="first@h:1"),
+        ):
+            state_manager.release_lock("dev", force=True)  # infra unlock --force
+
+        assert state_manager.get_lock("dev") is None
+        assert "taken over" not in caplog.text
+
+    def test_no_released_event_for_a_lock_that_was_not_ours(
+        self, state_manager: StateManager
+    ) -> None:
+        from datetime import datetime, timedelta
+
+        ev = RecordingEventManager()
+        with environment_lock(
+            state_manager,
+            "dev",
+            ttl=600,
+            locked_by="first@h:1",
+            event_manager=ev,  # type: ignore[arg-type]
+        ):
+            state_manager.extend_lock("dev", "first@h:1", datetime.now(UTC) - timedelta(1))
+            state_manager.acquire_lock("dev", 600, "second@h:2")
+
+        assert EventType.LOCK_RELEASED not in [e[0] for e in ev.events]
+
+    def test_same_holder_id_does_not_release_a_later_acquisition(
+        self, state_manager: StateManager
+    ) -> None:
+        """Two runs of one process id are told apart by when they acquired."""
+        from datetime import datetime, timedelta
+
+        with environment_lock(state_manager, "dev", ttl=600, locked_by="same@h:1"):
+            state_manager.extend_lock("dev", "same@h:1", datetime.now(UTC) - timedelta(1))
+            later = state_manager.acquire_lock("dev", 600, "same@h:1")
+
+        row = state_manager.get_lock("dev")
+        assert row is not None
+        assert row.acquired_at == later.acquired_at
+
+
+class TestEnvironmentsLock:
+    def test_locks_are_taken_in_name_order_and_released(self, state_manager: StateManager) -> None:
+        from infrafoundry.core.state.lock_context import environments_lock
+
+        order: list[str] = []
+        real = state_manager.acquire_lock
+
+        def spy(environment: str, *args: Any, **kwargs: Any) -> Any:
+            order.append(environment)
+            return real(environment, *args, **kwargs)
+
+        state_manager.acquire_lock = spy  # type: ignore[method-assign]
+        with environments_lock(state_manager, ["prod", "dev", "prod"], ttl=600, locked_by="a@h:1"):
+            assert sorted(lock.environment for lock in state_manager.list_locks()) == [
+                "dev",
+                "prod",
+            ]
+
+        assert order == ["dev", "prod"]
+        assert state_manager.list_locks() == []
+
+    def test_a_held_second_lock_releases_the_first(self, state_manager: StateManager) -> None:
+        from infrafoundry.core.state.lock_context import environments_lock
+
+        state_manager.acquire_lock("prod", 600, "other@h:2")
+
+        with (
+            pytest.raises(LockAcquisitionError),
+            environments_lock(state_manager, ["prod", "dev"], ttl=600, locked_by="a@h:1"),
+        ):
+            pytest.fail("the lock of 'prod' is held")  # pragma: no cover
+
+        assert [lock.environment for lock in state_manager.list_locks()] == ["prod"]

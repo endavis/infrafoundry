@@ -7,6 +7,7 @@ import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from sqlalchemy import create_engine
@@ -219,3 +220,136 @@ class TestLockRepositoryConcurrency:
         failures = [v for v in results.values() if isinstance(v, LockAcquisitionError)]
         assert len(successes) == 1
         assert len(failures) == 1
+
+
+def _expire(repo: LockRepository, environment: str, holder: str) -> None:
+    """Leave an already expired lock row for ``environment``."""
+    past = datetime.now(UTC) - timedelta(hours=1)
+    with repo.SessionLocal() as session:
+        session.add(
+            DeploymentLock(
+                environment=environment,
+                locked_by=holder,
+                acquired_at=past - timedelta(seconds=60),
+                expires_at=past,
+            )
+        )
+        session.commit()
+
+
+class TestLockRepositoryRace:
+    """Two real sessions on a SQLite file never both end up holding a lock (#2046)."""
+
+    @pytest.fixture
+    def file_repo(self, tmp_path: Path) -> LockRepository:
+        manager = StateManager(connection_string=f"sqlite:///{tmp_path / 'race.db'}")
+        manager.initialize()
+        return manager.locks
+
+    @staticmethod
+    def _race(
+        repo: LockRepository, monkeypatch: pytest.MonkeyPatch
+    ) -> list[DeploymentLock | LockAcquisitionError]:
+        """Run two acquires that both read the row before either one writes."""
+        barrier = threading.Barrier(2, timeout=10)
+        first_read = threading.local()
+        real_read = LockRepository._read
+
+        def read_then_wait(session: Any, environment: str) -> DeploymentLock | None:
+            row = real_read(session, environment)
+            if not getattr(first_read, "done", False):
+                first_read.done = True
+                barrier.wait()
+            return row
+
+        monkeypatch.setattr(LockRepository, "_read", staticmethod(read_then_wait))
+        outcomes: list[DeploymentLock | LockAcquisitionError] = []
+        guard = threading.Lock()
+
+        def worker(name: str) -> None:
+            try:
+                result: DeploymentLock | LockAcquisitionError = repo.acquire(
+                    "dev", ttl_seconds=60, locked_by=name
+                )
+            except LockAcquisitionError as exc:
+                result = exc
+            with guard:
+                outcomes.append(result)
+
+        threads = [threading.Thread(target=worker, args=(f"run-{i}@host:{i}",)) for i in (1, 2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=30)
+        return outcomes
+
+    def test_two_takeovers_of_one_expired_lock_give_one_winner(
+        self, file_repo: LockRepository, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _expire(file_repo, "dev", "stale@host:99")
+
+        outcomes = self._race(file_repo, monkeypatch)
+
+        winners = [o for o in outcomes if isinstance(o, DeploymentLock)]
+        losers = [o for o in outcomes if isinstance(o, LockAcquisitionError)]
+        assert len(winners) == 1
+        assert len(losers) == 1
+        row = file_repo.get("dev")
+        assert row is not None
+        assert row.locked_by == winners[0].locked_by
+        assert losers[0].locked_by == winners[0].locked_by
+
+    def test_two_inserts_of_a_new_lock_give_one_winner(
+        self, file_repo: LockRepository, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        outcomes = self._race(file_repo, monkeypatch)
+
+        assert sum(isinstance(o, DeploymentLock) for o in outcomes) == 1
+        assert sum(isinstance(o, LockAcquisitionError) for o in outcomes) == 1
+
+    def test_takeover_that_lost_the_swap_sees_the_winner(self, repo: LockRepository) -> None:
+        """A row changed between the read and the update is not overwritten."""
+        _expire(repo, "dev", "stale@host:99")
+        stale_view = repo.get("dev")
+        assert stale_view is not None
+        winner = repo.acquire("dev", ttl_seconds=60, locked_by="winner@host:1")
+
+        with repo.SessionLocal() as session:
+            swapped = LockRepository._take_over(
+                session,
+                stale_view,
+                "loser@host:2",
+                datetime.now(UTC),
+                datetime.now(UTC) + timedelta(seconds=60),
+                None,
+            )
+
+        assert swapped is False
+        row = repo.get("dev")
+        assert row is not None
+        assert row.locked_by == "winner@host:1"
+        assert row.acquired_at == winner.acquired_at
+
+
+class TestLockRepositoryReleaseOwn:
+    def test_release_with_acquired_at_leaves_a_taken_over_row(self, repo: LockRepository) -> None:
+        first = repo.acquire("dev", ttl_seconds=60, locked_by="same@host:1")
+        repo.release("dev", force=True)
+        second = repo.acquire("dev", ttl_seconds=60, locked_by="same@host:1")
+        assert second.acquired_at != first.acquired_at
+
+        assert repo.release("dev", locked_by="same@host:1", acquired_at=first.acquired_at) is False
+
+        assert repo.get("dev") is not None
+        assert repo.release("dev", locked_by="same@host:1", acquired_at=second.acquired_at) is True
+
+    def test_extend_with_acquired_at_refuses_another_acquisition(
+        self, repo: LockRepository
+    ) -> None:
+        first = repo.acquire("dev", ttl_seconds=60, locked_by="same@host:1")
+        repo.release("dev", force=True)
+        repo.acquire("dev", ttl_seconds=60, locked_by="same@host:1")
+        later = datetime.now(UTC) + timedelta(hours=1)
+
+        assert repo.extend("dev", "same@host:1", later, acquired_at=first.acquired_at) is False
+        assert repo.extend("dev", "same@host:1", later) is True

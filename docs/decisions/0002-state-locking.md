@@ -26,7 +26,7 @@ We need a correctness primitive that:
 - Leaves `plan` unlocked (CI plan jobs should never queue behind an apply).
 - Offers an audited escape hatch for emergencies.
 
-Addresses #246.
+Addresses #246. One holder at a time: #2046 (part of #2008).
 
 ## Decision
 
@@ -35,8 +35,8 @@ Introduce a `deployment_locks` table with a unique index on `environment`. Wrap 
 1. Inserts a lock row keyed by `environment`. The unique constraint is the atomic primitive - exactly one writer wins.
 2. Records `locked_by` (`user@host:pid`), `acquired_at`, and `expires_at` (TTL-based, default 1 hour).
 3. On contention, immediately raises `LockAcquisitionError` (default `--lock-timeout 0`). Operators can opt into blocking waits with `--lock-timeout <seconds>`.
-4. Recovers automatically from expired locks: the next acquirer updates the row in place rather than refusing.
-5. Always releases in `finally`, even on exception.
+4. Recovers automatically from expired locks: the next acquirer updates the row in place rather than refusing. The takeover is one conditional `UPDATE` that repeats the values it read (compare-and-swap) and checks the row count, so of two runs that find the same expired row only one wins; the other ends as "locked" (#2046).
+5. Always releases in `finally`, even on exception. The release deletes only the row this run acquired (`locked_by` and the `acquired_at` that `acquire` returned). If the lock expired and another run took it over, that run's row is left alone and a warning is logged; a row that is already gone is not an error. Only `infra unlock --force` deletes another holder's row (#2046).
 6. Emits `LOCK_ACQUIRED` / `LOCK_RELEASED` / `LOCK_TIMEOUT` / `LOCK_HEARTBEAT_FAILED` events through the existing `EventManager`.
 
 A background heartbeat thread started by `environment_lock` auto-extends the lock every `ttl/3` seconds while the holding process is alive, so a long-running apply never self-evicts. Because the heartbeat decouples "how long can an apply run" from "how long must we wait before considering a crashed holder dead", the default TTL was lowered from 1 hour to **10 minutes** (600 s). Heartbeat failures (DB hiccup, row taken over after a prior expiry) are logged and emitted as `LOCK_HEARTBEAT_FAILED` but do **not** abort the in-flight apply — aborting on a transient failure is worse than continuing under a ticking TTL.
@@ -73,6 +73,29 @@ Schema change is delivered through `Base.metadata.create_all()` - the existing i
 - Lock heartbeat / TTL extension during long applies — delivered in #498. See the "Decision" section above and `docs/architecture/state-management.md` (section "Heartbeat").
 
 - `infra rollback to` takes the same lock, held from the plan through the confirmation to the apply (#2026). Its configuration check counts untracked files that git does not ignore as uncommitted, because the loader reads them like committed ones.
+
+- The lock is held by every command that changes an environment's state or infrastructure, not only `apply` and `destroy` (#2046). The list below is the decision; a new command that changes state takes the lock.
+
+  | Command | Lock | Why |
+  | :--- | :--- | :--- |
+  | `infra apply`, `infra destroy` | yes | The original scope. |
+  | `infra rollback to` | yes | Plans and applies (#2026). |
+  | `infra drift remediate` | yes, through `apply` | It calls `apply` for the remediation; the command takes no second lock of its own, which would deadlock on it. |
+  | `infra reset` | yes | Wipes a component on the device. |
+  | `infra move-package` | yes, both environments, in name order; not with `--dry-run` | Moves files, Terraform state and state rows between two environments. |
+  | `state prune`, `state rename-env`, `state reconcile` | yes, around the write; not with `--dry-run` | They rewrite the state rows an apply reads and writes. The early "unexpired lock" refusal stays so a held lock is reported before the prompts. `rename-env` leaves its own lock row under the old name until it is released; `prune` may delete it, which the release accepts. |
+  | `state backend migrate` | yes, not with `--dry-run` | Moves Terraform state. |
+  | `certs issue`, `certs renew` | yes | They install certificates on devices. `renew` is unattended: it takes no lock when nothing is due and exits `75` when the lock is held. |
+  | `provider openwrt upgrade`, `provider mikrotik upgrade`, `provider qnap upgrade` | yes | Firmware changes. |
+  | `provider kubernetes restore`, `provider kubernetes backup` | yes | They change a workload's volume or its backups. |
+  | `infra plan` | no | Decided above. |
+  | `infra unlock` | no | It manages the lock; `--force` is the one way to delete another holder's row. |
+  | `state copy-db` | no | It refuses while any unexpired lock exists, which covers every environment at once. |
+  | `health check` | no | Read-only; checks that need the lock are skipped, with a note, while another run holds it. |
+  | `secrets rotate`, `host-keys`, `migrate`, `set`; `config set`, `config migrate`, `config create`, `config new` | no | They edit the configuration repository or a secret backend, not the state database or the infrastructure; git is the protection there. |
+  | `infra drift detect`, `drift history`, `deployed`, `history`, `list`, `status`, `test`, `security`, `doctor`, `collect`, `analyze`, `state init`, `backup`, `list`, `resources`, `audit`, `deps`, `policy`, `provider proxmox export`, `provider proxmox dump` | no | Read-only, or they change only the local machine. |
+
+  Commands that take the lock never call `apply` or `destroy` inside it (the lock is not re-entrant: a second acquire in the same environment fails). A command that spans two environments takes both locks in name order.
 
 **Out of scope (follow-ups)**
 

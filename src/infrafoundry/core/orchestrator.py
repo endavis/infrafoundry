@@ -1,9 +1,7 @@
 """Core orchestration for infrastructure deployment."""
 
-import getpass
 import logging
 import os
-import socket
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -64,7 +62,7 @@ from infrafoundry.core.requirements.manager import RequirementsManager
 from infrafoundry.core.runners import RunnerRegistry
 from infrafoundry.core.secrets.secret_manager import SecretManager
 from infrafoundry.core.state import StateManager
-from infrafoundry.core.state.lock_context import environment_lock
+from infrafoundry.core.state.lock_context import build_lock_holder_id, environment_lock
 from infrafoundry.core.tailscale import describe_destroy_cleanup
 from infrafoundry.core.terraform_outputs import output_ref_dependencies
 from infrafoundry.core.transient import skipped_offline
@@ -1244,15 +1242,7 @@ class Orchestrator:
 
 def _build_lock_holder_id() -> str:
     """Construct a ``user@host:pid`` identifier for the current process."""
-    try:
-        user = getpass.getuser()
-    except Exception:
-        user = os.environ.get("USER", "unknown")
-    try:
-        host = socket.gethostname()
-    except Exception:
-        host = "unknown"
-    return f"{user}@{host}:{os.getpid()}"
+    return build_lock_holder_id()
 
 
 def _resource_scope(resource_filter: list[str] | None) -> dict[str, list[str]]:

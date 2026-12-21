@@ -456,13 +456,15 @@ concurrent `foundry infra apply --env prod` runs can corrupt the deployment
 history, duplicate resource tracking rows, and race on runner execution even
 when the Terraform backend is locking correctly.
 
-InfraFoundry therefore wraps `apply`, `destroy` and `rollback to` in a second lock, stored in
+InfraFoundry therefore wraps every command that changes an environment's state or infrastructure in a second lock, stored in
 the `deployment_locks` table in the state DB. The unique constraint on
 `environment` is the atomic primitive - exactly one writer wins.
 
 Key behavior:
 
 - **`plan` is not locked.** Preview jobs never queue behind an apply.
+- **Which commands lock.** `infra apply`, `destroy`, `rollback to` and `drift remediate` (through `apply`), `infra reset`, `infra move-package` (both environments, in name order; not with `--dry-run`), `state prune`, `state rename-env`, `state reconcile` and `state backend migrate` (not with `--dry-run`), `certs issue` and `certs renew`, and the `provider ... upgrade`, `provider kubernetes restore` and `provider kubernetes backup` commands. Read-only commands and commands that edit only the configuration repository (`secrets`, `config`) take none. The full table is in [ADR-0002](../decisions/0002-state-locking.md) (#2046).
+- **One holder at a time.** Taking over an expired lock is one conditional update, so of two runs that find the same expired lock only one gets it. A run releases only the row it acquired: if its lock expired and another run took it over, the other run's lock is left alone and a warning is logged.
 - **Rollback takes the same lock.** `foundry infra rollback to <id>` holds it from the plan through the confirmation to the apply, and accepts `--lock-timeout` and `--lock-ttl` (#2026).
 - **Fail fast by default.** `foundry infra apply --env prod` rejects
   immediately if another run holds the lock. Pass `--lock-timeout <seconds>`

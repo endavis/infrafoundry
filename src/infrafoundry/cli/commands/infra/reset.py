@@ -25,6 +25,13 @@ from ...utils import console
     help="Component to reset (kea/dhcp resets both v4 and v6)",
 )
 @click.option("--auto-approve", is_flag=True, help="Skip confirmation prompts")
+@click.option(
+    "--lock-timeout",
+    type=int,
+    default=0,
+    show_default=True,
+    help="Seconds to wait for the environment lock (0 fails fast)",
+)
 @with_orchestrator("Reset command failed")
 def reset(
     _ctx: click.Context,
@@ -33,11 +40,13 @@ def reset(
     provider: str,
     component: str,
     auto_approve: bool,
+    lock_timeout: int,
 ) -> None:
     """Reset (wipe) infrastructure components.
 
     This command completely removes the specified component configuration
-    from the provider, allowing a clean reapply.
+    from the provider, allowing a clean reapply. It holds the environment lock
+    while it resets, so it cannot overlap an apply or destroy.
 
     Examples:
         infra reset --env prod --provider opnsense --component kea/dhcpv4
@@ -66,15 +75,16 @@ def reset(
             return
 
     component_lower = component.lower()
-    if component_lower in ["kea/dhcpv4", "kea/dhcp"]:
-        console.info("Resetting Kea DHCPv4 configuration...")
-        provider_instance.reset_kea_dhcpv4(env)
-        console.success("Kea DHCPv4 reset complete")
+    with orchestrator.environment_lock(env, timeout=lock_timeout):
+        if component_lower in ["kea/dhcpv4", "kea/dhcp"]:
+            console.info("Resetting Kea DHCPv4 configuration...")
+            provider_instance.reset_kea_dhcpv4(env)
+            console.success("Kea DHCPv4 reset complete")
 
-    if component_lower in ["kea/dhcpv6", "kea/dhcp"]:
-        console.info("Resetting Kea DHCPv6 configuration...")
-        provider_instance.reset_kea_dhcpv6(env)
-        console.success("Kea DHCPv6 reset complete")
+        if component_lower in ["kea/dhcpv6", "kea/dhcp"]:
+            console.info("Resetting Kea DHCPv6 configuration...")
+            provider_instance.reset_kea_dhcpv6(env)
+            console.success("Kea DHCPv6 reset complete")
 
     console.success("Reset complete!")
     console.info("You can now run 'infra apply' to apply fresh configuration.")
