@@ -395,7 +395,9 @@ class StateManager(BaseManager):
         """
         return _count_environment_rows(self.SessionLocal, environment)
 
-    def rename_environment(self, old: str, new: str, dry_run: bool = False) -> dict[str, int]:
+    def rename_environment(
+        self, old: str, new: str, dry_run: bool = False, include_locks: bool = True
+    ) -> dict[str, int]:
         """Rename every state row of an environment in one transaction.
 
         The audit trail (``audit_entries``) is kept.
@@ -404,6 +406,8 @@ class StateManager(BaseManager):
             old: Current environment name
             new: New environment name
             dry_run: Count the rows without changing them
+            include_locks: Also rename the lock rows; ``False`` when the caller holds
+                the lock of ``old``
 
         Returns:
             Row count per renamed table, plus ``rollback_data`` snapshots
@@ -411,7 +415,9 @@ class StateManager(BaseManager):
         Raises:
             StateError: If the names are equal, ``old`` has no rows or ``new`` has rows
         """
-        return _rename_environment(self.SessionLocal, old, new, dry_run=dry_run)
+        return _rename_environment(
+            self.SessionLocal, old, new, dry_run=dry_run, include_locks=include_locks
+        )
 
     def count_resources(self, environment: str) -> int:
         """Count tracked resources for an environment.
@@ -569,6 +575,7 @@ class StateManager(BaseManager):
         environment: str,
         locked_by: str | None = None,
         force: bool = False,
+        acquired_at: datetime | None = None,
     ) -> bool:
         """Release the deployment lock on ``environment``.
 
@@ -576,17 +583,22 @@ class StateManager(BaseManager):
             environment: Environment name.
             locked_by: Optional owner identifier used to guard release.
             force: If True, release regardless of owner.
+            acquired_at: ``acquired_at`` of the acquisition being released; the
+                row is only deleted while it is still that acquisition.
 
         Returns:
             True if a lock row was removed, False otherwise.
         """
-        return self.locks.release(environment, locked_by=locked_by, force=force)
+        return self.locks.release(
+            environment, locked_by=locked_by, force=force, acquired_at=acquired_at
+        )
 
     def extend_lock(
         self,
         environment: str,
         locked_by: str,
         new_expires_at: datetime,
+        acquired_at: datetime | None = None,
     ) -> bool:
         """Extend the expiration of an owned deployment lock.
 
@@ -595,12 +607,13 @@ class StateManager(BaseManager):
             locked_by: Owner identifier; extension only succeeds when it
                 matches the current holder.
             new_expires_at: New absolute expiration timestamp.
+            acquired_at: ``acquired_at`` of the caller's acquisition, if known.
 
         Returns:
             True if the row was updated, False when missing or owned by
             another holder.
         """
-        return self.locks.extend(environment, locked_by, new_expires_at)
+        return self.locks.extend(environment, locked_by, new_expires_at, acquired_at=acquired_at)
 
     def get_lock(self, environment: str) -> DeploymentLock | None:
         """Return the current lock row for ``environment`` if any."""

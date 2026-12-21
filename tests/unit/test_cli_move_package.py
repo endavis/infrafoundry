@@ -240,3 +240,82 @@ def test_orchestrator_is_built_only_when_the_adapter_needs_it(
 
     assert result.exit_code == 0
     get_orchestrator.assert_not_called()
+
+
+def _move_args(tmp_path: Path, *extra: str) -> list[str]:
+    return [
+        "-c",
+        str(tmp_path),
+        "infra",
+        "move-package",
+        "--env",
+        "prod",
+        "--package",
+        "my-cluster",
+        "--to-env",
+        "dev",
+        *extra,
+    ]
+
+
+def test_move_holds_both_environment_locks_while_it_moves(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    """A real move holds the locks of both environments, and releases them (#2046)."""
+    from infrafoundry.core.state import StateManager
+
+    manager = StateManager()
+    manager.initialize()
+    held: list[list[str]] = []
+
+    def execute(**_kwargs: Any) -> dict[str, Any]:
+        held.append(sorted(lock.environment for lock in manager.list_locks()))
+        return {"dry_run": False, "actions": [], "provider": "proxmox"}
+
+    with patch("infrafoundry.cli.commands.infra.move_package.PackageMover") as mover_cls:
+        mover_cls.return_value.execute.side_effect = execute
+        result = cli_runner.invoke(main, _move_args(tmp_path))
+
+    assert result.exit_code == 0, result.output
+    assert held == [["dev", "prod"]]
+    assert manager.list_locks() == []
+
+
+def test_dry_run_move_takes_no_lock(cli_runner: CliRunner, tmp_path: Path) -> None:
+    """A dry run changes nothing and takes no lock."""
+    from infrafoundry.core.state import StateManager
+
+    manager = StateManager()
+    manager.initialize()
+    held: list[int] = []
+
+    def execute(**_kwargs: Any) -> dict[str, Any]:
+        held.append(len(manager.list_locks()))
+        return {"dry_run": True, "actions": [], "provider": "proxmox"}
+
+    with patch("infrafoundry.cli.commands.infra.move_package.PackageMover") as mover_cls:
+        mover_cls.return_value.execute.side_effect = execute
+        result = cli_runner.invoke(main, _move_args(tmp_path, "--dry-run"))
+
+    assert result.exit_code == 0, result.output
+    assert held == [0]
+
+
+def test_move_refused_when_the_target_environment_is_locked(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    """A held lock on either environment stops the move, and the first lock is released."""
+    from infrafoundry.core.state import StateManager
+
+    manager = StateManager()
+    manager.initialize()
+    manager.acquire_lock("prod", 3600, "alice@host:1")
+
+    with patch("infrafoundry.cli.commands.infra.move_package.PackageMover") as mover_cls:
+        result = cli_runner.invoke(main, _move_args(tmp_path))
+
+    assert result.exit_code != 0
+    assert "locked by alice@host:1" in result.output
+    mover_cls.return_value.execute.assert_not_called()
+    # "dev" sorts first, was taken, and must not stay behind.
+    assert [lock.environment for lock in manager.list_locks()] == ["prod"]

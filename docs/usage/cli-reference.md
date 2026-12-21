@@ -719,7 +719,7 @@ Only the package's own addresses move, whatever kind of state each side keeps. W
 - Before each push the state is read again and the move stops when its serial or lineage changed. After each push it is read back and compared.
 - If a step fails, the pushed states are put back (the original document, the current lineage, a newer serial; never `-force`), local files are restored, and the config directory is left where it was.
 - A remote backend that is not initialised is refused: run `terraform init` for it first.
-- `--dry-run` lists every address that would move, with the kind of state on each side, and changes nothing.
+- `--dry-run` lists every address that would move, with the kind of state on each side, and changes nothing. A real move holds the locks of both environments, taken in name order, until it is done; it fails fast when either is held.
 - Pulled state can hold secrets; it is never logged and is kept only in a temporary directory.
 - When the package holds the last resource of a provider in the source environment, that provider leaves the source's set of backend providers, and the derived state locations of the remaining providers can change. Check `infra plan` of the source environment after the move.
 
@@ -729,7 +729,7 @@ foundry infra move-package --env dev --package my-app --to-env staging --create-
 foundry infra move-package --env dev --package my-app --to-env staging --dry-run
 ```
 
-**Options:** `-e/--env TEXT` (required), `-p/--package TEXT` (required), `--to-env TEXT` (required), `--create-env`, `--dry-run`
+**Options:** `-e/--env TEXT` (required), `-p/--package TEXT` (required), `--to-env TEXT` (required), `--create-env`, `--dry-run`, `--lock-timeout INTEGER` (default: 0, fail fast)
 
 ### `infra analyze`
 
@@ -832,7 +832,9 @@ foundry infra reset --env prod --provider opnsense --component kea/dhcpv4
 foundry infra reset --env prod --provider opnsense --component kea/dhcp --auto-approve
 ```
 
-**Options:** `-e/--env TEXT` (required), `-p/--provider [opnsense]` (required), `-c/--component [kea/dhcpv4|kea/dhcpv6|kea/dhcp]` (required), `--auto-approve`
+Holds the environment lock while it resets, so it cannot overlap an `apply` or `destroy`.
+
+**Options:** `-e/--env TEXT` (required), `-p/--provider [opnsense]` (required), `-c/--component [kea/dhcpv4|kea/dhcpv6|kea/dhcp]` (required), `--auto-approve`, `--lock-timeout INTEGER` (default: 0, fail fast)
 
 ### `infra unlock`
 
@@ -845,6 +847,8 @@ foundry infra unlock --env prod --force --yes  # force-release active lock
 ```
 
 **Options:** `-e/--env TEXT` (required unless `--list`), `--force`, `--yes`, `--list`
+
+A run releases only its own lock; `--force` is the one way to remove another holder's. The commands that take the lock are listed in [ADR-0002](../decisions/0002-state-locking.md).
 
 Set `INFRAFOUNDRY_SKIP_LOCK=1` to bypass locking entirely (emergency use only).
 
@@ -941,7 +945,7 @@ foundry state prune --env prod --provider opnsense@fw-b --dry-run   # one provid
 - Provider ids match exactly. `opnsense@fw-b` removes only that instance's rows and `opnsense` only the primary's, never every instance.
 - Without `--provider`, refuses an environment that still exists in the config repo unless `--force` is given (for a renamed environment).
 - With `--provider`, that environment guard does not apply. Instead it refuses a provider the environment still configures (in `providers`, in `provider_settings` including declared instances, or by a YAML resource) unless `--force` is given. Remove the objects with `infra apply` first.
-- Refuses an environment with an unexpired deployment lock; release it with `foundry infra unlock`.
+- Refuses an environment with an unexpired deployment lock; release it with `foundry infra unlock`. Once it starts writing, it holds the environment lock until it is done, so an `apply` cannot start in between.
 - On SQLite it first copies the database (like `state backup`) and prints the path. The backup goes to `--backup-dir`, which defaults to a `backups` directory next to the state database (created if missing). An existing backup is never overwritten. If the backup fails nothing is deleted.
 - On other backends no file backup is possible: back up with `pg_dump` and pass `--no-backup`.
 - Everything is deleted in one transaction, so a failure leaves the database unchanged.
@@ -962,7 +966,7 @@ foundry state rename-env --env old-env --to-env new-env             # backs up, 
 
 - Refuses when the two names are equal, when the new name already has state rows (health check results count), or when the old name has none. Nothing is changed.
 - Refuses unless the config repo already uses the new name (and no longer the old one); rename the config directory and the `name:` in its `settings.yaml` first, or pass `--force`.
-- Refuses an environment with an unexpired deployment lock; release it with `foundry infra unlock`.
+- Refuses an environment with an unexpired deployment lock; release it with `foundry infra unlock`. Once it starts writing, it holds the environment lock until it is done, so an `apply` cannot start in between.
 - Refuses when `generated/<new>` already exists or `generated/<old>` is missing (the root is `INFRAFOUNDRY_OUTPUT_DIR`, default `generated`), unless `--no-move-generated` is given.
 - Backups behave as in [`state prune`](#state-prune), including `pg_dump` and `--no-backup` for non-SQLite backends.
 - If the database is renamed but moving the directory fails, the command reports it, names the backup and prints the `mv` command to finish. The audit entry records the failure.
@@ -1006,7 +1010,7 @@ foundry state reconcile --env prod --yes       # skip the confirmation
 - Nothing is deleted. The `resources` table is append-only, so the `planned` rows stay and `state resources --state PLANNED` still lists them. The managed set does not change.
 - All new rows point at one `reconcile` deployment (visible in `infra history`), written in one transaction. A `state_reconciled` entry is added to the audit trail.
 - No backup is taken, because no row is removed or changed.
-- Refuses an environment with an unexpired deployment lock; release it with `foundry infra unlock`.
+- Refuses an environment with an unexpired deployment lock; release it with `foundry infra unlock`. Once it starts writing, it holds the environment lock until it is done, so an `apply` cannot start in between.
 - Running it again finds nothing to do.
 
 ### `state backend`

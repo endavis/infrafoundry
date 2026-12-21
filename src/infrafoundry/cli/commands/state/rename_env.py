@@ -145,24 +145,28 @@ def rename_env(
         console.warning("Rename cancelled.")
         return
 
-    backup_path: Path | None = None
-    if not no_backup and db_path is not None:
-        backup_path = backup_state_db(
-            db_path, backup_dir, copier=copy_state_db, unchanged="renamed"
-        )
+    # Hold the old environment's lock from the backup to the move: the early check
+    # above only answers before the prompts. The lock row stays under the old name
+    # until it is released.
+    with orchestrator.environment_lock(env):
+        backup_path: Path | None = None
+        if not no_backup and db_path is not None:
+            backup_path = backup_state_db(
+                db_path, backup_dir, copier=copy_state_db, unchanged="renamed"
+            )
 
-    renamed = state_manager.rename_environment(env, to_env)
-    console.success(f"Renamed {sum(renamed.values())} state row(s) '{env}' -> '{to_env}'.")
+        renamed = state_manager.rename_environment(env, to_env, include_locks=False)
+        console.success(f"Renamed {sum(renamed.values())} state row(s) '{env}' -> '{to_env}'.")
 
-    moved = False
-    move_error: str | None = None
-    if not no_move_generated:
-        try:
-            shutil.move(str(old_dir), str(new_dir))
-            moved = True
-            console.success(f"Moved {old_dir} -> {new_dir}")
-        except OSError as exc:
-            move_error = str(exc)
+        moved = False
+        move_error: str | None = None
+        if not no_move_generated:
+            try:
+                shutil.move(str(old_dir), str(new_dir))
+                moved = True
+                console.success(f"Moved {old_dir} -> {new_dir}")
+            except OSError as exc:
+                move_error = str(exc)
 
     orchestrator.audit_logger.log(
         event_type=EventType.STATE_ENV_RENAMED,

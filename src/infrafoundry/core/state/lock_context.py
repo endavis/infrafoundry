@@ -7,12 +7,14 @@ per-environment lock backed by :class:`LockRepository`.
 
 from __future__ import annotations
 
+import getpass
 import logging
 import os
+import socket
 import threading
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Iterable, Iterator
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
@@ -28,6 +30,64 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 SKIP_LOCK_ENV = "INFRAFOUNDRY_SKIP_LOCK"
+
+
+def build_lock_holder_id() -> str:
+    """Construct a ``user@host:pid`` identifier for the current process."""
+    try:
+        user = getpass.getuser()
+    except Exception:
+        user = os.environ.get("USER", "unknown")
+    try:
+        host = socket.gethostname()
+    except Exception:
+        host = "unknown"
+    return f"{user}@{host}:{os.getpid()}"
+
+
+@contextmanager
+def environments_lock(
+    state_manager: StateManager,
+    env_names: Iterable[str],
+    ttl: int,
+    locked_by: str,
+    timeout: int = 0,
+    event_manager: EventManager | None = None,
+) -> Iterator[None]:
+    """Hold the locks of several environments at once, taken in sorted name order.
+
+    A command that spans two environments takes both locks. The fixed order keeps
+    two such commands from each holding one lock while waiting for the other.
+    Duplicate names are locked once. If a later lock cannot be taken, the earlier
+    ones are released.
+
+    Args:
+        state_manager: Active :class:`StateManager`.
+        env_names: Environments to lock.
+        ttl: Lock TTL in seconds, renewed by each lock's heartbeat.
+        locked_by: Identifier of the lock holder.
+        timeout: Seconds to wait for each held lock; ``0`` fails fast.
+        event_manager: Optional event manager for the lock events.
+
+    Yields:
+        None.
+
+    Raises:
+        LockAcquisitionError: If a lock cannot be acquired.
+    """
+    with ExitStack() as stack:
+        for name in sorted(set(env_names)):
+            stack.enter_context(
+                environment_lock(
+                    state_manager,
+                    name,
+                    ttl=ttl,
+                    locked_by=locked_by,
+                    timeout=timeout,
+                    event_manager=event_manager,
+                )
+            )
+        yield
 
 
 @contextmanager
@@ -50,8 +110,10 @@ def environment_lock(
     ``LOCK_TIMEOUT`` event and re-raises).
 
     The lock is always released in the ``finally`` block, even when the wrapped
-    body raises. ``force=True`` is used on release so the release always
-    succeeds regardless of TTL takeover semantics.
+    body raises. The release deletes only the row this run acquired: if the lock
+    expired and another run took it over, that run's row is left alone and a
+    warning is logged. A row that is already gone (``infra unlock --force``,
+    ``state prune``) is not an error.
 
     Set the ``INFRAFOUNDRY_SKIP_LOCK`` environment variable to any truthy value
     to bypass locking entirely (with a loud warning). This is an emergency
@@ -124,6 +186,7 @@ def environment_lock(
             ttl,
             heartbeat_interval,
             event_manager,
+            lock.acquired_at,
         ),
         daemon=True,
         name=f"lock-heartbeat-{env_name}",
@@ -138,16 +201,39 @@ def environment_lock(
         stop_event.set()
         heartbeat_thread.join(timeout=heartbeat_interval + 1)
         try:
-            state_manager.release_lock(env_name, locked_by=locked_by, force=True)
+            released = state_manager.release_lock(
+                env_name, locked_by=locked_by, acquired_at=lock.acquired_at
+            )
         except Exception:
             logger.exception("Failed to release lock on environment '%s'", env_name)
         else:
-            if event_manager is not None:
+            if not released:
+                _report_unreleased(state_manager, env_name, locked_by)
+            elif event_manager is not None:
                 event_manager.emit_event(
                     EventType.LOCK_RELEASED,
                     env_name,
                     {"locked_by": locked_by},
                 )
+
+
+def _report_unreleased(state_manager: StateManager, env_name: str, locked_by: str) -> None:
+    """Say why a release deleted nothing, leaving any other holder's row untouched."""
+    try:
+        current = state_manager.get_lock(env_name)
+    except Exception:
+        logger.exception("Could not look up the lock on environment '%s'", env_name)
+        return
+    if current is None:
+        logger.info("Lock on environment '%s' was already gone at release.", env_name)
+        return
+    logger.warning(
+        "The lock of %s on environment '%s' was taken over by %s after it expired; "
+        "left the other run's lock in place.",
+        locked_by,
+        env_name,
+        current.locked_by,
+    )
 
 
 def _heartbeat_loop(
@@ -158,6 +244,7 @@ def _heartbeat_loop(
     ttl: int,
     interval: float,
     event_manager: EventManager | None,
+    acquired_at: datetime | None = None,
 ) -> None:
     """Periodically extend the environment lock until signaled to stop.
 
@@ -174,7 +261,9 @@ def _heartbeat_loop(
             return
         try:
             new_expires_at = datetime.now(UTC) + timedelta(seconds=ttl)
-            extended = state_manager.extend_lock(env_name, locked_by, new_expires_at)
+            extended = state_manager.extend_lock(
+                env_name, locked_by, new_expires_at, acquired_at=acquired_at
+            )
             if not extended:
                 logger.warning(
                     "Failed to extend lock on environment '%s' "

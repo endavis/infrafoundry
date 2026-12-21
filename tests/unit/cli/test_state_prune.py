@@ -599,3 +599,30 @@ def test_provider_prune_removes_only_that_providers_health_rows(
 
     assert result.exit_code == 0, result.output
     assert _health_providers(manager, "stale") == ["*", "dns"]
+
+
+def test_prune_holds_the_environment_lock_while_it_deletes(
+    manager: StateManager,
+    config_dir: Path,
+    backup_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The lock is held from the backup to the delete, not only checked before (#2046)."""
+    _seed(manager, "stale")
+    seen: list[str | None] = []
+    real = StateManager.prune_environment
+
+    def spy(self: StateManager, env: str, dry_run: bool = False) -> dict[str, int]:
+        if not dry_run:
+            lock = manager.get_lock(env)
+            seen.append(lock.locked_by if lock else None)
+        return real(self, env, dry_run=dry_run)
+
+    monkeypatch.setattr(StateManager, "prune_environment", spy)
+
+    result = _run(config_dir, "--env", "stale", "--yes", "--backup-dir", str(backup_dir))
+
+    assert result.exit_code == 0, result.output
+    assert len(seen) == 1
+    assert seen[0] is not None
+    assert manager.list_locks() == []
