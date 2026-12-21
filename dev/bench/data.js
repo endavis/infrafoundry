@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797882801448,
+  "lastUpdate": 1797883534078,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -14672,6 +14672,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000011714958606556437",
             "extra": "mean: 160.75090989372998 usec\nrounds: 6681"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "19adc29617e581ce28c345074146048e2e51ac7f",
+          "message": "feat: apply the approved plan, or stop when it is out of date (merges PR #2096, addresses #2083)\n\ninfra apply and infra rollback to showed a plan, asked, and then planned a\nsecond time, so a change made while the question waited could be applied\nwithout being seen. When the operator answered the question, the apply is now\nheld to what was shown:\n\n- Terraform and OpenTofu apply the saved plan file. It lives in a private\n  directory under the environment's output and is removed when the run ends.\n- Direct runners are planned again, read-only, just before their provider is\n  applied, and compared by a keyed fingerprint that covers secrets without\n  showing them.\n- An edit to the configuration files after the plan stops the run.\n\nA difference stops the run before the first write (IF-RUNNER-005). Once an\nearlier provider was applied, the new plan is shown and the question is asked\nagain. --auto-approve shows no plan and applies the current result as before.\nThe CLI reference and ADR-0023 list what is not covered.\n\nAddresses #2083\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T20:04:23Z",
+          "tree_id": "bde44d35ae08faf02a5717b6a51a11b97ca4361e",
+          "url": "https://github.com/endavis/infrafoundry/commit/19adc29617e581ce28c345074146048e2e51ac7f"
+        },
+        "date": 1797883532773,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 93.78418479328695,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0005270137581498003",
+            "extra": "mean: 10.662778614583424 msec\nrounds: 96"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 13037.947059944407,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000007606633322195128",
+            "extra": "mean: 76.69919162904347 usec\nrounds: 14168"
           }
         ]
       }
