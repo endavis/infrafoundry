@@ -1,5 +1,7 @@
 """Unit tests for the 'state' CLI commands."""
 
+import sqlite3
+import sys
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -29,7 +31,10 @@ def mock_orchestrator(tmp_path: Path) -> Mock:
 
     # Ensure the mock state db path exists for testing copy operations
     (tmp_path / ".infrafoundry").mkdir(exist_ok=True)
-    (tmp_path / ".infrafoundry" / "state.db").touch()
+    with sqlite3.connect(tmp_path / ".infrafoundry" / "state.db") as conn:
+        conn.execute("CREATE TABLE deployments (id INTEGER PRIMARY KEY, env TEXT)")
+        conn.execute("INSERT INTO deployments (env) VALUES ('test')")
+    conn.close()
 
     mock_orchestrator = Mock(spec=Orchestrator)
     mock_orchestrator.state_manager = mock_state_manager
@@ -37,22 +42,17 @@ def mock_orchestrator(tmp_path: Path) -> Mock:
 
 
 def test_state_backup_basic(cli_runner: CliRunner, mock_orchestrator: Mock, tmp_path: Path) -> None:
-    """Test basic state backup without generated directory."""
-    # Patch the _get_orchestrator function to return our mock orchestrator
-    with (
-        patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator),
-        patch("shutil.copy2") as mock_copy2,
-    ):
+    """A backup is a readable SQLite copy of the state database, named in the output."""
+    with patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator):
         result = cli_runner.invoke(main, ["state", "backup", "-o", str(tmp_path)])
 
-        assert result.exit_code == 0
-        assert "State database backed up to:" in result.output
-        mock_copy2.assert_called_once()
-        # Compare Path objects directly or their string representations
-        assert Path(mock_orchestrator.state_manager.engine.url.database) == Path(
-            mock_copy2.call_args[0][0]
-        )
-        assert tmp_path.joinpath("infrafoundry_state_").stem in str(mock_copy2.call_args[0][1])
+    assert result.exit_code == 0
+    (written,) = tmp_path.glob("infrafoundry_state_*.db")
+    assert "State database backed up to:" in result.output
+    assert written.name in result.output.replace("\n", "")
+    with sqlite3.connect(written) as conn:
+        assert conn.execute("SELECT env FROM deployments").fetchall() == [("test",)]
+    conn.close()
 
 
 def test_state_backup_with_generated(
@@ -67,8 +67,7 @@ def test_state_backup_with_generated(
 
         with (
             patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator),
-            patch("shutil.copy2") as mock_copy2,
-            patch("shutil.make_archive") as mock_make_archive,
+            patch("shutil.make_archive", return_value="archive-name.tar.gz") as mock_make_archive,
         ):
             # Use tmp_path for output to keep it separate, or use cwd
             result = cli_runner.invoke(main, ["state", "backup", "-o", str(tmp_path), "-g"])
@@ -76,7 +75,7 @@ def test_state_backup_with_generated(
             assert result.exit_code == 0
             assert "State database backed up to:" in result.output
             assert "'generated/' directory archived to:" in result.output
-            mock_copy2.assert_called_once()
+            assert "archive-name.tar.gz" in result.output
             mock_make_archive.assert_called_once()
             # Check root_dir and base_dir arguments for make_archive
             # Path.cwd() inside the command will match cwd here
@@ -94,8 +93,10 @@ def test_state_backup_state_db_not_found(
     with patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator):
         result = cli_runner.invoke(main, ["state", "backup", "-o", str(tmp_path)])
 
-        assert result.exit_code == 0
-        assert "InfraFoundry state database file not found." in result.output
+        assert result.exit_code == 1
+        assert "Nothing was backed up" in result.output
+        assert "was not found" in result.output
+        assert not list(tmp_path.glob("infrafoundry_state_*"))
 
 
 def test_state_backup_output_dir_creation(
@@ -105,10 +106,7 @@ def test_state_backup_output_dir_creation(
     non_existent_dir = tmp_path / "non_existent_backup_dir"
     assert not non_existent_dir.exists()
 
-    with (
-        patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator),
-        patch("shutil.copy2"),
-    ):
+    with patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator):
         result = cli_runner.invoke(main, ["state", "backup", "-o", str(non_existent_dir)])
 
         assert result.exit_code == 0
@@ -121,7 +119,10 @@ def test_state_backup_failure(
     """Test state backup handles copy failure gracefully."""
     with (
         patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator),
-        patch("shutil.copy2", side_effect=OSError("Permission denied")),
+        patch(
+            "infrafoundry.cli.commands.state.state._sqlite_backup",
+            side_effect=OSError("Permission denied"),
+        ),
     ):
         result = cli_runner.invoke(main, ["state", "backup", "-o", str(tmp_path)])
 
@@ -138,12 +139,11 @@ def test_state_backup_non_sqlite(
     with patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator):
         result = cli_runner.invoke(main, ["state", "backup", "-o", str(tmp_path)])
 
-        assert result.exit_code == 0
-        assert (
-            "InfraFoundry state is not a local SQLite database. Skipping file backup."
-            in result.output
-        )
-        assert "State backup failed" not in result.output  # Should not fail
+        assert result.exit_code == 1
+        assert "Nothing was backed up" in result.output
+        assert "not a local SQLite database" in result.output
+        assert "pg_dump" in result.output
+        assert not list(tmp_path.glob("infrafoundry_state_*"))
 
 
 def test_state_backup_default_dir_is_backups_next_to_db(
@@ -207,13 +207,90 @@ def test_state_backup_generated_archive_goes_to_default_dir(
 def test_state_backup_non_sqlite_default_creates_no_directory(
     cli_runner: CliRunner, mock_orchestrator: Mock, tmp_path: Path
 ) -> None:
-    """Non-SQLite with the default warns and creates no backups directory."""
+    """Non-SQLite with the default fails and creates no backups directory."""
     mock_orchestrator.state_manager.engine.url.drivername = "postgresql"
     with cli_runner.isolated_filesystem() as td:
         with patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator):
             result = cli_runner.invoke(main, ["state", "backup"])
 
-        assert result.exit_code == 0
-        assert "Skipping file backup." in result.output
+        assert result.exit_code == 1
+        assert "Nothing was backed up" in result.output
         assert list(Path(td).iterdir()) == []
     assert not (tmp_path / ".infrafoundry" / "backups").exists()
+
+
+def test_state_backup_names_the_archive_it_wrote(
+    cli_runner: CliRunner, mock_orchestrator: Mock, tmp_path: Path
+) -> None:
+    """The reported archive exists, and is not named ``.tar.tar.gz``."""
+    out = tmp_path / "out"
+    with cli_runner.isolated_filesystem() as td:
+        (Path(td) / "generated").mkdir()
+        (Path(td) / "generated" / "file.txt").write_text("x")
+        with patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator):
+            result = cli_runner.invoke(main, ["state", "backup", "-o", str(out), "-g"])
+
+    assert result.exit_code == 0
+    (archive,) = out.glob("infrafoundry_generated_*")
+    assert archive.name.endswith(".tar.gz")
+    assert ".tar.tar" not in archive.name
+    assert archive.name in result.output.replace("\n", "")
+
+
+def test_copy_state_db_leaves_nothing_behind_when_the_copy_fails(tmp_path: Path) -> None:
+    """A source that is not a SQLite database leaves no backup, partial or reserved file."""
+    from infrafoundry.cli.commands.state.state import copy_state_db
+
+    src = tmp_path / "src.db"
+    src.write_bytes(b"this is not a sqlite database" * 10)
+    out = tmp_path / "out"
+    out.mkdir()
+
+    with pytest.raises(sqlite3.DatabaseError):
+        copy_state_db(src, out, "20260101_000000")
+
+    assert list(out.iterdir()) == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file mode bits")
+def test_copy_state_db_keeps_the_file_mode_of_the_database(tmp_path: Path) -> None:
+    """A database only its owner can read gets a backup only its owner can read."""
+    from infrafoundry.cli.commands.state.state import copy_state_db
+
+    src = tmp_path / "src.db"
+    sqlite3.connect(src).close()
+    src.chmod(0o600)
+    out = tmp_path / "out"
+    out.mkdir()
+
+    copied = copy_state_db(src, out, "20260101_000000")
+
+    assert copied.stat().st_mode & 0o777 == 0o600
+
+
+def test_copy_state_db_includes_uncheckpointed_wal_writes_and_leaves_the_source_alone(
+    tmp_path: Path,
+) -> None:
+    """The backup holds a write that is still in the write-ahead log, as a plain copy would not."""
+    from infrafoundry.cli.commands.state.state import copy_state_db
+
+    src = tmp_path / "src.db"
+    writer = sqlite3.connect(src)
+    writer.execute("PRAGMA journal_mode=WAL")
+    writer.execute("PRAGMA wal_autocheckpoint=0")
+    writer.execute("CREATE TABLE t (v TEXT)")
+    writer.execute("INSERT INTO t VALUES ('in-wal')")
+    writer.commit()
+    before = src.read_bytes()
+    out = tmp_path / "out"
+    out.mkdir()
+    try:
+        copied = copy_state_db(src, out, "20260101_000000")
+        assert src.read_bytes() == before
+    finally:
+        writer.close()
+
+    with sqlite3.connect(copied) as conn:
+        assert conn.execute("SELECT v FROM t").fetchall() == [("in-wal",)]
+    conn.close()
+    assert [p.name for p in out.iterdir()] == [copied.name]

@@ -894,7 +894,11 @@ foundry state resources --provider proxmox --type vm
 
 ### `state backup`
 
-Create a timestamped backup of the state database. Optionally includes the `generated/` directory. An existing backup is never overwritten: if the name is taken, `-1`, `-2`, ... is appended.
+Create a timestamped backup of the state database. Optionally includes the `generated/` directory. An existing backup is never overwritten: if the name is taken, `-1`, `-2`, ... is appended. The command prints the name of each file it wrote.
+
+The database is copied with SQLite's backup API from a read-only connection, so the copy is one consistent snapshot even while another process writes. A failed copy leaves no partial file behind.
+
+The command exits 1 and writes nothing when there is nothing to back up: the state database file is missing, or the state backend is not a local SQLite file (for PostgreSQL, use `pg_dump`; see [Multiple Controllers](../guides/multiple-controllers.md)).
 
 ```bash
 foundry state backup                                  # to <state db dir>/backups
@@ -906,6 +910,13 @@ foundry state backup -o .                             # current directory
 **Options:** `-o/--output-dir DIRECTORY`, `-g/--include-generated`
 
 Without `--output-dir` the backup (and the `--include-generated` archive) goes to a `backups` directory next to the state database, created if missing. Pass `-o .` to write to the current directory, as earlier versions did by default.
+
+**Restore.** There is no restore command; restoring is a file copy. Make sure no `foundry` command is running and no deployment lock is held, then:
+
+1. Check the backup: `sqlite3 <backup>.db "PRAGMA integrity_check"` prints `ok`.
+2. Move the current database aside, together with its `-wal` and `-shm` files if present, and copy the backup to the state database's path (`~/.infrafoundry/state.db` unless `INFRAFOUNDRY_STATE_CONNECTION` points elsewhere).
+3. Run `foundry state list --env <env>` to confirm the restored state.
+4. To restore the generated files, extract the archive next to where `generated/` lives: `tar -xzf infrafoundry_generated_<stamp>.tar.gz -C <parent of generated/>`. The archive's top-level directory is `generated`.
 
 ### `state prune`
 
