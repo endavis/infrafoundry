@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797859322069,
+  "lastUpdate": 1797859686963,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -13874,6 +13874,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000018006890447288536",
             "extra": "mean: 111.12674389423478 usec\nrounds: 10359"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cc2620d6a5d4ed062cd72907e44ac7640d7839e0",
+          "message": "fix: clear kea subnet fields that were removed from yaml (merges PR #2067, addresses #2048)\n\nA kea subnet field left out of YAML was compared as empty but not sent, and a\nwrite to an existing subnet changes only the fields it sends. When the firewall\nstill held a value, for example after pools or a DNS option were removed, every\nplan showed the same update and the update never removed the value.\n\nEach field now has one rule, for DHCPv4 and DHCPv6, documented in the Kea\nsection of the OPNsense provider guide:\n\n- pools, valid_lifetime and description are cleared: an update sends an empty\n  value for them. DHCPv6 dns_servers and dns_search_list are cleared too.\n- The DHCPv4 option_data entries stay unmanaged, as before, because OPNsense\n  auto-collect fills them; they are cleared only when the entry sets\n  auto_collect: false, so a subnet that relies on auto-collect is not touched.\n- match_client_id, auto_collect and interface are unmanaged when left out. A\n  flag has no removed state and an interface cannot be cleared; before, a live\n  flag set to 0 or 1 showed as a difference on every plan.\n\nA new subnet is added without the empty values. The first plan after upgrading\nshows an update for a subnet whose live pools, lifetime or description are no\nlonger in YAML.\n\nAddresses #2048\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T13:27:18Z",
+          "tree_id": "835c5a3539878ba92d8e2a10034224e4de692a8e",
+          "url": "https://github.com/endavis/infrafoundry/commit/cc2620d6a5d4ed062cd72907e44ac7640d7839e0"
+        },
+        "date": 1797859686141,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 92.44288324723036,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0008294175683637531",
+            "extra": "mean: 10.817490377551163 msec\nrounds: 98"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 13386.84348529418,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000005137949194803749",
+            "extra": "mean: 74.70020853672696 usec\nrounds: 14338"
           }
         ]
       }
