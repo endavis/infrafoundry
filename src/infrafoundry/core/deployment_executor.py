@@ -243,6 +243,7 @@ class DeploymentExecutor:
         package_filter: str | None = None,
         *,
         add_only: bool = False,
+        skip_firmware_update: bool = False,
     ) -> dict[str, Any]:
         """Apply providers sequentially.
 
@@ -255,6 +256,8 @@ class DeploymentExecutor:
             package_filter: Optional package name to restrict event handlers
             add_only: If True, suppress deletes (forwarded to runners that
                 honor it; ignored by terraform/ansible/pyinfra).
+            skip_firmware_update: If True, forwarded to the runners: a firmware update the
+                YAML asks for is not started (drift remediation, #2029).
 
         Returns:
             Dict with apply results per provider
@@ -304,6 +307,7 @@ class DeploymentExecutor:
                 package_filter=package_filter,
                 add_only=add_only,
                 record_package_pending=True,
+                skip_firmware_update=skip_firmware_update,
             )
             results[provider_name] = result
 
@@ -317,6 +321,7 @@ class DeploymentExecutor:
             resources_by_provider,
             auto_approve=auto_approve,
             package_filter=package_filter,
+            **({"skip_firmware_update": True} if skip_firmware_update else {}),
         )
 
         return results
@@ -433,6 +438,7 @@ class DeploymentExecutor:
         *,
         auto_approve: bool,
         package_filter: str | None,
+        skip_firmware_update: bool = False,
     ) -> None:
         """Give the runners that deferred resources one more pass (#1378).
 
@@ -456,6 +462,8 @@ class DeploymentExecutor:
             resources_by_provider: The resources each provider applied.
             auto_approve: Forwarded to the runner.
             package_filter: Optional package name to restrict event handlers.
+            skip_firmware_update: If True, forwarded to the runners: a firmware update the
+                YAML asks for is not started (drift remediation, #2029).
         """
         candidates = [p for p in results if self._deferred_by_tool(results[p])]
         if not candidates:
@@ -490,6 +498,7 @@ class DeploymentExecutor:
                     record_package_pending=False,
                     runner_filter=set(by_tool),
                     retry_deferred=True,
+                    **({"skip_firmware_update": True} if skip_firmware_update else {}),
                 )
             except Exception as exc:  # a retry never fails the deployment (InfraFoundryError too)
                 logger.warning("deferred retry of %s failed: %s", provider_name, exc)
@@ -524,6 +533,7 @@ class DeploymentExecutor:
         package_filter: str | None = None,
         *,
         add_only: bool = False,
+        skip_firmware_update: bool = False,
     ) -> dict[str, Any]:
         """Apply providers in parallel, respecting provider execution order.
 
@@ -541,6 +551,8 @@ class DeploymentExecutor:
             package_filter: Optional package name to restrict event handlers
             add_only: If True, suppress deletes (forwarded to runners that
                 honor it).
+            skip_firmware_update: If True, forwarded to the runners: a firmware update the
+                YAML asks for is not started (drift remediation, #2029).
 
         Returns:
             Dict with apply results per provider
@@ -618,6 +630,7 @@ class DeploymentExecutor:
                         package_filter=package_filter,
                         add_only=add_only,
                         record_package_pending=True,
+                        skip_firmware_update=skip_firmware_update,
                     )
                     future_to_provider[future] = provider_name
 
@@ -674,6 +687,7 @@ class DeploymentExecutor:
             resources_by_provider,
             auto_approve=auto_approve,
             package_filter=package_filter,
+            **({"skip_firmware_update": True} if skip_firmware_update else {}),
         )
 
         return results
@@ -693,6 +707,7 @@ class DeploymentExecutor:
         record_package_pending: bool = False,
         runner_filter: set[str] | None = None,
         retry_deferred: bool = False,
+        skip_firmware_update: bool = False,
     ) -> dict[str, Any]:
         """Apply a single provider's resources.
 
@@ -724,6 +739,8 @@ class DeploymentExecutor:
                 deferred-resource retry re-runs only the runner that deferred).
             retry_deferred: If True, forward ``retry_deferred=True`` to the runners, the
                 second pass over resources a runner reported in ``deferred_resources``.
+            skip_firmware_update: If True, forwarded to the runners: a firmware update the
+                YAML asks for is not started (drift remediation, #2029).
 
         Returns:
             Dict with apply results including terraform outcomes
@@ -815,6 +832,8 @@ class DeploymentExecutor:
             )
 
             extra_kwargs: dict[str, Any] = {"retry_deferred": True} if retry_deferred else {}
+            if skip_firmware_update:
+                extra_kwargs["skip_firmware_update"] = True
             try:
                 run_result = runner.apply(
                     provider,

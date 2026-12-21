@@ -85,8 +85,8 @@ class DriftDetector(BaseManager):
         modified, added, or deleted outside of InfraFoundry.
 
         A provider with a drift-detectable direct runner (not Terraform or OpenTofu,
-        for example MikroTik, ADR-0026) is planned add-only through that runner
-        instead of Terraform.
+        for example MikroTik, ADR-0026, or OPNsense, ADR-0014) is planned add-only and
+        read-only through that runner instead of Terraform.
 
         Args:
             env_name: Environment name
@@ -321,8 +321,7 @@ class DriftDetector(BaseManager):
 
         A direct runner is an IaC runner other than Terraform and OpenTofu that is
         ``Plannable`` and ``DriftDetectable`` and whose provider offers a
-        ``generate_<tool_name>`` method. OPNsense keeps the Terraform path because
-        its runner is not ``DriftDetectable``.
+        ``generate_<tool_name>`` method, for example MikroTik and OPNsense (#2029).
         """
         for tool_name in self.runner_registry.list_runners():
             if tool_name in ("terraform", "opentofu"):
@@ -353,7 +352,9 @@ class DriftDetector(BaseManager):
             kwargs["managed_resources"] = build_managed_resources(
                 self.state_manager.get_managed_resources(env_name, provider_name), provider_name
             )
-        plan_result = planner.plan(provider, add_only=True, env_name=env_name, **kwargs)
+        plan_result = planner.plan(
+            provider, add_only=True, read_only=True, env_name=env_name, **kwargs
+        )
         return _enforce_plan_success(
             plan_result, cast(DriftDetectable, runner).parse_plan_for_drift(plan_result)
         )

@@ -440,6 +440,10 @@ opnsense:
 
 **Fresh box in one apply (#1458).** A box built from a base-release image can lack the endpoints a type needs, such as `firewall.source_nat` before OPNsense 26.1. Without `update: true`, such a type fails the plan with its usual error and nothing is applied. With `update: true` in the same run, the type is deferred instead: the plan lists it as "deferred until the firmware update". `infra apply` then runs the gateway step first (`interfaces.vlans`, `interfaces.assignments`, `routing.gateways`, whichever are in the run), so the box has a route to fetch the update. Next it applies `system.firmware`, then every other type in table order. It then re-checks the deferred types against the updated box and applies them. A type that the updated box still cannot serve fails with the normal error. `system.firmware` itself is never deferred. Without `update: true` the apply order and behavior are unchanged. The delete pass keeps its order (reverse table order).
 
+## Drift Detection
+
+`foundry infra drift detect` reads each OPNsense firewall through the API: it runs the same plan as `infra plan --add-only`, read-only, and counts the changes. A declared object that is missing from the firewall or differs from the YAML is drift. With `system.firmware` `update: true` the check reads the cached firmware status and never starts a firmware check; a firewall with no usable cached status is reported as not checked (run `infra plan` once). `infra drift remediate` never updates firmware: it skips the update, says so, and applies the rest. See the [drift detection guide](../guides/drift-detection.md#opnsense-and-the-other-direct-api-providers) for what is and is not reported.
+
 ## Endpoint and Version Check
 
 During `infra plan` (and so `infra apply`) and `infra doctor`, the box's OPNsense version is read and each type's endpoints are checked against it (`check_endpoint_support`). A type whose endpoints that version lacks is reported as an error, and an unreadable setting or unknown version is reported as a warning. See [Endpoint registry and version check](../development/opnsense-resource-coverage.md#endpoint-registry-and-version-check-1239).

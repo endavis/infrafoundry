@@ -894,6 +894,7 @@ class PlanOrchestrator(HookExecutionMixin):
         provider_filter: list[str] | None = None,
         verbose: bool = False,
         strict: bool = False,
+        skip_firmware_update: bool = False,
     ) -> dict[str, Any]:
         """Execute the plan workflow for the requested environment.
 
@@ -911,6 +912,8 @@ class PlanOrchestrator(HookExecutionMixin):
                 native diff body) so the operator can review the proposed
                 changes inline. The summary line itself is always printed.
             strict: Fail instead of skipping a transient instance that is offline.
+            skip_firmware_update: Forwarded to the runners; a firmware update the YAML asks
+                for is not planned (drift remediation, #2029).
         """
         plan_metadata: PlanDeploymentMetadata = {
             "resource_filter": resource_filter,
@@ -1101,6 +1104,11 @@ class PlanOrchestrator(HookExecutionMixin):
                                     managed_resources=managed,
                                     report_orphans=True,
                                     env_name=env_name,
+                                    **(
+                                        {"skip_firmware_update": True}
+                                        if skip_firmware_update
+                                        else {}
+                                    ),
                                 )
                                 provider_results[f"{tool_name}_plan"] = runner_result
 
@@ -1562,6 +1570,7 @@ class ApplyOrchestrator(HookExecutionMixin):
         planned_deletes: Mapping[str, Collection[str]] | None = None,
         run_handlers: Sequence[RunHandler] = (),
         rollback_from: int | None = None,
+        skip_firmware_update: bool = False,
     ) -> dict[str, Any]:
         """Apply infrastructure across providers.
 
@@ -1580,6 +1589,8 @@ class ApplyOrchestrator(HookExecutionMixin):
             run_handlers: Package handlers to run after the ``after_apply`` hooks, whether
                 or not anything changed (#1974).
             rollback_from: Deployment id this apply rolls back to; recorded on the row (#2026).
+            skip_firmware_update: Forwarded to the runners; a firmware update the YAML asks
+                for is not started (drift remediation, #2029).
         """
         apply_metadata: RollbackDeploymentMetadata = {
             "resource_filter": resource_filter,
@@ -1689,6 +1700,7 @@ class ApplyOrchestrator(HookExecutionMixin):
                     max_workers,
                     package_filter=package_filter,
                     add_only=add_only,
+                    **({"skip_firmware_update": True} if skip_firmware_update else {}),
                 )
             else:
                 results = self._apply_serial(
@@ -1699,6 +1711,7 @@ class ApplyOrchestrator(HookExecutionMixin):
                     auto_approve,
                     package_filter=package_filter,
                     add_only=add_only,
+                    **({"skip_firmware_update": True} if skip_firmware_update else {}),
                 )
 
             for pid in skipped_ids:

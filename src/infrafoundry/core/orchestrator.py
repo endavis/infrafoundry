@@ -753,6 +753,7 @@ class Orchestrator:
         *,
         verbose: bool = False,
         strict: bool = False,
+        skip_firmware_update: bool = False,
     ) -> dict[str, Any]:
         """Plan infrastructure changes.
 
@@ -773,6 +774,8 @@ class Orchestrator:
                 in addition to the always-on per-provider summary line.
             strict: If True, a transient instance that is offline fails the
                 run instead of being skipped (#1753).
+            skip_firmware_update: If True, a firmware update the YAML asks for is not
+                planned or started (drift remediation, #2029).
 
         Returns:
             Dict with plan results per provider
@@ -797,6 +800,7 @@ class Orchestrator:
             provider_filter=provider_filter,
             verbose=verbose,
             **({"strict": True} if strict else {}),
+            **({"skip_firmware_update": True} if skip_firmware_update else {}),
         )
 
     def resolve_run_handlers(
@@ -833,6 +837,7 @@ class Orchestrator:
         *,
         strict: bool = False,
         run_handlers: Sequence[RunHandler] = (),
+        skip_firmware_update: bool = False,
     ) -> dict[str, Any]:
         """Apply infrastructure changes.
 
@@ -860,6 +865,9 @@ class Orchestrator:
                 run instead of being skipped (#1753).
             run_handlers: Package event handlers to run after the apply whether or
                 not anything changed (#1974), from :meth:`resolve_run_handlers`.
+            skip_firmware_update: If True, a firmware update the YAML asks for (OPNsense
+                ``system.firmware`` with ``update: true``) is neither planned nor started;
+                the run says so and applies the rest. Drift remediation sets it (#2029).
 
         Returns:
             Dict with apply results per provider
@@ -886,6 +894,7 @@ class Orchestrator:
                 provider_filter=provider_filter,
                 strict=strict,
                 run_handlers=run_handlers,
+                skip_firmware_update=skip_firmware_update,
             )
         return results if results is not None else {}  # None only when an approval declines
 
@@ -902,6 +911,7 @@ class Orchestrator:
         provider_filter: list[str] | None = None,
         strict: bool = False,
         run_handlers: Sequence[RunHandler] = (),
+        skip_firmware_update: bool = False,
         approve: Callable[[], bool] | None = None,
         rollback_from: int | None = None,
     ) -> dict[str, Any] | None:
@@ -918,6 +928,7 @@ class Orchestrator:
             provider_filter: Optional provider names to target.
             strict: A transient instance that is offline fails the run.
             run_handlers: Package handlers to run after the apply.
+            skip_firmware_update: Do not plan or start a firmware update (#2029).
             approve: Asked after the plan, before the apply; False stops the run.
             rollback_from: Deployment id the apply rolls back to (#2026).
 
@@ -933,6 +944,7 @@ class Orchestrator:
             add_only=add_only,
             provider_filter=provider_filter,
             **({"strict": True} if strict else {}),
+            **({"skip_firmware_update": True} if skip_firmware_update else {}),
         )
         if approve is not None and not approve():
             return None
@@ -949,6 +961,8 @@ class Orchestrator:
             extra["run_handlers"] = list(run_handlers)
         if rollback_from is not None:
             extra["rollback_from"] = rollback_from
+        if skip_firmware_update:
+            extra["skip_firmware_update"] = True
         return self.apply_orchestrator.apply(
             env_name=env_name,
             resource_filter=resource_filter,
@@ -991,6 +1005,7 @@ class Orchestrator:
         package_filter: str | None = None,
         *,
         add_only: bool = False,
+        skip_firmware_update: bool = False,
     ) -> dict[str, Any]:
         """Apply providers sequentially."""
         # Load runner priorities, IaC tool, and provider order from environment config
@@ -1015,6 +1030,7 @@ class Orchestrator:
             auto_approve,
             package_filter=package_filter,
             add_only=add_only,
+            **({"skip_firmware_update": True} if skip_firmware_update else {}),
         )
 
     def _apply_providers_parallel(
@@ -1028,6 +1044,7 @@ class Orchestrator:
         package_filter: str | None = None,
         *,
         add_only: bool = False,
+        skip_firmware_update: bool = False,
     ) -> dict[str, Any]:
         """Apply providers in parallel."""
         # Load runner priorities, IaC tool, and provider order from environment config
@@ -1053,6 +1070,7 @@ class Orchestrator:
             max_workers,
             package_filter=package_filter,
             add_only=add_only,
+            **({"skip_firmware_update": True} if skip_firmware_update else {}),
         )
 
     def _apply_single_provider(

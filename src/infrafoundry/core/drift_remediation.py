@@ -221,6 +221,9 @@ class DriftRemediator:
                     # The threshold counted an add-only plan on direct-API providers
                     # (ADR-0026), so the apply must not delete beyond it (#2011).
                     add_only=True,
+                    # An unattended run must not update or reboot a device: the drift
+                    # check never counted a firmware update (#2029).
+                    skip_firmware_update=True,
                 )
                 results["auto_applied"] = True
                 results["remediation_results"] = apply_results

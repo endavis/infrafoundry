@@ -46,13 +46,17 @@ for the configured address), then the types that declare ``AFTER_ADDRESS_CUTOVER
 IPs, whose CARP address may sit in the new subnet), the finalization hooks and the
 post-apply hook. A run that also updates the firmware must be split into two applies (#1903).
 
-Drift detection (``DriftDetectable``) is intentionally not implemented in this
-PR; ``infra plan`` provides equivalent UX via the diff engine, and a full
-``DriftDetectable`` implementation is tracked as a follow-up issue.
+Drift detection (``DriftDetectable``, #2029) counts the changes of a read-only, add-only
+plan: ``DriftDetector`` calls ``plan(add_only=True, read_only=True)`` and
+``parse_plan_for_drift`` reads the counts from ``PlanResult["output"]``. A declared object
+that is missing or different on the firewall is drift. A live managed object the YAML no
+longer declares is not, because an add-only plan never deletes. A failed plan, such as an
+unreachable firewall, is a check that failed, never "no drift".
 """
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -65,7 +69,14 @@ from infrafoundry.core.exceptions import UnsupportedVersionError
 from infrafoundry.core.managed_set import ManagedResources, ReleasedResource
 from infrafoundry.core.provider import ProviderBase, ResourceConfig
 from infrafoundry.core.provider_instances import split_provider_id
-from infrafoundry.core.result_types import ApplyResult, DestroyResult, MovedDhcpClient, PlanResult
+from infrafoundry.core.result_types import (
+    ApplyResult,
+    DestroyResult,
+    DriftInfo,
+    MovedDhcpClient,
+    PlanResult,
+    drift_info_from_counts_plan,
+)
 from infrafoundry.core.runners.base_runner import BaseRunner
 from infrafoundry.core.types import ResourceOutcome
 
@@ -75,6 +86,29 @@ _FIRMWARE_TYPE = "system.firmware"
 # Types a fresh box needs before its firmware update: the gateway depends on its interface
 # assignments, which depend on the VLANs (#1458).
 _PRE_FIRMWARE_TYPES = ("interfaces.vlans", "interfaces.assignments", "routing.gateways")
+
+
+def _diff_counts(diff: Any) -> dict[str, int]:
+    """Count the adds, updates and deletes of one component's diff.
+
+    A diff that is not empty but has none of the three (a manager whose ``is_empty``
+    counts something else) counts as one update, so it can never read as no drift.
+
+    Args:
+        diff: A ``Diff``-like object exposing ``adds``/``updates``/``deletes`` lists.
+
+    Returns:
+        ``{"create": n, "update": n, "delete": n}``.
+    """
+
+    def size(name: str) -> int:
+        value = getattr(diff, name, None)
+        return len(value) if isinstance(value, list | tuple) else 0
+
+    counts = {"create": size("adds"), "update": size("updates"), "delete": size("deletes")}
+    if not diff.is_empty and not any(counts.values()):
+        counts["update"] = 1
+    return counts
 
 
 class _Deferred:
@@ -630,9 +664,21 @@ class OPNsenseDirectRunner(BaseRunner):
                   database (ADR-0018). Managers with a delete scope delete
                   only these; a type with no YAML entries is dispatched when
                   it has managed rows. ``None`` keeps the legacy behaviour.
+                - read_only: If True (drift runs, #2029), a manager that would start a
+                  job on the box to plan (``system.firmware`` with ``update: true``)
+                  reads the cached result instead. Every plan reads only; this only
+                  avoids that job. What a drift run cannot check fails the plan: a
+                  firmware update the cached status cannot answer, and a type that
+                  would wait for the firmware update.
+                - skip_firmware_update: If True (drift remediation), a firmware update
+                  the YAML asks for is not planned: the run says so, nothing waits for
+                  the update, and a type the box cannot serve fails as it does without
+                  an update.
 
         Returns:
-            PlanResult with a human-readable changes summary.
+            PlanResult with a human-readable changes summary. ``output`` is the JSON
+            counts ``{"create": n, "update": n, "delete": n}`` that
+            :meth:`parse_plan_for_drift` reads.
         """
         if not self._supports_direct_api(provider):
             return PlanResult(success=True, has_changes=False, changes_summary="No changes")
@@ -658,7 +704,10 @@ class OPNsenseDirectRunner(BaseRunner):
         # any manager touches the box (#1239). ``apply`` runs plan first. Types
         # dispatched only to delete managed objects are checked too (#1256).
         types_in_scope = [type_name for type_name, _, _ in selected]
-        update_run = self._firmware_update_requested(selected)
+        skip_update = bool(kwargs.get("skip_firmware_update", False))
+        read_only = bool(kwargs.get("read_only", False))
+        self._note_skipped_update(provider, selected, skip_update)
+        update_run = self._firmware_update_requested(selected) and not skip_update
         deferred: set[str] = set()
         if types_in_scope:
             support_errors = self._check_endpoint_support(provider, env_name, types_in_scope)
@@ -673,9 +722,21 @@ class OPNsenseDirectRunner(BaseRunner):
                 if not unsupported or _FIRMWARE_TYPE in unsupported:
                     return PlanResult(success=False, error="\n".join(support_errors))
                 deferred = set(unsupported)
+                if read_only:
+                    return PlanResult(
+                        success=False,
+                        error=(
+                            "not checked: "
+                            + ", ".join(sorted(deferred))
+                            + " can only be planned after the firmware update that "
+                            "system.firmware update: true runs first; run infra apply "
+                            "to update, then check again"
+                        ),
+                    )
 
         any_changes = False
         summary_parts: list[str] = []
+        counts = {"create": 0, "update": 0, "delete": 0}
         label = self._label(provider)
 
         for type_name, manager_cls, typed_resources in selected:
@@ -689,6 +750,9 @@ class OPNsenseDirectRunner(BaseRunner):
                 extra_kwargs["sibling_resources"] = sibling_resources
             extra_kwargs.update(self._dependent_kwargs(manager_cls, resources, managed))
             extra_kwargs.update(self._manager_kwargs(provider))
+            if getattr(manager_cls, "UPDATE_AWARE", False) is True:
+                extra_kwargs["read_only"] = read_only
+                extra_kwargs["skip_update"] = skip_update
             try:
                 diff = manager.plan(env_name, typed_resources, add_only=add_only, **extra_kwargs)
             except UnsupportedVersionError as exc:
@@ -708,6 +772,8 @@ class OPNsenseDirectRunner(BaseRunner):
 
             if not diff.is_empty:
                 any_changes = True
+                for key, count in _diff_counts(diff).items():
+                    counts[key] += count
 
         if not summary_parts:
             self.console.print(f"  [dim]{label}: no direct-API resources to plan[/dim]")
@@ -717,7 +783,22 @@ class OPNsenseDirectRunner(BaseRunner):
             success=True,
             has_changes=any_changes,
             changes_summary=" | ".join(summary_parts),
+            output=json.dumps(counts),
         )
+
+    def parse_plan_for_drift(self, plan_result: PlanResult) -> DriftInfo:
+        """Count the changes of a plan run add-only, from its structured output (#2029).
+
+        A failed plan, for example a firewall that cannot be reached, is a failed check
+        (``parsed`` False), never "no drift".
+
+        Args:
+            plan_result: Result of :meth:`plan`.
+
+        Returns:
+            The drift information.
+        """
+        return drift_info_from_counts_plan(plan_result)
 
     def _check_endpoint_support(
         self,
@@ -773,6 +854,20 @@ class OPNsenseDirectRunner(BaseRunner):
                 elif value:
                     return True
         return False
+
+    def _note_skipped_update(
+        self,
+        provider: ProviderBase,
+        selected: list[tuple[str, type[Any], list[ResourceConfig]]],
+        skip_update: bool,
+    ) -> None:
+        """Say that a firmware update the YAML asks for is not run in this run (#2029)."""
+        if skip_update and self._firmware_update_requested(selected):
+            self.console.print(
+                f"  [yellow]{self._label(provider)}: system.firmware update: true skipped in "
+                "this run (drift remediation never updates firmware); the rest of "
+                "system.firmware is applied. Run infra apply to update.[/yellow]"
+            )
 
     @staticmethod
     def _forward_order(
@@ -877,6 +972,10 @@ class OPNsenseDirectRunner(BaseRunner):
                 - add_only: If True, suppress deletes.
                 - managed_resources: Managed rows by type, as for ``plan``
                   (ADR-0018).
+                - skip_firmware_update: If True (drift remediation, #2029), no firmware
+                  check or update is started, the run says so, and the rest of
+                  ``system.firmware`` (plugins, settings) is applied. A type the box
+                  cannot serve fails instead of waiting for the update.
 
         After the finalization hooks, a provider that exposes
         ``post_apply_hook(env_name, changed)`` has it called once (#1390). It runs
@@ -929,7 +1028,9 @@ class OPNsenseDirectRunner(BaseRunner):
                 return ApplyResult(success=False, error=str(exc))
             if found is not None:
                 pending_cutover.append((type_name, manager_cls, typed_resources))
-        if pending_cutover and self._firmware_update_requested(selected):
+        skip_update = bool(kwargs.get("skip_firmware_update", False))
+        self._note_skipped_update(provider, selected, skip_update)
+        if pending_cutover and self._firmware_update_requested(selected) and not skip_update:
             # A firmware update can reboot the box mid-run; keep it out of a cutover run.
             # It runs on the next apply, which no longer carries the address change.
             selected = [entry for entry in selected if entry[0] != _FIRMWARE_TYPE]
@@ -941,7 +1042,7 @@ class OPNsenseDirectRunner(BaseRunner):
         # A firmware update in the run lets a type the box cannot serve yet wait: it is
         # applied after every other type, so after system.firmware, and fails with its
         # normal error only if the box still cannot serve it (#1458).
-        update_run = self._firmware_update_requested(selected)
+        update_run = self._firmware_update_requested(selected) and not skip_update
         deferred: dict[str, tuple[type[Any], list[ResourceConfig]]] = {}
         if update_run:
             in_scope = [type_name for type_name, _, _ in selected]
@@ -984,6 +1085,7 @@ class OPNsenseDirectRunner(BaseRunner):
                 deletes_only=True,
                 release=True,
                 defer_unsupported=defer and update_run and type_name != _FIRMWARE_TYPE,
+                skip_update=skip_update,
             )
 
         def run_forward(
@@ -1009,6 +1111,7 @@ class OPNsenseDirectRunner(BaseRunner):
                 deletes_only=False,
                 release=not add_only and not splits,
                 defer_unsupported=defer and update_run and type_name != _FIRMWARE_TYPE,
+                skip_update=skip_update,
             )
 
         if two_phase:
@@ -1122,6 +1225,7 @@ class OPNsenseDirectRunner(BaseRunner):
         deletes_only: bool,
         release: bool,
         defer_unsupported: bool = False,
+        skip_update: bool = False,
     ) -> str | _Deferred | None:
         """Run one manager's apply and fold its result into ``totals``.
 
@@ -1140,6 +1244,7 @@ class OPNsenseDirectRunner(BaseRunner):
             release: Whether managed names that left YAML are released after this call.
             defer_unsupported: When True, a version-gated ``UnsupportedVersionError`` from
                 the manager returns ``_DEFERRED`` instead of an error (#1458).
+            skip_update: When True, a manager that can update firmware does not (#2029).
 
         Returns:
             ``None`` on success, ``_DEFERRED`` when the type was deferred, otherwise the
@@ -1154,6 +1259,8 @@ class OPNsenseDirectRunner(BaseRunner):
         extra_kwargs.update(self._manager_kwargs(provider))
         if deletes_only:
             extra_kwargs["deletes_only"] = True
+        if skip_update and getattr(manager_cls, "UPDATE_AWARE", False) is True:
+            extra_kwargs["skip_update"] = True
         try:
             result = manager.apply(
                 env_name,

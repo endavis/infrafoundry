@@ -306,6 +306,14 @@ class SystemFirmwareService(BaseService):
                 )
             time.sleep(interval)
 
+    def cached_update_status(self) -> dict[str, Any]:
+        """Return the cached firmware check result without starting a check job.
+
+        Returns:
+            Raw response of ``GET core/firmware/status``.
+        """
+        return self.system_client.get_firmware_status()
+
     def status_problem(self, status: Any) -> str | None:
         """Return why a ``firmware/status`` response cannot be trusted, else ``None``.
 

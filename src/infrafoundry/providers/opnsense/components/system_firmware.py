@@ -34,7 +34,7 @@ Plugins are read from ``core/firmware/info`` and settings from
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, ClassVar
 
 from infrafoundry.core.exceptions import APIError
 from infrafoundry.core.provider import ResourceConfig
@@ -50,6 +50,10 @@ logger = logging.getLogger(__name__)
 class SystemFirmwareManager(BaseComponentManager):
     """Manager for OPNsense system-firmware singleton operations."""
 
+    #: ``plan`` accepts ``read_only`` and ``skip_update`` and ``apply`` accepts
+    #: ``skip_update``; the runner passes them on a drift run and a remediation run (#2029).
+    UPDATE_AWARE: ClassVar[bool] = True
+
     def plan(
         self,
         env_name: str,
@@ -57,6 +61,8 @@ class SystemFirmwareManager(BaseComponentManager):
         *,
         add_only: bool = False,
         provider_name: str = "opnsense",
+        read_only: bool = False,
+        skip_update: bool = False,
     ) -> SingletonDiff:
         """Compute the install-missing list + settings diff.
 
@@ -81,6 +87,13 @@ class SystemFirmwareManager(BaseComponentManager):
                 ``ResourceConfig``.
             add_only: No-op for firmware (we never delete plugins).
             provider_name: Provider identifier.
+            read_only: If True (drift runs, #2029), with ``update: true`` the
+                cached ``core/firmware/status`` is read instead of starting a
+                firmware check job, so a pending update shows only once a check ran. A
+                cached status that is missing or reports an error cannot answer, so the
+                plan raises: the drift check is then "not checked", never "no drift".
+            skip_update: If True (drift remediation), ``update: true`` is ignored: no
+                check, no pending update.
 
         Returns:
             ``SingletonDiff``.
@@ -91,9 +104,16 @@ class SystemFirmwareManager(BaseComponentManager):
         warnings: list[str] = []
         pending: PendingUpdate | None = None
         update_enabled, _ = service.desired_update(resources[0])
-        if update_enabled:
-            status = service.check_for_updates()
+        if update_enabled and not skip_update:
+            status = service.cached_update_status() if read_only else service.check_for_updates()
             problem = service.status_problem(status)
+            if problem is not None and read_only:
+                raise APIError(
+                    f"system.firmware update: true is not checked, the cached firmware status "
+                    f"is unusable: {problem}. Run infra plan, which starts a firmware check, "
+                    "then check again.",
+                    provider="opnsense",
+                )
             if problem is not None:
                 warnings.append(f"system.firmware: cannot plan a firmware update: {problem}")
             else:
@@ -143,6 +163,7 @@ class SystemFirmwareManager(BaseComponentManager):
         auto_approve: bool = True,
         add_only: bool = False,
         provider_name: str = "opnsense",
+        skip_update: bool = False,
     ) -> dict[str, Any]:
         """Apply: update firmware (opt-in), install missing plugins, write settings drift.
 
@@ -162,6 +183,8 @@ class SystemFirmwareManager(BaseComponentManager):
             auto_approve: No-op (the diff engine is the gate).
             add_only: No-op for firmware.
             provider_name: Provider identifier.
+            skip_update: If True (drift remediation, #2029), ``update: true`` is ignored:
+                no firmware check and no update. Plugins and settings are applied.
 
         Returns:
             Dict with counts and ``resource_outcomes``. Each installed
@@ -180,7 +203,7 @@ class SystemFirmwareManager(BaseComponentManager):
         outcomes: list[ResourceOutcome] = []
         updated = 0
         update_enabled, update_timeout = service.desired_update(resources[0])
-        if update_enabled:
+        if update_enabled and not skip_update:
             status = service.check_for_updates()
             problem = service.status_problem(status)
             if problem is not None:
