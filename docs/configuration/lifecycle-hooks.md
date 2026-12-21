@@ -327,7 +327,8 @@ resource again, so its cleanup cannot wait for one.
   the output. Such a resource gets no `on_destroy` handlers, `known_hosts` or tailnet cleanup,
   because it may never have existed.
 - **Errors:** the command still fails with the original error first. A cleanup error is added as
-  a note and does not stop the other cleanups. Providers after the failed one are not destroyed.
+  a note and does not stop the other cleanups. When only the cleanup fails, the command fails with
+  that error. Either way, the providers that come after are not destroyed.
 - **Environment hooks:** the environment-level `after_destroy` hooks and the `after_destroy`
   event run only after a destroy that succeeded as a whole, like `after_apply`, which never runs
   after a failed apply. `destroy_failed` fires instead. The resource-level `after_destroy` hooks

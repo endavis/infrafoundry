@@ -271,8 +271,54 @@ class TestPartialFailure:
 
         assert rig.runner.destroy.call_count == 2
 
+    @pytest.mark.parametrize("step", ["generate", "before_destroy"])
+    def test_earlier_providers_are_cleaned_when_a_later_one_cannot_start(self, step: str) -> None:
+        providers = _two_providers()  # destroyed in this order
+        first, second = providers
+        rig = _Rig(providers, [_success([_deleted(r.name) for r in providers[first]])])
+
+        def hook(_env: Any, name: str, _resource: Any, provider: str) -> None:
+            if step == "before_destroy" and name == step and provider == second:
+                raise RuntimeError("cannot start")
+
+        def generate(_provider: Any, name: str, *_args: Any) -> None:
+            if step == "generate" and name == second:
+                raise RuntimeError("cannot start")
+
+        rig.resource_hooks.side_effect = hook
+        stack, forget, _tailnet = _clean()
+        with (
+            stack,
+            patch(
+                "infrafoundry.core.orchestrator_workflows._regenerate_iac_configs",
+                side_effect=generate,
+            ),
+            pytest.raises(RuntimeError, match="cannot start"),
+        ):
+            rig.destroy()
+
+        assert rig.runner.destroy.call_count == 1
+        assert forget.called
+        assert {rig.states()[r.name] for r in providers[first]} == {ResourceState.DELETED}
+
 
 class TestCleanupErrors:
+    def test_a_failed_cleanup_stops_before_the_next_provider(self) -> None:
+        providers = _two_providers()
+        first = next(iter(providers))
+        rig = _Rig(providers, [_success([_deleted(r.name) for r in providers[first]])])
+
+        def hook(_env: Any, name: str, *_args: Any) -> None:
+            if name == "after_destroy":
+                raise RuntimeError("cleanup aborted")
+
+        rig.resource_hooks.side_effect = hook
+        stack, _forget, _tailnet = _clean()
+        with stack, pytest.raises(RuntimeError, match="cleanup aborted"):
+            rig.destroy()
+
+        assert rig.runner.destroy.call_count == 1
+
     def test_a_cleanup_error_is_added_and_the_other_cleanups_still_run(self) -> None:
         rig = _Rig(
             {"prov_b": [_vm("b1", "prov_b")]},

@@ -2031,46 +2031,23 @@ class DestroyOrchestrator(HookExecutionMixin):
                     continue
 
                 self.console.print(f"\n[bold]Destroying {provider_name}...[/bold]")
-                provider.set_environment(env_name)
-
-                # Regenerate IaC configs from current resources so terraform
-                # destroy operates on the current package configuration, not a
-                # stale snapshot from the last plan/apply. Mirrors plan's
-                # filter logic: when a filter is active, generate ALL resources
-                # for the provider so terraform doesn't see filtered-out
-                # resources as deletions (the filter is applied via -target).
-                ensure_directories = getattr(provider, "ensure_directories", None)
-                if callable(ensure_directories):
-                    ensure_directories()
-
-                all_provider_resources = resources_by_provider.get(provider_name, [])
-                generate_resources = all_provider_resources if resource_filter else resources
-                active_iac_value = (
-                    env_config.iac_tool.value if env_config else IaCTool.TERRAFORM.value
-                )
-                iac_runners = [
-                    (tool_name, runner)
-                    for tool_name, runner in self.runners.items()
-                    if runner.is_iac_runner
-                    and not (tool_name in _IAC_TOOL_KEYS and tool_name != active_iac_value)
-                ]
-                _regenerate_iac_configs(
-                    provider,
-                    provider_name,
-                    generate_resources,
-                    iac_runners,
-                    self.console,
-                )
-
-                # Execute resource-level before_destroy hooks
-                for resource in resources:
-                    self._execute_resource_hooks(
-                        env_name, "before_destroy", resource, provider_name
+                try:
+                    resource_ids = self._prepare_provider_destroy(
+                        deployment_id,
+                        env_name,
+                        provider,
+                        provider_name,
+                        resources,
+                        resources_by_provider.get(provider_name, []),
+                        env_config,
+                        resource_filter,
+                        package_filter,
                     )
-
-                resource_ids = self._track_destroying_resources(
-                    deployment_id, env_name, provider_name, resources, package_filter
-                )
+                except Exception as exc:
+                    # Nothing of this provider was destroyed; the ones before it still get
+                    # their cleanup below (#2034).
+                    failure = exc
+                    break
 
                 # Best effort: clear what would block the destroy (#1992).
                 try:
@@ -2138,7 +2115,14 @@ class DestroyOrchestrator(HookExecutionMixin):
                             auto_approve=auto_approve,
                             target_resources=resource_filter if resource_filter else None,
                             parallelism=provider.terraform_parallelism,
-                            resource_names=[r.name for r in generate_resources],
+                            resource_names=[
+                                r.name
+                                for r in (
+                                    resources_by_provider.get(provider_name, [])
+                                    if resource_filter
+                                    else resources
+                                )
+                            ],
                             **extra_kwargs,
                         )
                         provider_results[tool_name] = runner_result
@@ -2260,6 +2244,9 @@ class DestroyOrchestrator(HookExecutionMixin):
                 if provider_failure is not None:
                     failure = provider_failure
                     break
+                if cleanup_errors:
+                    # A failed or aborting cleanup ends the run before the next provider.
+                    break
 
             # What was deleted gets its cleanup even when a later provider failed (#2034).
             self._cleanup_destroyed(
@@ -2311,6 +2298,70 @@ class DestroyOrchestrator(HookExecutionMixin):
             raise
 
         return results
+
+    def _prepare_provider_destroy(
+        self,
+        deployment_id: int,
+        env_name: str,
+        provider: ProviderBase,
+        provider_name: str,
+        resources: list[ResourceConfig],
+        all_provider_resources: list[ResourceConfig],
+        env_config: EnvironmentConfig | None,
+        resource_filter: list[str] | None,
+        package_filter: str | None,
+    ) -> dict[str, int]:
+        """Generate a provider's files and run its ``before_destroy`` hooks.
+
+        Args:
+            deployment_id: Deployment row of this destroy.
+            env_name: Environment name.
+            provider: Provider instance.
+            provider_name: Provider name.
+            resources: Resources of this provider in the destroy.
+            all_provider_resources: Every resource of this provider, unfiltered.
+            env_config: Environment configuration.
+            resource_filter: Optional resource name filter.
+            package_filter: Optional package name to restrict event handlers.
+
+        Returns:
+            State row id of each resource, recorded as being destroyed.
+        """
+        provider.set_environment(env_name)
+
+        # Regenerate IaC configs from current resources so terraform
+        # destroy operates on the current package configuration, not a
+        # stale snapshot from the last plan/apply. Mirrors plan's
+        # filter logic: when a filter is active, generate ALL resources
+        # for the provider so terraform doesn't see filtered-out
+        # resources as deletions (the filter is applied via -target).
+        ensure_directories = getattr(provider, "ensure_directories", None)
+        if callable(ensure_directories):
+            ensure_directories()
+
+        generate_resources = all_provider_resources if resource_filter else resources
+        active_iac_value = env_config.iac_tool.value if env_config else IaCTool.TERRAFORM.value
+        iac_runners = [
+            (tool_name, runner)
+            for tool_name, runner in self.runners.items()
+            if runner.is_iac_runner
+            and not (tool_name in _IAC_TOOL_KEYS and tool_name != active_iac_value)
+        ]
+        _regenerate_iac_configs(
+            provider,
+            provider_name,
+            generate_resources,
+            iac_runners,
+            self.console,
+        )
+
+        # Execute resource-level before_destroy hooks
+        for resource in resources:
+            self._execute_resource_hooks(env_name, "before_destroy", resource, provider_name)
+
+        return self._track_destroying_resources(
+            deployment_id, env_name, provider_name, resources, package_filter
+        )
 
     def _refuse_unsafe_filtered_destroy(
         self,
