@@ -168,6 +168,9 @@ def _vm_script_env(script: Path, **overrides: str) -> dict[str, str]:
         "jumphost": "",
         "ssh_known_hosts": KNOWN_HOSTS,
         "aiqum_url_base": "https://web.example.com/aiqum",
+        "aiqum_rpm_sha256": "a" * 64,
+        "aiqum_pre_install_check_sha256": "b" * 64,
+        "aiqum_install7zip_sha256": "c" * 64,
         "console_agent_url_base": "https://web.example.com/cc",
         "console_agent_installer": "installer",
         "console_agent_sha256": "0" * 64,
@@ -284,10 +287,10 @@ def test_aiqum_absolute_cert_export_passes_the_path_check(tmp_path: Path) -> Non
         assert len(_calls(record)) == 1
 
 
-def test_aiqum_cert_export_phase_is_gated_and_pipes_the_helper_over_remote_cmd() -> None:
+def test_aiqum_cert_export_is_gated_and_the_certificate_is_read_over_remote_cmd() -> None:
     text = AIQUM_SCRIPT.read_text()
     assert 'if [ -n "${CERT_EXPORT}" ]; then' in text
-    phase = text.split("Phase 4b: Exporting HTTPS certificate", 1)[1].split("Phase 5", 1)[0]
+    phase = text.split("Phase 4b: Reading the HTTPS certificate", 1)[1].split("Phase 5", 1)[0]
     assert 'remote_cmd "${ip_address}" "python3 - served-cert 127.0.0.1 443"' in phase
     assert '<"${SCRIPT_DIR}/aiqum-cert-export.py"' in phase
     # remote_cmd wraps the command in single quotes with a jumphost: it must hold none.

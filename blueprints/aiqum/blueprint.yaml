@@ -58,6 +58,16 @@ inputs:
   - name: aiqum_url_base
     description: "URL base for AIQUM install files (e.g. http://web.example.com/aiqum)"
     default: ""
+  - name: aiqum_rpm_sha256
+    description: "SHA-256 of netapp-um-9.18-el9.x86_64.rpm; checked on the VM before it is installed"
+  - name: aiqum_pre_install_check_sha256
+    description: "SHA-256 of pre_install_check.sh; checked on the VM before it runs as root"
+  - name: aiqum_install7zip_sha256
+    description: "SHA-256 of install7zip.sh; checked on the VM before it runs as root"
+  - name: aiqum_continue_on_pre_install_failure
+    description: "true: go on with the installation when pre_install_check.sh fails (it is reported); false: stop"
+    type: boolean
+    default: false
   - name: aiqum_admin_user
     default: umadmin
   - name: aiqum_cert_export
