@@ -1399,19 +1399,35 @@ def test_apply_records_released_resources_as_deleted() -> None:
     )
 
 
-def test_apply_records_nothing_when_runner_fails() -> None:
-    """A failed runner releases nothing (#1256)."""
+def test_apply_records_released_resources_when_the_runner_fails_later() -> None:
+    """A runner that failed after releasing objects still reports them, and they are recorded.
+
+    Before #2033 a failed runner returned no ``released_resources``, so the executor
+    recorded nothing. The runner now returns what it did before the failure, and the
+    objects it deleted from the box must stop counting as managed.
+    """
+    from types import SimpleNamespace
+
+    rows = [SimpleNamespace(resource_type="unbound.forwards", name="f1", config={"server": "x"})]
     result = {
         "success": False,
         "error": "boom",
         "released_resources": [{"resource_type": "unbound.forwards", "name": "f1"}],
     }
-    executor, _, state = _opnsense_executor(result)
+    executor, _, state = _opnsense_executor(result, rows)
 
     with pytest.raises(Exception, match="boom"):
         _apply_opnsense(executor, [])
 
-    assert state.track_resource.call_count == 0
+    state.track_resource.assert_called_once_with(
+        deployment_id=7,
+        environment="dev",
+        provider="opnsense",
+        resource_type="unbound.forwards",
+        name="f1",
+        state=ResourceState.DELETED,
+        config={"server": "x"},
+    )
 
 
 def test_apply_with_unreadable_managed_set_passes_empty_mapping() -> None:
@@ -2303,3 +2319,93 @@ def test_missing_package_script_with_continue_on_error_counts_as_done(
         _parallel(rb.rig, by_provider)
 
     assert rb.rig.pending("package") == []
+
+
+# Reload ledger and partial failures (#2033) -------------------------------
+
+
+def _reload_failure(*outcomes: ResourceOutcome, owed: list[str]) -> dict[str, Any]:
+    return {
+        "success": False,
+        "error": "rejected",
+        "resource_outcomes": list(outcomes),
+        "pending_reloads": owed,
+    }
+
+
+def test_owed_reloads_are_recorded_and_handed_to_the_next_apply(rig_factory: Any) -> None:
+    rig = rig_factory(
+        [
+            _reload_failure(owed=["kea_reconfigure"]),
+            {"success": True, "pending_reloads": []},
+        ]
+    )
+    resources = [_resource_with_events("web")]
+    with pytest.raises(DeploymentError, match="rejected"):
+        rig.apply(resources)
+    assert rig.state.get_pending_reloads("dev", "proxmox") == ["kea_reconfigure"]
+
+    rig.apply(resources)
+    kwargs = rig.executor._get_sorted_runners()[0][1].apply.call_args.kwargs
+    assert kwargs["pending_reloads"] == ["kea_reconfigure"]
+    assert rig.state.get_pending_reloads("dev", "proxmox") == []
+
+
+def test_no_pending_reloads_kwarg_without_owed_reloads(rig_factory: Any) -> None:
+    rig = rig_factory([{"success": True, "pending_reloads": []}])
+    rig.apply([_resource_with_events("web")])
+    kwargs = rig.executor._get_sorted_runners()[0][1].apply.call_args.kwargs
+    assert "pending_reloads" not in kwargs
+
+
+def test_runner_without_the_report_leaves_the_ledger_alone(rig_factory: Any) -> None:
+    rig = rig_factory([_ok()])
+    dep = rig.deployment()
+    rig.state.record_reload_pending(dep, "proxmox", "kea_reconfigure")
+    rig.apply([_resource_with_events("web")])
+    assert rig.state.get_pending_reloads("dev", "proxmox") == ["kea_reconfigure"]
+
+
+def test_ledger_errors_do_not_mask_the_runner_error(rig_factory: Any) -> None:
+    rig = rig_factory([_reload_failure(owed=["kea_reconfigure"])])
+    rig.state.record_reload_pending = MagicMock(side_effect=RuntimeError("db down"))
+    with pytest.raises(DeploymentError, match="rejected"):
+        rig.apply([_resource_with_events("web")])
+
+
+def test_partial_failure_records_applied_resources_active_and_the_rest_error(
+    rig_factory: Any,
+) -> None:
+    from infrafoundry.core.state import ResourceState
+
+    rig = rig_factory([_reload_failure(_create("web"), owed=[])])
+    with pytest.raises(DeploymentError, match="rejected"):
+        rig.apply([_resource_with_events("web"), _resource_with_events("db")])
+    states = {r.name: r.state for r in rig.state.get_resources("dev")}
+    assert states["web"] == ResourceState.ACTIVE
+    assert states["db"] == ResourceState.ERROR
+
+
+def test_failed_run_without_a_reload_report_leaves_its_resources_in_error(
+    rig_factory: Any,
+) -> None:
+    """A Terraform outcome is one object, not proof that the whole resource was applied."""
+    from infrafoundry.core.state import ResourceState
+
+    failed = _reload_failure(_create("web"), owed=[])
+    del failed["pending_reloads"]
+    rig = rig_factory([failed])
+    with pytest.raises(DeploymentError, match="rejected"):
+        rig.apply([_resource_with_events("web")])
+    states = {r.name: r.state for r in rig.state.get_resources("dev")}
+    assert states["web"] == ResourceState.ERROR
+
+
+def test_released_resources_are_recorded_although_the_apply_failed(rig_factory: Any) -> None:
+    failed = _reload_failure(owed=[])
+    failed["released_resources"] = []
+    rig = rig_factory([failed])
+    rig.executor._record_released_resources = MagicMock()
+    with pytest.raises(DeploymentError):
+        rig.apply([_resource_with_events("web")])
+    rig.executor._record_released_resources.assert_called_once()

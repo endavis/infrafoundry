@@ -52,6 +52,10 @@ class FirewallRuleManager(BaseComponentManager):
     #: managed set is needed (ADR-0018).
     DELETE_SCOPE: ClassVar[str] = "marker"
 
+    #: ``source_nat_apply`` reloads the whole packet filter, so after this manager fails it is
+    #: held back and stays owed: it would activate half-written objects (#2033).
+    FAILURE_HOOK: ClassVar[str] = "source_nat_apply"
+
     #: The runner deletes in a separate phase before this type's adds and updates,
     #: so a row is deleted while the objects it depends on are still live (#1269).
     SPLIT_DELETE_PHASE: ClassVar[bool] = True

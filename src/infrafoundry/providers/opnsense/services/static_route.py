@@ -485,10 +485,15 @@ class StaticRouteService(BaseService):
 
         Must be called after add/update/delete operations to activate them.
         Response shape per the OpenAPI spec is ``{"status": "ok" | "failed"}``.
+
+        Raises:
+            APIError: If OPNsense reports ``status: failed`` (#2033).
         """
-        return self.client.request(
+        response = self.client.request(
             endpoints.STATIC_ROUTE.apply.method, endpoints.STATIC_ROUTE.apply.path()
         )
+        checked: dict[str, Any] = raise_on_failed_write(response, "reconfigure static routes")
+        return checked
 
     # ------------------------------------------------------------------
     # Diff + apply orchestration

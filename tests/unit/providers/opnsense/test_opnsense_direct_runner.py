@@ -936,11 +936,13 @@ class TestFinalizationHookPlumbing:
 
         provider_with_env.get_finalization_hooks.return_value = {"my_hook": _boom}
 
-        with (
-            patch.object(OPNsenseDirectRunner, "_load_provider_resources", return_value=resources),
-            pytest.raises(RuntimeError, match="reconfigure failed"),
-        ):
-            runner.apply(provider_with_env)
+        with patch.object(OPNsenseDirectRunner, "_load_provider_resources", return_value=resources):
+            result = runner.apply(provider_with_env)
+        # A failing reload fails the apply through the result, so the written components'
+        # outcomes and the owed reload reach the executor (#2033).
+        assert result["success"] is False
+        assert result["error"] == "reload my_hook failed: reconfigure failed"
+        assert result["resources_created"] == 1
 
     def test_unregistered_hook_key_is_skipped(self, provider_with_env: MagicMock) -> None:
         # A manager declares a key the provider's hooks dict doesn't carry.
@@ -1092,8 +1094,10 @@ class TestPostApplyHook:
     def test_hook_error_propagates(self, provider_with_env: MagicMock) -> None:
         self._setup(provider_with_env, created=1)
         provider_with_env.post_apply_hook.side_effect = RuntimeError("sync failed")
-        with pytest.raises(RuntimeError, match="sync failed"):
-            self._apply(provider_with_env)
+        result = self._apply(provider_with_env)
+        # Returned as a failed result so the applied outcomes are not lost (#2033).
+        assert result["success"] is False
+        assert "sync failed" in result["error"]
 
     def test_str_result_is_printed_and_other_results_ignored(
         self, provider_with_env: MagicMock
@@ -2900,3 +2904,331 @@ class TestMovedDhcpClients:
     ) -> None:
         result = self._apply(provider_with_env, check=False, created=1, moved=[])
         assert "dhcp_lease_check" not in result
+
+
+# ---------------------------------------------------------------------------
+# Reloads of written components survive a failed apply (#2033)
+# ---------------------------------------------------------------------------
+
+
+class TestReloadsAfterFailedApply:
+    """A failed component never costs the written components their reloads."""
+
+    def _setup(
+        self,
+        provider: MagicMock,
+        *,
+        first: dict[str, Any] | None = None,
+        second_error: BaseException | None = None,
+        first_key: str = "kea_reconfigure",
+        second_key: str = "unbound_reconfigure",
+        hooks: dict[str, Any] | None = None,
+    ) -> dict[str, MagicMock]:
+        """Table order: vlans (first) then assignments (second, fails when given an error)."""
+        first_cls, _ = _hook_manager(hook_key=first_key, created=1)
+        second_cls, second = _hook_manager(hook_key=second_key, created=1)
+        if first is not None:
+            first_cls.return_value.apply.return_value = first
+        if second_error is not None:
+            second.apply.side_effect = second_error
+        provider.get_direct_api_resource_types.return_value = {
+            "interfaces.vlans": first_cls,
+            "interfaces.assignments": second_cls,
+        }
+        mocks = {first_key: MagicMock(), second_key: MagicMock()}
+        provider.get_finalization_hooks.return_value = hooks if hooks is not None else mocks
+        provider.post_apply_hook.return_value = "synced"
+        return mocks
+
+    def _apply(self, provider: MagicMock, **kwargs: Any) -> dict[str, Any]:
+        resources = [_vlan_resource("v1", "igb0", 10), _ifa_resource("lan")]
+        with patch.object(OPNsenseDirectRunner, "_load_provider_resources", return_value=resources):
+            return dict(OPNsenseDirectRunner().apply(provider, **kwargs))
+
+    def test_written_components_reload_and_the_original_error_comes_first(
+        self, provider_with_env: MagicMock
+    ) -> None:
+        mocks = self._setup(provider_with_env, second_error=RuntimeError("rejected"))
+        result = self._apply(provider_with_env)
+        assert result["success"] is False
+        assert result["error"] == "rejected"
+        mocks["kea_reconfigure"].assert_called_once_with("test-env")
+        # The failed component may be half written: its own reload is not fired.
+        mocks["unbound_reconfigure"].assert_not_called()
+        assert result["pending_reloads"] == ["post_apply_sync", "unbound_reconfigure"]
+        assert result["resources_created"] == 1
+
+    def test_outcomes_of_written_components_are_returned(
+        self, provider_with_env: MagicMock
+    ) -> None:
+        outcome = ResourceOutcome(address="opnsense_vlan.v1", action="create", resource_name="v1")
+        self._setup(
+            provider_with_env,
+            first={
+                "resources_created": 1,
+                "resources_updated": 0,
+                "resources_deleted": 0,
+                "resource_outcomes": [outcome],
+            },
+            second_error=RuntimeError("rejected"),
+        )
+        result = self._apply(provider_with_env)
+        assert result["resource_outcomes"] == [outcome]
+
+    def test_key_shared_with_the_failed_component_is_held_back(
+        self, provider_with_env: MagicMock
+    ) -> None:
+        mocks = self._setup(
+            provider_with_env,
+            second_error=RuntimeError("rejected"),
+            second_key="kea_reconfigure",
+        )
+        result = self._apply(provider_with_env)
+        # The reload would also load what the failed component left half written.
+        mocks["kea_reconfigure"].assert_not_called()
+        assert "kea_reconfigure" in result["pending_reloads"]
+
+    def test_failure_hook_of_the_failed_component_is_held_back(
+        self, provider_with_env: MagicMock
+    ) -> None:
+        """A failed rule manager reloads by itself but shares the packet filter."""
+        mocks = self._setup(
+            provider_with_env, first_key="source_nat_apply", second_error=RuntimeError("rejected")
+        )
+        failing = provider_with_env.get_direct_api_resource_types.return_value[
+            "interfaces.assignments"
+        ]
+        failing.FAILURE_HOOK = "source_nat_apply"
+        result = self._apply(provider_with_env)
+        mocks["source_nat_apply"].assert_not_called()
+        assert "source_nat_apply" in result["pending_reloads"]
+
+    def test_reload_owed_from_an_earlier_apply_waits_for_a_successful_one(
+        self, provider_with_env: MagicMock, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        mocks = self._setup(provider_with_env, second_error=RuntimeError("rejected"))
+        owed = MagicMock()
+        mocks["source_nat_apply"] = owed
+        result = self._apply(provider_with_env, pending_reloads=["source_nat_apply"])
+        owed.assert_not_called()
+        mocks["kea_reconfigure"].assert_called_once_with("test-env")
+        assert "source_nat_apply" in result["pending_reloads"]
+        assert "retrying reload" not in capsys.readouterr().out
+
+    def test_packet_filter_managers_name_the_filter_reload(self) -> None:
+        from infrafoundry.providers.opnsense.components.alias import AliasManager
+        from infrafoundry.providers.opnsense.components.firewall_rule import FirewallRuleManager
+        from infrafoundry.providers.opnsense.components.nat_rule import NATRuleManager
+        from infrafoundry.providers.opnsense.components.source_nat import SourceNatManager
+
+        for manager in (AliasManager, FirewallRuleManager, NATRuleManager):
+            assert manager.FAILURE_HOOK == SourceNatManager.FINALIZATION_HOOK
+
+    def test_a_failing_reload_is_added_to_the_error_and_the_others_run(
+        self, provider_with_env: MagicMock
+    ) -> None:
+        mocks = self._setup(provider_with_env, second_error=RuntimeError("rejected"))
+        mocks["kea_reconfigure"].side_effect = RuntimeError("kea down")
+        provider_with_env.get_direct_api_resource_types.return_value[
+            "interfaces.assignments"
+        ].return_value.apply.side_effect = None
+        # Both components written this time; both reloads owed, the first one fails.
+        result = self._apply(provider_with_env)
+        assert result["success"] is False
+        assert result["error"] == "reload kea_reconfigure failed: kea down"
+        mocks["unbound_reconfigure"].assert_called_once_with("test-env")
+        assert result["pending_reloads"] == ["kea_reconfigure", "post_apply_sync"]
+        provider_with_env.post_apply_hook.assert_not_called()
+
+    def test_error_and_reload_error_are_joined_in_that_order(
+        self, provider_with_env: MagicMock
+    ) -> None:
+        mocks = self._setup(provider_with_env, second_error=RuntimeError("rejected"))
+        mocks["kea_reconfigure"].side_effect = RuntimeError("kea down")
+        result = self._apply(provider_with_env)
+        assert result["error"] == "rejected\nreload kea_reconfigure failed: kea down"
+
+    def test_unreachable_firewall_skips_every_reload(self, provider_with_env: MagicMock) -> None:
+        import httpx
+
+        mocks = self._setup(provider_with_env, second_error=httpx.ConnectTimeout("timed out"))
+        result = self._apply(provider_with_env)
+        assert result["success"] is False
+        for hook in mocks.values():
+            hook.assert_not_called()
+        assert result["pending_reloads"] == [
+            "kea_reconfigure",
+            "post_apply_sync",
+            "unbound_reconfigure",
+        ]
+
+    def test_a_reload_that_finds_the_firewall_unreachable_ends_the_reloads(
+        self, provider_with_env: MagicMock
+    ) -> None:
+        import httpx
+
+        mocks = self._setup(provider_with_env)
+        mocks["kea_reconfigure"].side_effect = httpx.ConnectError("refused")
+        result = self._apply(provider_with_env)
+        assert result["success"] is False
+        mocks["unbound_reconfigure"].assert_not_called()
+        assert result["pending_reloads"] == [
+            "kea_reconfigure",
+            "post_apply_sync",
+            "unbound_reconfigure",
+        ]
+
+    def test_failed_apply_without_a_write_runs_no_reload_and_owes_nothing(
+        self, provider_with_env: MagicMock
+    ) -> None:
+        first_cls, first = _hook_manager(hook_key="kea_reconfigure", created=0)
+        first.apply.side_effect = RuntimeError("rejected")
+        provider_with_env.get_direct_api_resource_types.return_value = {
+            "interfaces.vlans": first_cls
+        }
+        hook = MagicMock()
+        provider_with_env.get_finalization_hooks.return_value = {"kea_reconfigure": hook}
+        result = self._apply(provider_with_env)
+        assert result["success"] is False
+        hook.assert_not_called()
+        provider_with_env.post_apply_hook.assert_not_called()
+        # Only the failed component's own reload: the partial write may need it.
+        assert result["pending_reloads"] == ["kea_reconfigure"]
+
+    def test_success_reports_nothing_owed_and_keeps_the_order(
+        self, provider_with_env: MagicMock
+    ) -> None:
+        order: list[str] = []
+        self._setup(
+            provider_with_env,
+            hooks={
+                "kea_reconfigure": lambda _e: order.append("kea"),
+                "unbound_reconfigure": lambda _e: order.append("unbound"),
+            },
+        )
+        provider_with_env.post_apply_hook.side_effect = lambda *_a: order.append("post")
+        result = self._apply(provider_with_env)
+        assert result["success"] is True
+        assert result["pending_reloads"] == []
+        assert order == ["kea", "unbound", "post"]
+
+    def test_post_apply_hook_failure_returns_a_failed_result_with_outcomes(
+        self, provider_with_env: MagicMock
+    ) -> None:
+        self._setup(provider_with_env)
+        provider_with_env.post_apply_hook.side_effect = RuntimeError("sync failed")
+        result = self._apply(provider_with_env)
+        assert result["success"] is False
+        assert result["error"] == "post-apply hook failed: sync failed"
+        assert result["resources_created"] == 2
+        assert result["pending_reloads"] == ["post_apply_sync"]
+
+    def test_find_cutover_failure_on_an_unreachable_box_skips_owed_reloads(
+        self, provider_with_env: MagicMock
+    ) -> None:
+        import httpx
+
+        log: list[str] = []
+        ifa_cls, ifa = _cutover_manager(log, "ifa", cutover=True)
+        ifa.find_cutover.side_effect = httpx.ConnectError("refused")
+        provider_with_env.get_direct_api_resource_types.return_value = {
+            "interfaces.assignments": ifa_cls
+        }
+        hook = MagicMock()
+        provider_with_env.get_finalization_hooks.return_value = {"kea_reconfigure": hook}
+        resources = [_yaml("interfaces.assignments", "lan")]
+        with patch.object(OPNsenseDirectRunner, "_load_provider_resources", return_value=resources):
+            result = OPNsenseDirectRunner().apply(
+                provider_with_env, managed_resources={}, pending_reloads=["kea_reconfigure"]
+            )
+        assert result["success"] is False
+        hook.assert_not_called()
+        assert result["pending_reloads"] == ["kea_reconfigure"]
+
+    def test_failed_cutover_skips_reloads_and_keeps_them_owed(
+        self, provider_with_env: MagicMock
+    ) -> None:
+        log: list[str] = []
+        ifa_cls, _ = _cutover_manager(log, "ifa", cutover=True, cutover_error="no answer")
+        vip_cls, _ = _cutover_manager(log, "vip", after=True, hook_key="vip_hook")
+        provider_with_env.get_direct_api_resource_types.return_value = {
+            "interfaces.assignments": ifa_cls,
+            "interfaces.virtual_ips": vip_cls,
+        }
+        hook = MagicMock()
+        provider_with_env.get_finalization_hooks.return_value = {"vip_hook": hook}
+        provider_with_env.check_endpoint_support.return_value = {"errors": [], "warnings": []}
+        resources = [_yaml("interfaces.assignments", "lan"), _yaml("interfaces.virtual_ips", "v")]
+        with patch.object(OPNsenseDirectRunner, "_load_provider_resources", return_value=resources):
+            result = OPNsenseDirectRunner().apply(provider_with_env, managed_resources={})
+        assert result["error"] == "no answer"
+        hook.assert_not_called()
+        assert "vip_hook" in result["pending_reloads"]
+
+
+class TestOwedReloads:
+    """Reloads an earlier failed apply left owed run although nothing changed (#2033)."""
+
+    def _manager(self, provider: MagicMock, created: int = 0) -> None:
+        cls, _ = _hook_manager(hook_key="kea_reconfigure", created=created)
+        provider.get_direct_api_resource_types.return_value = {"interfaces.vlans": cls}
+        provider.post_apply_hook.return_value = "synced"
+
+    def _apply(self, provider: MagicMock, **kwargs: Any) -> dict[str, Any]:
+        resources = [_vlan_resource("v1", "igb0", 10)]
+        with patch.object(OPNsenseDirectRunner, "_load_provider_resources", return_value=resources):
+            return dict(OPNsenseDirectRunner().apply(provider, **kwargs))
+
+    def test_owed_reload_and_sync_run_with_no_change(self, provider_with_env: MagicMock) -> None:
+        self._manager(provider_with_env)
+        hook = MagicMock()
+        provider_with_env.get_finalization_hooks.return_value = {"kea_reconfigure": hook}
+        result = self._apply(
+            provider_with_env, pending_reloads=["kea_reconfigure", "post_apply_sync"]
+        )
+        assert result["success"] is True
+        hook.assert_called_once_with("test-env")
+        provider_with_env.post_apply_hook.assert_called_once_with("test-env", True)
+        assert result["pending_reloads"] == []
+
+    def test_owed_reload_runs_when_nothing_is_dispatched(
+        self, provider_with_env: MagicMock
+    ) -> None:
+        hook = MagicMock()
+        provider_with_env.get_finalization_hooks.return_value = {"kea_reconfigure": hook}
+        provider_with_env.get_direct_api_resource_types.return_value = {}
+        cls, _ = _hook_manager(hook_key="kea_reconfigure")
+        provider_with_env.get_direct_api_resource_types.return_value = {"interfaces.vlans": cls}
+        with patch.object(OPNsenseDirectRunner, "_load_provider_resources", return_value=[]):
+            result = OPNsenseDirectRunner().apply(
+                provider_with_env, pending_reloads=["kea_reconfigure"]
+            )
+        assert result["success"] is True
+        hook.assert_called_once_with("test-env")
+
+    def test_nothing_owed_and_nothing_changed_runs_no_reload(
+        self, provider_with_env: MagicMock
+    ) -> None:
+        self._manager(provider_with_env)
+        hook = MagicMock()
+        provider_with_env.get_finalization_hooks.return_value = {"kea_reconfigure": hook}
+        result = self._apply(provider_with_env)
+        hook.assert_not_called()
+        assert result["pending_reloads"] == []
+
+    def test_owed_reload_that_fails_again_stays_owed(self, provider_with_env: MagicMock) -> None:
+        self._manager(provider_with_env)
+        provider_with_env.get_finalization_hooks.return_value = {
+            "kea_reconfigure": MagicMock(side_effect=RuntimeError("kea down"))
+        }
+        result = self._apply(provider_with_env, pending_reloads=["kea_reconfigure"])
+        assert result["success"] is False
+        assert result["pending_reloads"] == ["kea_reconfigure"]
+
+    def test_owed_reloads_are_announced(
+        self, provider_with_env: MagicMock, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        self._manager(provider_with_env)
+        provider_with_env.get_finalization_hooks.return_value = {"kea_reconfigure": MagicMock()}
+        self._apply(provider_with_env, pending_reloads=["kea_reconfigure"])
+        assert "left over from an earlier failed apply" in capsys.readouterr().out

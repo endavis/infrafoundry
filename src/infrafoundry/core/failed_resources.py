@@ -18,6 +18,7 @@ def mark_resources_failed(
     *,
     phase: str,
     package_filter: str | None = None,
+    applied: set[str] | None = None,
 ) -> None:
     """Mark this run's in-flight rows ``ERROR`` after a failed apply or destroy.
 
@@ -32,9 +33,14 @@ def mark_resources_failed(
         resource_ids: Resource name to state-row id for this run.
         phase: Phase that failed (``"apply"`` or ``"destroy"``), used in the log.
         package_filter: Package filter forwarded to the emitted events.
+        applied: Names the runner reported as applied before it failed (#2033). They are
+            recorded ``ACTIVE``, not ``ERROR``: their change is on the box.
     """
     try:
         for name, db_id in resource_ids.items():
+            if applied and name in applied:
+                state_manager.update_resource_state(resource_id=db_id, state=ResourceState.ACTIVE)
+                continue
             state_manager.update_resource_state(
                 resource_id=db_id,
                 state=ResourceState.ERROR,
