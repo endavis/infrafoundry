@@ -129,6 +129,45 @@ def test_rollback_marker_gives_the_rollback_pending_message() -> None:
     assert "reverts it by itself" in (result.error or "")
 
 
+def _tail_results(*tasks: dict[str, Any]) -> Any:
+    return interpret(parse_output(doc(*tasks)), _spec(printer()), address=MGMT_IP, check=False)
+
+
+def test_lost_connection_after_the_confirm_does_not_fail_a_confirmed_apply() -> None:
+    result = _tail_results(
+        task("infrafoundry|dhcp.host|printer", changed=True),
+        task("infrafoundry|commit|confirm", changed=True),
+        task("infrafoundry|commit|destroy-session", unreachable=True, msg="connection lost"),
+    )
+    assert result.success
+    assert not result.rollback_pending
+    assert [(o.action, o.resource_name) for o in result.outcomes] == [("create", "printer")]
+
+
+def test_lost_connection_during_the_confirm_is_not_reported_as_confirmed() -> None:
+    result = _tail_results(
+        task("infrafoundry|dhcp.host|printer", changed=True),
+        task("infrafoundry|commit|confirm", unreachable=True, msg="connection lost"),
+        task(
+            "infrafoundry|commit|confirm-unknown",
+            failed=True,
+            msg="whether it confirmed is unknown",
+        ),
+    )
+    assert not result.success
+    assert not result.rollback_pending
+    assert "confirm" in (result.error or "")
+
+
+def test_lost_connection_during_the_apply_is_expected() -> None:
+    result = _tail_results(
+        task("infrafoundry|dhcp.host|printer", changed=True),
+        task("infrafoundry|commit|apply-with-rollback", unreachable=True, msg="dropped"),
+        task("infrafoundry|commit|confirm", changed=True),
+    )
+    assert result.success
+
+
 def test_unreachable_host_is_a_failure() -> None:
     output = doc(task("infrafoundry|preflight|network", unreachable=True, msg="no route to host"))
     result = interpret(parse_output(output), _spec(lan()), address=MGMT_IP, check=True)

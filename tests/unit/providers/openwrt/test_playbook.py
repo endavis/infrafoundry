@@ -173,6 +173,8 @@ def test_commit_tail_follows_the_measured_ubus_sequence() -> None:
         "reset-connection",
         "wait-for-device",
         "confirm",
+        "record-confirm",
+        "confirm-unknown",
         "destroy-session",
     ]
 
@@ -260,8 +262,29 @@ def test_reconnect_resets_the_connection_before_waiting_and_confirms_last() -> N
     assert _by_step("confirm")["ansible.builtin.raw"].startswith("ubus call uci confirm '")
 
 
+def test_confirm_survives_a_lost_connection_and_records_what_happened() -> None:
+    confirm = _by_step("confirm")
+    assert confirm["ignore_unreachable"] is True
+    assert confirm["register"] == "infrafoundry_confirm"
+    assert _by_step("record-confirm")["ansible.builtin.set_fact"] == {
+        "infrafoundry_confirmed": True
+    }
+    assert "unreachable" in _by_step("record-confirm")["when"]
+    unknown = _by_step("confirm-unknown")
+    assert ROLLBACK_MARKER not in unknown["ansible.builtin.fail"]["msg"]
+    assert "unreachable" in unknown["when"]
+
+
+def test_session_cleanup_after_the_confirm_ignores_a_lost_connection() -> None:
+    destroy = _by_step("destroy-session")
+    assert destroy["ignore_unreachable"] is True
+    assert destroy["failed_when"] is False
+
+
 def test_rescue_reverts_only_when_apply_was_not_reached() -> None:
-    revert, session_revert, destroy, cleanup, pending, failed = rescue_tasks(SETTINGS)
+    revert, session_revert, destroy, cleanup, pending, unknown, after, failed = rescue_tasks(
+        SETTINGS
+    )
     assert session_revert["ansible.builtin.raw"].startswith("ubus call uci revert '")
     assert '"config":"{{ item }}"' in session_revert["ansible.builtin.raw"]
     assert session_revert["loop"] == ["network", "dhcp", "firewall"]
@@ -276,7 +299,18 @@ def test_rescue_reverts_only_when_apply_was_not_reached() -> None:
     assert "not (infrafoundry_applied" in destroy["when"]
     assert ROLLBACK_MARKER in pending["ansible.builtin.fail"]["msg"]
     assert "90 s" in pending["ansible.builtin.fail"]["msg"]
-    assert pending["when"] == "(infrafoundry_applied | default(false) | bool)"
+    assert pending["when"] == (
+        "(infrafoundry_applied | default(false) | bool)"
+        " and not (infrafoundry_confirmed | default(false) | bool)"
+        " and not (infrafoundry_confirm.unreachable | default(false) | bool)"
+    )
+    assert ROLLBACK_MARKER not in unknown["ansible.builtin.fail"]["msg"]
+    assert "unknown" in unknown["ansible.builtin.fail"]["msg"]
+    assert unknown["when"].endswith(
+        "and (infrafoundry_confirm.unreachable | default(false) | bool)"
+    )
+    assert ROLLBACK_MARKER not in after["ansible.builtin.fail"]["msg"]
+    assert after["when"].endswith("and (infrafoundry_confirmed | default(false) | bool)")
     assert failed["when"] == "not (infrafoundry_applied | default(false) | bool)"
 
 
