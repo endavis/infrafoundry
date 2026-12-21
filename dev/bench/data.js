@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797872801361,
+  "lastUpdate": 1797874628082,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -14520,6 +14520,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000010474978304264913",
             "extra": "mean: 160.37276186129384 usec\nrounds: 6576"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ed293e3b01b7ef611fa731a3f30bebee90ad7e0c",
+          "message": "refactor: store less resource configuration in the state database (merges PR #2089, addresses #2088)\n\n* refactor: store less resource configuration in the state database\n\nEvery plan, apply and destroy stored the full rendered configuration of each\nresource, and every apply stored it again in the deployment's snapshot.\n\nThe snapshot now lists provider, type and name only; infra rollback applies the\nchecked-out configuration and never read the rest. In the resource rows, a leaf\nthat holds a value from the package's secrets.yaml is stored as the marker\n<package-secret>. The fields later runs read from a row (KEPT_FIELDS) stay as\nthey are, and a guard test checks for every managed type that a marker never\nchanges the derived key. Generation and the runners still get the real values.\n\nOlder rows and snapshots can still be read. The state management page describes\nwhat is stored and how to clean rows written by earlier versions.\n\nAddresses #2088\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n* refactor: keep config as an optional field of the rollback snapshot type\n\nSnapshots written by earlier versions still hold it, so the type names it as\noptional instead of dropping it, and the public API stays compatible.\n\nAddresses #2088\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T17:36:08Z",
+          "tree_id": "ac594c4d8ebb8c7d779b1ae04fafc5cec3ac4616",
+          "url": "https://github.com/endavis/infrafoundry/commit/ed293e3b01b7ef611fa731a3f30bebee90ad7e0c"
+        },
+        "date": 1797874626624,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 55.635921257451905,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00019912319614954962",
+            "extra": "mean: 17.973999124999832 msec\nrounds: 56"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 8678.972718586961,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00000604753043401661",
+            "extra": "mean: 115.22100972369593 usec\nrounds: 9050"
           }
         ]
       }
