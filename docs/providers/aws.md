@@ -344,7 +344,7 @@ Set `import_id` on a security group, instance, volume or bucket and `foundry inf
 
 ## Validation
 
-`foundry infra doctor` and `foundry infra plan` check configuration only; no AWS API call is made. They reject credentials in settings, malformed or wrong-family CIDRs, a rule with both or neither CIDR, bad ports or protocols, duplicate rule names, unknown security group or instance references, a missing or doubled AMI source, mismatched availability zones, bad device names, invalid bucket names, bad lifecycle rules and unsupported transitions, an IAM policy or key naming an undeclared `iam_user`, bad IAM names, and malformed policy statements. A key name unusable in an `outputs.aws.*` reference is a warning. A missing region is a warning.
+`foundry infra doctor` and the validation at the start of `foundry infra plan` check configuration only and make no AWS API call; the `terraform plan` that follows reads AWS. The checks reject credentials in settings, malformed or wrong-family CIDRs, a rule with both or neither CIDR, bad ports or protocols, duplicate rule names, unknown security group or instance references, a missing or doubled AMI source, mismatched availability zones, bad device names, invalid bucket names, bad lifecycle rules and unsupported transitions, an IAM policy or key naming an undeclared `iam_user`, bad IAM names, and malformed policy statements. A key name unusable in an `outputs.aws.*` reference is a warning. A missing region is a warning.
 
 ## Generated Files
 

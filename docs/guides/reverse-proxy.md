@@ -100,7 +100,7 @@ firewall:
 
 ## What `infra plan` shows
 
-`infra plan` runs offline (ADR-0023), so it never connects to the VM. A route change still shows in the plan: adding or removing a route adds or removes a host override, and the override's description carries a summary of the route (backend, `insecure`, `trusted_ca` path, `tls_server_name`, `host_header`, allowed networks), so a changed backend or option is an in-place update of that override. A change to the contents of the `trusted_ca` file does not show in the plan (only its path does); it is installed at apply time. The Caddyfile itself is validated at apply time.
+`infra plan` does not connect to the proxy VM, so it cannot show a difference in the Caddyfile there. A route change still shows in the plan: adding or removing a route adds or removes a host override, and the override's description carries a summary of the route (backend, `insecure`, `trusted_ca` path, `tls_server_name`, `host_header`, allowed networks), so a changed backend or option is an in-place update of that override. A change to the contents of the `trusted_ca` file does not show in the plan (only its path does); it is installed at apply time. The Caddyfile itself is validated at apply time.
 
 ## Trade-offs
 

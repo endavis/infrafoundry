@@ -1218,7 +1218,7 @@ See `src/infrafoundry/core/runners/terraform_runner.py` for a complete, producti
 ## Related Documentation
 
 - [Pluggable Runners Architecture](../architecture/pluggable-runners.md)
-- [Protocols Reference](../architecture/design-principles-assessment.md)
+- [ADR-0010: Protocol-Based Runner Interfaces](../decisions/0010-protocol-based-runner-interfaces.md)
 - [Runner Execution Overview](../runners/overview.md)
 - [Implementing Providers](implementing-providers.md)
 - [Testing Guide](../testing/TESTING_MAINTENANCE_REPORT.md)

@@ -57,7 +57,6 @@ This index provides a structured overview of the available documentation.
 - **[Pluggable Runners](architecture/pluggable-runners.md)**: How the runner system supports multiple backends (Terraform, Ansible, etc.).
 - **[Graphing](architecture/graphing.md)**: Details on dependency graphing and visualization capabilities.
 - **[Design Principles](architecture/principles.md)**: Core principles guiding the design of InfraFoundry.
-- **[Design Principles Assessment](architecture/design-principles-assessment.md)**: Evaluation of the architecture against the design principles.
 - **[Architectural Patterns](architecture/architectural-patterns.md)**: Common software patterns employed in the codebase.
 - **[Architecture Decision Records](decisions/README.md)**: Historical record of key architectural decisions.
   - [ADR-0007: Repository Pattern for State](decisions/0007-repository-pattern-for-state.md)
