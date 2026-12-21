@@ -131,3 +131,71 @@ def test_override_downgrades_a_to_e_to_warnings_but_not_f() -> None:
     assert any(w.startswith("lock-out risk allowed:") for w in result.warnings)
     end = {1: dict(LIVE_VLANS[1]), 10: {1: True, 9: True}}
     assert check(end, end_lags={}, allow=True).refusals
+
+
+# Without protected_ports the management VLAN's members are the ports to watch (#2040).
+MGMT_LAG_VLANS = {1: {1: False, 9: True}, 10: {1: True}}  # lag1 is interface 9 (START + 1)
+
+
+def test_lag_member_removal_is_refused_without_protected_ports() -> None:
+    ends: list[dict[int, frozenset[int]]] = [{1: frozenset({5})}, {1: frozenset()}]
+    for end in ends:
+        result = check(dict(MGMT_LAG_VLANS), end_lags=end, live_vlans=MGMT_LAG_VLANS)
+        assert any(
+            "removes members of LACP group 1" in r and "management VLAN 1" in r
+            for r in result.refusals
+        )
+
+
+def test_deleting_the_management_lag_is_refused_without_protected_ports() -> None:
+    result = check(dict(MGMT_LAG_VLANS), end_lags={}, live_vlans=MGMT_LAG_VLANS)
+    assert any(
+        "deletes LACP group 1, whose interface is in the management VLAN 1" in r
+        for r in result.refusals
+    )
+
+
+def test_moving_a_management_port_into_a_lag_is_refused_without_protected_ports() -> None:
+    result = check(end_lags={1: frozenset({5, 6}), 2: frozenset({2, 4})})
+    assert any("puts management VLAN port 2 into LACP group 2" in r for r in result.refusals)
+    assert any("set protected_ports" in r for r in result.refusals)
+
+
+def test_lacp_changes_unrelated_to_the_management_vlan_are_allowed() -> None:
+    # lag1 is not in the management VLAN, and ports 20 and 21 are not either.
+    result = check(
+        end_lags={1: frozenset({5}), 2: frozenset({20, 21})},
+    )
+    assert not result.refusals and not result.warnings
+    assert not check(
+        end_lags={}, live_vlans={1: {1: False}}, live_lags=LIVE_LAGS, end_vlans={1: {1: False}}
+    ).refusals
+
+
+def test_growing_the_management_lag_is_allowed() -> None:
+    result = check(
+        dict(MGMT_LAG_VLANS), end_lags={1: frozenset({5, 6, 7})}, live_vlans=MGMT_LAG_VLANS
+    )
+    assert not result.refusals
+
+
+def test_allow_lockout_risk_downgrades_the_new_lacp_refusals() -> None:
+    result = check(
+        dict(MGMT_LAG_VLANS), end_lags={1: frozenset({5})}, live_vlans=MGMT_LAG_VLANS, allow=True
+    )
+    assert not result.refusals
+    assert any(
+        w.startswith("lock-out risk allowed:") and "removes members of LACP group 1" in w
+        for w in result.warnings
+    )
+
+
+def test_protected_ports_still_decide_when_set() -> None:
+    # protected_ports names port 1 only, so the management lag is not guarded.
+    result = check(
+        dict(MGMT_LAG_VLANS),
+        end_lags={1: frozenset({5})},
+        live_vlans=MGMT_LAG_VLANS,
+        protected={1},
+    )
+    assert not result.refusals
