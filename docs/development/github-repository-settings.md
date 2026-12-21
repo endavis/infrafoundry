@@ -130,7 +130,7 @@ live ruleset is a separate setting.
 | | Strict policy: Yes (branch must be up to date) |
 | **Code scanning** | `CodeQL` tool, errors threshold, high-or-higher security alerts |
 | **Code quality** | Errors severity threshold |
-| **Bypass actors** | Repository admin role, on pull requests only (`bypass_mode: pull_request`); admins cannot push directly to `main` |
+| **Bypass actors** | Repository admin role, always (`bypass_mode: always`) |
 
 The check names are job ids, not workflow names. `ci-complete` runs with
 `if: always()` and needs every CI job, so requiring it requires all of CI;

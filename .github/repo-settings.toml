@@ -96,6 +96,6 @@ severity = "errors"
 type = "required_status_checks"
 
 [rulesets.rules.parameters]
-required_status_checks = [{ context = "require-label" }]
+required_status_checks = [{ context = "require-label" }, { context = "ci-complete" }]
 strict_required_status_checks_policy = true
 do_not_enforce_on_create = false
