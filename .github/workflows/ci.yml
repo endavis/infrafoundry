@@ -68,6 +68,10 @@ jobs:
               echo "Middle versions: $versions"
               echo "matrix={\"python-version\":[$versions]}" >> $GITHUB_OUTPUT
             fi
+          elif [[ "$oldest" == "$newest" ]]; then
+            # One supported version: list it once, not as both bookends (#1459).
+            echo "Single version: $newest"
+            echo "matrix={\"python-version\":[\"$newest\"]}" >> $GITHUB_OUTPUT
           else
             # Bookend versions (oldest + newest)
             echo "Bookend versions: $oldest, $newest"

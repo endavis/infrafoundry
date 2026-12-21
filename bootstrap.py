@@ -22,6 +22,11 @@ Usage:
 
     # --yes answers the overwrite prompt: when the script is piped to python3,
     # stdin is the script itself, so there is no terminal to answer from (#1070).
+
+The new-project wizard asks its questions, so when stdin is not a terminal
+(the piped command above) it reads the answers from the controlling terminal
+(#1450). With no terminal (CI, some containers) or on Windows it stops before
+changing anything and says to download the script and run `python3 bootstrap.py`.
 """
 
 import argparse
@@ -116,6 +121,7 @@ TEMPLATE_MODULES = [
     "tools/pyproject_template/utils.py",
     "tools/pyproject_template/settings.py",
     "tools/pyproject_template/check_template_updates.py",
+    "tools/pyproject_template/three_way.py",
     "tools/pyproject_template/manage.py",
     "tools/pyproject_template/configure.py",
     "tools/pyproject_template/cleanup.py",
@@ -325,6 +331,38 @@ def run_sync(project_root: Path, *, assume_yes: bool = False) -> None:
     print("  4. Run: python tools/pyproject_template/manage.py sync")
 
 
+NO_TERMINAL_MESSAGE = (
+    "The setup wizard needs a terminal to answer its questions, and none is available.\n"
+    "Download the script and run it:\n"
+    f"  curl -sSLo bootstrap.py https://raw.githubusercontent.com/{REPO_OWNER}/{REPO_NAME}/main/bootstrap.py"
+    " && python3 bootstrap.py"
+)
+
+
+def ensure_terminal_stdin() -> None:
+    """Make stdin a terminal for the wizard, or stop before anything changes (#1450).
+
+    When the script is piped to ``python3``, stdin is the script itself. Python has
+    already read all of it by the time it runs, so fd 0 can be replaced by the
+    controlling terminal; child processes then inherit it too.
+    """
+    if sys.stdin is not None and sys.stdin.isatty():
+        return
+    if sys.platform == "win32":
+        print(NO_TERMINAL_MESSAGE, file=sys.stderr)
+        sys.exit(1)
+    try:
+        tty_fd = os.open("/dev/tty", os.O_RDWR)
+    except OSError:
+        print(NO_TERMINAL_MESSAGE, file=sys.stderr)
+        sys.exit(1)
+    try:
+        os.dup2(tty_fd, 0)
+    finally:
+        os.close(tty_fd)
+    sys.stdin = open(0, encoding="utf-8", closefd=False)  # noqa: SIM115  # must stay open: it is the process stdin
+
+
 def run_setup() -> None:
     """Run the new project setup wizard (original behavior)."""
     print(f"Bootstrapping {REPO_NAME} setup...")
@@ -399,6 +437,10 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     try:
+        # Only the wizard needs a terminal; --sync keeps its own handling (#1070).
+        # Here rather than in run_setup() so tests can call that without a terminal.
+        if not parse_args().sync:
+            ensure_terminal_stdin()
         main()
     except KeyboardInterrupt:
         print("\nCancelled.")

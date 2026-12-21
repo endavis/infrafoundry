@@ -1,12 +1,11 @@
-"""`AI_SETUP.md` must not credit `.agents/skills/` with a command it lacks (#869).
+"""The docs name only skills and commands that exist, in the directory they name (#869).
 
-It once said, twice, that `/ghi-status` came from `.agents/skills/`, which had
-no `ghi-status` skill at the time: Copilot read `/ghi-status` from
-`.claude/commands/ghi-status.md` instead. #972 moved `ghi-status` into
-`.agents/skills/` along with the template's other shared workflow skills, so
-the credit is now true, but the check that catches the next false one stays.
-These tests hold every command the doc credits to `.agents/skills/` to a skill
-there.
+`AI_SETUP.md` once said that `/ghi-status` came from `.agents/skills/` when no such skill was
+there, and two docs went on listing Copilot's `/copilot-plan` and `/codex-implement` after #976
+removed them. These tests read the names, not the sentences around them (#1486):
+
+- a `/name` or `$name` in the Codex and Copilot sections is a skill that the agent can find;
+- a list item that starts with a skills directory names only skills in that directory.
 """
 
 from __future__ import annotations
@@ -15,47 +14,74 @@ import re
 from pathlib import Path
 
 import pytest
-from agent_roster import agent_is_present
+from agent_roster import skip_if_absent
+from skill_doc import REPO_ROOT, code_spans, section
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
 AI_SETUP = REPO_ROOT / "docs" / "development" / "AI_SETUP.md"
-AGENTS_SKILLS = REPO_ROOT / ".agents" / "skills"
+SLASH_COMMANDS = REPO_ROOT / "docs" / "development" / "ai" / "slash-commands.md"
 
-# The two phrasings the Copilot section uses: "`.agents/skills/` — ... (provides
-# `/a`, `/b`)" and "(`/a`, `/b`) come from `.agents/skills/`".
-_CREDITS = (
-    re.compile(r"`\.agents/skills/`[^(\n]*\(provides ([^)]*)\)"),
-    re.compile(r"\(([^()]*)\) come from `\.agents/skills/`"),
+# Where each agent finds project skills. Copilot also loads Claude's single-file commands.
+SKILL_DIRS = {
+    "codex": (".agents/skills",),
+    "copilot": (".github/skills", ".agents/skills", ".claude/skills"),
+}
+
+# Commands that the CLI itself provides.
+BUILT_IN = {"codex": {"/skills"}, "copilot": {"/skills", "/subagents"}}
+
+_NAME = re.compile(r"([/$])([a-z][a-z0-9-]*[a-z0-9])(?: .*)?")
+_DIRECTORY = re.compile(r"`(\.[a-z]+/skills)/`")
+
+
+def _named_skills(text: str) -> list[str]:
+    """Return the skills that the inline code of *text* names, such as `/a-b` or `$a-b <n>`.
+
+    A pattern such as `/multi-*` or `$delegate-<target>-<action>` names no single skill.
+    """
+    matches = [_NAME.fullmatch(span) for span in code_spans(text)]
+    return [match[1] + match[2] for match in matches if match]
+
+
+def _missing(names: list[str], directories: tuple[str, ...]) -> list[str]:
+    return [
+        name
+        for name in names
+        if not any((REPO_ROOT / d / name[1:] / "SKILL.md").is_file() for d in directories)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("agent", "doc", "heading"),
+    [
+        ("codex", AI_SETUP, "### 1. Codex CLI"),
+        ("copilot", AI_SETUP, "### 3. GitHub Copilot CLI"),
+        ("codex", SLASH_COMMANDS, "## Codex"),
+        ("copilot", SLASH_COMMANDS, "## Copilot"),
+    ],
 )
-
-pytestmark = pytest.mark.skipif(
-    not agent_is_present("copilot"), reason="the credits are in the Copilot section"
-)
-
-
-def _credited_commands(text: str) -> list[str]:
-    """Return the commands *text* says `.agents/skills/` provides, except globs like `/multi-*`."""
-    names: list[str] = []
-    for pattern in _CREDITS:
-        for group in pattern.findall(text):
-            names += re.findall(r"`/([a-z0-9-]+)`", group)
-    return names
+def test_every_named_skill_exists(agent: str, doc: Path, heading: str) -> None:
+    skip_if_absent(agent)
+    names = _named_skills(section(doc.read_text(encoding="utf-8"), heading))
+    assert any(f"{agent}-review" == name[1:] for name in names), "the section names no skills"
+    unknown = _missing([n for n in names if n not in BUILT_IN[agent]], SKILL_DIRS[agent])
+    assert unknown == [], f"{doc.name} names skills that do not exist: {unknown}"
 
 
-def test_every_credited_command_has_a_skill() -> None:
-    credited = _credited_commands(AI_SETUP.read_text(encoding="utf-8"))
-    missing = [name for name in credited if not (AGENTS_SKILLS / name / "SKILL.md").is_file()]
-    assert missing == [], f"AI_SETUP.md credits .agents/skills/ with {missing}, which it lacks"
+def _wrong_credits(text: str) -> list[str]:
+    """Return the skills that a list item credits to a directory that lacks them."""
+    wrong = []
+    for item in re.findall(r"^- .+$", text, re.MULTILINE):
+        directory = _DIRECTORY.match(item, 2)
+        if directory:
+            wrong += _missing(_named_skills(item), (directory[1],))
+    return wrong
 
 
-def test_the_scan_finds_the_credits() -> None:
-    """A rewording that the patterns no longer match must fail here, not pass unchecked."""
-    assert "implement-issue" in _credited_commands(AI_SETUP.read_text(encoding="utf-8"))
+def test_a_directory_is_credited_only_with_its_own_skills() -> None:
+    skip_if_absent("copilot")
+    assert _wrong_credits(AI_SETUP.read_text(encoding="utf-8")) == []
 
 
 def test_the_scan_detects_the_line_this_fixed() -> None:
-    line = (
-        "- `.agents/skills/` — interoperable Codex skill path, also read by Copilot "
-        "(provides `/ghi-finalize`, `/ghi-status`, `/multi-*`)"
-    )
-    assert _credited_commands(line) == ["ghi-finalize", "ghi-status"]
+    line = "- `.agents/skills/` — also read by Copilot (provides `/ghi-finalize`, `/multi-*`)"
+    assert _wrong_credits(line) == ["/ghi-finalize"]

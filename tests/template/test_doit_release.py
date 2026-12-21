@@ -35,6 +35,8 @@ from tools.doit.release import (
     _extract_next_version_from_cz_output,
     _extract_version_from_release_pr,
     _get_pypi_name_from_pyproject,
+    _latest_release_prs,
+    _main_matches_origin,
     _major_version,
     _major_version_zero_enabled,
     _repo_has_version_tags,
@@ -714,6 +716,131 @@ class TestValidateMergeCommits:
         output = console.file.getvalue()  # type: ignore[attr-defined]
         assert "abc1234 Merge [tool.x] from [/tmp] into main" in output
         assert windows in output
+
+
+class TestValidateCommitSubjects:
+    """``validate_merge_commits`` checks every first-parent subject in a real repository (#1441)."""
+
+    @staticmethod
+    def _git(repo: Path, *args: str) -> None:
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True)
+
+    @classmethod
+    def _make_repo(cls, repo: Path, subjects: list[str]) -> None:
+        cls._git(repo, "init", "-q")
+        cls._git(repo, "config", "user.name", "Test")
+        cls._git(repo, "config", "user.email", "test@example.com")
+        cls._git(repo, "config", "commit.gpgsign", "false")
+        for subject in subjects:
+            cls._git(repo, "commit", "-q", "--allow-empty", "-m", subject)
+
+    @staticmethod
+    def _run(
+        monkeypatch: MonkeyPatch, repo: Path, accept_subjects: bool = False
+    ) -> tuple[bool, str]:
+        monkeypatch.chdir(repo)
+        console = Console(file=io.StringIO(), force_terminal=False, width=200)
+        ok = validate_merge_commits(console, accept_subjects=accept_subjects)
+        return ok, console.file.getvalue()  # type: ignore[attr-defined]
+
+    BAD = "totally unformatted squash subject with no PR number"
+
+    def test_untyped_subject_fails_and_is_listed(
+        self, tmp_path: Path, monkeypatch: MonkeyPatch
+    ) -> None:
+        self._make_repo(tmp_path, ["fix: ok (#1)", self.BAD])
+        ok, out = self._run(monkeypatch, tmp_path)
+        assert ok is False
+        assert self.BAD in out
+
+    def test_accept_subjects_passes_and_still_lists(
+        self, tmp_path: Path, monkeypatch: MonkeyPatch
+    ) -> None:
+        self._make_repo(tmp_path, ["fix: ok (#1)", self.BAD])
+        ok, out = self._run(monkeypatch, tmp_path, accept_subjects=True)
+        assert ok is True
+        assert self.BAD in out
+
+    @pytest.mark.parametrize(
+        "subject",
+        [
+            "chore(deps): bump x from 1 to 2 (#12)",
+            "fix(api): x (#3)",
+            "feat!: x (#4)",
+            "release: v1.0.0 (merges PR #5)",
+        ],
+    )
+    def test_conventional_subjects_pass(
+        self, tmp_path: Path, monkeypatch: MonkeyPatch, subject: str
+    ) -> None:
+        self._make_repo(tmp_path, [subject])
+        ok, out = self._run(monkeypatch, tmp_path)
+        assert ok is True
+        assert "no PR reference" not in out
+
+    def test_conventional_without_pr_reference_warns(
+        self, tmp_path: Path, monkeypatch: MonkeyPatch
+    ) -> None:
+        self._make_repo(tmp_path, ["fix: direct commit"])
+        ok, out = self._run(monkeypatch, tmp_path)
+        assert ok is True
+        assert "no PR reference" in out
+        assert "fix: direct commit" in out
+
+    def test_merge_commit_from_fork_passes_with_warning(
+        self, tmp_path: Path, monkeypatch: MonkeyPatch
+    ) -> None:
+        self._make_repo(tmp_path, ["Merge commit from fork"])
+        ok, out = self._run(monkeypatch, tmp_path)
+        assert ok is True
+        assert "not in the changelog" in out
+
+    def test_short_history_without_tag_is_still_checked(
+        self, tmp_path: Path, monkeypatch: MonkeyPatch
+    ) -> None:
+        self._make_repo(tmp_path, [self.BAD])
+        ok, _ = self._run(monkeypatch, tmp_path)
+        assert ok is False
+
+    def test_only_commits_after_the_last_tag_are_checked(
+        self, tmp_path: Path, monkeypatch: MonkeyPatch
+    ) -> None:
+        self._make_repo(tmp_path, [self.BAD])
+        self._git(tmp_path, "tag", "v0.1.0")
+        self._git(tmp_path, "commit", "-q", "--allow-empty", "-m", "fix: after tag (#2)")
+        ok, out = self._run(monkeypatch, tmp_path)
+        assert ok is True
+        assert self.BAD not in out
+
+    def test_blocking_list_is_not_truncated_but_warnings_are(
+        self, tmp_path: Path, monkeypatch: MonkeyPatch
+    ) -> None:
+        bad = [f"unformatted number {i}" for i in range(7)]
+        self._make_repo(tmp_path, bad)
+        ok, out = self._run(monkeypatch, tmp_path)
+        assert ok is False
+        assert all(subject in out for subject in bad)
+        assert "more" not in out
+
+        warn = [f"fix: no ref {i}" for i in range(7)]
+        other = tmp_path / "warn"
+        other.mkdir()
+        self._make_repo(other, warn)
+        ok, out = self._run(monkeypatch, other)
+        assert ok is True
+        assert "...and 2 more" in out
+
+    def test_task_exposes_accept_subjects_bool_default_false(self) -> None:
+        import inspect
+
+        from tools.doit.release import task_release_create
+
+        task = task_release_create()
+        param = next(p for p in task["params"] if p["name"] == "accept_subjects")
+        assert param["type"] is bool
+        assert param["default"] is False
+        sig = inspect.signature(task["actions"][0])
+        assert sig.parameters["accept_subjects"].default is False
 
 
 class TestExtractNextVersionFromCzOutput:
@@ -1933,3 +2060,190 @@ class TestCreateReleasePrStaticVersionAndChangelogOptIns:
         _release_action()()
 
         assert ("release workflow" in self._pr_body(streamed_calls)) is mentions_workflow
+
+
+def _git_ok(cwd: Path, *args: str) -> str:
+    """Run git in a scratch repo with a local identity and signing off."""
+    result = subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "tag.gpgsign=false",
+            *args,
+        ],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return result.stdout
+
+
+class TestReleaseTagPicksLatestReleasePr:
+    """``release_tag`` takes the latest merged ``release/`` PR, not the first listed (#1457)."""
+
+    @staticmethod
+    def _prs() -> list[dict[str, object]]:
+        return [
+            {
+                "title": "feat: newest but not a release",
+                "mergedAt": "2024-05-01T00:00:00Z",
+                "headRefName": "feat/release/x",
+                "mergeCommit": {"oid": "c" * 40},
+            },
+            {
+                "title": "release: v1.0.0",
+                "mergedAt": "2024-01-01T00:00:00Z",
+                "headRefName": "release/v1.0.0",
+                "mergeCommit": {"oid": "a" * 40},
+            },
+            {
+                "title": "release: v1.1.0",
+                "mergedAt": "2024-03-01T00:00:00Z",
+                "headRefName": "release/v1.1.0",
+                "mergeCommit": {"oid": "b" * 40},
+            },
+            {
+                "title": "release: v0.9.0",
+                "headRefName": "release/v0.9.0",
+                "mergeCommit": {"oid": "d" * 40},
+            },
+        ]
+
+    def test_filter_keeps_release_heads_latest_first_missing_last(self) -> None:
+        got = _latest_release_prs(self._prs())
+        assert [p["headRefName"] for p in got] == [
+            "release/v1.1.0",
+            "release/v1.0.0",
+            "release/v0.9.0",
+        ]
+
+    def test_filter_empty_when_no_release_heads(self) -> None:
+        assert _latest_release_prs([{"headRefName": "feat/x", "mergedAt": "2024"}]) == []
+
+    def test_action_tags_latest_release_and_passes_base_main(
+        self, monkeypatch: MonkeyPatch
+    ) -> None:
+        calls: list[list[str]] = []
+        prs = self._prs()
+
+        def fake_run(cmd: list[str], *_a: object, **_k: object) -> subprocess.CompletedProcess[str]:
+            calls.append(cmd)
+            stdout = ""
+            if cmd[:3] == ["git", "branch", "--show-current"]:
+                stdout = "main\n"
+            elif cmd[:2] == ["gh", "pr"]:
+                stdout = json.dumps(prs)
+            elif cmd[:2] == ["git", "rev-parse"]:
+                stdout = "b" * 40 + "\n"
+            return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
+
+        monkeypatch.setattr("tools.doit.release.subprocess.run", fake_run)
+        monkeypatch.setattr("tools.doit.release.run_streamed", lambda *a, **kw: None)
+
+        _tag_action()()
+
+        gh_call = next(c for c in calls if c[:2] == ["gh", "pr"])
+        assert gh_call[gh_call.index("--base") + 1] == "main"
+        assert gh_call[gh_call.index("--search") + 1] == "head:release/"
+        assert int(gh_call[gh_call.index("--limit") + 1]) > 1
+        assert ["git", "tag", "v1.1.0", "b" * 40] in calls
+
+    def test_no_release_head_among_results_reports_none_found(
+        self, monkeypatch: MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        def fake_run(cmd: list[str], *_a: object, **_k: object) -> subprocess.CompletedProcess[str]:
+            stdout = "main\n" if cmd[:3] == ["git", "branch", "--show-current"] else ""
+            if cmd[:2] == ["gh", "pr"]:
+                stdout = json.dumps([{"title": "x", "headRefName": "feat/x", "mergedAt": "2024"}])
+            return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
+
+        monkeypatch.setattr("tools.doit.release.subprocess.run", fake_run)
+        monkeypatch.setattr("tools.doit.release.run_streamed", lambda *a, **kw: None)
+
+        with pytest.raises(SystemExit):
+            _tag_action()()
+        assert "No merged release PR found" in capsys.readouterr().out
+
+
+class TestReleaseCreateMainMatchesOrigin:
+    """``release_create`` refuses to cut a release from a main that differs from origin (#1457)."""
+
+    @staticmethod
+    def _patch(monkeypatch: MonkeyPatch, main_oid: str, origin_oid: str) -> list[list[str]]:
+        calls: list[list[str]] = []
+
+        def fake_run(cmd: list[str], *_a: object, **_k: object) -> subprocess.CompletedProcess[str]:
+            calls.append(cmd)
+            stdout = ""
+            if cmd[:3] == ["git", "branch", "--show-current"]:
+                stdout = "main\n"
+            elif cmd == ["git", "rev-parse", "main"]:
+                stdout = main_oid + "\n"
+            elif cmd == ["git", "rev-parse", "origin/main"]:
+                stdout = origin_oid + "\n"
+            return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
+
+        monkeypatch.setattr("tools.doit.release.subprocess.run", fake_run)
+        monkeypatch.setattr("tools.doit.release.run_streamed", lambda *a, **kw: None)
+        monkeypatch.setattr("tools.doit.release._repo_has_version_tags", lambda: True)
+
+        def reached_governance(*_a: object, **_k: object) -> bool:
+            raise _ReachedCzBuild
+
+        monkeypatch.setattr("tools.doit.release.validate_merge_commits", reached_governance)
+        return calls
+
+    def test_differing_heads_abort_before_governance_and_branch(
+        self, monkeypatch: MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        calls = self._patch(monkeypatch, "a" * 40, "b" * 40)
+
+        with pytest.raises(SystemExit) as exc:
+            _release_action()()
+
+        assert exc.value.code == 1
+        assert "differs from origin/main" in " ".join(capsys.readouterr().out.split())
+        assert not any(c[:2] == ["git", "checkout"] or c[:1] == ["cz"] for c in calls)
+
+    def test_equal_heads_continue_to_governance(self, monkeypatch: MonkeyPatch) -> None:
+        self._patch(monkeypatch, "a" * 40, "a" * 40)
+
+        with pytest.raises(_ReachedCzBuild):
+            _release_action()()
+
+    def test_real_repo_equal_then_unpushed_commit(
+        self, tmp_path: Path, monkeypatch: MonkeyPatch
+    ) -> None:
+        remote = tmp_path / "remote.git"
+        work = tmp_path / "work"
+        remote.mkdir()
+        _git_ok(remote, "init", "--bare", "-b", "main")
+        _git_ok(tmp_path, "clone", str(remote), str(work))
+        _git_ok(work, "checkout", "-B", "main")
+        (work / "f.txt").write_text("1", encoding="utf-8")
+        _git_ok(work, "add", "f.txt")
+        _git_ok(work, "commit", "-m", "init")
+        _git_ok(work, "push", "-u", "origin", "main")
+        monkeypatch.chdir(work)
+        assert _main_matches_origin() is True
+
+        (work / "f.txt").write_text("2", encoding="utf-8")
+        _git_ok(work, "commit", "-am", "local only")
+        assert _main_matches_origin() is False
+
+    def test_missing_origin_ref_is_a_mismatch(
+        self, tmp_path: Path, monkeypatch: MonkeyPatch
+    ) -> None:
+        _git_ok(tmp_path, "init", "-b", "main")
+        (tmp_path / "f.txt").write_text("1", encoding="utf-8")
+        _git_ok(tmp_path, "add", "f.txt")
+        _git_ok(tmp_path, "commit", "-m", "init")
+        monkeypatch.chdir(tmp_path)
+        assert _main_matches_origin() is False

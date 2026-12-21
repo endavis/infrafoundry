@@ -12,24 +12,30 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from skill_doc import position, section, shell_lines, skill_text
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WALKTHROUGH = REPO_ROOT / "docs" / "development" / "ai" / "first-5-minutes.md"
-IMPLEMENT_ISSUE = REPO_ROOT / ".agents" / "skills" / "implement-issue" / "SKILL.md"
 HEADING = "## When your checkout holds other work"
 
 
 def _section() -> str:
-    """Return the walkthrough's worktree section, up to the next ``## `` heading."""
-    text = WALKTHROUGH.read_text(encoding="utf-8")
-    start = text.index(HEADING)
-    end = text.find("\n## ", start + len(HEADING))
-    return text[start:] if end == -1 else text[start:end]
+    """Return the walkthrough's worktree section."""
+    # Annotated local: where tests/ is a package, the helper is Any (#1351).
+    text: str = section(WALKTHROUGH.read_text(encoding="utf-8"), HEADING)
+    return text
 
 
-def test_implement_skips_branch_creation_on_the_issue_branch() -> None:
-    text = IMPLEMENT_ISSUE.read_text(encoding="utf-8")
-    assert "If already on `<type>/<n>-*`, resume on it" in text
-    assert "skip branch creation" in text
+def test_implement_resumes_on_the_issue_branch() -> None:
+    """Step 1 looks at the current branch before it creates one, and can resume on it.
+
+    Nothing enforces the resume, so its list item must name the branch pattern.
+    """
+    step1 = section(skill_text("implement-issue"), "### Step 1:")
+    commands = shell_lines(step1)
+    assert position(commands, "git branch --show-current") < position(commands, "worktree_create")
+    items = [line for line in step1.splitlines() if line.lstrip().startswith("- ")]
+    assert any("`<type>/<n>-*`" in item and "resume" in item for item in items)
 
 
 def test_the_walkthrough_names_the_branch_for_the_issue() -> None:

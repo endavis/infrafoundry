@@ -325,3 +325,68 @@ def test_statusline_skips_helper_when_env_unset(tmp_path: Path) -> None:
     assert result.returncode == 0, f"stderr: {result.stderr}"
     assert "5h:" not in result.stdout
     assert "wk:" not in result.stdout
+
+
+def _run_with_curl_stub(
+    tmp_path: Path, token: str
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    """Run the helper with a `curl` stub that records its arguments and stdin."""
+    env = _make_env(tmp_path)
+    (Path(env["CLAUDE_CONFIG_DIR"]) / ".credentials.json").write_text(
+        json.dumps({"claudeAiOauth": {"accessToken": token}}), encoding="utf-8"
+    )
+    record_dir = tmp_path / "record"
+    record_dir.mkdir()
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    stub = bin_dir / "curl"
+    stub.write_text(
+        "#!/bin/bash\n"
+        f'printf \'%s\\n\' "$@" > "{record_dir}/args"\n'
+        f'cat > "{record_dir}/stdin"\n'
+        f"cat <<'JSON'\n"
+        + json.dumps(
+            {
+                "five_hour": {"utilization": 42.7, "resets_at": _FH_RESETS_AT},
+                "seven_day": {"utilization": 7.3, "resets_at": _WK_RESETS_AT},
+            }
+        )
+        + "\nJSON\n",
+        encoding="utf-8",
+    )
+    stub.chmod(0o755)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env['PATH']}"
+    result = subprocess.run(
+        ["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=10
+    )
+    return result, record_dir
+
+
+def test_request_headers_go_to_curl_on_stdin(tmp_path: Path) -> None:
+    """The token reaches curl as a config on stdin, never as an argument."""
+    token = "tok-abc123"
+    result, record_dir = _run_with_curl_stub(tmp_path, token)
+    assert result.returncode == 0
+    assert re.search(r"5h:42%@\d{4} wk:7%@[A-Za-z]{3}-\d{4}", result.stdout)
+    args = (record_dir / "args").read_text(encoding="utf-8").splitlines()
+    assert args == [
+        "-sf",
+        "--max-time",
+        "5",
+        "--config",
+        "-",
+        "https://api.anthropic.com/api/oauth/usage",
+    ]
+    assert token not in "\n".join(args)
+    assert (record_dir / "stdin").read_text(encoding="utf-8") == (
+        f'header = "Authorization: Bearer {token}"\nheader = "anthropic-beta: oauth-2025-04-20"\n'
+    )
+
+
+def test_config_escapes_quote_and_backslash_in_token(tmp_path: Path) -> None:
+    """Characters special in curl's config syntax are escaped in the header value."""
+    result, record_dir = _run_with_curl_stub(tmp_path, 'a"b\\c')
+    assert result.returncode == 0
+    assert (record_dir / "stdin").read_text(encoding="utf-8").splitlines()[0] == (
+        'header = "Authorization: Bearer a\\"b\\\\c"'
+    )

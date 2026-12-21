@@ -854,6 +854,12 @@ class TestProjectRebuildable:
         assert _is_rebuildable("app_home", ("app_home",))
         assert _is_rebuildable(".venv", ("app_home",))
 
+    def test_statusline_login_cache_is_rebuildable(self) -> None:
+        # The status line's cached login must not keep a merged worktree (#1454).
+        assert _is_rebuildable(".statusline-gh-login")
+        assert _is_rebuildable(".statusline-gh-login.fail")
+        assert _is_rebuildable(".statusline-gh-login.12345")
+
 
 class TestRemoveMergedWorktreeProjectNames:
     """`remove_merged_worktree` honors the main checkout's rebuildable names (#1238)."""

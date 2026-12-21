@@ -217,15 +217,17 @@ module = [
     "repo_settings",
     "settings",
     "setup_repo",
+    "three_way",
     "utils",
 ]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-# pytest imports tests/agent_roster.py as `agent_roster` via `pythonpath = ["tests"]`.
-# tests/ is a package here, so pointing mypy_path at it makes mypy see the file
-# twice (as `tests.agent_roster` and `agent_roster`); suppress the bare import instead.
-module = "agent_roster"
+# pytest imports the shared helpers in tests/ (agent_roster.py and the others below) by
+# bare name via `pythonpath = [".", "tests"]`. tests/ is a package here, so pointing
+# mypy_path at it makes mypy see each file twice (as `tests.agent_roster` and
+# `agent_roster`); suppress the bare imports instead (template consumer note, #1448).
+module = ["agent_roster", "doc_scan", "hook_loader", "skill_doc"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
@@ -244,11 +246,11 @@ disallow_any_generics = false
 minversion = "8.0"
 # pytest-benchmark reads its settings only from these flags, never from a pyproject table (#879).
 # Disabled runs ignore them, so they apply only when a benchmark run adds --benchmark-enable.
-addopts = "-v --tb=short --strict-config --strict-markers --benchmark-disable --benchmark-disable-gc --benchmark-warmup=on"
+addopts = "--tb=short --strict-config --strict-markers --benchmark-disable --benchmark-disable-gc --benchmark-warmup=on"
 testpaths = ["tests"]
-# tests/ is a package here (tests/__init__.py), so pytest does not put it on
-# sys.path by itself; shared helpers like tests/agent_roster.py need it.
-pythonpath = ["tests"]
+# "tests" lets the test files import the shared helpers (tests/agent_roster.py) by bare
+# name; with a tests/__init__.py, pytest's rootdir insertion no longer provides that (#1448).
+pythonpath = [".", "tests"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
@@ -269,9 +271,6 @@ update_changelog_on_bump = true
 major_version_zero = true
 # Merge pre-release entries into final release in CHANGELOG
 merge_prerelease = true
-# Commit types that trigger version bumps
-bump_pattern = "^(feat|fix|refactor|perf)"
-bump_map = { "feat" = "MINOR", "fix" = "PATCH", "refactor" = "PATCH", "perf" = "PATCH" }
 # BREAKING CHANGE in commit message triggers MAJOR bump
 change_type_order = ["BREAKING CHANGE", "feat", "fix", "refactor", "perf"]
 
@@ -599,6 +598,12 @@ pytest_add_cli_args = [
     "--deselect=tests/unit/providers/opnsense/test_endpoint_literal_guard.py::test_requests_take_registry_paths",
 ]
 
+[tool.pyproject-fmt]
+# Keep the classifiers declared above. Without this, pyproject-fmt adds a
+# classifier for the newest Python it knows, which can be one the project
+# does not support yet (#1418).
+generate_python_version_classifiers = false
+
 [tool.pyright]
 # LSP support for Claude Code - provides fast code navigation and type checking
 include = [
@@ -618,8 +623,9 @@ exclude = [
     "**/site",        # mkdocs build output
     "**/.git",
 ]
-# tests/ is not a package, so pytest puts it on sys.path; mirror that here so
-# shared test helpers (tests/agent_roster.py) resolve for the LSP too.
+# pytest puts tests/ on sys.path (pythonpath in [tool.pytest.ini_options], #1448),
+# with or without a tests/__init__.py; mirror that here so shared test helpers
+# (tests/agent_roster.py) resolve for the LSP too.
 extraPaths = ["tests"]
 venvPath = "."
 venv = ".venv"

@@ -19,7 +19,9 @@ jobs:
           fetch-depth: 0  # Need full history for comparison
 
       - name: Fetch base branch
-        run: git fetch origin ${{ github.base_ref }}
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: git fetch origin "$BASE_REF"
 
       - id: pv
         uses: ./.github/actions/python-versions
@@ -28,15 +30,57 @@ jobs:
         with:
           python-version: ${{ steps.pv.outputs.newest }}
 
-      - name: Install griffe
-        run: pip install griffe
+      - name: Point uv at the installed Python
+        env:
+          PYTHON_VERSION: ${{ steps.pv.outputs.newest }}
+        run: echo "UV_PYTHON=${PYTHON_VERSION}" >> "$GITHUB_ENV"
 
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "latest"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      # griffe is installed from uv.lock (a dependency of mkdocstrings[python] in
+      # the dev extra), so its version is fixed and dependabot's uv updates move
+      # it with the lock file (#1459). --no-install-project installs the locked
+      # tools only: the pull request's own code is read by griffe from src/, and
+      # is never built or run in this job.
+      - name: Install dependencies
+        run: uv sync --frozen --extra dev --no-install-project
+
+      # LOCAL STOPGAP, drop on the next template sync that fixes
+      # endavis/pyproject-template#1513: mkdocstrings-python 2.0.3 depends on
+      # griffelib, which ships no `griffe` command, so install the CLI here.
+      - name: Install griffe
+        run: uv pip install griffe
+
+      # Fails the job when uv runs another Python than the one requested
+      # above (#1261). Assumes the requested version is in X.Y form.
+      - name: Check the Python version
+        shell: bash
+        run: >-
+          uv run --no-sync python -c 'import os, sys;
+          v = "%d.%d" % sys.version_info[:2];
+          want = os.environ["UV_PYTHON"];
+          print("uv runs Python " + v + ", requested " + want);
+          sys.exit(0 if v == want else 1)'
+
+      # `griffe check` exits 1 both when it reports breaking changes and when it
+      # crashes (a bad ref, a package it cannot load), so the exit code alone
+      # cannot tell them apart. A crash prints a Python traceback, a report does
+      # not; an exit code other than 0 or 1 (uv or argparse failing) is a crash
+      # too. A crash fails the job with its own message and skips the report step,
+      # so it never posts, or deletes, a breaking-change comment (#1459).
       - name: Check for breaking changes
         id: griffe
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
           set +e
-          OUTPUT=$(griffe check infrafoundry \
-            --against "origin/${{ github.base_ref }}" \
+          OUTPUT=$(uv run --no-sync griffe check infrafoundry \
+            --against "origin/${BASE_REF}" \
             --search src \
             --verbose 2>&1)
           EXIT_CODE=$?
@@ -44,21 +88,50 @@ jobs:
 
           echo "$OUTPUT"
 
-          if [ $EXIT_CODE -ne 0 ] && [ -n "$OUTPUT" ]; then
-            echo "has_breaking=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_breaking=false" >> "$GITHUB_OUTPUT"
+          crashed=false
+          has_breaking=false
+          if [ "$EXIT_CODE" -ne 0 ]; then
+            if [ "$EXIT_CODE" -ne 1 ] || [ -z "$OUTPUT" ] || [[ "$OUTPUT" == *"Traceback (most recent call last)"* ]]; then
+              crashed=true
+            else
+              has_breaking=true
+            fi
           fi
 
-          # Save output for comment step (handle multiline)
+          delimiter="GRIFFE_OUTPUT_$(date +%s%N)"
           {
-            echo "details<<EOF"
+            echo "has_breaking=$has_breaking"
+            echo "crashed=$crashed"
+            echo "details<<$delimiter"
             echo "$OUTPUT"
-            echo "EOF"
+            echo "$delimiter"
           } >> "$GITHUB_OUTPUT"
 
+          # The job summary shows the result even where the comment cannot be
+          # posted, such as a pull request from a fork.
+          {
+            echo "### Breaking change check"
+            if [ "$crashed" = true ]; then
+              echo "griffe failed (exit code $EXIT_CODE); this is not a breaking-change report."
+            elif [ "$has_breaking" = true ]; then
+              echo "griffe reported breaking changes:"
+            else
+              echo "No breaking changes detected."
+            fi
+            if [ -n "$OUTPUT" ]; then
+              echo '```'
+              echo "$OUTPUT"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$crashed" = true ]; then
+            echo "::error::griffe failed to run (exit code $EXIT_CODE). This is a tool failure, not a breaking change; see the output above."
+            exit 1
+          fi
+
       - name: Report breaking changes
-        if: always()
+        if: always() && steps.griffe.outputs.crashed == 'false'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           HAS_BREAKING: ${{ steps.griffe.outputs.has_breaking }}
@@ -66,38 +139,57 @@ jobs:
         with:
           script: |
             const pr = context.payload.pull_request;
-            const body = pr.body || '';
             const hasBreaking = process.env.HAS_BREAKING === 'true';
             const griffeOutput = process.env.GRIFFE_OUTPUT || '';
 
-            // Check if BREAKING CHANGE is documented
-            const hasBreakingChangeDoc = /BREAKING CHANGE:/i.test(body) ||
-                                          /breaking change/i.test(body);
-
-            // Find existing bot comment
-            const comments = await github.rest.issues.listComments({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: pr.number
-            });
-
+            // A pull request from a fork gets a read-only token, so the comment calls
+            // fail with 403. The check result must not depend on them: on a fork a
+            // 403 becomes a warning, anywhere else it still fails the step (#1459).
+            const isFork = pr.head.repo && pr.head.repo.full_name !== `${context.repo.owner}/${context.repo.repo}`;
+            const tolerateFork = async (action) => {
+              try {
+                await action();
+              } catch (error) {
+                if (isFork && error.status === 403) {
+                  core.warning('Cannot comment on a pull request from a fork (read-only token); the result is in the job summary.');
+                } else {
+                  throw error;
+                }
+              }
+            };
             const marker = '<!-- breaking-change-detection -->';
-            const botComment = comments.data.find(c =>
-              c.body.includes(marker)
-            );
+            const findBotComment = async () => {
+              const comments = await github.rest.issues.listComments({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: pr.number
+              });
+              return comments.data.find(c => c.body.includes(marker));
+            };
 
             if (!hasBreaking) {
               // No breaking changes - remove old comment if it exists
-              if (botComment) {
-                await github.rest.issues.deleteComment({
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  comment_id: botComment.id
-                });
-              }
+              await tolerateFork(async () => {
+                const botComment = await findBotComment();
+                if (botComment) {
+                  await github.rest.issues.deleteComment({
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    comment_id: botComment.id
+                  });
+                }
+              });
               console.log('✅ No breaking changes detected');
               return;
             }
+
+            // commitizen and the squash body read commit messages, not the PR body.
+            // tests/test_breaking_change_workflow.py extracts this regex; keep it on one line.
+            const BREAKING_CHANGE_FOOTER = /^BREAKING CHANGE: \S/m;
+            const commits = await github.paginate(github.rest.pulls.listCommits, {
+              owner: context.repo.owner, repo: context.repo.repo, pull_number: pr.number, per_page: 100
+            });
+            const hasBreakingChangeDoc = commits.some(c => BREAKING_CHANGE_FOOTER.test(c.commit.message));
 
             // Build report
             let report = `${marker}\n`;
@@ -109,12 +201,14 @@ jobs:
 
             if (!hasBreakingChangeDoc) {
               report += '### ❌ Required Actions\n\n';
-              report += 'Breaking changes detected but not documented!\n\n';
+              report += 'No commit in this PR has a `BREAKING CHANGE:` footer. ';
+              report += 'The PR description and its checkboxes do not count.\n\n';
               report += '**You must:**\n';
-              report += '1. Add `BREAKING CHANGE:` footer to your commit message\n';
-              report += '2. Document the breaking change in the PR description\n';
-              report += '3. Add migration guide to CHANGELOG.md\n';
-              report += '4. Update documentation\n\n';
+              report += '1. Add a `BREAKING CHANGE:` footer to a commit message, as its own paragraph, ';
+              report += 'in exactly that case, followed by the migration text\n';
+              report += '2. Update documentation\n';
+              report += '3. The changelog is generated from commits, so the footer is the migration note ';
+              report += '(unless your project keeps CHANGELOG.md by hand)\n\n';
               report += '**Commit message format:**\n';
               report += '```\n';
               report += 'feat: description of change\n\n';
@@ -122,35 +216,38 @@ jobs:
               report += '```\n';
             } else {
               report += '### ✅ Breaking Change Documented\n\n';
-              report += 'This PR includes breaking change documentation.\n\n';
+              report += 'A commit in this PR carries the `BREAKING CHANGE:` footer.\n\n';
               report += '**Before merging, verify:**\n';
-              report += '- [ ] Migration guide in CHANGELOG.md\n';
+              report += '- [ ] Changelog is generated from commits, so the footer is the migration note (unless your project keeps CHANGELOG.md by hand)\n';
               report += '- [ ] Documentation updated\n';
-              report += '- [ ] Version will be bumped appropriately (major version)\n';
+              report += '- [ ] Version will be bumped appropriately (MINOR before 1.0, MAJOR from 1.0)\n';
             }
 
             // Create or update comment
-            if (botComment) {
-              await github.rest.issues.updateComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                comment_id: botComment.id,
-                body: report
-              });
-            } else {
-              await github.rest.issues.createComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                issue_number: pr.number,
-                body: report
-              });
-            }
+            await tolerateFork(async () => {
+              const botComment = await findBotComment();
+              if (botComment) {
+                await github.rest.issues.updateComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  comment_id: botComment.id,
+                  body: report
+                });
+              } else {
+                await github.rest.issues.createComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: pr.number,
+                  body: report
+                });
+              }
+            });
 
             // Fail if not documented
             if (!hasBreakingChangeDoc) {
               core.setFailed(
                 '❌ Breaking changes detected but not documented! ' +
-                'Add BREAKING CHANGE: footer to commit message and document in PR description.'
+                'Add a BREAKING CHANGE: footer to a commit message.'
               );
             } else {
               console.log('✅ Breaking changes properly documented');

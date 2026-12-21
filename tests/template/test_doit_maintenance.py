@@ -93,6 +93,30 @@ class TestCleanup:
         assert not Path(f"{name}.egg-info").exists()
 
 
+class TestCleanupCoverageFiles:
+    """Cleanup deletes coverage data files only, never a `.coveragerc` (#1460)."""
+
+    def test_removes_data_files_and_keeps_configuration(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        sub = tmp_path / "pkg"
+        sub.mkdir()
+        removed = [
+            tmp_path / ".coverage",
+            tmp_path / ".coverage.host.123.456",
+            sub / ".coverage.xdist1",
+        ]
+        kept = [tmp_path / ".coveragerc", sub / ".coveragerc", tmp_path / ".coverage-notes.md"]
+        for f in [*removed, *kept]:
+            f.write_text("x", encoding="utf-8")
+
+        _run(task_code_cleanup)
+
+        assert [f.exists() for f in removed] == [False] * len(removed)
+        assert [f.exists() for f in kept] == [True] * len(kept)
+
+
 class TestCleanupLeavesTheUvCache:
     def test_runs_no_uv_cache_command(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
