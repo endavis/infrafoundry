@@ -563,8 +563,15 @@ class GatewayService(BaseService):
 
         Must be called after add/update/delete operations to activate them.
         Response shape per the OpenAPI spec is ``{"status": "ok" | "failed"}``.
+
+        Raises:
+            APIError: If OPNsense reports ``status: failed`` (#2033).
         """
-        return self.client.request(endpoints.GATEWAY.apply.method, endpoints.GATEWAY.apply.path())
+        response = self.client.request(
+            endpoints.GATEWAY.apply.method, endpoints.GATEWAY.apply.path()
+        )
+        checked: dict[str, Any] = raise_on_failed_write(response, "reconfigure gateways")
+        return checked
 
     # ------------------------------------------------------------------
     # Diff + apply orchestration

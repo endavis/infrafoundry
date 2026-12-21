@@ -29,6 +29,11 @@ from infrafoundry.core.state.pending_on_create import PendingKind, PendingOnCrea
 from infrafoundry.core.state.pending_on_create import get_pending as _get_pending
 from infrafoundry.core.state.pending_on_create import record_done as _record_done
 from infrafoundry.core.state.pending_on_create import record_pending as _record_pending
+from infrafoundry.core.state.pending_reloads import get_pending_reloads as _get_pending_reloads
+from infrafoundry.core.state.pending_reloads import record_reload_done as _record_reload_done
+from infrafoundry.core.state.pending_reloads import (
+    record_reload_pending as _record_reload_pending,
+)
 from infrafoundry.core.state.pool_config import build_engine_kwargs
 from infrafoundry.core.state.prune import list_provider_resources as _list_provider_resources
 from infrafoundry.core.state.prune import prune_environment as _prune_environment
@@ -331,6 +336,38 @@ class StateManager(BaseManager):
             Pending obligations, oldest first
         """
         return _get_pending(self.SessionLocal, environment, kind=kind, provider=provider)
+
+    def record_reload_pending(self, deployment_id: int, provider: str, key: str) -> None:
+        """Record that a service reload still has to run (#2033).
+
+        Args:
+            deployment_id: Deployment the ledger row belongs to
+            provider: Provider instance name
+            key: Reload key
+        """
+        _record_reload_pending(self.SessionLocal, deployment_id, provider, key)
+
+    def record_reload_done(self, deployment_id: int, provider: str, key: str) -> None:
+        """Record that an owed service reload ran (#2033).
+
+        Args:
+            deployment_id: Deployment the ledger row belongs to
+            provider: Provider instance name
+            key: Reload key
+        """
+        _record_reload_done(self.SessionLocal, deployment_id, provider, key)
+
+    def get_pending_reloads(self, environment: str, provider: str) -> list[str]:
+        """Get the reload keys a failed apply left owed (#2033).
+
+        Args:
+            environment: Environment name
+            provider: Provider instance name
+
+        Returns:
+            Owed reload keys, sorted
+        """
+        return _get_pending_reloads(self.SessionLocal, environment, provider)
 
     def reconcile_planned(
         self, environment: str, *, user: str | None = None, dry_run: bool = False

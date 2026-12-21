@@ -547,6 +547,17 @@ class TestServiceWriteOps:
         svc.reconfigure()
         client.request.assert_called_once_with("POST", "routing/settings/reconfigure")
 
+    def test_reconfigure_returns_an_ok_reply(self) -> None:
+        client = MagicMock()
+        client.request.return_value = {"status": "ok"}
+        assert GatewayService(client).reconfigure() == {"status": "ok"}
+
+    def test_reconfigure_raises_on_a_failed_status(self) -> None:
+        client = MagicMock()
+        client.request.return_value = {"status": "failed"}
+        with pytest.raises(APIError, match="reconfigure gateways"):
+            GatewayService(client).reconfigure()
+
 
 class TestApplyDiff:
     def test_empty_diff_is_noop(self) -> None:

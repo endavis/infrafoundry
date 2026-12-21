@@ -119,6 +119,13 @@ class ApplyResult(BaseResult):
     moved_dhcp_clients: NotRequired[list[MovedDhcpClient]]
     """Clients with an active lease on a subnet this apply renumbered (#2000)."""
 
+    pending_reloads: NotRequired[list[str]]
+    """Reloads (and the HA sync) a direct-API runner still owes after this apply (#2033).
+
+    The executor records them in the state ledger; the next apply hands them back as the
+    ``pending_reloads`` keyword and the runner runs them although the plan shows no change.
+    """
+
     dhcp_lease_check: NotRequired[bool]
     """Set when the apply changed Kea DHCPv4 subnets or reservations (#2000)."""
 

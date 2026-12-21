@@ -725,6 +725,17 @@ class TestServiceWriteOps:
         svc.reconfigure()
         client.request.assert_called_once_with("POST", "interfaces/vip_settings/reconfigure")
 
+    def test_reconfigure_returns_an_ok_reply(self) -> None:
+        client = MagicMock()
+        client.request.return_value = {"status": "ok"}
+        assert VirtualIPService(client).reconfigure() == {"status": "ok"}
+
+    def test_reconfigure_raises_on_a_failed_status(self) -> None:
+        client = MagicMock()
+        client.request.return_value = {"status": "failed"}
+        with pytest.raises(APIError, match="reconfigure virtual IPs"):
+            VirtualIPService(client).reconfigure()
+
 
 # ---------------------------------------------------------------------------
 # apply_diff

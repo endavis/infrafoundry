@@ -63,6 +63,7 @@ tags:
 **Amended:** 2026-11-17 (#1390) — the runner gains a provider-side `post_apply_hook(env_name, changed)`, called once after the finalization hooks on the success path of `apply`; the OPNsense provider uses it to sync the config to the HA backup (see "Finalization hooks").
 
 **Amended:** 2026-11-17 (#1442) — `destroy` also calls `post_apply_hook(env_name, changed)` once, after every component has destroyed, so the HA backup loses the deleted resources too; a hook error fails the destroy.
+**Amended:** 2026-12-21 (#2033) — a failed apply still runs the reloads of the components that were written; reloads that could not run stay owed in a `deployment_events` ledger and run on the next apply (see "Finalization hooks").
 **Status:** Accepted
 
 ## Status
@@ -743,6 +744,8 @@ A seventh hook, `monit_reconfigure` (#791), is shared by the four `monit.*` mana
 
 A provider may also expose `post_apply_hook(env_name, changed) -> str` (#1390), which is not keyed by manager. `apply()` calls it once, after the finalization hooks and only when every component applied, so it sees the final state. `changed` is true when the apply created, updated or deleted anything. A `str` result is printed; any other result is ignored. `destroy()` calls it the same way (#1442), with `changed` true when anything was destroyed; a hook error there returns a failed `DestroyResult`. It never runs on `plan`, after a failed component or when nothing was dispatched, and its errors fail the run. `OPNsenseProvider` uses it to trigger the HA config sync after the apply ([HA Sync After Apply](../providers/opnsense.md#ha-sync-after-apply)).
 
+**Failed applies (#2033):** the hooks and the post-apply hook do not wait for every component to succeed. When a component fails, the runner still fires the hooks of the components that were written, then fails with the original error first; a hook error is appended and does not stop the others. The failed manager's own key is held back (it may be half written) unless a written manager shares it. A transport error or timeout, or a failed address cutover, skips all hooks, and a hook that hits a transport error ends the run, so an unreachable firewall costs one timeout. The post-apply hook (HA sync) is skipped after a failure. Whatever did not run is returned as `pending_reloads` and the executor keeps it in `deployment_events` rows (`reload_pending` / `reload_done`, per provider instance, no schema change; the pattern of the `on_create` ledger); the next apply hands the keys back as `pending_reloads=` and runs them, and the HA sync with `changed` true, although the plan shows no change. A hook error now returns a failed `ApplyResult` instead of raising, so the applied outcomes reach the executor.
+
 Future components with shared post-apply work register their own key here.
 
 ### Marker bootstrap (#746, amended 2026-05-05)
@@ -816,6 +819,7 @@ The runner integration via ADR-0010 protocols keeps the CLI surface consistent: 
 ## Related Issues
 
 - Issue [#1903](https://github.com/endavis/infrafoundry/issues/1903): feat: change an OPNsense interface address in place with a management address cutover.
+- Issue [#2033](https://github.com/endavis/infrafoundry/issues/2033): fix: run the service reloads of applied components when a later one fails; owed reloads are kept in a `deployment_events` ledger. Recorded under "Finalization hooks" above.
 - Issue [#709](https://github.com/endavis/infrafoundry/issues/709): feat: add `OPNsenseDirectRunner` and migrate VLAN component to direct-API (first implementation).
 - Issue [#711](https://github.com/endavis/infrafoundry/issues/711): feat: add OPNsense `interface_assignments` component (read-only / migrate; dispatch-table refactor).
 - Issue [#707](https://github.com/endavis/infrafoundry/issues/707): chore: write ADR-0014 codifying OPNsense direct-API apply mechanism (this ADR).

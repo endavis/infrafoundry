@@ -796,6 +796,10 @@ class DeploymentExecutor:
         managed = build_managed_resources(managed_rows, provider_name)
         if not retry_deferred:
             report_guest_address_input_changes(self.console, provider_name, resources, managed_rows)
+        # Reloads an earlier failed apply left owed (#2033): the runner retries them even
+        # though the plan shows no change.
+        owed_reloads = self._pending_reloads(env_name, provider_name)
+        applied_names: set[str] = set()
 
         for tool_name, runner in self._get_sorted_runners():
             # Only IaC runners auto-run; config tools run as event handlers
@@ -834,6 +838,8 @@ class DeploymentExecutor:
             extra_kwargs: dict[str, Any] = {"retry_deferred": True} if retry_deferred else {}
             if skip_firmware_update:
                 extra_kwargs["skip_firmware_update"] = True
+            if owed_reloads:
+                extra_kwargs["pending_reloads"] = owed_reloads
             try:
                 run_result = runner.apply(
                     provider,
@@ -854,6 +860,7 @@ class DeploymentExecutor:
                 raw_outcomes = run_result.get("resource_outcomes", [])
                 outcomes = cast(list[ResourceOutcome], raw_outcomes)
                 all_outcomes.extend(outcomes)
+                applied_names.update(o.resource_name for o in outcomes)
 
                 # Record the on_create obligation before checking the runner's
                 # success: a failed apply can still have created resources (#1524).
@@ -866,6 +873,19 @@ class DeploymentExecutor:
                     record_package=record_package_pending,
                 )
 
+                # Keep the reload ledger and the released rows true to what the runner did,
+                # also when it failed after writing some components (#2033).
+                self._sync_reload_ledger(
+                    deployment_id, provider_name, owed_reloads, run_result.get("pending_reloads")
+                )
+                self._record_released_resources(
+                    run_result.get("released_resources"),
+                    managed,
+                    deployment_id=deployment_id,
+                    env_name=env_name,
+                    provider_name=provider_name,
+                )
+
                 # Honor the runner's success flag: if terraform exited
                 # non-zero, raise so the CLI reports failure rather than
                 # printing a misleading success message. The surrounding
@@ -875,13 +895,6 @@ class DeploymentExecutor:
                     provider_name=provider_name,
                     phase="apply",
                     runner_name=tool_name,
-                )
-                self._record_released_resources(
-                    run_result.get("released_resources"),
-                    managed,
-                    deployment_id=deployment_id,
-                    env_name=env_name,
-                    provider_name=provider_name,
                 )
 
                 completed_event: RunnerEventData = {
@@ -929,6 +942,7 @@ class DeploymentExecutor:
                     resource_ids,
                     phase="apply",
                     package_filter=package_filter,
+                    applied=applied_names,
                 )
                 raise
 
@@ -996,6 +1010,44 @@ class DeploymentExecutor:
     ) -> list[ResourceOutcome]:
         """Delegate to :func:`primary_outcomes`."""
         return primary_outcomes(provider, resources, outcomes, action)
+
+    def _pending_reloads(self, env_name: str, provider_name: str) -> list[str]:
+        """Read the reload keys a failed apply left owed, returning none when the read fails."""
+        try:
+            pending = self.state_manager.get_pending_reloads(env_name, provider_name)
+        except Exception:
+            logger.exception("Could not read pending reloads for '%s'", provider_name)
+            return []
+        return [str(key) for key in pending] if isinstance(pending, list) else []
+
+    def _sync_reload_ledger(
+        self,
+        deployment_id: int,
+        provider_name: str,
+        before: list[str],
+        after: Any,
+    ) -> None:
+        """Make the reload ledger match the runner's ``pending_reloads`` report (#2033).
+
+        A runner that does not report the key leaves the ledger alone. Errors are logged
+        and swallowed so they never mask the runner's own failure.
+
+        Args:
+            deployment_id: Deployment the ledger rows belong to.
+            provider_name: Provider instance name.
+            before: Keys that were owed when the apply started.
+            after: The runner's ``pending_reloads`` report, or ``None``.
+        """
+        if not isinstance(after, list):
+            return
+        owed_now = {str(key) for key in after}
+        try:
+            for key in sorted(owed_now - set(before)):
+                self.state_manager.record_reload_pending(deployment_id, provider_name, key)
+            for key in sorted(set(before) - owed_now):
+                self.state_manager.record_reload_done(deployment_id, provider_name, key)
+        except Exception:
+            logger.exception("Could not record pending reloads for %s", provider_name)
 
     def _record_pending_creates(
         self,

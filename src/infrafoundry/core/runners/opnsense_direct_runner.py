@@ -62,9 +62,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, override
 
+import httpx
 from rich.console import Console
 from rich.markup import escape
 
+from infrafoundry.core.exceptions import ConnectionError as InfraConnectionError
+from infrafoundry.core.exceptions import TimeoutError as InfraTimeoutError
 from infrafoundry.core.exceptions import UnsupportedVersionError
 from infrafoundry.core.managed_set import ManagedResources, ReleasedResource
 from infrafoundry.core.provider import ProviderBase, ResourceConfig
@@ -111,6 +114,34 @@ def _diff_counts(diff: Any) -> dict[str, int]:
     return counts
 
 
+# Ledger key for the HA sync a failed apply skipped; the next apply runs it with ``changed``.
+POST_APPLY_PENDING = "post_apply_sync"
+
+
+def _is_unreachable(exc: BaseException) -> bool:
+    """Tell whether ``exc`` means the firewall cannot be reached (#2033).
+
+    Args:
+        exc: Exception a manager call or a reload raised.
+
+    Returns:
+        True for a transport failure, a timeout or a refused connection, where another call
+        to the same box would wait for the same timeout again.
+    """
+    return isinstance(
+        exc, httpx.TransportError | OSError | InfraConnectionError | InfraTimeoutError
+    )
+
+
+@dataclass
+class _ReloadOutcome:
+    """What ``_fire_finalization_hooks`` did: reloads that ran, are owed, or failed (#2033)."""
+
+    done: set[str] = field(default_factory=set)
+    outstanding: set[str] = field(default_factory=set)
+    errors: list[str] = field(default_factory=list)
+
+
 class _Deferred:
     """Marker returned when a type waits for the firmware update (#1458)."""
 
@@ -130,6 +161,10 @@ class _ApplyTotals:
     hook_keys: set[str] = field(default_factory=set)
     moved_dhcp_clients: list[MovedDhcpClient] = field(default_factory=list)
     dhcp_lease_check: bool = False
+    # Reload keys of components whose apply failed: possibly half written, so not fired.
+    failed_hook_keys: set[str] = field(default_factory=set)
+    # The firewall stopped answering, or the address cutover failed: no reload can work.
+    reloads_unsafe: bool = False
 
 
 class OPNsenseDirectRunner(BaseRunner):
@@ -976,11 +1011,15 @@ class OPNsenseDirectRunner(BaseRunner):
                   check or update is started, the run says so, and the rest of
                   ``system.firmware`` (plugins, settings) is applied. A type the box
                   cannot serve fails instead of waiting for the update.
+                - pending_reloads: Reload keys an earlier failed apply left owed (#2033).
 
         After the finalization hooks, a provider that exposes
         ``post_apply_hook(env_name, changed)`` has it called once (#1390). It runs
-        only when every component applied, never on ``plan`` or ``destroy``, and its
-        errors fail the apply.
+        only when every component and every reload succeeded, never on ``plan``, and its
+        errors fail the apply. When a component fails, the hooks of the components that
+        were written still run and the apply fails with the original error first; what
+        did not run is returned as ``pending_reloads`` and handed back as the
+        ``pending_reloads`` keyword on the next apply (#2033, see ``_finish``).
 
         Returns:
             ApplyResult with resource counts and a ``resource_outcomes`` list
@@ -1008,6 +1047,18 @@ class OPNsenseDirectRunner(BaseRunner):
 
         totals = _ApplyTotals()
         any_dispatched = bool(selected)
+        # Reloads an earlier failed apply left owed (#2033), read from the state ledger.
+        raw_pending = kwargs.get("pending_reloads")
+        pending_in: set[str] = (
+            {str(key) for key in raw_pending}
+            if isinstance(raw_pending, list | set | tuple)
+            else set()
+        )
+
+        def fail(message: str) -> ApplyResult:
+            return self._finish(
+                provider, env_name, totals, pending_in, error=message, any_dispatched=any_dispatched
+            )
 
         # A change to the address this run connects through is checked before any write,
         # then applied after the forward pass (#1903).
@@ -1025,7 +1076,8 @@ class OPNsenseDirectRunner(BaseRunner):
                 )
             except Exception as exc:
                 logger.exception("opnsense_direct %s cutover check failed", type_name)
-                return ApplyResult(success=False, error=str(exc))
+                totals.reloads_unsafe = _is_unreachable(exc)
+                return fail(str(exc))
             if found is not None:
                 pending_cutover.append((type_name, manager_cls, typed_resources))
         skip_update = bool(kwargs.get("skip_firmware_update", False))
@@ -1049,7 +1101,7 @@ class OPNsenseDirectRunner(BaseRunner):
             if self._check_endpoint_support(provider, env_name, in_scope, print_warnings=False):
                 unsupported = self._unsupported_by_type(provider, env_name, in_scope)
                 if _FIRMWARE_TYPE in unsupported:
-                    return ApplyResult(success=False, error="\n".join(unsupported[_FIRMWARE_TYPE]))
+                    return fail("\n".join(unsupported[_FIRMWARE_TYPE]))
                 for type_name, manager_cls, typed_resources in selected:
                     if type_name in unsupported:
                         deferred[type_name] = (manager_cls, typed_resources)
@@ -1122,7 +1174,7 @@ class OPNsenseDirectRunner(BaseRunner):
                 if isinstance(outcome, _Deferred):
                     deferred[type_name] = (manager_cls, typed_resources)
                 elif outcome is not None:
-                    return ApplyResult(success=False, error=outcome)
+                    return fail(outcome)
 
         # With a firmware update in the run, the gateway step goes first so a fresh box has
         # a route to fetch the update, then the update, then the rest (#1458).
@@ -1136,7 +1188,7 @@ class OPNsenseDirectRunner(BaseRunner):
             if isinstance(outcome, _Deferred):
                 deferred[type_name] = (manager_cls, typed_resources)
             elif outcome is not None:
-                return ApplyResult(success=False, error=outcome)
+                return fail(outcome)
 
         for type_name, manager_cls, typed_resources in pending_cutover:
             cutover_error = self._run_cutover(
@@ -1151,11 +1203,11 @@ class OPNsenseDirectRunner(BaseRunner):
                 add_only=add_only,
             )
             if cutover_error is not None:
-                return ApplyResult(success=False, error=cutover_error)
+                return fail(cutover_error)
         for type_name, manager_cls, typed_resources in after_cutover:
             outcome = run_forward(type_name, manager_cls, typed_resources)
             if isinstance(outcome, str):
-                return ApplyResult(success=False, error=outcome)
+                return fail(outcome)
 
         if deferred:
             # The firmware update has run: re-check, and fail as the plan would have
@@ -1164,50 +1216,127 @@ class OPNsenseDirectRunner(BaseRunner):
                 provider, env_name, list(deferred), print_warnings=False
             )
             if late_errors:
-                return ApplyResult(success=False, error="\n".join(late_errors))
+                return fail("\n".join(late_errors))
             items = list(deferred.items())
             if two_phase:
                 for type_name, (manager_cls, typed_resources) in reversed(items):
                     outcome = run_deletes(type_name, manager_cls, typed_resources, defer=False)
                     if isinstance(outcome, str):
-                        return ApplyResult(success=False, error=outcome)
+                        return fail(outcome)
             for type_name, (manager_cls, typed_resources) in items:
                 outcome = run_forward(type_name, manager_cls, typed_resources, defer=False)
                 if isinstance(outcome, str):
-                    return ApplyResult(success=False, error=outcome)
+                    return fail(outcome)
 
-        if not any_dispatched:
-            self.console.print(
-                f"  [dim]{self._label(provider)}: no direct-API resources to apply[/dim]"
-            )
-            return self._empty_apply_result()
-
-        # Fire finalization hooks once each (#758). Errors propagate — a failing
-        # post-apply hook (e.g., Kea reconfigure) must fail the apply.
-        if totals.hook_keys:
-            self._fire_finalization_hooks(provider, env_name, totals.hook_keys)
-
-        # Provider post-apply hook (#1390): runs once, after every component applied and
-        # the finalization hooks ran, so a sync sees the final state. Errors propagate.
-        self._fire_post_apply_hook(
-            provider, env_name, changed=(totals.created + totals.updated + totals.deleted) > 0
+        return self._finish(
+            provider, env_name, totals, pending_in, error=None, any_dispatched=any_dispatched
         )
 
-        applied: ApplyResult = {
-            "success": True,
+    def _finish(
+        self,
+        provider: ProviderBase,
+        env_name: str,
+        totals: _ApplyTotals,
+        pending_in: set[str],
+        *,
+        error: str | None,
+        any_dispatched: bool,
+    ) -> ApplyResult:
+        """End an apply, whether every component applied or one failed (#2033).
+
+        The reloads of the components that were written run on every path, so a failure
+        never leaves written configuration inactive. The apply then fails with the original
+        error first and any reload error after it. A reload that cannot run or fails stays
+        owed: the result lists it in ``pending_reloads`` and the executor records it in the
+        state ledger, so the next apply runs it although its plan shows no change.
+
+        Reloads are skipped (and stay owed) when the firewall stopped answering or the
+        address cutover failed, since each hook would wait for its own timeout against a
+        box the run cannot reach. The failed component's own reload is never fired: it may
+        be half written. The HA sync (post-apply hook) runs only when every component and
+        reload succeeded; after a failure it stays owed when something was written.
+
+        Args:
+            provider: Provider whose components were applied.
+            env_name: Active environment name.
+            totals: Counts, outcomes and reload keys collected so far.
+            pending_in: Keys an earlier apply left owed (reload keys and the HA sync).
+            error: Original error of the failed step, or ``None`` on success.
+            any_dispatched: Whether any component type was in scope.
+
+        Returns:
+            The apply result: success only without ``error`` and without reload errors.
+        """
+        label = self._label(provider)
+        if error is None and not any_dispatched and not pending_in:
+            self.console.print(f"  [dim]{label}: no direct-API resources to apply[/dim]")
+            return self._empty_apply_result()
+
+        changed = (totals.created + totals.updated + totals.deleted) > 0
+        owed_hooks = {key for key in pending_in if key != POST_APPLY_PENDING}
+        if owed_hooks:
+            self.console.print(
+                f"  [yellow]{label}: retrying reload(s) left over from an earlier failed apply: "
+                f"{', '.join(sorted(owed_hooks))}[/yellow]"
+            )
+        keys = totals.hook_keys | owed_hooks
+        reloads = _ReloadOutcome(outstanding=set(totals.failed_hook_keys))
+        if error is not None and totals.reloads_unsafe:
+            if keys:
+                self.console.print(
+                    f"  [yellow]{label}: skipping reload(s) {', '.join(sorted(keys))}: the "
+                    "firewall is unreachable or its address cutover failed; they run on "
+                    "the next apply[/yellow]"
+                )
+            reloads.outstanding |= keys
+        elif keys:
+            fired = self._fire_finalization_hooks(provider, env_name, keys)
+            # A reload that ran also covers the failed component's key it shares.
+            reloads.outstanding = (reloads.outstanding | fired.outstanding) - fired.done
+            reloads.errors.extend(fired.errors)
+
+        errors = [error] if error is not None else []
+        errors.extend(reloads.errors)
+        sync_due = changed or POST_APPLY_PENDING in pending_in
+        sync_owed = False
+        if errors:
+            sync_owed = sync_due
+        elif any_dispatched or POST_APPLY_PENDING in pending_in:
+            # Provider post-apply hook (#1390): after every component applied and every
+            # reload ran, so a sync sees the final state.
+            try:
+                self._fire_post_apply_hook(provider, env_name, changed=sync_due)
+            except Exception as exc:
+                logger.exception("opnsense_direct post-apply hook failed")
+                errors.append(f"post-apply hook failed: {exc}")
+                sync_owed = sync_due
+        owed = set(reloads.outstanding)
+        if sync_owed:
+            owed.add(POST_APPLY_PENDING)
+        if owed - pending_in:
+            self.console.print(
+                f"  [yellow]{label}: {', '.join(sorted(owed))} did not run; the next apply "
+                "runs it even if the plan shows no change[/yellow]"
+            )
+
+        result: ApplyResult = {
+            "success": not errors,
             "resources_created": totals.created,
             "resources_updated": totals.updated,
             "resources_deleted": totals.deleted,
         }
-        applied["resource_outcomes"] = totals.outcomes
-        applied["resource_outcomes_summary"] = [o.to_dict() for o in totals.outcomes]
+        if errors:
+            result["error"] = "\n".join(errors)
+        result["resource_outcomes"] = totals.outcomes
+        result["resource_outcomes_summary"] = [o.to_dict() for o in totals.outcomes]
+        result["pending_reloads"] = sorted(owed)
         if totals.released:
-            applied["released_resources"] = totals.released
+            result["released_resources"] = totals.released
         if totals.moved_dhcp_clients:
-            applied["moved_dhcp_clients"] = totals.moved_dhcp_clients
+            result["moved_dhcp_clients"] = totals.moved_dhcp_clients
         if totals.dhcp_lease_check:
-            applied["dhcp_lease_check"] = True
-        return applied
+            result["dhcp_lease_check"] = True
+        return result
 
     def _apply_one(
         self,
@@ -1274,9 +1403,11 @@ class OPNsenseDirectRunner(BaseRunner):
                 self._note_deferred(type_name, self._label(provider), [])
                 return _DEFERRED
             logger.exception("opnsense_direct %s apply failed", type_name)
+            self._note_failed(manager_cls, totals, exc)
             return str(exc)
         except Exception as exc:
             logger.exception("opnsense_direct %s apply failed", type_name)
+            self._note_failed(manager_cls, totals, exc)
             return str(exc)
 
         self._fold_result(
@@ -1291,6 +1422,15 @@ class OPNsenseDirectRunner(BaseRunner):
             deletes_only=deletes_only,
         )
         return None
+
+    @staticmethod
+    def _note_failed(manager_cls: type[Any], totals: _ApplyTotals, exc: BaseException) -> None:
+        """Record that a manager failed: its reload is not fired, and a dead box stops them all."""
+        hook_key = getattr(manager_cls, "FINALIZATION_HOOK", None)
+        if isinstance(hook_key, str) and hook_key:
+            totals.failed_hook_keys.add(hook_key)
+        if _is_unreachable(exc):
+            totals.reloads_unsafe = True
 
     def _fold_result(
         self,
@@ -1366,6 +1506,9 @@ class OPNsenseDirectRunner(BaseRunner):
             )
         except Exception as exc:
             logger.exception("opnsense_direct %s cutover failed", type_name)
+            self._note_failed(manager_cls, totals, exc)
+            # The address may or may not have changed: no reload can pick the right one.
+            totals.reloads_unsafe = True
             return str(exc)
         self._fold_result(
             provider,
@@ -1397,30 +1540,33 @@ class OPNsenseDirectRunner(BaseRunner):
         provider: ProviderBase,
         env_name: str,
         hook_keys: set[str],
-    ) -> None:
-        """Run end-of-apply finalization hooks the provider exposes (#758).
+    ) -> _ReloadOutcome:
+        """Run end-of-apply finalization hooks the provider exposes (#758, #2033).
 
         The runner discovers hook keys from each manager class's optional
         ``FINALIZATION_HOOK`` ClassVar during the apply loop and dispatches
         them here exactly once per unique key. Each provider that needs
-        post-apply work (e.g., Kea reconfigure for DHCPv6 changes) exposes
+        finalization (Kea, Unbound, ...) exposes
         a ``get_finalization_hooks()`` method returning
-        ``{key: callable(env_name)}``; providers that don't implement it
-        produce a graceful no-op.
+        ``{hook_key: callable(env_name) -> None}``. The runner stays
+        provider-agnostic: it never imports a provider module, and a provider
+        without that method (or a key it does not register) is a graceful no-op
+        and counts as done. See ADR-0014 §"Finalization hooks".
 
-        This is a generic facility, not kea-specific: any future component
-        whose apply needs deferred end-of-apply work can register a key
-        and a hook callable. See ADR-0014 §"Finalization hooks".
+        A hook that raises does not stop the others. Its error is collected and its key
+        stays outstanding. A hook that fails because the firewall is unreachable ends the
+        run of hooks, and the remaining keys stay outstanding, so a dead box costs one
+        timeout, not one per hook.
 
         Args:
-            provider: Provider whose components were dispatched.
+            provider: Provider exposing ``get_finalization_hooks``.
             env_name: Active environment name; passed verbatim to each hook.
             hook_keys: Hook keys triggered by managers that mutated state.
 
-        Raises:
-            Any exception the hook itself raises — propagated so a failing
-            hook (e.g., reconfigure) fails the apply.
+        Returns:
+            The keys that ran, the keys still owed and one error message per failed hook.
         """
+        outcome = _ReloadOutcome()
         getter = getattr(provider, "get_finalization_hooks", None)
         if not callable(getter):
             logger.debug(
@@ -1429,7 +1575,7 @@ class OPNsenseDirectRunner(BaseRunner):
                 getattr(provider, "name", provider),
                 len(hook_keys),
             )
-            return
+            return outcome
 
         hooks = getter()
         if not isinstance(hooks, dict):
@@ -1438,9 +1584,10 @@ class OPNsenseDirectRunner(BaseRunner):
                 "skipping %d triggered hook(s)",
                 len(hook_keys),
             )
-            return
+            return outcome
 
-        for key in sorted(hook_keys):
+        ordered = sorted(hook_keys)
+        for index, key in enumerate(ordered):
             hook = hooks.get(key)
             if hook is None:
                 logger.debug(
@@ -1450,7 +1597,18 @@ class OPNsenseDirectRunner(BaseRunner):
             self.console.print(
                 f"  [dim]{self._label(provider)}: running finalization hook {key}[/dim]"
             )
-            hook(env_name)
+            try:
+                hook(env_name)
+            except Exception as exc:
+                logger.exception("opnsense_direct finalization hook %s failed", key)
+                outcome.errors.append(f"reload {key} failed: {exc}")
+                outcome.outstanding.add(key)
+                if _is_unreachable(exc):
+                    outcome.outstanding.update(ordered[index + 1 :])
+                    break
+            else:
+                outcome.done.add(key)
+        return outcome
 
     def _fire_post_apply_hook(self, provider: ProviderBase, env_name: str, changed: bool) -> None:
         """Run the provider's optional ``post_apply_hook(env_name, changed)`` (#1390, #1442).
