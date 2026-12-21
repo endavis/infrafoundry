@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797870941392,
+  "lastUpdate": 1797871310961,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -14406,6 +14406,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000006929778845484591",
             "extra": "mean: 101.56044715366646 usec\nrounds: 10663"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3d782fe04b008d0adacee0442fbf222b944e4bdd",
+          "message": "feat: show which opnsense resources and fields a plan changes (merges PR #2082, addresses #2080)\n\nBelow each OPNsense count line, infra plan now lists every resource it\nadds, updates or deletes, and an update lists the changed fields with old\nand new values. Values are shown only for fields on a per-type allow-list\n(SAFE_FIELDS); anything else, including text that assigns a credential\nkeyword, prints \"(changed)\". Names and device text are stripped of control\ncharacters and never read as Rich markup. Lists are capped per action;\n--verbose lifts the caps. Counts, the changes summary and the drift output\nare unchanged.\n\nA DHCPv4 subnet update that would clear the live routers value now warns\nat plan time, naming both remedies, and infra doctor warns offline for an\nentry with auto_collect: false and no routers.\n\ninfra apply now plans first, prints the plan, then asks for confirmation.\nThe question is always asked once the plan step has finished without an\nerror, also when nothing was planned; the output then says so. The\nenvironment lock is held through the prompt, and a refusal, Ctrl-C or EOF\nreleases it and applies nothing, with no hook or handler run. The apply is\nnot a replay of the shown plan: the plan step runs once, but Terraform and\nthe OPNsense managers compare with the live state again.\n\nBREAKING CHANGE: infra apply asks \"Do you want to continue?\" after the\nplan is generated and shown instead of before it; --auto-approve still\nasks nothing.\n\nAddresses #2080\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T16:40:40Z",
+          "tree_id": "5214df136fefa9f082a519521e7e840d59d367c1",
+          "url": "https://github.com/endavis/infrafoundry/commit/3d782fe04b008d0adacee0442fbf222b944e4bdd"
+        },
+        "date": 1797871310092,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 56.70234940872581,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0001217443211737274",
+            "extra": "mean: 17.635953543859898 msec\nrounds: 57"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 8649.909832769426,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00000614082236831841",
+            "extra": "mean: 115.60814151051466 usec\nrounds: 9017"
           }
         ]
       }
