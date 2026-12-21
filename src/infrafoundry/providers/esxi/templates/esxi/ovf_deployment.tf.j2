@@ -1,12 +1,31 @@
-{# Shell helpers: run a script on the ESXi host with the VM name on its stdin. The name comes
-   from the VM_NAME environment variable, which Terraform fills from self, so the destroy
-   provisioner needs nothing else. A VM name must be one line. #}
+{# Shell helpers. The connection settings are not in the resource: Terraform allows a destroy
+   provisioner to read only self, so they come from the environment of the terraform process
+   (TF_VAR_esxi_{hostname,username,password}_<alias>, which local-exec inherits). ESXI_HOST,
+   filled from self, names the host; the alias is that name with "-" and "." as "_". A missing
+   setting stops the script, naming the variable, before anything is contacted. No Terraform
+   expression and no brace form of a shell variable may appear in a heredoc. #}
+{% macro connection_settings() %}
+      alias=$(printf '%s' "$ESXI_HOST" | tr '.-' '__')
+      case "$alias" in
+        ''|*[!A-Za-z0-9_]*) echo "invalid ESXi host name for the environment variable names" >&2; exit 1 ;;
+      esac
+      for setting in hostname username password; do
+        name="TF_VAR_esxi_""$setting""_$alias"
+        value=$(printenv "$name") || value=
+        if [ -z "$value" ]; then
+          echo "missing environment variable $name" >&2
+          exit 1
+        fi
+        eval "esxi_$setting=\$value"
+      done
+{% endmacro %}
 {% macro remote_helpers() %}
+{{ connection_settings() }}
       SSH_OPTS="{{ ssh_host_key_opts }} -o ConnectTimeout=10"
       [ "$(printf '%s\n' "$VM_NAME" | wc -l)" -eq 1 ] || { echo "VM name must be a single line" >&2; exit 1; }
       run_remote() {
-        printf '%s\n' "$VM_NAME" | ssh $SSH_OPTS -o BatchMode=yes ${self.triggers_replace.esxi_username}@${self.triggers_replace.esxi_hostname} "$1" 2>/dev/null \
-          || printf '%s\n' "$VM_NAME" | sshpass -p '${self.triggers_replace.esxi_password}' ssh $SSH_OPTS ${self.triggers_replace.esxi_username}@${self.triggers_replace.esxi_hostname} "$1"
+        printf '%s\n' "$VM_NAME" | ssh $SSH_OPTS -o BatchMode=yes "$esxi_username@$esxi_hostname" "$1" 2>/dev/null \
+          || printf '%s\n' "$VM_NAME" | SSHPASS="$esxi_password" sshpass -e ssh $SSH_OPTS "$esxi_username@$esxi_hostname" "$1"
       }
 {% endmacro %}
 {% for deployment in ovf_deployments %}
@@ -16,9 +35,6 @@ resource "terraform_data" "ovf_{{ deployment.name | to_terraform_name }}" {
     vm_name       = {{ deployment.config.vm_name | default(deployment.name) | hcl_string }}
     ovf_source    = "{{ deployment.config.ovf_source }}"
     host          = "{{ deployment.config.host }}"
-    esxi_hostname = var.esxi_hostname_{{ host_alias(deployment.config.host) }}
-    esxi_username = var.esxi_username_{{ host_alias(deployment.config.host) }}
-    esxi_password = var.esxi_password_{{ host_alias(deployment.config.host) }}
     {% if has_mac_map %}
     {% for ovf_net, mac in deployment.config.mac_map.items() %}
     mac_{{ ovf_net }} = "{{ mac }}"
@@ -28,9 +44,13 @@ resource "terraform_data" "ovf_{{ deployment.name | to_terraform_name }}" {
 
   provisioner "local-exec" {
     environment = {
-      VM_NAME = self.triggers_replace.vm_name
+      VM_NAME   = self.triggers_replace.vm_name
+      ESXI_HOST = self.triggers_replace.host
     }
     command = <<-EOT
+{{ connection_settings() }}
+      # ovftool takes its login in the target URL: built here from the environment, never in Terraform
+      target=$(ESXI_USER="$esxi_username" ESXI_PASS="$esxi_password" ESXI_ADDR="$esxi_hostname" python3 -c 'import os, urllib.parse; q = lambda k: urllib.parse.quote(os.environ[k], safe=""); print("vi://" + q("ESXI_USER") + ":" + q("ESXI_PASS") + "@" + os.environ["ESXI_ADDR"])') || { echo "could not build the ovftool target" >&2; exit 1; }
       ovftool --acceptAllEulas --noSSLVerify \
         {% for ovf_net, target_pg in deployment.config.network_map.items() %}
         --net:"{{ ovf_net }}"="{{ target_pg }}" \
@@ -47,14 +67,15 @@ resource "terraform_data" "ovf_{{ deployment.name | to_terraform_name }}" {
         --annotation="{{ deployment.config.notes }}" \
         {% endif %}
         "${self.triggers_replace.ovf_source}" \
-        "vi://${self.triggers_replace.esxi_username}:$(python3 -c "import urllib.parse; print(urllib.parse.quote('${self.triggers_replace.esxi_password}', safe=''))")@${self.triggers_replace.esxi_hostname}"
+        "$target"
     EOT
   }
 
   {% if has_mac_map %}
   provisioner "local-exec" {
     environment = {
-      VM_NAME = self.triggers_replace.vm_name
+      VM_NAME   = self.triggers_replace.vm_name
+      ESXI_HOST = self.triggers_replace.host
     }
     command = <<-EOT
 {{ remote_helpers() }}
@@ -66,7 +87,8 @@ resource "terraform_data" "ovf_{{ deployment.name | to_terraform_name }}" {
   {% if deployment.config.power | default("on") == "on" %}
   provisioner "local-exec" {
     environment = {
-      VM_NAME = self.triggers_replace.vm_name
+      VM_NAME   = self.triggers_replace.vm_name
+      ESXI_HOST = self.triggers_replace.host
     }
     command = <<-EOT
 {{ remote_helpers() }}
@@ -79,7 +101,8 @@ resource "terraform_data" "ovf_{{ deployment.name | to_terraform_name }}" {
   provisioner "local-exec" {
     when    = destroy
     environment = {
-      VM_NAME = self.triggers_replace.vm_name
+      VM_NAME   = self.triggers_replace.vm_name
+      ESXI_HOST = self.triggers_replace.host
     }
     command = <<-EOT
 {{ remote_helpers() }}

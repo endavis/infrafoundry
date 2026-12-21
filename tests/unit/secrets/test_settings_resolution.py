@@ -427,6 +427,8 @@ class TestEsxi:
         provider = self._provider(tmp_path, env)
         assert provider.get_terraform_env_vars() == {
             "TF_VAR_esxi_hostname_esx_a": FIXTURE_VALUE,
+            "TF_VAR_esxi_username_esx_a": "root",
+            "TF_VAR_esxi_hostname_esx_b": "esx-b.example.com",
             "TF_VAR_esxi_username_esx_b": KEY_VALUE,
         }
         provider.terraform_dir = tmp_path
@@ -439,9 +441,13 @@ class TestEsxi:
         assert "esxi_username_esx_a" in tfvars
         assert "esxi_hostname_esx_b" in tfvars
 
-    def test_plaintext_hosts_emit_nothing(self, tmp_path: Path) -> None:
+    def test_plaintext_hosts_emit_their_settings(self, tmp_path: Path) -> None:
+        """Plain values reach the environment too: ovf_deployment provisioners read them there."""
         env = make_env({"esxi": {"hosts": {"esx-a": {"hostname": "esx-a.example.com"}}}})
-        assert self._provider(tmp_path, env).get_terraform_env_vars() == {}
+        assert self._provider(tmp_path, env).get_terraform_env_vars() == {
+            "TF_VAR_esxi_hostname_esx_a": "esx-a.example.com",
+            "TF_VAR_esxi_username_esx_a": "root",
+        }
 
     def test_connectivity_resolved(self, stub: StubBw, tmp_path: Path) -> None:
         env = make_env({"esxi": {"hosts": {"esx-a": {"hostname": PW_URI}}}})

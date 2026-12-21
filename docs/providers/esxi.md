@@ -58,7 +58,7 @@ provider_settings:
 
 Each key under `hosts` is a logical host name used in resource configs. The `hostname` field is the actual SSH hostname or IP address.
 
-`hostname` and `username` may be `secret://` URIs (see [Bitwarden / Vaultwarden secret backend](../configuration/secrets-vaultwarden.md)). A URI value is passed to Terraform as `TF_VAR_esxi_hostname_<alias>` / `TF_VAR_esxi_username_<alias>` and is not written to `terraform.tfvars`.
+`hostname` and `username` may be `secret://` URIs (see [Bitwarden / Vaultwarden secret backend](../configuration/secrets-vaultwarden.md)). A URI value is passed to Terraform as `TF_VAR_esxi_hostname_<alias>` / `TF_VAR_esxi_username_<alias>` and is not written to `terraform.tfvars`. Every configured host's hostname and username is also given to Terraform in those variables (the same values as in `terraform.tfvars`), because the `ovf_deployment` provisioners read them there.
 
 ### Providing Passwords
 
@@ -249,6 +249,32 @@ This enables pre-configuring DHCP reservations for deterministic MAC addresses b
 
 - `ovftool` must be installed and available on the system PATH
 - The OVA/OVF file must be accessible from the machine running Terraform
+
+**Connection settings:**
+
+The host's address, user and password are not part of the deployment, so they are not in the resource's `triggers_replace` (which holds `vm_name`, `ovf_source`, `host` and the MAC addresses). Every provisioner, the destroy one included, reads `TF_VAR_esxi_hostname_<alias>`, `TF_VAR_esxi_username_<alias>` and `TF_VAR_esxi_password_<alias>` from the environment of the Terraform process (a destroy provisioner cannot read Terraform variables). `<alias>` is derived from the resource's `host`. InfraFoundry sets the hostname and username; the password must be in your environment, as described under [Providing Passwords](#providing-passwords), for `plan`, `apply` and `destroy`. A missing value stops the provisioner with `missing environment variable <name>` before it contacts the host. Changing the host's address, user or password therefore plans no replacement.
+
+The SSH steps pass the password to `sshpass` in its `SSHPASS` variable (`sshpass -e`), set for that one command and never on a command line. `ovftool` is the exception: its target is a `vi://user:password@host` URL, built in the shell from the environment with the login URL-encoded and passed as an argument. Run Terraform on a machine whose users you trust. `--noSSLVerify` is passed to `ovftool` as before.
+
+Terraform does not run the destroy provisioner of a resource block that was removed from the configuration, so removing an `ovf_deployment` from the YAML removes it from the state and leaves the VM on the host; destroy it first (or delete the VM by hand).
+
+**Upgrading deployments created by an earlier version:**
+
+Earlier versions stored the hostname, username and password in `triggers_replace`. After the upgrade those keys are gone from the configuration, so `plan` shows every existing OVF deployment as replaced (`-/+`, with the three `esxi_*` keys removed). A replacement runs the destroy provisioner, which **powers off and deletes the VM**, and then deploys it again. To keep the VMs, remove the three keys from the state before the first plan, with the Terraform process stopped and nothing else using the state:
+
+```bash
+cd generated/<env>/terraform/esxi
+terraform state pull > state-backup.json            # keep this backup
+jq '.serial += 1
+  | (.resources[] | select(.type == "terraform_data") | .instances[])
+    |= (.attributes.triggers_replace.value |= del(.esxi_hostname, .esxi_username, .esxi_password)
+        | .attributes.triggers_replace.type[1] |= del(.esxi_hostname, .esxi_username, .esxi_password)
+        | .sensitive_attributes = [])' state-backup.json > state-new.json
+terraform state push state-new.json
+terraform plan                                       # expect: No changes
+```
+
+The `jq` filter touches every `terraform_data` resource of the provider's state; `ovf_deployment` is the only resource type of this provider that uses it. Delete both files afterwards: they hold the connection settings. Skipping the edit is safe only when you want the VMs rebuilt.
 
 **Destroy behavior:**
 
