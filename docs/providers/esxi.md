@@ -252,7 +252,7 @@ This enables pre-configuring DHCP reservations for deterministic MAC addresses b
 
 **Destroy behavior:**
 
-On `terraform destroy`, the provisioner connects to the ESXi host via SSH and powers off then destroys the VM by name.
+The VM is always found by its exact name (the name in the VM's own `vim-cmd vmsvc/get.summary` record, compared as plain text, so spaces, brackets and regex characters in a name are safe). The same lookup is used to set MAC addresses, to power on and on `terraform destroy`, where the provisioner connects to the ESXi host via SSH, then powers off and destroys the VM. If no VM has that name, or more than one does, the provisioner stops with an error and touches no VM. A VM name must be a single line.
 
 ## Multi-Host Support
 
