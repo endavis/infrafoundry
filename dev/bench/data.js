@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797862887888,
+  "lastUpdate": 1797863337699,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -14216,6 +14216,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000008980455537620289",
             "extra": "mean: 95.35668891462358 usec\nrounds: 11222"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3984533bdbc74e9dac314fa5bdea5630840e663b",
+          "message": "refactor: load an environment once per run (merges PR #2076, addresses #2050)\n\nSettings loaders and services build a new ConfigManager per call, so\none plan parsed the same YAML and decrypted the same secrets once per\ncomponent. load_environment now shares its result between managers in\nthe process. An entry is keyed by config dir, environment and the SOPS_,\nAGE and INFRAFOUNDRY_ environment variables, and is reused only while\nthe name, mtime and size of the files in the base and environment\ndirectories are unchanged, so edits and new files are seen by the next\nmanager. A manager with a custom secret provider never shares. Callers\nget deep copies. Entries stay in memory only. Tests reset the shared\ncache in an autouse fixture.\n\nAddresses #2050\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T14:27:47Z",
+          "tree_id": "a172807ea36660d7d80d24e10c7576dfa0be08cf",
+          "url": "https://github.com/endavis/infrafoundry/commit/3984533bdbc74e9dac314fa5bdea5630840e663b"
+        },
+        "date": 1797863336453,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 83.73459616375364,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00006296140940594842",
+            "extra": "mean: 11.942495047618943 msec\nrounds: 84"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12995.575961948905,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000004715785572851634",
+            "extra": "mean: 76.94926357461983 usec\nrounds: 14015"
           }
         ]
       }
