@@ -124,7 +124,7 @@ from infrafoundry.core.provider import ResourceConfig
 
 from .. import endpoints
 from ._nested_emit import emit_nested_list_yaml
-from .base import BaseService
+from .base import BaseService, raise_on_failed_write
 
 # Alias types that OPNsense maintains internally and that the operator
 # cannot create / edit / delete via the public alias controller. Filtered
@@ -553,11 +553,13 @@ class AliasService(BaseService):
         Returns:
             API response dict (typically ``{"result": "saved", "uuid": ...}``).
         """
-        return self.client.request(
+        response = self.client.request(
             endpoints.ALIAS.add.method,
             endpoints.ALIAS.add.path(),
             data=alias.to_payload(),
         )
+        raise_on_failed_write(response, f"add alias {alias.name!r}")
+        return response
 
     def update(self, uuid: str, alias: AliasConfig) -> dict[str, Any]:
         """Update an existing alias by UUID.
@@ -569,11 +571,13 @@ class AliasService(BaseService):
         Returns:
             API response dict.
         """
-        return self.client.request(
+        response = self.client.request(
             endpoints.ALIAS.update.method,
             endpoints.ALIAS.update.path(uuid=uuid),
             data=alias.to_payload(),
         )
+        raise_on_failed_write(response, f"update alias {alias.name!r}")
+        return response
 
     def delete(self, uuid: str) -> dict[str, Any]:
         """Delete an alias by UUID.
@@ -584,9 +588,11 @@ class AliasService(BaseService):
         Returns:
             API response dict (typically ``{"result": "deleted"}``).
         """
-        return self.client.request(
+        response = self.client.request(
             endpoints.ALIAS.delete.method, endpoints.ALIAS.delete.path(uuid=uuid)
         )
+        raise_on_failed_write(response, f"delete alias {uuid}")
+        return response
 
     def reconfigure(self) -> dict[str, Any]:
         """Apply pending alias changes (commit staged config to running system).
@@ -594,7 +600,9 @@ class AliasService(BaseService):
         Must be called after add/update/delete operations to activate them.
         Response shape per the OpenAPI spec is ``{"status": "ok" | "failed"}``.
         """
-        return self.client.request(endpoints.ALIAS.apply.method, endpoints.ALIAS.apply.path())
+        response = self.client.request(endpoints.ALIAS.apply.method, endpoints.ALIAS.apply.path())
+        raise_on_failed_write(response, "reconfigure aliases")
+        return response
 
     # ------------------------------------------------------------------
     # Diff + apply orchestration

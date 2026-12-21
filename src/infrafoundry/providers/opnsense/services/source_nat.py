@@ -22,7 +22,6 @@ from collections.abc import Iterable
 from typing import Any
 
 from infrafoundry.core.exceptions import (
-    APIError,
     InvalidConfigurationError,
     UnsupportedVersionError,
 )
@@ -74,12 +73,6 @@ class SourceNatService(BaseService):
             endpoints.SOURCE_NAT.apply.method, endpoints.SOURCE_NAT.apply.path()
         )
         raise_on_failed_write(response, "apply outbound NAT")
-        if isinstance(response, dict) and response.get("status") == "failed":
-            raise APIError(
-                "OPNsense rejected apply outbound NAT: status failed",
-                response=str(response),
-                provider="opnsense",
-            )
         return response
 
     def live_general(self, response: Any) -> dict[str, Any]:

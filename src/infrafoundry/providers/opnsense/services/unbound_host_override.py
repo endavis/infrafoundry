@@ -80,7 +80,7 @@ from infrafoundry.core.provider import ResourceConfig
 
 from .. import endpoints
 from ._nested_emit import emit_nested_list_yaml
-from .base import BaseService
+from .base import BaseService, raise_on_failed_write
 
 # Default record type. ``A`` is the most common shape and is also what
 # OPNsense assigns when the operator leaves the ``rr`` field unset in
@@ -497,11 +497,13 @@ class UnboundHostOverrideService(BaseService):
         Returns:
             API response dict (typically ``{"result": "saved", "uuid": ...}``).
         """
-        return self.client.request(
+        response = self.client.request(
             endpoints.UNBOUND_HOST_OVERRIDE.add.method,
             endpoints.UNBOUND_HOST_OVERRIDE.add.path(),
             data=override.to_payload(),
         )
+        raise_on_failed_write(response, f"add unbound host override {override.hostname!r}")
+        return response
 
     def update(self, uuid: str, override: UnboundHostOverrideConfig) -> dict[str, Any]:
         """Update an existing host override by UUID.
@@ -513,11 +515,13 @@ class UnboundHostOverrideService(BaseService):
         Returns:
             API response dict.
         """
-        return self.client.request(
+        response = self.client.request(
             endpoints.UNBOUND_HOST_OVERRIDE.update.method,
             endpoints.UNBOUND_HOST_OVERRIDE.update.path(uuid=uuid),
             data=override.to_payload(),
         )
+        raise_on_failed_write(response, f"update unbound host override {override.hostname!r}")
+        return response
 
     def delete(self, uuid: str) -> dict[str, Any]:
         """Delete a host override by UUID.
@@ -528,10 +532,12 @@ class UnboundHostOverrideService(BaseService):
         Returns:
             API response dict (typically ``{"result": "deleted"}``).
         """
-        return self.client.request(
+        response = self.client.request(
             endpoints.UNBOUND_HOST_OVERRIDE.delete.method,
             endpoints.UNBOUND_HOST_OVERRIDE.delete.path(uuid=uuid),
         )
+        raise_on_failed_write(response, f"delete unbound host override {uuid}")
+        return response
 
     def reconfigure(self) -> dict[str, Any]:
         """Apply pending Unbound changes (commit staged config to running system).
@@ -548,9 +554,11 @@ class UnboundHostOverrideService(BaseService):
             that bypass the manager (e.g., manual operator scripts) can
             still invoke ``reconfigure()`` directly.
         """
-        return self.client.request(
+        response = self.client.request(
             endpoints.UNBOUND_RECONFIGURE.method, endpoints.UNBOUND_RECONFIGURE.path()
         )
+        raise_on_failed_write(response, "reconfigure unbound")
+        return response
 
     # ------------------------------------------------------------------
     # Diff + apply orchestration

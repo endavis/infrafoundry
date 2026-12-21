@@ -200,12 +200,6 @@ class HasyncSettingsService(BaseService):
         ep = endpoints.HASYNC_RECONFIGURE
         response = self.client.request(ep.method, ep.path())
         raise_on_failed_write(response, "reconfigure ha sync")
-        if isinstance(response, dict) and response.get("status") == "failed":
-            raise APIError(
-                "OPNsense core/hasync/reconfigure reported status 'failed'",
-                response=str(sorted(response)),
-                provider="opnsense",
-            )
         return response
 
     def live_hasync(self, response: Any) -> dict[str, Any]:

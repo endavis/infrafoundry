@@ -120,14 +120,19 @@ class BaseService(ABC):  # noqa: B024  # ABC marks the base; no abstract methods
 
 
 def raise_on_failed_write(response: Any, action: str) -> Any:
-    """Raise when an MVC write answered ``{"result": "failed"}`` (#1151).
+    """Raise when an MVC write or reconfigure was rejected (#1151, #2010).
 
     OPNsense rejects a write that fails model validation with HTTP 200 and
     ``{"result": "failed", "validations": {...}}``, so the HTTP layer never
-    sees an error.
+    sees an error. The reconfigure/apply endpoints report failure as
+    ``{"status": "failed"}`` instead. Both shapes are failures here. Every
+    caller passes the reply of an add/set/del/reconfigure/apply or an
+    action-start call; none feeds a status-polling reply (those are read
+    directly, e.g. the firmware status in ``system_firmware``), so
+    ``status == "failed"`` is never a legitimate value for a caller.
 
     Args:
-        response: Decoded response from an add/set/del call.
+        response: Decoded response from an add/set/del/reconfigure call.
         action: What was attempted, for the error message (e.g.
             ``"add static route 192.0.2.0/24"``).
 
@@ -135,12 +140,20 @@ def raise_on_failed_write(response: Any, action: str) -> Any:
         ``response`` unchanged when the write did not fail.
 
     Raises:
-        APIError: If the response's ``result`` is ``"failed"``.
+        APIError: If the response's ``result`` or ``status`` is ``"failed"``.
     """
-    if isinstance(response, dict) and response.get("result") == "failed":
+    if not isinstance(response, dict):
+        return response
+    if response.get("result") == "failed":
         validations = response.get("validations")
         raise APIError(
             f"OPNsense rejected {action}: {validations or 'no validation details'}",
+            response=str(response),
+            provider="opnsense",
+        )
+    if response.get("status") == "failed":
+        raise APIError(
+            f"OPNsense rejected {action}: status failed",
             response=str(response),
             provider="opnsense",
         )

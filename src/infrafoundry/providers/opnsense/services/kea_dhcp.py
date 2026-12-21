@@ -27,7 +27,7 @@ from .. import endpoints
 from ..api_client import KeaClient, OPNsenseClient
 from ._nested_emit import emit_nested_multi_yaml
 from .acmeclient import next_free_handle, slug_handle
-from .base import BaseService
+from .base import BaseService, raise_on_failed_write
 
 logger = logging.getLogger(__name__)
 
@@ -581,7 +581,9 @@ class KeaDHCPService(BaseService):
         Returns:
             API response.
         """
-        return self.kea_client.update_dhcp4_reservation(uuid, reservation_data)
+        response = self.kea_client.update_dhcp4_reservation(uuid, reservation_data)
+        raise_on_failed_write(response, f"update kea dhcpv4 reservation {uuid}")
+        return response
 
     def delete_dhcpv4_reservation(self, uuid: str) -> None:
         """Delete a DHCPv4 reservation by UUID.
@@ -589,7 +591,8 @@ class KeaDHCPService(BaseService):
         Args:
             uuid: Reservation UUID
         """
-        self.kea_client.delete_dhcp4_reservation(uuid)
+        response = self.kea_client.delete_dhcp4_reservation(uuid)
+        raise_on_failed_write(response, f"delete kea dhcpv4 reservation {uuid}")
 
     def delete_all_dhcpv4_reservations(self) -> int:
         """Delete all DHCPv4 reservations.
@@ -654,7 +657,9 @@ class KeaDHCPService(BaseService):
         Returns:
             API response.
         """
-        return self.kea_client.update_dhcp4_subnet(uuid, subnet_data)
+        response = self.kea_client.update_dhcp4_subnet(uuid, subnet_data)
+        raise_on_failed_write(response, f"update kea dhcpv4 subnet {uuid}")
+        return response
 
     def delete_dhcpv4_subnet(self, uuid: str) -> None:
         """Delete a DHCPv4 subnet by UUID.
@@ -662,7 +667,8 @@ class KeaDHCPService(BaseService):
         Args:
             uuid: Subnet UUID
         """
-        self.kea_client.delete_dhcp4_subnet(uuid)
+        response = self.kea_client.delete_dhcp4_subnet(uuid)
+        raise_on_failed_write(response, f"delete kea dhcpv4 subnet {uuid}")
 
     def ensure_dhcpv4_enabled(self, interfaces: list[str]) -> None:
         """Ensure Kea DHCPv4 is enabled with the specified interfaces selected.
@@ -732,7 +738,9 @@ class KeaDHCPService(BaseService):
         Returns:
             API response.
         """
-        return self.kea_client.update_dhcp6_reservation(uuid, reservation_data)
+        response = self.kea_client.update_dhcp6_reservation(uuid, reservation_data)
+        raise_on_failed_write(response, f"update kea dhcpv6 reservation {uuid}")
+        return response
 
     def delete_dhcpv6_reservation(self, uuid: str) -> None:
         """Delete a DHCPv6 reservation by UUID.
@@ -740,7 +748,8 @@ class KeaDHCPService(BaseService):
         Args:
             uuid: Reservation UUID
         """
-        self.kea_client.delete_dhcp6_reservation(uuid)
+        response = self.kea_client.delete_dhcp6_reservation(uuid)
+        raise_on_failed_write(response, f"delete kea dhcpv6 reservation {uuid}")
 
     def delete_all_dhcpv6_reservations(self) -> int:
         """Delete all DHCPv6 reservations.
@@ -797,7 +806,9 @@ class KeaDHCPService(BaseService):
         Returns:
             API response.
         """
-        return self.kea_client.update_dhcp6_subnet(uuid, subnet_data)
+        response = self.kea_client.update_dhcp6_subnet(uuid, subnet_data)
+        raise_on_failed_write(response, f"update kea dhcpv6 subnet {uuid}")
+        return response
 
     def delete_dhcpv6_subnet(self, uuid: str) -> None:
         """Delete a DHCPv6 subnet by UUID.
@@ -805,7 +816,8 @@ class KeaDHCPService(BaseService):
         Args:
             uuid: Subnet UUID
         """
-        self.kea_client.delete_dhcp6_subnet(uuid)
+        response = self.kea_client.delete_dhcp6_subnet(uuid)
+        raise_on_failed_write(response, f"delete kea dhcpv6 subnet {uuid}")
 
     def ensure_dhcpv6_enabled(self, interfaces: list[str]) -> None:
         """Ensure Kea DHCPv6 is enabled with the specified interfaces selected.
@@ -835,7 +847,10 @@ class KeaDHCPService(BaseService):
     # Service Control
     def reconfigure(self) -> None:
         """Reconfigure Kea DHCP service to apply changes."""
-        self.client.request(endpoints.KEA_RECONFIGURE.method, endpoints.KEA_RECONFIGURE.path())
+        response = self.client.request(
+            endpoints.KEA_RECONFIGURE.method, endpoints.KEA_RECONFIGURE.path()
+        )
+        raise_on_failed_write(response, "reconfigure kea")
 
     # Export Operations
     def export_to_yaml(
