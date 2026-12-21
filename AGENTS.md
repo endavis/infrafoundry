@@ -190,6 +190,7 @@ Key commands (`foundry` via `uv run foundry ...`):
 - `state resources` – list tracked infrastructure resources
 - `state backup` – backup state database
 - `state prune --env <name> [--provider <p>]` – delete a stale environment's (or one provider's) rows from the state database
+- `state prune-history --keep-days <n> [--env <name>] [--dry-run]` – delete old history (resources, deployments, events, health results; audit entries only with `--include-audit`) that nothing reads, after a backup
 - `state rename-env --env <old> --to-env <new>` – rename an environment in the state database and its generated directory
 - `state copy-db --to <connection> [--dry-run] [--force]` – copy the state database to another backend (SQLite to PostgreSQL) and verify it
 - `state reconcile --env <name> [--dry-run]` – append an `ACTIVE` row over stale `PLANNED` rows of deployed resources

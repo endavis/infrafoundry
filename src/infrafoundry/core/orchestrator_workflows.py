@@ -1466,7 +1466,11 @@ class RollbackOrchestrator:
         """
         deployment = self.state_manager.get_deployment_by_id(deployment_id)
         if not deployment:
-            raise ValueError(f"Deployment {deployment_id} not found")
+            raise ValueError(
+                f"Deployment {deployment_id} not found. It may have been removed by "
+                "'foundry state prune-history'; 'foundry infra rollback list' shows the "
+                "rollback points that remain."
+            )
 
         if not deployment.rollback_data:
             raise ValueError(f"Deployment {deployment_id} has no rollback data")
