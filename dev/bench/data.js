@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797850118167,
+  "lastUpdate": 1797850712333,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -13380,6 +13380,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.0000067148998517064825",
             "extra": "mean: 115.19342214876878 usec\nrounds: 9075"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7e8c20b35ef53b1116c21672f2a5617a33e3d6f7",
+          "message": "fix: plan, lock and check the commit in infra rollback (merges PR #2032, addresses #2026)\n\n* fix: plan, lock and check the commit in infra rollback\n\ninfra rollback to now follows the infra apply path: it refuses when the\nconfiguration repository is not at the commit recorded for the deployment\nor has uncommitted tracked changes, takes the environment lock, shows the\nplan, asks, re-checks the commit and applies. infra apply records the\nconfiguration commit, a deployment without one needs an interactive\nconfirmation, and a rollback leaves a single apply row that carries the\nrollback metadata.\n\nAddresses #2026\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n* fix: count untracked config files as uncommitted in the rollback commit check\n\nThe configuration loader reads any YAML under the environment directory, so\nan untracked, not ignored file is planned and applied like a committed one.\nRecording the commit and the rollback check now treat such files as\nuncommitted changes through one definition of clean, and the refusal lists\nthe files.\n\nAddresses #2026\n\nBREAKING CHANGE: `infra rollback to` refuses to run unless the configuration\nrepository is checked out, without uncommitted changes, at the commit recorded\nfor the deployment. A deployment without a recorded commit, which is every\ndeployment made before this change, always asks for confirmation, also with\n`--auto-approve`. `RollbackOrchestrator` takes `run_locked` and `read_checkout`\ninstead of `apply_orchestrator` and `get_current_user`.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T10:57:33Z",
+          "tree_id": "59655a65790e4936f9aaead5d65f0b6f54420666",
+          "url": "https://github.com/endavis/infrafoundry/commit/7e8c20b35ef53b1116c21672f2a5617a33e3d6f7"
+        },
+        "date": 1797850711226,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 63.359153587606905,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00019954399636084626",
+            "extra": "mean: 15.783039124998677 msec\nrounds: 64"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 9058.25904650486,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00003442986848459647",
+            "extra": "mean: 110.3964895313798 usec\nrounds: 10651"
           }
         ]
       }
