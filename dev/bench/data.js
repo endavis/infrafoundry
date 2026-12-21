@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797857178690,
+  "lastUpdate": 1797857557667,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -13684,6 +13684,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.0000111449779032206",
             "extra": "mean: 98.23467534567622 usec\nrounds: 11138"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ea9ed9c8485516ab3c47a869c6176e47eef4fdad",
+          "message": "fix: report a confirmed openwrt apply as applied when the connection drops (merges PR #2062, addresses #2038)\n\nAfter `uci confirm` succeeded the playbook destroys its rpcd session, and that\ntask ignored a failure but not a lost connection. A lost connection there made\nthe run fail although the device had kept the change, so the change was not\nrecorded as applied.\n\nMeasured with the installed Ansible 2.22 against an unreachable documentation\naddress: without `ignore_unreachable` an unreachable task does not run the\nrescue (the host is dropped and the run exits 4), so the issue's rollback\nmessage was not reproducible for that task; the failure report and the missing\n\"applied\" record were. With `ignore_unreachable` the host stays in the play and\nlater tasks see `unreachable: true` in the registered result.\n\nChanges:\n- destroy-session ignores a lost connection, since the change is confirmed.\n- confirm ignores a lost connection too, then records `infrafoundry_confirmed`\n  when it got through, and otherwise fails with a distinct \"result unknown\"\n  message that is not the rollback marker and is not reported as confirmed.\n- The rescue reports the rollback marker only when the device did not\n  confirm, and a failure after a confirm says the device kept the change.\n- The result parser no longer counts a lost connection in the apply,\n  destroy-session and remove-helper steps as a failure, because the playbook\n  runs them with `ignore_unreachable` and checks the outcome itself. The apply\n  step has the same problem when a management address change drops the\n  connection.\n\nAddresses #2038\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T12:51:36Z",
+          "tree_id": "74a478582e9b47f59829b3a88dfc894b8ffb8ff8",
+          "url": "https://github.com/endavis/infrafoundry/commit/ea9ed9c8485516ab3c47a869c6176e47eef4fdad"
+        },
+        "date": 1797857556399,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 54.48111699294006,
+            "unit": "iter/sec",
+            "range": "stddev: 0.001016550200802085",
+            "extra": "mean: 18.354983436363558 msec\nrounds: 55"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 8602.854336683118,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00000765412927648828",
+            "extra": "mean: 116.24048959377778 usec\nrounds: 8985"
           }
         ]
       }
