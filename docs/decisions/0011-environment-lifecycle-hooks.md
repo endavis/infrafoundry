@@ -74,7 +74,7 @@ hooks:
    - `INFRAFOUNDRY_PROVIDER` - provider name
    - Custom env vars from hook config
 
-3. **Secret template resolution:** `{{ secrets.xxx }}` in env values resolved via SecretManager
+3. **Secret template resolution:** `{{ secrets.xxx }}` in env values resolved as a dotted path into the environment's `secrets.yaml` (fails the hook when missing; #2047)
 
 4. **Error handling:**
    - Non-zero exit or timeout = failure

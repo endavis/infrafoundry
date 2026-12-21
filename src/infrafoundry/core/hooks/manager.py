@@ -15,6 +15,7 @@ from infrafoundry.core.hooks.models import HookConfig, HookResult, HooksConfig
 from infrafoundry.core.secrets.secret_manager import SecretManager
 
 if TYPE_CHECKING:
+    from infrafoundry.core.config.models import EnvironmentConfig
     from infrafoundry.core.events import EventManager
 
 
@@ -32,6 +33,13 @@ class HookExecutionError(Exception):
         self.result = result
 
 
+class HookSecretError(Exception):
+    """Raised when a ``{{ secrets.<path> }}`` template in a hook's ``env`` cannot be resolved.
+
+    The message names the ``env`` key, the template and the path, never a secret value.
+    """
+
+
 class HookManager(PathBasedManager):
     """Manages execution of lifecycle hooks.
 
@@ -39,7 +47,8 @@ class HookManager(PathBasedManager):
     infrastructure operations. The manager handles:
     - Script path resolution relative to environment directory
     - Environment variable injection (INFRAFOUNDRY_*, custom vars)
-    - Secret template resolution ({{ secrets.xxx }})
+    - Secret template resolution ({{ secrets.a.b }}, a dotted path into the environment's
+      ``secrets.yaml``, as event handlers resolve it); an unresolved template fails the hook
     - Timeout enforcement
     - stdout/stderr capture and logging
     """
@@ -52,6 +61,7 @@ class HookManager(PathBasedManager):
         config_base_dir: Path,
         secret_manager_factory: Callable[[str], SecretManager],
         event_manager: EventManager | None = None,
+        env_config_loader: Callable[[str], EnvironmentConfig] | None = None,
     ) -> None:
         """Initialize hook manager.
 
@@ -59,11 +69,15 @@ class HookManager(PathBasedManager):
             config_base_dir: Base directory for configuration (contains envs/)
             secret_manager_factory: Factory function to create SecretManager for an environment
             event_manager: Optional event manager for emitting hook lifecycle events
+            env_config_loader: Loads an environment's config with its decrypted ``secrets.yaml``;
+                resolves ``{{ secrets.a.b }}`` templates. Without it only the deprecated
+                ``<file>.yaml`` lookup is available.
         """
         super().__init__()
         self.config_base_dir = config_base_dir
         self._secret_manager_factory = secret_manager_factory
         self._event_manager = event_manager
+        self._env_config_loader = env_config_loader
 
     def execute_environment_hooks(
         self,
@@ -240,15 +254,27 @@ class HookManager(PathBasedManager):
                 error_message=f"Script not executable: {script_path}",
             )
 
-        # Prepare environment variables
-        env = self._prepare_environment(
-            hook=hook,
-            env_name=env_name,
-            stage=stage,
-            working_dir=working_dir,
-            resource_name=resource_name,
-            provider_name=provider_name,
-        )
+        # Prepare environment variables; an unresolved secret template fails the hook
+        try:
+            env = self._prepare_environment(
+                hook=hook,
+                env_name=env_name,
+                stage=stage,
+                working_dir=working_dir,
+                resource_name=resource_name,
+                provider_name=provider_name,
+            )
+        except HookSecretError as exc:
+            return HookResult(
+                script=hook.script,
+                success=False,
+                exit_code=-1,
+                stdout="",
+                stderr="",
+                duration_seconds=0.0,
+                timed_out=False,
+                error_message=str(exc),
+            )
 
         # Build event data for hook lifecycle events
         hook_event_data: dict[str, Any] = {
@@ -375,6 +401,9 @@ class HookManager(PathBasedManager):
 
         Returns:
             Complete environment variable dictionary
+
+        Raises:
+            HookSecretError: If a secret template in the hook's ``env`` does not resolve
         """
         # Start with current environment
         env = os.environ.copy()
@@ -391,45 +420,114 @@ class HookManager(PathBasedManager):
             env["INFRAFOUNDRY_PROVIDER"] = provider_name
 
         # Resolve custom environment variables with secret templates
+        templated = {k: v for k, v in hook.env.items() if self.SECRET_PATTERN.search(v)}
+        env_config = self._load_env_config(templated, env_name) if templated else None
         for key, value in hook.env.items():
-            resolved_value = self._resolve_secret_templates(value, env_name)
-            env[key] = resolved_value
+            if key in templated:
+                env[key] = self._resolve_secret_templates(value, env_name, key, env_config)
+            else:
+                env[key] = value
 
         return env
 
-    def _resolve_secret_templates(self, value: str, env_name: str) -> str:
-        """Resolve {{ secrets.xxx }} templates in a value.
+    def _load_env_config(
+        self, templated: dict[str, str], env_name: str
+    ) -> EnvironmentConfig | None:
+        """Load the environment config holding the decrypted ``secrets.yaml``.
 
         Args:
-            value: String that may contain secret templates
-            env_name: Environment name for secret lookup
+            templated: The ``env`` entries that hold secret templates (never empty)
+            env_name: Environment name
 
         Returns:
-            Value with secrets resolved, or original value if no templates
+            The config, or None when no loader was given (only the deprecated lookup runs)
+
+        Raises:
+            HookSecretError: If the environment cannot be loaded; the message has no value
         """
-        if "{{" not in value:
-            return value
+        if self._env_config_loader is None:
+            return None
+        key, value = next(iter(templated.items()))
+        match = self.SECRET_PATTERN.search(value)
+        label = match.group(0) if match else "{{ secrets... }}"
+        try:
+            return self._env_config_loader(env_name)
+        except Exception as exc:
+            raise HookSecretError(
+                f"env '{key}': '{label}': cannot load environment '{env_name}' "
+                f"({type(exc).__name__})"
+            ) from None
+
+    def _resolve_secret_templates(
+        self, value: str, env_name: str, key: str, env_config: EnvironmentConfig | None
+    ) -> str:
+        """Resolve ``{{ secrets.a.b }}`` templates in a value.
+
+        ``a.b`` is a dotted path into the environment's ``secrets.yaml``, the same lookup
+        event handlers use. A path missing there falls back, with a deprecation warning, to
+        key ``b`` in the legacy file ``a.yaml`` of the secrets directory.
+
+        Args:
+            value: String that holds secret templates
+            env_name: Environment name for secret lookup
+            key: The ``env`` key the value belongs to, for error messages
+            env_config: The environment config with decrypted secrets, if a loader was given
+
+        Returns:
+            Value with every template replaced
+
+        Raises:
+            HookSecretError: If a path resolves nowhere; the message never has a value
+        """
+        from infrafoundry.secrets.environment import SecretRefLookup
+
+        lookup = SecretRefLookup(env_config) if env_config is not None else None
 
         def replace_secret(match: re.Match[str]) -> str:
             secret_path = match.group(1)
-            try:
-                secret_manager = self._secret_manager_factory(env_name)
-                # Split path into file and key
-                # e.g., "tailscale.api_key" -> "tailscale.yaml", "api_key"
-                parts = secret_path.split(".", 1)
-                if len(parts) == 1:
-                    # Just a filename, return the whole file as string (unlikely use case)
-                    self._log_warning(f"Secret path '{secret_path}' has no key, returning empty")
-                    return ""
+            if lookup is not None:
+                try:
+                    return lookup.lookup(secret_path)
+                except KeyError:
+                    pass
+            legacy = self._legacy_secret(secret_path, env_name)
+            if legacy is not None:
+                self._log_warning(
+                    f"Hook env '{key}': '{match.group(0)}' resolved from the legacy "
+                    f"'{secret_path.split('.', 1)[0]}.yaml' secrets file; this lookup is "
+                    "deprecated, move the value into the environment's secrets.yaml"
+                )
+                return legacy
+            raise HookSecretError(
+                f"env '{key}': '{match.group(0)}': secret path '{secret_path}' is not "
+                f"present in env '{env_name}' secrets"
+            )
 
-                filename = f"{parts[0]}.yaml"
-                key = parts[1]
-                return str(secret_manager.get_secret(filename, key))
-            except (FileNotFoundError, KeyError) as e:
-                self._log_warning(f"Secret '{secret_path}' not found: {e}")
-                return ""
+        try:
+            return self.SECRET_PATTERN.sub(replace_secret, value)
+        finally:
+            if lookup is not None:
+                lookup.close()
 
-        return self.SECRET_PATTERN.sub(replace_secret, value)
+    def _legacy_secret(self, secret_path: str, env_name: str) -> str | None:
+        """Look ``a.b`` up as key ``b`` in the legacy ``a.yaml`` secrets file (deprecated).
+
+        Args:
+            secret_path: Dotted path from the template
+            env_name: Environment name
+
+        Returns:
+            The value as a string, or None when the file or key is missing or unreadable
+        """
+        parts = secret_path.split(".", 1)
+        if len(parts) == 1:
+            return None
+        try:
+            secret_manager = self._secret_manager_factory(env_name)
+            return str(secret_manager.get_secret(f"{parts[0]}.yaml", parts[1]))
+        except Exception:
+            # Missing file, missing key or decrypt failure: the caller reports the path only
+            return None
 
     def cleanup(self) -> None:
         """Clean up resources (required by BaseManager)."""

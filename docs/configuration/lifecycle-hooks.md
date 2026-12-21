@@ -143,6 +143,14 @@ that cannot be loaded, fails the handler with an error naming the `env` key and 
 value; `continue_on_error` decides whether the run aborts. The script never receives the literal
 template text or an empty string in its place.
 
+Hooks (the `hooks:` entries above) resolve `{{ secrets.a.b }}` the same way. A path that is not in
+`secrets.yaml`, or an environment that cannot be loaded, fails the hook with an error naming the
+`env` key and the path, never a value, and the script does not run. `continue_on_error` on the hook
+decides whether the operation stops, as for any failed hook. Older setups kept the value in a file
+`envs/{env}/secrets/<file>.yaml` (`{{ secrets.<file>.<key> }}`). That lookup still works as a
+fallback when `secrets.yaml` has no such path (`secrets.yaml` wins), logs a deprecation warning and
+will be removed; move the value into `secrets.yaml`.
+
 `secret://` is an alternative for a whole value (`secret://sops/<path>` reads the same
 secrets with `/` in place of `.`). An `env` value that is a whole `secret://` URI is resolved when the handler runs:
 
@@ -365,7 +373,7 @@ chmod +x envs/prod/scripts/*.sh
 
 - **Symptom:** Hook not running. **Fix:** Verify script path is relative to environment directory, script is executable, and hook is defined for the correct lifecycle stage.
 
-- **Symptom:** Secret not resolved. **Fix:** Check secret file exists at `envs/{env}/secrets/{file}.yaml` and key path is correct. Missing secrets become empty strings with a warning.
+- **Symptom:** Secret not resolved. **Fix:** Check the dotted path exists in the environment's `secrets.yaml`. A hook whose secret does not resolve fails (it no longer runs with an empty value); the error names the `env` key and the path.
 
 - **Symptom:** Script times out. **Fix:** Increase `timeout` value or optimize script. Default is 300 seconds, maximum is 14400 (4 hours).
 
