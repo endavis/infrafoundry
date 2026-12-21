@@ -93,6 +93,10 @@ class LiveInterfaceAssignment:
             ``track6-prefix-id``).
         macaddr: Effective MAC address.
         mtu: Configured MTU (0 if unset).
+        enabled: Whether the interface is enabled. ``config.xml`` marks an enabled
+            interface with an ``enable`` element and a disabled one by leaving it
+            out. ``None`` when the row carries no ``config`` node and no ``enable``
+            flag, so the live value is unknown (#2042).
     """
 
     identifier: str
@@ -103,6 +107,7 @@ class LiveInterfaceAssignment:
     ipv6: dict[str, Any]
     macaddr: str
     mtu: int
+    enabled: bool | None = None
 
     @property
     def diff_key(self) -> str:
@@ -229,6 +234,8 @@ class Diff:
             manager's ``plan`` when ``--connect-address`` is given.
         cutover_family: The address family the cutover changes, ``"ipv4"`` or
             ``"ipv6"`` (#1908); set together with ``cutover``.
+        warnings: Plan warnings, for example an interface whose live enabled flag
+            cannot be read (#2042).
     """
 
     adds: list[InterfaceAssignmentConfig] = field(default_factory=list)
@@ -243,6 +250,7 @@ class Diff:
 
     cutover: tuple[LiveInterfaceAssignment, InterfaceAssignmentConfig] | None = None
     cutover_family: str = "ipv4"
+    warnings: list[str] = field(default_factory=list)
 
     @property
     def is_empty(self) -> bool:
@@ -519,9 +527,8 @@ def _parse_live_to_config(
         live: Live assignment row from ``interfacesInfo``.
         lock: Forwarded onto the projected typed config (the live
             dict carries no lock metadata).
-        enabled: Forwarded onto the projected typed config (the live
-            dict has no per-row enabled flag at this level — that
-            information lives in ``<interfaces>`` XML).
+        enabled: Forwarded onto the projected typed config (an override; the
+            live row's own flag is on ``live.enabled``).
 
     Returns:
         Typed ``InterfaceAssignmentConfig`` with the same identity
@@ -704,7 +711,8 @@ def _needs_update(have: LiveInterfaceAssignment, want: InterfaceAssignmentConfig
     """Return ``True`` if a live assignment differs enough from desired to setItem.
 
     Compares typed-vs-typed values on the fields the controller can write.
-    Device and description are always compared. ``spoof_mac`` is compared only
+    Device, description and the enabled flag are compared; an unknown live enabled
+    flag (``have.enabled is None``) is not compared (#2042). ``spoof_mac`` is compared only
     when the config sets it, and a stack only when the config manages it
     (``ipv4_type``/``ipv6_type`` is not ``None``): an unmanaged stack keeps
     whatever the box has, so its live mode is never projected and cannot raise.
@@ -722,6 +730,9 @@ def _needs_update(have: LiveInterfaceAssignment, want: InterfaceAssignmentConfig
             add support explicitly).
     """
     if have.device != want.device or have.description != want.description:
+        return True
+
+    if have.enabled is not None and have.enabled != want.enabled:
         return True
 
     if want.spoof_mac is not None and _project_live_spoof_mac(have) != want.spoof_mac:
@@ -745,6 +756,8 @@ def _address_only_family(
 ) -> Literal["ipv4", "ipv6"] | None:
     """Return the family whose static address is the only thing the update changes."""
     if live.device != want.device or live.description != want.description:
+        return None
+    if live.enabled is not None and live.enabled != want.enabled:
         return None
     if want.spoof_mac is not None and _project_live_spoof_mac(live) != want.spoof_mac:
         return None
@@ -775,7 +788,7 @@ def is_address_only_change(live: LiveInterfaceAssignment, want: InterfaceAssignm
         want: Desired-state config.
 
     Returns:
-        ``True`` when device, description and a set spoof MAC match, every
+        ``True`` when device, description, the enabled flag and a set spoof MAC match, every
         managed stack but one matches, and that one is static on both sides with
         a different address or prefix (IPv4 or IPv6).
 
@@ -925,6 +938,7 @@ def compute_diff(
     deletes: list[LiveInterfaceAssignment] = []
     unmanaged: list[LiveInterfaceAssignment] = []
     locked: list[tuple[InterfaceAssignmentConfig, LiveInterfaceAssignment | None]] = []
+    warnings: list[str] = []
 
     for key, want in desired_by_key.items():
         have = current_by_key.get(key)
@@ -933,7 +947,14 @@ def compute_diff(
             continue
         if have is None:
             adds.append(want)
-        elif _needs_update(have, want):
+            continue
+        if have.enabled is None:
+            warnings.append(
+                f"interface_assignment '{key}': the enabled flag is not readable from the "
+                f"firewall, so 'enabled: {str(want.enabled).lower()}' is not compared; "
+                "check it in the web interface."
+            )
+        if _needs_update(have, want):
             updates.append((have, want))
 
     if not add_only:
@@ -956,7 +977,14 @@ def compute_diff(
                     continue
             deletes.append(have)
 
-    return Diff(adds=adds, updates=updates, deletes=deletes, locked=locked, unmanaged=unmanaged)
+    return Diff(
+        adds=adds,
+        updates=updates,
+        deletes=deletes,
+        locked=locked,
+        unmanaged=unmanaged,
+        warnings=warnings,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1002,6 +1030,41 @@ def find_lockout_conflicts(diff: Diff, current: list[LiveInterfaceAssignment]) -
                 f"to '{existing_holder}'. Refusing to apply."
             )
 
+    return msgs
+
+
+def find_disable_lockouts(diff: Diff, connect_addresses: set[str]) -> list[str]:
+    """Return messages for updates that disable the interface the run connects through.
+
+    Disabling an interface takes its address down, so an interface whose live static
+    address is one this run reaches the firewall at must not be disabled (#2042).
+
+    Args:
+        diff: Pending diff from ``compute_diff``.
+        connect_addresses: Addresses this run reaches the firewall at.
+
+    Returns:
+        One message per update that disables such an interface; empty otherwise.
+
+    Raises:
+        ValueError: If a live stack the check reads has an unmapped mode.
+    """
+    msgs: list[str] = []
+    for live, want in diff.updates:
+        if want.enabled or live.enabled is False:
+            continue
+        v4 = _project_live_ipv4(live)
+        v6 = _project_live_ipv6(live)
+        carried = [
+            address
+            for kind, address in ((v4[0], v4[1]), (v6[0], v6[1]))
+            if kind == "static" and any(_same_ip(address, a) for a in connect_addresses)
+        ]
+        if carried:
+            msgs.append(
+                f"update {want.name!r}: 'enabled: false' would disable the interface that "
+                f"carries the address this run connects through ({carried[0]}). Refusing to apply."
+            )
     return msgs
 
 
@@ -1241,7 +1304,7 @@ class InterfaceAssignmentService(BaseService):
                 "config": {
                     "device": entry.device,
                     "description": entry.description,
-                    "enabled": True,
+                    "enabled": entry.enabled is not False,
                     **_export_stack_blocks(entry),
                 },
             }
@@ -1423,6 +1486,12 @@ def _row_to_live_assignment(row: dict[str, Any]) -> LiveInterfaceAssignment:
     except (TypeError, ValueError):
         mtu = 0
 
+    # config.xml marks an enabled interface with an ``enable`` element; a disabled one
+    # has none. Without a config node the flag is unknown.
+    enabled: bool | None = None
+    if isinstance(config_node, dict) and config_node:
+        enabled = _config_flag_set(config_node.get("enable"))
+
     return LiveInterfaceAssignment(
         identifier=identifier,
         device=device,
@@ -1432,7 +1501,15 @@ def _row_to_live_assignment(row: dict[str, Any]) -> LiveInterfaceAssignment:
         ipv6=ipv6,
         macaddr=macaddr,
         mtu=mtu,
+        enabled=enabled,
     )
+
+
+def _config_flag_set(value: Any) -> bool:
+    """Return ``True`` when a ``config.xml`` flag element holds an enabled value."""
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ("1", "true", "yes", "on")
 
 
 #: Names the merge accepts from ``searchItem``; other ``<interfaces>`` children
@@ -1470,6 +1547,7 @@ def _search_row_to_live_assignment(row: dict[str, Any]) -> LiveInterfaceAssignme
         ipv6=ipv6,
         macaddr="",
         mtu=0,
+        enabled=_config_flag_set(row["enable"]) if "enable" in row else None,
     )
 
 

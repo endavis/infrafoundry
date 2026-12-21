@@ -39,6 +39,7 @@ from infrafoundry.providers.opnsense.services.interface_assignment import (
     _row_to_live_assignment,
     _search_row_to_live_assignment,
     compute_diff,
+    find_disable_lockouts,
     find_lockout_conflicts,
     interface_assignment_configs_from_resources,
     is_address_only_change,
@@ -1286,8 +1287,13 @@ def _info_row(
     config: dict[str, Any] | None = None,
     description: str = "x",
     device: str = "em0",
+    enabled: bool = True,
 ) -> dict[str, Any]:
-    """An ``interfacesInfo`` row in the real shape: runtime CIDR lists plus ``config``."""
+    """An ``interfacesInfo`` row in the real shape: runtime CIDR lists plus ``config``.
+
+    The ``config`` node carries ``enable`` for an enabled interface and leaves it out
+    for a disabled one, as ``config.xml`` does.
+    """
     row: dict[str, Any] = {
         "identifier": identifier,
         "device": device,
@@ -1302,7 +1308,7 @@ def _info_row(
         "mtu": "1500",
     }
     if config is not None:
-        row["config"] = config
+        row["config"] = {"enable": "1", **config} if enabled else dict(config)
     return row
 
 
@@ -1787,3 +1793,81 @@ def test_cutover_note_text() -> None:
         "lan: 192.0.2.1/24 -> 198.51.100.1/24 last (management address cutover)"
     )
     assert Diff().cutover_note is None
+
+
+# ---------------------------------------------------------------------------
+# The enabled flag is compared (#2042)
+# ---------------------------------------------------------------------------
+
+
+class TestEnabledFlag:
+    def test_interfaces_info_enable_element_means_enabled(self) -> None:
+        empty = {**_info_row(), "config": {}}
+        assert _row_to_live_assignment(empty).enabled is None  # an empty node says nothing
+        assert _row_to_live_assignment(_info_row(config={"ipaddr": "dhcp"})).enabled is True
+        row = _info_row(config={"ipaddr": "dhcp"}, enabled=False)
+        assert _row_to_live_assignment(row).enabled is False
+
+    def test_row_without_config_node_is_unknown(self) -> None:
+        assert _row_to_live_assignment(_info_row(config=None)).enabled is None
+
+    def test_search_row_carries_enable(self) -> None:
+        row = {"name": "opt1", "device": "em0", "enable": False}
+        assert _search_row_to_live_assignment(row).enabled is False
+        assert _search_row_to_live_assignment({**row, "enable": True}).enabled is True
+        assert _search_row_to_live_assignment({"name": "opt1"}).enabled is None
+
+    def test_enabled_change_alone_is_an_update(self) -> None:
+        live = _live("opt1", "em0")
+        live_on = LiveInterfaceAssignment(**{**live.__dict__, "enabled": True})
+        want = _cfg("opt1", enabled=False)
+        diff = compute_diff([want], [live_on])
+        assert diff.updates == [(live_on, want)]
+        assert compute_diff([_cfg("opt1")], [live_on]).is_empty
+
+    def test_hand_disabled_interface_is_reported(self) -> None:
+        live = _row_to_live_assignment(_info_row(config={"ipaddr": "dhcp"}, enabled=False))
+        want = _cfg("opt1", ipv4_type="dhcp", ipv6_type=None, enabled=True)
+        assert compute_diff([want], [live]).updates == [(live, want)]
+
+    def test_unknown_live_value_plans_no_diff_and_warns(self) -> None:
+        live = _live("opt1", "em0")
+        assert live.enabled is None
+        diff = compute_diff([_cfg("opt1", enabled=False)], [live])
+        assert diff.is_empty
+        assert len(diff.warnings) == 1
+        assert "'opt1'" in diff.warnings[0]
+        assert "not readable" in diff.warnings[0]
+
+    def test_enabled_change_is_not_an_address_only_update(self) -> None:
+        live = LiveInterfaceAssignment(**{**_static_live("opt1").__dict__, "enabled": True})
+        assert is_address_only_change(live, _static_cfg("opt1")) is True
+        assert is_address_only_change(live, _static_cfg("opt1", enabled=False)) is False
+
+    def test_enabled_false_is_sent_on_update(self) -> None:
+        assert _cfg("opt1", enabled=False).to_payload(for_update=True)["assign"]["enable"] is False
+
+    def test_export_keeps_a_disabled_interface_disabled(self) -> None:
+        client = MagicMock()
+        client.request.return_value = {
+            "rows": [_info_row(config={"ipaddr": "dhcp"}, enabled=False)]
+        }
+        parsed = yaml.safe_load(InterfaceAssignmentService(client).export_to_yaml())
+        assert parsed["opnsense"]["interfaces"]["assignments"][0]["config"]["enabled"] is False
+
+
+class TestDisableLockout:
+    def _diff(self, enabled: bool = True, address: str = "192.0.2.1") -> Diff:
+        live = LiveInterfaceAssignment(**{**_static_live("lan", address).__dict__, "enabled": True})
+        return Diff(updates=[(live, _static_cfg("lan", address, enabled=enabled))])
+
+    def test_disabling_the_connect_interface_is_refused(self) -> None:
+        msgs = find_disable_lockouts(self._diff(enabled=False), {"192.0.2.1"})
+        assert len(msgs) == 1
+        assert "'lan'" in msgs[0]
+
+    def test_disabling_another_interface_is_allowed(self) -> None:
+        assert find_disable_lockouts(self._diff(enabled=False), {"192.0.2.99"}) == []
+
+    def test_enabling_is_allowed(self) -> None:
+        assert find_disable_lockouts(self._diff(enabled=True), {"192.0.2.1"}) == []

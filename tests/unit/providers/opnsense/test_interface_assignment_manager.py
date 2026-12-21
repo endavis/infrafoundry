@@ -15,6 +15,7 @@ Coverage:
 
 from __future__ import annotations
 
+import dataclasses
 import socket
 from pathlib import Path
 from typing import Any
@@ -254,6 +255,7 @@ def _static_opt1_client() -> MagicMock:
                         "ipv4": [{"ipaddr": "192.0.2.1/24"}],
                         "ipv6": [{"ipaddr": "2001:db8::1/64"}],
                         "config": {
+                            "enable": "1",
                             "ipaddr": "192.0.2.1",
                             "subnet": "24",
                             "ipaddrv6": "idassoc6",
@@ -1231,3 +1233,43 @@ class TestApplyCutoverIpv6:
                 )
         assert OLD6 in str(excinfo.value)
         assert NEW6 in str(excinfo.value)
+
+
+class TestDisableLockoutGuard:
+    """Disabling the interface that carries the connect address is refused (#2042)."""
+
+    @staticmethod
+    def _diff(enabled: bool) -> Diff:
+        live = dataclasses.replace(_mgmt_live(), enabled=True)
+        return Diff(updates=[(live, dataclasses.replace(_mgmt_cfg(address=OLD), enabled=enabled))])
+
+    def test_plan_refuses_disabling_the_connect_interface(
+        self, tmp_path: Path, provider_settings: dict[str, Any]
+    ) -> None:
+        provider_settings["api_url"] = f"https://{OLD}"
+        service_mock = _make_service_mock(diff=self._diff(enabled=False))
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = service_mock
+            with pytest.raises(RuntimeError, match="would disable the interface"):
+                InterfaceAssignmentManager(tmp_path).plan("test-env", [_resource("lan")])
+
+    def test_apply_refuses_before_writing(
+        self, tmp_path: Path, provider_settings: dict[str, Any], ssh_env: None
+    ) -> None:
+        provider_settings["api_url"] = f"https://{OLD}"
+        service_mock = _make_service_mock(diff=self._diff(enabled=False))
+        with patch(SERVICE_PATH) as svc_cls, patch(INSTALLER_PATH):
+            svc_cls.from_environment.return_value = service_mock
+            with pytest.raises(RuntimeError, match="would disable the interface"):
+                InterfaceAssignmentManager(tmp_path).apply("test-env", [_resource("lan")])
+        service_mock.apply_diff.assert_not_called()
+
+    def test_plan_allows_disabling_an_unrelated_interface(
+        self, tmp_path: Path, provider_settings: dict[str, Any]
+    ) -> None:
+        provider_settings["api_url"] = "https://192.0.2.200"
+        service_mock = _make_service_mock(diff=self._diff(enabled=False))
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = service_mock
+            diff = InterfaceAssignmentManager(tmp_path).plan("test-env", [_resource("lan")])
+        assert len(diff.updates) == 1
