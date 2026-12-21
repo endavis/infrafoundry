@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797849057986,
+  "lastUpdate": 1797849523597,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -13304,6 +13304,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00000920267345217032",
             "extra": "mean: 161.77218119160793 usec\nrounds: 6529"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4dae27fc36d3a68f37b9a5528c2c86b6060d7741",
+          "message": "fix: report a failed drift check instead of no drift (merges PR #2030, addresses #2011)\n\n* fix: report a failed drift check instead of no drift\n\ndrift detect printed the success line and exited 0 when a provider's\ncheck failed or the provider was not registered. List those providers\nas not checked, skip the success line and exit 1; an offline transient\ninstance keeps exiting 0.\n\ndrift remediate no longer auto-applies when any provider could not be\nchecked, and applies only the providers that drifted. DRIFT_CHECK_COMPLETED\nnow carries a not_checked list.\n\nAddresses #2011\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n* fix: treat a failed plan as an unchecked drift result and keep remediation add-only\n\nA failed plan was read as no drift by the direct runners, the Terraform\nand Pulumi parsers and, through them, the drift detector. Each now\nreports parsed=False with the reason, and the detector enforces it for\nevery runner whenever the plan did not succeed. A plan skipped on\npurpose stays a success.\n\ndrift remediate now applies add-only, matching the add-only plan its\nthresholds were counted from, so pending deletes on direct-API\nproviders do not run past max_to_destroy.\n\nAddresses #2011\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T10:37:36Z",
+          "tree_id": "98547a24f36a39ebf6d1c865d1dec31d30113a5a",
+          "url": "https://github.com/endavis/infrafoundry/commit/4dae27fc36d3a68f37b9a5528c2c86b6060d7741"
+        },
+        "date": 1797849522197,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 84.48779722525686,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00008856716746114031",
+            "extra": "mean: 11.83602878571746 msec\nrounds: 84"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12714.061968866583,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000009328292112069132",
+            "extra": "mean: 78.65306952638258 usec\nrounds: 14081"
           }
         ]
       }
