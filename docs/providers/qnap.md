@@ -170,8 +170,8 @@ A wrong VLAN or LACP change can cut the connection you manage the switch over, a
 1. delete the management VLAN;
 2. with `protected_ports` set, drop a protected port from the management VLAN or flip its Tagged flag (checked for ports that are live members);
 3. without `protected_ports`, remove any live member of the management VLAN or flip its Tagged flag;
-4. put a protected physical port into a LACP group;
-5. delete a LACP group whose interface is protected, or remove members from it;
+4. put a protected physical port into a LACP group (without `protected_ports`: a live member port of the management VLAN);
+5. delete a LACP group whose interface is protected, or remove members from it (without `protected_ports`: a LACP group that the management VLAN lists as `lagN`);
 6. shut down a watched port;
 7. change the `speed`, `duplex` or `fec` of a watched port;
 8. change the `mtu` of any port, because the MTU looks switch-wide (unverified);

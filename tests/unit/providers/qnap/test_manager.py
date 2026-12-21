@@ -175,6 +175,20 @@ def test_protected_ports_resolve_lag_tokens(
     assert any("removes members of LACP group 1" in r for r in plan.refusals)
 
 
+def test_lag_of_management_vlan_ports_is_refused_without_protected_ports(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    fake = FakeQnapConfig()
+    fake.add_lag(1, [5, 6])
+    fake.vlans[1][9] = True  # the management VLAN lists lag1
+    shrink = [lag("up", group=1, mode="lacp", members=[5])]
+    plan = _mgr(fake, monkeypatch, tmp_path).plan("test", shrink)
+    assert any("removes members of LACP group 1" in r for r in plan.refusals)
+    plan = _mgr(fake, monkeypatch, tmp_path, allow_lockout_risk=True).plan("test", shrink)
+    assert not plan.refusals
+    assert any("removes members of LACP group 1" in w for w in plan.warnings)
+
+
 # -- apply
 
 
@@ -235,7 +249,7 @@ def test_lag_members_keep_the_live_element_type(
 ) -> None:
     fake = FakeQnapConfig(member_as_str=False)
     fake.add_lag(2, [7, 8])
-    mgr = _mgr(fake, monkeypatch, tmp_path)
+    mgr = _mgr(fake, monkeypatch, tmp_path, protected_ports=(1,))
     plan = mgr.plan("test", [lag("new", group=1, mode="lacp", members=[5, 6])])
     assert mgr.apply("test", plan).success
     [(_, _, body)] = fake.writes()
@@ -340,7 +354,7 @@ def test_a_reread_that_differs_fails_and_names_the_object(
 def test_a_lag_reread_that_differs_fails(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     fake = FakeQnapConfig()
     fake.ignore_writes = {("POST", "lacp/group")}
-    mgr = _mgr(fake, monkeypatch, tmp_path)
+    mgr = _mgr(fake, monkeypatch, tmp_path, protected_ports=(1,))
     result = mgr.apply("test", mgr.plan("test", [lag("up", group=1, mode="lacp", members=[5])]))
     assert "lacp.group 'up'" in (result.error or "")
 

@@ -4,7 +4,9 @@ The switch's API cannot say which port carries the operator's management traffic
 checks work from the management VLAN and an operator-declared list of protected ports. A
 plan that could cut the connection is refused (fail closed). ``allow_lockout_risk`` turns
 the refusals about the management VLAN and protected ports into warnings; deleting a LACP
-group that a remaining VLAN still lists is never overridable.
+group that a remaining VLAN still lists is never overridable. LACP changes are checked
+against the same ports: without ``protected_ports`` the management VLAN's members (a ``lagN``
+among them guards that LAG) stand in for them.
 
 Port settings are checked against the *watched* ports: ``protected_ports`` (a ``lagN``
 expands to its members) or, without it, the members of the management VLAN. Shutting a
@@ -119,20 +121,35 @@ def check_lockout(
                 f"protected port {name(port)} is not a member of the management VLAN {mgmt_vlan}"
             )
 
+    # The ports whose LACP membership matters: protected_ports, else the management VLAN's
+    # live members (a LAG interface among them guards the LAG, as watched_ports does).
+    guarded = set(protected) if protected else set(live_mgmt or ())
+    in_vlan = f"in the management VLAN {mgmt_vlan}"
+    iface_why = "is protected" if protected else f"is {in_vlan}"
+    lag_why = "is protected" if protected else f"carries the management VLAN {mgmt_vlan}"
+    # Without protected_ports every member counts, also ports nobody manages the switch over.
+    hint = (
+        ""
+        if protected
+        else " (set protected_ports to the ports that carry the management traffic to "
+        "allow changes to the others)"
+    )
+
     for group, members in end_lags.items():
         before = set(live_lags.get(group, ()))
         for port in sorted(set(members) - before):
-            if port in protected:
-                risks.append(f"the plan puts protected port {port} into LACP group {group}")
+            if port in guarded:
+                kind = "protected port" if protected else "management VLAN port"
+                risks.append(f"the plan puts {kind} {port} into LACP group {group}{hint}")
 
     for group, before_members in live_lags.items():
         interface = start_index + group
-        if interface not in protected:
+        if interface not in guarded:
             continue
         if group not in end_lags:
-            risks.append(f"the plan deletes LACP group {group}, whose interface is protected")
+            risks.append(f"the plan deletes LACP group {group}, whose interface {iface_why}{hint}")
         elif not set(before_members) <= set(end_lags[group]):
-            risks.append(f"the plan removes members of LACP group {group}, which is protected")
+            risks.append(f"the plan removes members of LACP group {group}, which {lag_why}{hint}")
 
     for group in sorted(set(live_lags) - set(end_lags)):
         interface = start_index + group
