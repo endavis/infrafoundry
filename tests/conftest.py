@@ -252,6 +252,7 @@ def mock_config() -> dict[str, Any]:
         resource.name = f"web-0{i + 1}"
         resource.config = {"cores": 2, "memory": 4096}
         resource.hooks = None  # No lifecycle hooks configured
+        resource.package_variables = {}  # a bare Mock would crash the offline validation
         resources.append(resource)
 
     return {"environment": environment, "resources": resources}

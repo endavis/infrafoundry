@@ -23,7 +23,7 @@ Split validation into an offline part, run on plan, and a live part, kept in doc
 
 - **Contract:** an optional, runtime-checkable `ValidatesOffline` protocol in `core/protocols.py` with `validate_offline(resources, reference_resources, env_config, report)`. It must make no network or subprocess calls and checks a subset of `validate_references`. `ProviderBase` does not change, and each provider's `validate_references` calls its offline part, so doctor runs the same checks.
 - **Where it runs:** `PlanOrchestrator.plan` runs one pass over the provider batches after the provider and resource filters and the policy check, and before any hook, state write or runner call. `apply` inherits it through `plan`.
-- **Result:** warnings are printed and the plan continues. Errors raise `ConfigValidationError` (IF-VALIDATION-007), mark the deployment FAILED and emit `PLAN_FAILED`. A validator that crashes becomes a warning, so a validator bug cannot block deploys.
+- **Result:** warnings are printed and the plan continues. Errors raise `ConfigValidationError` (IF-VALIDATION-007), mark the deployment FAILED and emit `PLAN_FAILED`. A validator that crashes becomes an error (#2012), because a validation that did not run has not shown the configuration valid. The same holds in `infra doctor`: a crashed connectivity or reference validation fails the provider and the command exits 1. Exception text is scrubbed of credentials before it is stored or printed.
 - **Doctor-only:** `validate_connectivity`, every live reference check and the host SSH probe. OPNsense endpoint support is not repeated, because its runner's plan already checks it.
 
 ## Rationale
@@ -38,6 +38,7 @@ Alternatives rejected:
 
 - Issue #1433: run provider validation as part of infra plan
 - Issue #1435: wire Kubernetes validation into doctor and plan
+- Issue #2012: a crashing validator fails doctor and blocks plan instead of passing silently
 - Issue #1133: validate references against resources outside a filter
 
 ## Related Documentation

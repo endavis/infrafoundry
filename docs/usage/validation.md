@@ -77,6 +77,8 @@ foundry infra doctor --env dev --provider opnsense   # only OPNsense; repeat -P 
 foundry infra doctor --env dev --verbose
 ```
 
+A validation that crashes (an unexpected exception in a provider's connectivity or reference check) is reported as an error naming the exception, fails that provider and makes `infra doctor` exit 1. Credentials in the exception text are masked.
+
 ## Jumphost Preflight
 
 A package that sets `jumphost` runs its blueprint scripts on that host, and the scripts SSH to the package's VMs with the jumphost's own ssh-agent. If the agent holds no key, or not the one the VMs accept, the apply only fails minutes later, after terraform has created the VMs. `infra doctor` checks the jumphost first, once per jumphost, in a single SSH session opened the same way the script handler opens it:
@@ -144,7 +146,7 @@ Any `✗` makes doctor exit 1. Only references and paths are shown, never secret
 - **Errors** print the report and stop the plan with [IF-VALIDATION-007](../reference/errors.md#if-validation-007-configuration-validation-failed). The deployment is marked failed and no change set is computed. `apply` stops before it changes anything.
 - `-P`, `-r` and `-p` are honoured: only the selected resources are checked, and references still resolve against all of the provider's resources.
 - `--dry-run` runs the check too, so a dry run shows the errors a real plan would hit.
-- A validator that crashes adds a warning naming the provider, and the plan continues.
+- A validator that crashes adds an error naming the provider and the exception, and the plan stops: a check that did not run has not shown the configuration valid. Credentials in the exception text, such as URL userinfo, are masked.
 
 Checks that need the network stay in `infra doctor`. Rollback and destroy do not run this pass.
 
