@@ -19,6 +19,7 @@ from typing import Any, Protocol, cast, override
 from rich.console import Console
 from rich.markup import escape
 
+from infrafoundry.core.approved_plan import with_fingerprint
 from infrafoundry.core.provider import ProviderBase, ResourceConfig
 from infrafoundry.core.result_types import (
     ApplyResult,
@@ -39,6 +40,8 @@ class _Plan(Protocol):
 
     refusals: list[str]
     warnings: list[str]
+    add_links: dict[int, int | None]
+    add_addresses: dict[str, dict[int, str]]
 
     @property
     def has_changes(self) -> bool:
@@ -239,11 +242,15 @@ class ProxmoxCorosyncRunner(BaseRunner):
             self.console.print(f"  [dim]proxmox_corosync: {escape(line)}[/dim]")
         for warning in plan.warnings:
             self.console.print(f"  [yellow]proxmox_corosync: {escape(warning)}[/yellow]")
-        return PlanResult(
-            success=True,
-            has_changes=plan.has_changes,
-            changes_summary=" | ".join(lines) if plan.has_changes else "No changes",
-            output=json.dumps(plan.counts),
+        return with_fingerprint(
+            PlanResult(
+                success=True,
+                has_changes=plan.has_changes,
+                changes_summary=" | ".join(lines) if plan.has_changes else "No changes",
+                output=json.dumps(plan.counts),
+            ),
+            kwargs.get("plan_key"),
+            lambda: {"links": plan.add_links, "addresses": plan.add_addresses},
         )
 
     def parse_plan_for_drift(self, plan_result: PlanResult) -> DriftInfo:

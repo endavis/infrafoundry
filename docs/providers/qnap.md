@@ -202,7 +202,7 @@ The *watched* ports for refusals 6 and 7 are `protected_ports` (a `lagN` entry s
 
 ## Apply and Destroy
 
-`infra apply` plans against the switch, then runs the steps in order and stops at the first error. A failure names the step, the switch's error code and the steps that already ran. `infra destroy` deletes the VLANs and LACP groups you declare that exist on the switch, with the same lock-out checks on the end state; it never deletes VLAN 1, `absent: true` entries or undeclared objects.
+`infra apply` plans against the switch, then runs the steps in order and stops at the first error. When you answered the question, the plan is made again just before the writes and compared with the approved one; a different plan stops the run before the first write (see [What was approved is applied](../usage/cli-reference.md#what-was-approved-is-applied)). A failure names the step, the switch's error code and the steps that already ran. `infra destroy` deletes the VLANs and LACP groups you declare that exist on the switch, with the same lock-out checks on the end state; it never deletes VLAN 1, `absent: true` entries or undeclared objects.
 
 ## Drift Detection
 

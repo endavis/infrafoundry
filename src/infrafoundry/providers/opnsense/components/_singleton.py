@@ -121,6 +121,10 @@ class SingletonDiff:
             one for a plugin that is not installed yet, #790). Defaults to none.
         deltas: The changed fields of the update, for the plan details (#2080). A
             secret field is passed without values. ``None`` lists the update without fields.
+        approved_values: The unredacted desired values of the update, for the plan's
+            fingerprint only (#2083). A singleton whose update map shows secrets redacted
+            passes them here, so a changed secret still changes the fingerprint. Never
+            printed, logged or part of the ``repr``.
     """
 
     def __init__(
@@ -130,14 +134,20 @@ class SingletonDiff:
         warnings: list[str] | None = None,
         *,
         deltas: list[Delta] | None = None,
+        approved_values: Any = None,
     ) -> None:
         """Initialize the singleton diff."""
+        self.approved_values: Any = approved_values
         self.deltas: list[Delta] | None = deltas
         self.warnings: list[str] = list(warnings) if warnings else []
         self.adds: list[dict[str, Any]] = list(adds) if adds else []
         self.updates: list[dict[str, Any]] = [update] if update is not None else []
         self.deletes: list[Any] = []
         self.locked: list[Any] = []
+
+    def __repr__(self) -> str:
+        """Show the counts only: the entries and ``approved_values`` can hold secrets."""
+        return f"SingletonDiff(adds={len(self.adds)}, updates={len(self.updates)})"
 
     @property
     def is_empty(self) -> bool:

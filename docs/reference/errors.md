@@ -198,6 +198,17 @@ InfraFoundry uses structured error codes to help you quickly identify and resolv
 
 ---
 
+### IF-RUNNER-005: Plan Changed Since Approval
+
+**Cause:** `infra apply` or `infra rollback to` showed a plan and you approved it, but just before a provider was applied the plan was no longer the same: a device was changed elsewhere (for example in its web interface), or the configuration files were edited while the question waited. (A saved Terraform plan whose state moved is refused by Terraform itself and reported as IF-RUNNER-003 with a hint.) The run stopped before that provider's first write. Providers applied earlier in the same run stay applied.
+
+**Solutions:**
+1. Run the command again to see the new plan and answer the question again
+2. If you did not make the change, find out who did before applying
+3. With `--auto-approve` nothing was shown, so this check does not run
+
+---
+
 ## State Errors (IF-STATE)
 
 ### IF-STATE-001: State Operation Failed

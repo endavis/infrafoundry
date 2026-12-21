@@ -66,6 +66,7 @@ import httpx
 from rich.console import Console
 from rich.markup import escape
 
+from infrafoundry.core.approved_plan import plan_fingerprint, sorted_material
 from infrafoundry.core.exceptions import ConnectionError as InfraConnectionError
 from infrafoundry.core.exceptions import TimeoutError as InfraTimeoutError
 from infrafoundry.core.exceptions import UnsupportedVersionError
@@ -781,6 +782,8 @@ class OPNsenseDirectRunner(BaseRunner):
         summary_parts: list[str] = []
         counts = {"create": 0, "update": 0, "delete": 0}
         label = self._label(provider)
+        plan_key: bytes | None = kwargs.get("plan_key")
+        material: list[dict[str, Any]] = []
 
         for type_name, manager_cls, typed_resources in selected:
             if type_name in deferred:
@@ -813,6 +816,15 @@ class OPNsenseDirectRunner(BaseRunner):
             self.console.print(f"  [dim]{label}: {type_summary}[/dim]")
             self._print_changes(type_name, diff, verbose=verbose)
             self._print_warnings(getattr(diff, "warnings", None), label)
+            if plan_key is not None:
+                try:
+                    material.append(self._diff_material(type_name, diff))
+                except TypeError as exc:
+                    logger.exception("opnsense_direct %s plan cannot be fingerprinted", type_name)
+                    return PlanResult(
+                        success=False,
+                        error=f"{type_name}: the plan cannot be fingerprinted ({exc})",
+                    )
 
             if not diff.is_empty:
                 any_changes = True
@@ -821,14 +833,52 @@ class OPNsenseDirectRunner(BaseRunner):
 
         if not summary_parts:
             self.console.print(f"  [dim]{label}: no direct-API resources to plan[/dim]")
-            return PlanResult(success=True, has_changes=False, changes_summary="No changes")
+            result = PlanResult(success=True, has_changes=False, changes_summary="No changes")
+        else:
+            result = PlanResult(
+                success=True,
+                has_changes=any_changes,
+                changes_summary=" | ".join(summary_parts),
+                output=json.dumps(counts),
+            )
+        if plan_key is not None:
+            result["fingerprint"] = plan_fingerprint(
+                plan_key,
+                {"add_only": add_only, "deferred": sorted(deferred), "types": material},
+            )
+        return result
 
-        return PlanResult(
-            success=True,
-            has_changes=any_changes,
-            changes_summary=" | ".join(summary_parts),
-            output=json.dumps(counts),
-        )
+    @staticmethod
+    def _diff_material(type_name: str, diff: Any) -> dict[str, Any]:
+        """Return what one component's diff would write, for the plan's fingerprint (#2083).
+
+        The adds, updates and deletes (each in a stable order), the printed changes with the
+        changed field names and old values, the cutover note and ``approved_values``, the
+        unredacted desired values of a singleton whose diff shows them redacted. Raw live rows
+        are left out (a dataclass field named ``raw``): they carry counters and status that
+        change on their own.
+
+        Raises:
+            TypeError: If an entry holds a type with no stable form.
+        """
+
+        def entries(name: str) -> list[Any]:
+            value = getattr(diff, name, None)
+            return sorted_material(value) if isinstance(value, list | tuple) else []
+
+        changes: list[Any] = []
+        if not (getattr(diff, "read_only", False) or diff.is_empty):
+            changes = sorted_material(describe(diff, type_name))
+        cutover_note = getattr(diff, "cutover_note", None)
+        return {
+            "type": type_name,
+            "adds": entries("adds"),
+            "updates": entries("updates"),
+            "deletes": entries("deletes"),
+            "changes": changes,
+            "cutover_note": cutover_note if isinstance(cutover_note, str) else None,
+            "approved_values": getattr(diff, "approved_values", None),
+        }
 
     def parse_plan_for_drift(self, plan_result: PlanResult) -> DriftInfo:
         """Count the changes of a plan run add-only, from its structured output (#2029).

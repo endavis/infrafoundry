@@ -195,6 +195,7 @@ class TestErrorCatalog:
         assert "IF-RUNNER-002" in ERROR_CATALOG  # AnsibleError
         assert "IF-RUNNER-003" in ERROR_CATALOG  # DeploymentError
         assert "IF-RUNNER-004" in ERROR_CATALOG  # RollbackError
+        assert "IF-RUNNER-005" in ERROR_CATALOG  # PlanChangedError
 
     def test_state_error_codes_exist(self) -> None:
         """Verify state error codes exist."""
@@ -257,6 +258,12 @@ class TestGetErrorCode:
         """Test DeploymentError maps to IF-RUNNER-003, not the Terraform code."""
         exc = DeploymentError("opnsense_direct apply failed")
         assert get_error_code(exc) == "IF-RUNNER-003"
+
+    def test_plan_changed_error(self) -> None:
+        """PlanChangedError has its own code, not the generic deployment one (#2083)."""
+        from infrafoundry.core.exceptions import PlanChangedError
+
+        assert get_error_code(PlanChangedError("changed")) == "IF-RUNNER-005"
 
     def test_state_error(self) -> None:
         """Test StateError maps correctly."""

@@ -1,6 +1,8 @@
 """Refactored configuration manager - coordinates between loaders."""
 
 import copy
+import hashlib
+import hmac
 import os
 import threading
 import warnings
@@ -71,6 +73,32 @@ def _dir_fingerprint(directory: Path) -> tuple[Any, ...]:
             )
     except OSError:
         return ()
+
+
+#: Directory names a configuration digest never descends into.
+_DIGEST_SKIPPED_DIRS = frozenset({".git", "__pycache__"})
+#: Dotfiles a configuration digest still reads: they change what a load decrypts.
+_DIGEST_KEPT_DOTFILES = frozenset({".sops.yaml"})
+
+
+def _digest_skips(name: str) -> bool:
+    """Whether a file name is an editor swap, backup or lock file, or a hidden file."""
+    if name in _DIGEST_KEPT_DOTFILES:
+        return False
+    return (
+        name.startswith(".") or name.endswith("~") or (name.startswith("#") and name.endswith("#"))
+    )
+
+
+def _digest_files(root: Path, *, recursive: bool) -> list[Path]:
+    """List the files a digest covers under *root*, sorted, never following a linked directory."""
+    found: list[Path] = []
+    for directory, dirs, names in os.walk(root, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if d not in _DIGEST_SKIPPED_DIRS)
+        found.extend(Path(directory) / n for n in sorted(names) if not _digest_skips(n))
+        if not recursive:
+            break
+    return found
 
 
 class ConfigManager(PathBasedManager):
@@ -641,6 +669,39 @@ class ConfigManager(PathBasedManager):
             if mine:
                 result[event_name] = mine
         return result
+
+    def config_digest(self, env_name: str, key: bytes) -> str:
+        """Return a keyed digest of the files an apply of *env_name* reads (#2083).
+
+        Covers ``envs/<env>`` recursively, the top-level files of ``envs/`` and the blueprints
+        directory, by path and content. Saving a file with the same content is not a change;
+        an edit, an added file or a removed file is. Editor swap, backup and lock files,
+        hidden files (``.sops.yaml`` excepted), ``.git`` and ``__pycache__`` are left out. A
+        file that cannot be read counts as unreadable, so it differs from a readable one.
+
+        Args:
+            env_name: Environment name.
+            key: Per-run key; the digest reveals nothing about the content.
+
+        Returns:
+            A hexadecimal HMAC-SHA256.
+        """
+        digest = hmac.new(key, digestmod=hashlib.sha256)
+        scopes = (
+            ("env", self.base_dir / env_name, True),
+            ("base", self.base_dir, False),
+            ("blueprints", self._blueprint_resolver.blueprints_dir, True),
+        )
+        for label, root, recursive in scopes:
+            digest.update(f"[{label}]\0".encode())
+            for path in _digest_files(root, recursive=recursive):
+                digest.update(path.relative_to(root).as_posix().encode() + b"\0")
+                try:
+                    content = hashlib.sha256(path.read_bytes()).digest()
+                except OSError:
+                    content = b"unreadable"
+                digest.update(content + b"\0")
+        return digest.hexdigest()
 
     def list_environments(self) -> list[str]:
         """List all available environments.

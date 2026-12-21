@@ -28,6 +28,7 @@ from typing import Any, Protocol, cast, override
 from rich.console import Console
 from rich.markup import escape
 
+from infrafoundry.core.approved_plan import sorted_material, with_fingerprint
 from infrafoundry.core.managed_set import ManagedResources, ReleasedResource
 from infrafoundry.core.provider import ProviderBase, ResourceConfig
 from infrafoundry.core.provider_instances import split_provider_id
@@ -452,7 +453,7 @@ class OpenWrtAnsibleRunner(BaseRunner):
         if not self._supports(provider):
             return PlanResult(success=True, has_changes=False, changes_summary="No changes")
         try:
-            _run_files, result, error, resources = self._check_pass(provider, kwargs, "plan")
+            run, result, error, resources = self._check_pass(provider, kwargs, "plan")
         except Exception as exc:
             logger.exception("openwrt_ansible plan failed")
             return PlanResult(success=False, error=str(exc))
@@ -479,12 +480,36 @@ class OpenWrtAnsibleRunner(BaseRunner):
             counts["update"] = counts.get("update", 0) + tailscale_changes
             lines = [*lines, *(ln for ln in tailscale_lines if "up to date" not in ln)]
         has_changes = result.has_changes or tailscale_changes > 0
-        return PlanResult(
-            success=True,
-            has_changes=has_changes,
-            changes_summary=" | ".join(lines) if has_changes else "No changes",
-            output=json.dumps(counts),
+        return with_fingerprint(
+            PlanResult(
+                success=True,
+                has_changes=has_changes,
+                changes_summary=" | ".join(lines) if has_changes else "No changes",
+                output=json.dumps(counts),
+            ),
+            kwargs.get("plan_key"),
+            lambda: self._plan_material(run, result, tailscale_lines, tailscale_changes),
         )
+
+    @staticmethod
+    def _plan_material(
+        run: Any, result: Any, tailscale_lines: list[str], tailscale_changes: int
+    ) -> dict[str, Any]:
+        """Return what the apply would write: the rendered playbook and the check pass (#2083).
+
+        Raises:
+            OSError: If the rendered playbook cannot be read.
+        """
+        playbook = (run.ansible_dir / run.playbook).read_text(encoding="utf-8")
+        return {
+            "playbook": playbook,
+            "counts": dict(result.counts),
+            "changed": sorted(getattr(result, "changed", [])),
+            "details": sorted(getattr(result, "details", [])),
+            "diffs": getattr(result, "diffs", {}),
+            "released": sorted_material(result.released),
+            "tailscale": {"lines": sorted(tailscale_lines), "changes": tailscale_changes},
+        }
 
     def parse_plan_for_drift(self, plan_result: PlanResult) -> DriftInfo:
         """Count the changes of a plan run add-only, from its structured output.

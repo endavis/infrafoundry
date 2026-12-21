@@ -56,7 +56,11 @@ class MonitSettingsManager(BaseComponentManager):
         """Compute the singleton diff for the declared fields; secrets are redacted."""
         del add_only
         _, _, desired, changed, deltas = self._drift(env_name, resources, provider_name)
-        return SingletonDiff(redacted(desired) if changed else None, deltas=deltas)
+        return SingletonDiff(
+            redacted(desired) if changed else None,
+            deltas=deltas,
+            approved_values=desired if changed else None,
+        )
 
     def apply(
         self,

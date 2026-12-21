@@ -13,6 +13,7 @@ from typing import IO, Any, cast, override
 from rich.console import Console
 from rich.markup import escape
 
+from infrafoundry.core.approved_plan import plan_fingerprint
 from infrafoundry.core.backend_keys import read_recorded_backend
 from infrafoundry.core.exceptions import (
     EmptyTerraformStateError,
@@ -48,6 +49,14 @@ logger = logging.getLogger(__name__)
 _PLAN_LINE_RE = re.compile(
     r"Plan: (?:(\d+) to import, )?(\d+) to add, (\d+) to change, (\d+) to destroy"
 )
+# Terraform's refusal of a saved plan whose state moved since (#2083).
+_STALE_PLAN_MARKER = "Saved plan is stale"
+_STALE_PLAN_HINT = (
+    "Nothing was applied by Terraform: the state changed after the plan was shown. "
+    "Run the command again to see the new plan."
+)
+# Actions of a plan entry that write nothing; they stay out of a plan's fingerprint.
+_UNCHANGED_ACTIONS: tuple[list[str], ...] = ([], ["no-op"], ["read"])
 # Per-resource header lines of a plan that delete or replace a resource (#1771).
 # Deposed-object lines (``# addr (deposed object ...) will be destroyed``) do not match.
 _PLANNED_DELETE_RE = re.compile(
@@ -302,6 +311,14 @@ class TerraformRunner(BaseRunner):
                 - env_name: Environment name used in remediation messages
                 - managed_resources: The environment's managed rows by type. An empty
                   Terraform state while they are recorded refuses the run (#2028)
+                - plan_key: Per-run key (#2083). With it the result carries a
+                  ``fingerprint`` of what an apply would change.
+                - plan_out: File to save the plan to (#2083). Needs ``plan_key``. The result
+                  carries it as ``plan_file`` for ``apply(plan_file=...)``.
+                - strict_outputs: Resolve ``outputs.<provider>.<output>`` references as an
+                  apply does, failing when one cannot be read (#2083). Without it the plan
+                  of a provider with such references is not saved: its values may be
+                  placeholders.
 
         Returns:
             Plan result
@@ -317,6 +334,9 @@ class TerraformRunner(BaseRunner):
                 report_orphans=bool(kwargs.get("report_orphans", False)),
                 env_name=kwargs.get("env_name"),
                 managed_resources=kwargs.get("managed_resources"),
+                plan_key=kwargs.get("plan_key"),
+                plan_out=kwargs.get("plan_out"),
+                strict_outputs=bool(kwargs.get("strict_outputs", False)),
             ),
         )
         if result.get("success") and not result.get("skipped"):
@@ -375,7 +395,10 @@ class TerraformRunner(BaseRunner):
             **kwargs: Options including target_resources, parallelism and
                 resource_names (every resource being applied, used to map
                 prefixed terraform addresses back to their names) and
-                managed_resources (the environment's managed rows by type)
+                managed_resources (the environment's managed rows by type) and plan_file
+                (a plan saved by :meth:`plan`, #2083: it is applied as it is, so no target,
+                replacement or state check is built again; Terraform refuses it when its
+                state changed since)
 
         Returns:
             Apply result, with ``resource_outcomes`` and, for managed rows the apply
@@ -395,6 +418,7 @@ class TerraformRunner(BaseRunner):
                 resource_names=kwargs.get("resource_names"),
                 env_name=kwargs.get("env_name"),
                 managed_resources=managed_resources,
+                plan_file=kwargs.get("plan_file"),
             ),
         )
         if result.get("success") and managed_resources and not target_resources:
@@ -534,6 +558,10 @@ class TerraformRunner(BaseRunner):
         report_orphans: bool = False,
         env_name: str | None = None,
         managed_resources: Mapping[str, list[ResourceConfig]] | None = None,
+        plan_key: bytes | None = None,
+        plan_out: str | None = None,
+        strict_outputs: bool = False,
+        plan_file: str | None = None,
     ) -> BaseResult:
         """Run Terraform command for a provider.
 
@@ -576,6 +604,11 @@ class TerraformRunner(BaseRunner):
                 type. When Terraform's state holds no resources while a managed row's
                 resource block is declared, the run raises
                 :class:`EmptyTerraformStateError` (#2028).
+            plan_key: Plan only. Per-run key; the result gets a ``fingerprint`` (#2083).
+            plan_out: Plan only. Save the plan to this file (needs ``plan_key``).
+            strict_outputs: Plan only. Resolve output references as an apply does.
+            plan_file: Apply only. Apply this saved plan and nothing else: the state checks,
+                targets and SDN replacements were settled when it was made.
 
         Raises:
             EmptyTerraformStateError: Terraform's state is empty but the state database
@@ -587,8 +620,10 @@ class TerraformRunner(BaseRunner):
         """
         tf_dir = provider.terraform_dir
 
+        saved = plan_file is not None and command == "apply"
+
         # Load credentials and set environment variables
-        env = self._prepare_environment(provider, command)
+        env = self._prepare_environment(provider, command, strict_outputs=strict_outputs)
 
         # Initialize if needed
         init_result = self.initialize(tf_dir)
@@ -614,7 +649,7 @@ class TerraformRunner(BaseRunner):
         extra_targets: list[str] = []
         replacements: list[str] = []
         in_state: list[str] = []
-        if command in {"plan", "apply"}:
+        if command in {"plan", "apply"} and not saved:
             state_known = True
             try:
                 in_state = self.state_list(tf_dir, strict=True)
@@ -634,7 +669,7 @@ class TerraformRunner(BaseRunner):
 
         # Add -target flags for resource filtering
         resolved_targets: list[str] | None = None
-        if target_resources:
+        if target_resources and not saved:
             targets = self._resolve_terraform_targets(tf_dir, target_resources, command=command)
             resolved_targets = list(targets)
             if command == "destroy":
@@ -659,7 +694,7 @@ class TerraformRunner(BaseRunner):
                     f"[yellow]Warning: No terraform resources matched filter: "
                     f"{target_resources} — skipping[/yellow]"
                 )
-                return {
+                skipped: dict[str, Any] = {
                     "exit_code": 0,
                     "success": True,
                     "skipped": True,
@@ -667,13 +702,16 @@ class TerraformRunner(BaseRunner):
                     "error": "",
                     "resource_outcomes": [],
                 }
+                if command == "plan" and plan_key is not None:
+                    skipped["fingerprint"] = plan_fingerprint(plan_key, "skipped")
+                return cast(BaseResult, skipped)
             for target in targets:
                 cmd.extend(["-target", target])
 
         if command in {"plan", "apply"} and in_state:
             self._report_guest_address_changes(provider, tf_dir, env)
 
-        if report_orphans and command in {"plan", "apply"} and not target_resources:
+        if report_orphans and command in {"plan", "apply"} and not target_resources and not saved:
             self._check_orphans(
                 provider.name,
                 tf_dir,
@@ -690,6 +728,10 @@ class TerraformRunner(BaseRunner):
         use_json = command in {"apply", "destroy"}
         if use_json:
             cmd.append("-json")
+        if saved and plan_file is not None:
+            cmd.append(plan_file)  # the positional argument comes last
+        if command == "plan" and plan_out is not None and plan_key is not None:
+            cmd.append(f"-out={plan_out}")
 
         if command == "plan":
             # Plan: capture stdout/stderr for drift parsing
@@ -701,12 +743,22 @@ class TerraformRunner(BaseRunner):
                 text=True,
                 env=env,
             )
-            return {
+            plan_result: dict[str, Any] = {
                 "exit_code": result.returncode,
                 "success": result.returncode == 0,
                 "output": result.stdout or "",
                 "error": result.stderr or "",
             }
+            if plan_key is not None and result.returncode == 0:
+                self._add_fingerprint(
+                    plan_result,
+                    provider=provider,
+                    key=plan_key,
+                    plan_out=plan_out,
+                    strict_outputs=strict_outputs,
+                    env=env,
+                )
+            return cast(BaseResult, plan_result)
 
         # Apply/Destroy: capture JSON stdout, stream progress to console
         stdout_lines: list[str] = []
@@ -748,6 +800,8 @@ class TerraformRunner(BaseRunner):
             "stderr": stderr_text,
             "error": self._extract_error_summary(stdout_lines, stderr_text),
         }
+        if saved and process.returncode != 0 and _STALE_PLAN_MARKER in str(response["error"]):
+            response["error"] = f"{response['error']} {_STALE_PLAN_HINT}"
 
         # Parse resource outcomes from JSON output
         outcomes = self._parse_json_output(stdout_lines, tf_dir, resource_names or target_resources)
@@ -1764,8 +1818,110 @@ class TerraformRunner(BaseRunner):
             "raw_output": output,
         }
 
+    @staticmethod
+    def _output_refs(provider: ProviderBase) -> list[str]:
+        """Return the ``outputs.<provider>.<output>`` references a provider's inputs hold."""
+        # A provider plugin that implements the protocol without ProviderBase may lack
+        # the hook, or return something other than a list; it then has no output refs.
+        hook = getattr(provider, "get_terraform_output_refs", None)
+        raw_refs = hook() if callable(hook) else None
+        return (
+            [r for r in raw_refs if isinstance(r, str)]
+            if isinstance(raw_refs, (list, tuple))
+            else []
+        )
+
+    def _add_fingerprint(
+        self,
+        result: dict[str, Any],
+        *,
+        provider: ProviderBase,
+        key: bytes,
+        plan_out: str | None,
+        strict_outputs: bool,
+        env: dict[str, str],
+    ) -> None:
+        """Fingerprint the saved plan into *result*, or turn the result into a failure.
+
+        ``terraform show -json`` holds sensitive values in clear text: its output is read
+        here, hashed with the per-run key and dropped. It is never logged, stored or put in
+        an error.
+
+        Args:
+            result: The plan result to complete.
+            provider: Provider whose Terraform directory holds the plan.
+            key: The per-run key.
+            plan_out: The saved plan file, or None when no file was asked for.
+            strict_outputs: Output references were resolved as an apply does.
+            env: Environment for the command.
+        """
+        if plan_out is None:
+            return
+        shown = subprocess.run(  # tool_path binary, runner-built list argv, no shell
+            [self.tool_path, "show", "-json", plan_out],
+            cwd=provider.terraform_dir,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        fail = f"Could not read the saved plan back (terraform show exit code {shown.returncode})"
+        if shown.returncode != 0:
+            result.update({"success": False, "error": fail})
+            return
+        try:
+            material = self._plan_material(json.loads(shown.stdout))
+            result["fingerprint"] = plan_fingerprint(key, material)
+        except (ValueError, TypeError, AttributeError):
+            result.update({"success": False, "error": fail})
+            return
+        # A plan made with placeholders for unreadable outputs is never applied as it is.
+        if strict_outputs or not self._output_refs(provider):
+            result["plan_file"] = plan_out
+
+    @staticmethod
+    def _plan_material(plan: Any) -> dict[str, Any]:
+        """Pick what a saved plan would write from ``terraform show -json``.
+
+        Leaves out ``before`` (the state, which is the same unless something changed it) and
+        every no-op or read-only entry.
+
+        Raises:
+            AttributeError: If *plan* is not a JSON object.
+        """
+        resources = []
+        for entry in plan.get("resource_changes") or []:
+            change = entry.get("change") or {}
+            if (change.get("actions") or []) in _UNCHANGED_ACTIONS:
+                continue
+            resources.append(
+                {
+                    "address": entry.get("address"),
+                    "actions": change.get("actions"),
+                    "after": change.get("after"),
+                    "after_unknown": change.get("after_unknown"),
+                    "replace_paths": change.get("replace_paths"),
+                    "importing": change.get("importing"),
+                }
+            )
+        resources.sort(key=lambda r: str(r["address"]))
+        outputs = {
+            name: {
+                "actions": change.get("actions"),
+                "after": change.get("after"),
+                "after_unknown": change.get("after_unknown"),
+            }
+            for name, change in (plan.get("output_changes") or {}).items()
+            if (change.get("actions") or []) not in _UNCHANGED_ACTIONS
+        }
+        return {"resources": resources, "outputs": outputs}
+
     def _prepare_environment(
-        self, provider: ProviderBase, command: str | None = None
+        self,
+        provider: ProviderBase,
+        command: str | None = None,
+        *,
+        strict_outputs: bool = False,
     ) -> dict[str, str]:
         """Prepare environment variables for Terraform execution.
 
@@ -1775,11 +1931,12 @@ class TerraformRunner(BaseRunner):
 
         ``outputs.<provider>.<output>`` references are read from the producer's
         Terraform outputs (#1536): strictly for ``apply``, with a placeholder and a
-        warning for any other command.
+        warning for any other command, unless *strict_outputs* asks for the strict read (#2083).
 
         Args:
             provider: Provider instance
             command: The Terraform command about to run, if any
+            strict_outputs: Read output references strictly whatever the command is.
 
         Returns:
             Environment variables dict with TF_VAR_* entries
@@ -1793,22 +1950,14 @@ class TerraformRunner(BaseRunner):
         tf_vars = provider.get_terraform_env_vars()
         env.update(tf_vars)
 
-        # A provider plugin that implements the protocol without ProviderBase may lack
-        # the hook, or return something other than a list; it then has no output refs.
-        hook = getattr(provider, "get_terraform_output_refs", None)
-        raw_refs = hook() if callable(hook) else None
-        refs = (
-            [r for r in raw_refs if isinstance(r, str)]
-            if isinstance(raw_refs, (list, tuple))
-            else []
-        )
+        refs = self._output_refs(provider)
         if refs:
             env.update(
                 resolve_output_refs(
                     refs,
                     tool_path=self.tool_path,
                     terraform_root=provider.terraform_dir.parent,
-                    strict=command == "apply",
+                    strict=command == "apply" or strict_outputs,
                 )
             )
 

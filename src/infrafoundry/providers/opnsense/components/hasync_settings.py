@@ -80,6 +80,7 @@ class HasyncSettingsManager(BaseComponentManager):
             redacted(desired) if changed else None,
             warnings=warnings or None,
             deltas=[make_delta(key, None, None) for key in changed],
+            approved_values=desired if changed else None,
         )
 
     def apply(

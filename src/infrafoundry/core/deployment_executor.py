@@ -2,17 +2,26 @@ import logging
 import os
 import traceback
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, cast
 
 from rich.console import Console
+from rich.markup import escape
 from rich.progress import Progress, SpinnerColumn, TextColumn
+from rich.text import Text
 
+from infrafoundry.core.approved_plan import ApprovedRun
 from infrafoundry.core.config.models import IaCTool
 from infrafoundry.core.events import EventAbortedError, EventManager, EventType
 from infrafoundry.core.events.bus import handler_build_abort
-from infrafoundry.core.exceptions import DeploymentError, InfraFoundryError, ResourceFilterError
+from infrafoundry.core.exceptions import (
+    ApplyDeclinedError,
+    DeploymentError,
+    InfraFoundryError,
+    PlanChangedError,
+    ResourceFilterError,
+)
 from infrafoundry.core.execution_planner import ExecutionPlanner
 from infrafoundry.core.failed_resources import mark_resources_failed
 from infrafoundry.core.guest_address_inputs import (
@@ -20,9 +29,10 @@ from infrafoundry.core.guest_address_inputs import (
     report_guest_address_input_changes,
 )
 from infrafoundry.core.managed_set import ReleasedResource, build_managed_resources
-from infrafoundry.core.protocols import Applyable, StateAware
+from infrafoundry.core.protocols import Applyable, Plannable, StateAware
 from infrafoundry.core.provider import ProviderBase, ResourceConfig, group_by_package_variables
 from infrafoundry.core.reload_ledger import read_owed_reloads, sync_reload_ledger
+from infrafoundry.core.result_types import PlanResult
 from infrafoundry.core.runner_results import raise_on_runner_failure
 from infrafoundry.core.runners import RunnerRegistry
 from infrafoundry.core.runners.base_runner import BaseRunner
@@ -128,6 +138,26 @@ def primary_outcomes(
         if is_primary_outcome(provider, resource_type, outcome):
             primary.append(outcome)
     return primary
+
+
+def planned_delete_names(
+    provider: ProviderBase, resources: list[ResourceConfig], runner_result: Any
+) -> set[str]:
+    """Return the primary resources a plan result deletes or replaces (#1771).
+
+    Args:
+        provider: Provider whose terraform type mapping decides what is primary.
+        resources: Resources the plan covers.
+        runner_result: The runner's plan result, whose ``planned_deletes`` are outcome dicts.
+
+    Returns:
+        The resource names; empty when the plan deletes nothing.
+    """
+    raw = runner_result.get("planned_deletes") if isinstance(runner_result, dict) else None
+    if not isinstance(raw, list) or not raw:
+        return set()
+    outcomes = [ResourceOutcome(**d) for d in raw if isinstance(d, dict)]
+    return {o.resource_name for o in primary_outcomes(provider, resources, outcomes, "delete")}
 
 
 class DeploymentExecutor:
@@ -252,6 +282,7 @@ class DeploymentExecutor:
         add_only: bool = False,
         skip_firmware_update: bool = False,
         before_provider: BeforeProvider | None = None,
+        approval: ApprovedRun | None = None,
     ) -> dict[str, Any]:
         """Apply providers sequentially.
 
@@ -268,9 +299,19 @@ class DeploymentExecutor:
                 YAML asks for is not started (drift remediation, #2029).
             before_provider: Called with the provider id and its resources just before that
                 provider is applied (#2053). Not called for the deferred-resource retry.
+            approval: The approval of a run in which the operator was asked (#2083). Before
+                each provider is applied its direct runners are planned again and compared with
+                what was approved, and a Terraform provider applies its saved plan. Without it
+                nothing is checked and every command is as before.
 
         Returns:
             Dict with apply results per provider
+
+        Raises:
+            PlanChangedError: If *approval* is given and a provider's plan is no longer the
+                approved one before anything was applied by this run.
+            ApplyDeclinedError: If a renewed question after an earlier provider was applied
+                is answered no.
         """
         results = {}
 
@@ -285,6 +326,15 @@ class DeploymentExecutor:
         sorted_providers = self.execution_planner.sort_providers(
             list(resources_by_provider.keys()), reverse=False
         )
+
+        # Providers this loop applies, in order, for the message of a declined renewed question.
+        queue: list[str] = []
+        for name in sorted_providers:
+            if name not in self.providers:
+                continue
+            if filter_set and not any(r.name in filter_set for r in resources_by_provider[name]):
+                continue
+            queue.append(name)
 
         for provider_name in sorted_providers:
             if provider_name not in self.providers:
@@ -306,6 +356,24 @@ class DeploymentExecutor:
             # Set environment for provider to ensure correct output directory
             provider.set_environment(env_name)
 
+            approved_kwargs: dict[str, Any] = {}
+            if approval is not None:
+                plan_files = self._confirm_approved_plan(
+                    approval,
+                    env_name=env_name,
+                    provider_name=provider_name,
+                    provider=provider,
+                    resources=resources,
+                    all_resources=resources_by_provider[provider_name],
+                    not_applied=[n for n in queue if n not in approval.applied],
+                    resource_filter=resource_filter,
+                    add_only=add_only,
+                    skip_firmware_update=skip_firmware_update,
+                )
+                if plan_files:
+                    approved_kwargs["plan_files"] = plan_files
+                approval.run_changed = True
+
             result = self.apply_single_provider(
                 env_name=env_name,
                 deployment_id=deployment_id,
@@ -319,8 +387,11 @@ class DeploymentExecutor:
                 record_package_pending=True,
                 skip_firmware_update=skip_firmware_update,
                 before_provider=before_provider,
+                **approved_kwargs,
             )
             results[provider_name] = result
+            if approval is not None:
+                approval.applied.append(provider_name)
 
         self._emit_aggregate_created(
             env_name, deployment_id, results, resources_by_provider, filter_set, package_filter
@@ -546,6 +617,7 @@ class DeploymentExecutor:
         add_only: bool = False,
         skip_firmware_update: bool = False,
         before_provider: BeforeProvider | None = None,
+        approval: ApprovedRun | None = None,
     ) -> dict[str, Any]:
         """Apply providers in parallel, respecting provider execution order.
 
@@ -567,11 +639,18 @@ class DeploymentExecutor:
                 YAML asks for is not started (drift remediation, #2029).
             before_provider: Called with the provider id and its resources just before that
                 provider is applied (#2053). Not called for the deferred-resource retry.
+            approval: The approval of a run in which the operator was asked (#2083). Before
+                each provider is applied its direct runners are planned again and compared with
+                what was approved, and a Terraform provider applies its saved plan. Without it
+                nothing is checked and every command is as before.
 
         Returns:
             Dict with apply results per provider
 
         Raises:
+            PlanChangedError: As :meth:`apply_serial`; each batch is checked in the calling
+                thread before its providers start.
+            ApplyDeclinedError: As :meth:`apply_serial`.
             DeploymentError: If any provider failed. The batch that was running
                 finishes (its applied resources stay recorded), no later batch
                 starts, and the message names every failed provider.
@@ -624,6 +703,32 @@ class DeploymentExecutor:
                     f"{', '.join(p[0] for p in batch_providers)}[/dim]"
                 )
 
+            # Check the whole batch in this thread before any of its providers starts, so a
+            # difference stops the run, or asks again, before the progress display exists.
+            batch_files: dict[str, dict[str, str]] = {}
+            if approval is not None:
+                for provider_name, resources in batch_providers:
+                    provider = self.providers[provider_name]
+                    provider.set_environment(env_name)
+                    batch_files[provider_name] = self._confirm_approved_plan(
+                        approval,
+                        env_name=env_name,
+                        provider_name=provider_name,
+                        provider=provider,
+                        resources=resources,
+                        all_resources=batch.resources_by_provider.get(provider_name, resources),
+                        not_applied=[
+                            name
+                            for later in batches[batch_idx - 1 :]
+                            for name in later.providers
+                            if name in self.providers and name not in approval.applied
+                        ],
+                        resource_filter=resource_filter,
+                        add_only=add_only,
+                        skip_firmware_update=skip_firmware_update,
+                    )
+                approval.run_changed = True
+
             # Run providers in this batch in parallel
             with ThreadPoolExecutor(max_workers=max_workers) as executor:
                 future_to_provider: dict[Any, str] = {}
@@ -631,6 +736,11 @@ class DeploymentExecutor:
                 for provider_name, resources in batch_providers:
                     provider = self.providers[provider_name]
                     provider.set_environment(env_name)
+                    approved_kwargs: dict[str, Any] = (
+                        {"plan_files": batch_files[provider_name]}
+                        if batch_files.get(provider_name)
+                        else {}
+                    )
 
                     future = executor.submit(
                         self.apply_single_provider,
@@ -646,6 +756,7 @@ class DeploymentExecutor:
                         record_package_pending=True,
                         skip_firmware_update=skip_firmware_update,
                         before_provider=before_provider,
+                        **approved_kwargs,
                     )
                     future_to_provider[future] = provider_name
 
@@ -662,6 +773,8 @@ class DeploymentExecutor:
                         try:
                             result = future.result()
                             results[provider_name] = result
+                            if approval is not None:
+                                approval.applied.append(provider_name)
                             self.console.print(f"[green]✓ {provider_name} completed[/green]")
                         except InfraFoundryError as e:
                             self.console.print(f"[red]✗ {provider_name} failed: {e.message}[/red]")
@@ -724,6 +837,7 @@ class DeploymentExecutor:
         retry_deferred: bool = False,
         skip_firmware_update: bool = False,
         before_provider: BeforeProvider | None = None,
+        plan_files: Mapping[str, str] | None = None,
     ) -> dict[str, Any]:
         """Apply a single provider's resources.
 
@@ -759,6 +873,8 @@ class DeploymentExecutor:
                 YAML asks for is not started (drift remediation, #2029).
             before_provider: Called with the provider name and ``resources`` before anything
                 is tracked or applied (#2053).
+            plan_files: Saved plan file per runner name (#2083). A runner with an entry applies
+                that file as it is, through its ``plan_file`` keyword; the others run as before.
 
         Returns:
             Dict with apply results including terraform outcomes
@@ -860,6 +976,8 @@ class DeploymentExecutor:
                 extra_kwargs["skip_firmware_update"] = True
             if owed_reloads:
                 extra_kwargs["pending_reloads"] = owed_reloads
+            if plan_files and tool_name in plan_files:
+                extra_kwargs["plan_file"] = plan_files[tool_name]
             try:
                 run_result = runner.apply(
                     provider,
@@ -1023,6 +1141,177 @@ class DeploymentExecutor:
                 ]
 
         return runner_results
+
+    def _confirm_approved_plan(
+        self,
+        approval: ApprovedRun,
+        *,
+        env_name: str,
+        provider_name: str,
+        provider: ProviderBase,
+        resources: list[ResourceConfig],
+        all_resources: list[ResourceConfig],
+        not_applied: list[str],
+        resource_filter: list[str] | None,
+        add_only: bool,
+        skip_firmware_update: bool,
+    ) -> dict[str, str]:
+        """Check one provider's plan against what was approved, just before it is applied (#2083).
+
+        Each runner that kept a fingerprint is planned again, read-only, and compared. A
+        Terraform runner whose approved plan was saved applies that file as it is while nothing
+        of this run has been applied yet: Terraform itself refuses it if its state moved.
+
+        A difference stops the run before the provider's first write while nothing was applied
+        by this run. Once an earlier provider was applied the difference may come from that
+        apply, so the new plan is shown and the operator is asked again; providers already
+        applied stay applied.
+
+        Args:
+            approval: The approval of this run.
+            env_name: Environment name.
+            provider_name: Provider about to be applied.
+            provider: Its provider instance, with the environment set.
+            resources: The resources the apply covers.
+            all_resources: All the provider's resources, which a filtered plan generates with.
+            not_applied: Providers of this run not applied yet, this one first.
+            resource_filter: Resource names the run is limited to.
+            add_only: Deletes are suppressed.
+            skip_firmware_update: Forwarded to the runners.
+
+        Returns:
+            The saved plan file to apply, by runner name; empty for a runner that has none.
+
+        Raises:
+            PlanChangedError: The plan differs and nothing was applied by this run yet, or the
+                configuration changed while a question waited.
+            ApplyDeclinedError: The renewed question was answered no.
+            DeploymentError: A runner's plan failed; nothing was written.
+        """
+        approved = approval.remembered(provider_name)
+        if not approved:
+            return {}
+        generate_resources = all_resources if resource_filter else resources
+        trusted: set[str] = set()
+        while True:
+            managed = build_managed_resources(
+                self.state_manager.get_managed_resources(env_name, provider_name), provider_name
+            )
+            fresh: dict[str, tuple[PlanResult, str]] = {}
+            changed: list[str] = []
+            for tool_name, runner in self._get_sorted_runners():
+                before = approved.get(tool_name)
+                if before is None or before.skipped or not isinstance(runner, Plannable):
+                    continue
+                saves = isinstance(runner, TerraformRunner)
+                if (
+                    saves
+                    and before.plan_file
+                    and (not approval.run_changed or tool_name in trusted)
+                ):
+                    continue  # applied as it is; Terraform refuses it when its state moved
+                options = approval.plan_options(provider_name, tool_name, saves_plan=saves)
+                if saves:
+                    options["strict_outputs"] = True
+                with self.console.capture() as capture:
+                    result = runner.plan(
+                        provider,
+                        target_resources=resource_filter if resource_filter else None,
+                        resource_names=[r.name for r in generate_resources],
+                        add_only=add_only,
+                        managed_resources=managed,
+                        report_orphans=True,
+                        env_name=env_name,
+                        verbose=True,
+                        **({"skip_firmware_update": True} if skip_firmware_update else {}),
+                        **options,
+                    )
+                raise_on_runner_failure(
+                    result, provider_name=provider_name, phase="plan", runner_name=tool_name
+                )
+                fresh[tool_name] = (result, capture.get())
+                if result.get("fingerprint") != before.fingerprint:
+                    changed.append(tool_name)
+
+            if changed:
+                self._show_changed_plan(provider_name, changed, fresh)
+                if not approval.run_changed:
+                    raise PlanChangedError(
+                        f"The plan for '{provider_name}' ({', '.join(changed)}) is no longer the "
+                        "one that was approved: a device or the configuration changed after "
+                        f"it was shown. Nothing of '{provider_name}' was changed. The new plan "
+                        "is shown above; run the command again to review and apply it."
+                    )
+                self.console.print(
+                    f"[bold yellow]The plan for '{escape(provider_name)}' changed after the "
+                    "earlier providers were applied.[/bold yellow]"
+                )
+                if not approval.ask():
+                    applied = ", ".join(approval.applied) or "none"
+                    raise ApplyDeclinedError(
+                        f"Stopped at '{provider_name}': the new plan was not approved. "
+                        f"Applied: {applied}. Not applied: {', '.join(not_applied) or 'none'}. "
+                        "Providers that were applied stay applied; run the command again "
+                        "to continue."
+                    ) from approval.declined_by
+                approval.check_config()
+            for tool_name, (result, _) in fresh.items():
+                approval.remember(provider_name, tool_name, result)
+                if isinstance(self.runners.get(tool_name), TerraformRunner) and result.get(
+                    "plan_file"
+                ):
+                    trusted.add(tool_name)
+            self._refresh_planned_deletes(
+                approval, provider_name, provider, generate_resources, fresh
+            )
+            if not changed:
+                break
+            # The operator approved the new plan; the other runners are checked once more,
+            # because a device can change while the question waits.
+            approved = approval.remembered(provider_name)
+        return {
+            tool: plan.plan_file
+            for tool, plan in approval.remembered(provider_name).items()
+            if plan.plan_file
+        }
+
+    def _show_changed_plan(
+        self, provider_name: str, changed: list[str], fresh: dict[str, tuple[PlanResult, str]]
+    ) -> None:
+        """Print the new plan of the runners whose plan differs from the approved one."""
+        self.console.print(f"\n[bold yellow]New plan for '{escape(provider_name)}'[/bold yellow]")
+        for tool_name in changed:
+            result, captured = fresh[tool_name]
+            if captured.strip():
+                self.console.print(Text.from_ansi(captured.rstrip("\n")))
+            runner = self.runners.get(tool_name)
+            extractor = getattr(runner, "extract_plan_summary", None)
+            output = result.get("output", "") or ""
+            if callable(extractor):
+                self.console.print(f"  [dim]{tool_name}: {escape(str(extractor(output)))}[/dim]")
+                # Counts alone can look the same, so the changes themselves are shown too.
+                if output:
+                    self.console.print(output, markup=False, highlight=False)
+            elif not captured.strip():
+                self.console.print(f"  [dim]{tool_name}: the plan differs[/dim]")
+
+    def _refresh_planned_deletes(
+        self,
+        approval: ApprovedRun,
+        provider_name: str,
+        provider: ProviderBase,
+        resources: list[ResourceConfig],
+        fresh: dict[str, tuple[PlanResult, str]],
+    ) -> None:
+        """Take the deletes of a new Terraform plan, so a new replacement gets its cleanup."""
+        names: set[str] = set()
+        planned = False
+        for tool_name, (result, _) in fresh.items():
+            if isinstance(self.runners.get(tool_name), TerraformRunner):
+                planned = True
+                names |= planned_delete_names(provider, resources, result)
+        if planned:
+            approval.planned_deletes[provider_name] = names
 
     def _primary_outcomes(
         self,

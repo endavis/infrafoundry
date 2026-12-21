@@ -20,6 +20,7 @@ from typing import Any, Protocol, cast, override
 from rich.console import Console
 from rich.markup import escape
 
+from infrafoundry.core.approved_plan import sorted_material, with_fingerprint
 from infrafoundry.core.managed_set import ManagedResources, ReleasedResource
 from infrafoundry.core.provider import ProviderBase, ResourceConfig
 from infrafoundry.core.result_types import (
@@ -41,6 +42,7 @@ class _Plan(Protocol):
 
     refusals: list[str]
     warnings: list[str]
+    steps: list[Any]
 
     @property
     def has_changes(self) -> bool:
@@ -279,11 +281,15 @@ class MikroTikRestRunner(BaseRunner):
                 f"{escape(', '.join(names))}[/dim]"
             )
         self._print_update(provider, kwargs, env_name, resources)
-        return PlanResult(
-            success=True,
-            has_changes=plan.has_changes,
-            changes_summary=" | ".join(lines) if plan.has_changes else "No changes",
-            output=json.dumps(plan.counts),
+        return with_fingerprint(
+            PlanResult(
+                success=True,
+                has_changes=plan.has_changes,
+                changes_summary=" | ".join(lines) if plan.has_changes else "No changes",
+                output=json.dumps(plan.counts),
+            ),
+            kwargs.get("plan_key"),
+            lambda: sorted_material(plan.steps),
         )
 
     def parse_plan_for_drift(self, plan_result: PlanResult) -> DriftInfo:

@@ -590,7 +590,7 @@ Note: `--resource`, `--package`, and `--provider` are mutually exclusive.
 
 Deploy infrastructure changes.
 
-Without `--auto-approve` the command prints what it is about to apply, then plans and prints the plan (for OPNsense, each changed resource and field), and only then asks `Do you want to continue?`. The environment lock is held from the plan through the answer, which keeps other InfraFoundry runs out until the apply ends. The apply is not a replay of the plan that was shown: InfraFoundry runs its plan step once, but Terraform plans again and the OPNsense runner compares with the live device again, and the apply reads the configuration again. A change made outside InfraFoundry, or an edit to the configuration, while the question waits can therefore change what is applied. Answering no, or pressing Ctrl-C or ending the input at the question, releases the lock and applies nothing: no handler runs and no run is left in progress. The question is always asked once the plan step has finished without an error; when nothing was planned (every provider skipped as offline) the output says so above it, and a refusal then still runs no hook and no handler. A type that waits for earlier changes (an OPNsense type deferred until the firmware update) is called out above the question. `--auto-approve` asks nothing.
+Without `--auto-approve` the command prints what it is about to apply, then plans and prints the plan (for OPNsense, each changed resource and field), and only then asks `Do you want to continue?`. The environment lock is held from the plan through the answer, which keeps other InfraFoundry runs out until the apply ends. What you approved is what is applied, or the run stops (see [What was approved is applied](#what-was-approved-is-applied)). Answering no, or pressing Ctrl-C or ending the input at the question, releases the lock and applies nothing: no handler runs and no run is left in progress. The question is always asked once the plan step has finished without an error; when nothing was planned (every provider skipped as offline) the output says so above it, and a refusal then still runs no hook and no handler. A type that waits for earlier changes (an OPNsense type deferred until the firmware update) is called out above the question. `--auto-approve` asks nothing.
 
 ```bash
 foundry infra apply --env dev
@@ -632,6 +632,28 @@ foundry infra apply --env dev --package cluster1 --run-handler cluster1-setup
 - Without `--auto-approve` the heading shows `After the apply, runs handler(s): ...` before the plan, so it is on screen when the question is asked. `infra plan` and `infra destroy` do not take the option.
 
 See [Running a package handler on demand](../development/event-system.md#running-a-package-handler-on-demand).
+
+#### What was approved is applied
+
+When you answered the question, the apply is held to the plan that was shown.
+
+- **Terraform and OpenTofu** apply the plan file that was saved with the plan (`plan -out`). Terraform refuses it when its state changed since, and the run stops with a hint. The file holds secret values, so it lives in `<output dir>/<env>/.approved-plan/` with private modes, is never committed, and is removed after success, failure, a refusal and Ctrl-C.
+- **Direct runners** (OPNsense, MikroTik, QNAP, ONTAP, AIQUM, Proxmox corosync and OVA power, OpenWrt) are planned again, read-only, just before their provider is applied and compared with the approved plan.
+- **Configuration files** (`envs/<env>`, the top-level files of `envs/` and the blueprints) edited after the plan stop the run; saving a file without changing it, and editor swap files, do not.
+- **A difference before anything was applied** stops the run before that provider's first write, shows the new plan and exits non-zero ([IF-RUNNER-005](../reference/errors.md#if-runner-005-plan-changed-since-approval)). Run the command again to review it.
+- **A difference after an earlier provider was applied** may come from that apply, so the new plan is shown and the question is asked again. Answering no (or Ctrl-C) stops there: the providers already applied stay applied, the message names the applied and the not applied providers, the deployment is recorded as failed and the command exits 0.
+- **`--auto-approve`** shows no plan, so nothing is checked: the run compares again and applies the current result.
+
+| Not covered | Why |
+| :--- | :--- |
+| A device change between a direct runner's check and its write | The runner's `apply` computes its own diff, as before |
+| AIQUM password changed only in an external secret backend during the question | The password is read from the secret store only when AIQUM is written |
+| Host, Ansible, PyInfra, Pulumi and third-party runners without a fingerprint | They have no plan to compare |
+| Hooks, handlers, owed reloads, the HA sync, the deferred-resource retry | They run outside the plan |
+| OPNsense types that wait for the firmware update | They cannot be planned beforehand; the plan names them |
+| `infra destroy`, `infra move-package`, `certs issue`, `certs renew` | They ask their own question or do not call the apply |
+
+An answered run reads each direct device once more; for OpenWrt that is one more Ansible check pass.
 
 ### `infra destroy`
 
@@ -786,6 +808,8 @@ Order of events:
 `--auto-approve` skips only the question in step 3. It does not skip the commit check, the plan or the lock.
 
 A deployment without a recorded commit (one made before commits were recorded) cannot be checked. The command warns, shows the plan and always asks, even with `--auto-approve`; it is refused where nobody can be asked.
+
+**Same guarantee as `infra apply`:** when the question was answered, the rollback applies the plan that was shown or stops, with the same exceptions (see [What was approved is applied](#what-was-approved-is-applied)): Terraform applies its saved plan, direct runners are planned again and compared, and an edit to the configuration (which matters most for a deployment without a recorded commit) stops the run. A no to a renewed question after an earlier provider was applied exits 0 without the completion message. A rollback with `--auto-approve` and a recorded commit asked nobody, so it is not checked.
 
 The syntax is `foundry infra rollback to <deployment-id>`; there is no `--deployment-id` option.
 

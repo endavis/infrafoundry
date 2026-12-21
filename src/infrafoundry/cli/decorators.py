@@ -10,6 +10,7 @@ from typing import Any
 import click
 
 from infrafoundry.core.exceptions import (
+    ApplyDeclinedError,
     ConfigurationError,
     EnvironmentNotFoundError,
     InfraFoundryError,
@@ -17,7 +18,7 @@ from infrafoundry.core.exceptions import (
     ProviderFilterError,
 )
 
-from .utils import raise_cli_error
+from .utils import console, raise_cli_error
 
 
 def with_orchestrator(
@@ -90,6 +91,12 @@ def with_orchestrator(
                     f"--env {exc.environment}' to release."
                 )
                 raise click.ClickException(msg) from exc
+            except ApplyDeclinedError as exc:
+                # A no to the renewed question of an apply (#2083): the operator chose to
+                # stop, so it ends like a no at the first question, with exit code 0. The
+                # message names what was applied and what was not.
+                console.warning(str(exc))
+                return None
             except ProviderFilterError as exc:
                 # Unknown --provider name - a usage mistake, not an unknown error.
                 msg = (

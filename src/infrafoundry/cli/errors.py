@@ -191,6 +191,20 @@ ERROR_CATALOG: dict[str, ErrorInfo] = {
             "Verify the target deployment ID exists",
         ],
     ),
+    "IF-RUNNER-005": ErrorInfo(
+        code="IF-RUNNER-005",
+        title="Plan Changed Since Approval",
+        description=(
+            "What the apply would do is no longer what was shown and approved: a device "
+            "or the configuration changed after the plan. Nothing of the provider named "
+            "in the message was changed."
+        ),
+        suggestions=[
+            "Run the command again to see the new plan and answer the question again",
+            "If the change was not yours, find out who made it before applying",
+        ],
+        see_also="docs/reference/errors.md#if-runner-005-plan-changed-since-approval",
+    ),
     # State errors (IF-STATE-XXX)
     "IF-STATE-001": ErrorInfo(
         code="IF-STATE-001",
@@ -645,6 +659,7 @@ _EXCEPTION_TO_CODE: dict[str, str] = {
     "AnsibleError": "IF-RUNNER-002",
     "DeploymentError": "IF-RUNNER-003",
     "RollbackError": "IF-RUNNER-004",
+    "PlanChangedError": "IF-RUNNER-005",
     # State errors
     "StateError": "IF-STATE-001",
     "DeploymentNotFoundError": "IF-STATE-002",

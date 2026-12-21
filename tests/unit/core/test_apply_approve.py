@@ -92,8 +92,8 @@ def test_the_plan_step_runs_once_and_the_approved_run_applies_without_asking_aga
     h = _Harness(tmp_path)
     h.orchestrator.apply("dev", approve=h.approver(True))
     assert h.events.count("plan") == 1
-    # The operator has approved, so the apply asks nothing more. The apply still compares
-    # with the live state again.
+    # The operator has approved, so the apply asks nothing more. What was approved is checked
+    # against the device just before each provider is applied (#2083), not by asking again.
     assert h.apply_kwargs["auto_approve"] is True
 
 

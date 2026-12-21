@@ -10,6 +10,7 @@ from typing import Any
 
 from rich.console import Console
 
+from infrafoundry.core.approved_plan import APPROVED_PLAN_DIRNAME, ApprovedRun
 from infrafoundry.core.audit import AuditLogger
 from infrafoundry.core.backend_keys import (
     assign_backend_peers,
@@ -29,7 +30,7 @@ from infrafoundry.core.deployment_executor import (
 from infrafoundry.core.drift_detector import DriftDetector
 from infrafoundry.core.events import EventManager
 from infrafoundry.core.events.run_handler import RunHandler, select_run_handlers
-from infrafoundry.core.exceptions import ProviderFilterError, ResourceFilterError
+from infrafoundry.core.exceptions import PlanChangedError, ProviderFilterError, ResourceFilterError
 from infrafoundry.core.execution_planner import ExecutionPlanner
 from infrafoundry.core.health.event_notify import EventNotifier
 from infrafoundry.core.health.types import HealthContext
@@ -760,6 +761,7 @@ class Orchestrator:
         verbose: bool = False,
         strict: bool = False,
         skip_firmware_update: bool = False,
+        approval: ApprovedRun | None = None,
     ) -> dict[str, Any]:
         """Plan infrastructure changes.
 
@@ -782,6 +784,8 @@ class Orchestrator:
                 run instead of being skipped (#1753).
             skip_firmware_update: If True, a firmware update the YAML asks for is not
                 planned or started (drift remediation, #2029).
+            approval: The approval of an apply that asks (#2083); each runner's plan is kept
+                for the check before its provider is applied. Without it nothing changes.
 
         Returns:
             Dict with plan results per provider
@@ -796,6 +800,13 @@ class Orchestrator:
         self.requirements_manager.ensure(
             env_name, package_filter, provider_filter, **_resource_scope(resource_filter)
         )
+        options: dict[str, Any] = {}
+        if strict:
+            options["strict"] = True
+        if skip_firmware_update:
+            options["skip_firmware_update"] = True
+        if approval is not None:
+            options["approval"] = approval
         return self.plan_orchestrator.plan(
             env_name,
             dry_run,
@@ -805,8 +816,7 @@ class Orchestrator:
             add_only=add_only,
             provider_filter=provider_filter,
             verbose=verbose,
-            **({"strict": True} if strict else {}),
-            **({"skip_firmware_update": True} if skip_firmware_update else {}),
+            **options,
         )
 
     def resolve_run_handlers(
@@ -882,14 +892,20 @@ class Orchestrator:
             approve: Asked after the plan has printed and before anything is applied, with
                 the environment lock held (#2080). It is always asked once the plan step
                 returned without raising, also when nothing was planned (every provider
-                skipped as offline); the output then says so above the question. The apply
-                compares with the live state again, so a change made outside InfraFoundry
-                while the question waits can change what is applied. False stops the run:
-                nothing is applied, no hook or handler runs and ``{}`` is returned. An
-                exception it raises (``click.Abort`` on Ctrl-C or end of input) propagates
-                after the lock is released. When it is given the apply runs without a
-                further approval, as in a rollback. Without it nothing is asked here and
-                ``auto_approve`` behaves as before.
+                skipped as offline); the output then says so above the question. What was
+                approved is what is applied, or the run stops (#2083): a Terraform provider
+                applies the plan file that was shown, a direct runner is planned again just
+                before its provider and compared, and an edit to the configuration files
+                stops the run. A difference stops the run before that provider's first write
+                (``PlanChangedError``); once an earlier provider was applied the new plan is
+                shown and the question is asked again, a no raising ``ApplyDeclinedError``.
+                Hooks, handlers, owed reloads, a deferred-resource retry and runners without
+                a fingerprint are not covered. False stops the run: nothing is applied, no
+                hook or handler runs and ``{}`` is returned. An exception it raises
+                (``click.Abort`` on Ctrl-C or end of input) propagates after the lock is
+                released. When it is given the apply runs without a further approval, as in
+                a rollback. Without it nothing is asked here and ``auto_approve`` behaves as
+                before, with no check.
 
         Returns:
             Dict with apply results per provider; empty when ``approve`` declined.
@@ -944,6 +960,7 @@ class Orchestrator:
         rollback_from: int | None = None,
         enforce_policies: bool = False,
         review_plan: bool = False,
+        check_plan: bool = True,
     ) -> dict[str, Any] | None:
         """Plan, then apply. The caller holds the environment lock.
 
@@ -965,11 +982,89 @@ class Orchestrator:
             review_plan: The plan is shown for the operator to review (``infra apply``,
                 #2080): say what could not be planned yet, and say so when nothing was
                 planned. The question is asked either way.
+            check_plan: Hold the apply to the plan that was approved (#2083). Only used with
+                ``approve``; False for a rollback that asked nobody.
 
         Returns:
             The apply results, or None when ``approve`` returned False.
+
+        Raises:
+            PlanChangedError: The configuration changed after the plan, or a provider's plan
+                differs from the approved one before anything was applied.
         """
+        approval: ApprovedRun | None = None
+        if approve is not None and check_plan:
+            approval = ApprovedRun(approve, self.output_dir / env_name / APPROVED_PLAN_DIRNAME)
+        try:
+            return self._plan_and_apply_checked(
+                env_name,
+                approval,
+                auto_approve=auto_approve,
+                resource_filter=resource_filter,
+                parallel=parallel,
+                max_workers=max_workers,
+                package_filter=package_filter,
+                add_only=add_only,
+                provider_filter=provider_filter,
+                strict=strict,
+                run_handlers=run_handlers,
+                skip_firmware_update=skip_firmware_update,
+                approve=approve,
+                rollback_from=rollback_from,
+                enforce_policies=enforce_policies,
+                review_plan=review_plan,
+            )
+        finally:
+            # Success, failure, a refusal, a later refusal, Ctrl-C: the saved plans go.
+            if approval is not None:
+                approval.cleanup()
+
+    def _plan_and_apply_checked(
+        self,
+        env_name: str,
+        approval: ApprovedRun | None,
+        *,
+        auto_approve: bool,
+        resource_filter: list[str] | None,
+        parallel: bool,
+        max_workers: int,
+        package_filter: str | None,
+        add_only: bool,
+        provider_filter: list[str] | None,
+        strict: bool,
+        run_handlers: Sequence[RunHandler],
+        skip_firmware_update: bool,
+        approve: Callable[[], bool] | None,
+        rollback_from: int | None,
+        enforce_policies: bool,
+        review_plan: bool,
+    ) -> dict[str, Any] | None:
+        """Run :meth:`_plan_and_apply` with an approval whose files the caller removes."""
+        digest: str | None = None
+        if approval is not None:
+            approval.begin()  # the lock is held, so a leftover of a killed run is not in use
+            digest = self.config_manager.config_digest(env_name, approval.key)
+            approval.config_digest = digest
+
+            def verify_config() -> None:
+                if self.config_manager.config_digest(env_name, approval.key) != digest:
+                    raise PlanChangedError(
+                        f"The configuration of '{env_name}' changed after the plan was made, "
+                        "so the plan shown is no longer what would be applied. Nothing was "
+                        "applied for it; run the command again to review the new plan."
+                    )
+
+            approval.config_check = verify_config
         # First, generate the plans
+        plan_options: dict[str, Any] = {}
+        if strict:
+            plan_options["strict"] = True
+        if skip_firmware_update:
+            plan_options["skip_firmware_update"] = True
+        if enforce_policies:
+            plan_options["enforce_policies"] = True
+        if approval is not None:
+            plan_options["approval"] = approval
         plan_results = self.plan(
             env_name,
             dry_run=False,
@@ -977,9 +1072,7 @@ class Orchestrator:
             package_filter=package_filter,
             add_only=add_only,
             provider_filter=provider_filter,
-            **({"strict": True} if strict else {}),
-            **({"skip_firmware_update": True} if skip_firmware_update else {}),
-            **({"enforce_policies": True} if enforce_policies else {}),
+            **plan_options,
         )
         if approve is not None:
             if review_plan and (
@@ -991,8 +1084,7 @@ class Orchestrator:
             ):
                 self.console.print(
                     "[yellow]Nothing was planned: no provider produced a plan (all were "
-                    "skipped or there is nothing to do). The apply compares with the live "
-                    "state again.[/yellow]"
+                    "skipped or there is nothing to do).[/yellow]"
                 )
             if review_plan and has_deferred(plan_results):
                 self.console.print(
@@ -1002,6 +1094,8 @@ class Orchestrator:
                 )
             if not approve():
                 return None
+            if approval is not None:
+                approval.check_config()  # an edit while the question waited
         # Offline transient instances the plan skipped are left out of the apply (#1753).
         skipped = skipped_offline(plan_results)
         # Instances the plan deletes or replaces lose their tailnet device first (#1771).
@@ -1017,6 +1111,8 @@ class Orchestrator:
             extra["rollback_from"] = rollback_from
         if skip_firmware_update:
             extra["skip_firmware_update"] = True
+        if approval is not None:
+            extra["approval"] = approval
         return self.apply_orchestrator.apply(
             env_name=env_name,
             resource_filter=resource_filter,
@@ -1036,8 +1132,13 @@ class Orchestrator:
         approve: Callable[[], bool],
         lock_timeout: int,
         lock_ttl: int,
+        check_plan: bool = True,
     ) -> dict[str, Any] | None:
-        """Plan and apply a rollback under the environment lock, asking in between."""
+        """Plan and apply a rollback under the environment lock, asking in between.
+
+        With ``check_plan`` (the default) the apply is held to the plan that was approved
+        (#2083); a rollback that asks nobody passes False.
+        """
         with self.environment_lock(env_name, timeout=lock_timeout, ttl=lock_ttl):
             return self._plan_and_apply(
                 env_name,
@@ -1047,6 +1148,7 @@ class Orchestrator:
                 max_workers=default_max_workers(),
                 approve=approve,
                 rollback_from=deployment_id,
+                check_plan=check_plan,
             )
 
     def _apply_providers_serial(
@@ -1061,6 +1163,7 @@ class Orchestrator:
         add_only: bool = False,
         skip_firmware_update: bool = False,
         before_provider: BeforeProvider | None = None,
+        approval: ApprovedRun | None = None,
     ) -> dict[str, Any]:
         """Apply providers sequentially."""
         # Load runner priorities, IaC tool, and provider order from environment config
@@ -1077,6 +1180,11 @@ class Orchestrator:
                 ),
             )
 
+        apply_options: dict[str, Any] = {}
+        if skip_firmware_update:
+            apply_options["skip_firmware_update"] = True
+        if approval is not None:
+            apply_options["approval"] = approval
         return self.deployment_executor.apply_serial(
             env_name,
             deployment_id,
@@ -1085,8 +1193,8 @@ class Orchestrator:
             auto_approve,
             package_filter=package_filter,
             add_only=add_only,
-            **({"skip_firmware_update": True} if skip_firmware_update else {}),
             before_provider=before_provider,
+            **apply_options,
         )
 
     def _apply_providers_parallel(
@@ -1102,6 +1210,7 @@ class Orchestrator:
         add_only: bool = False,
         skip_firmware_update: bool = False,
         before_provider: BeforeProvider | None = None,
+        approval: ApprovedRun | None = None,
     ) -> dict[str, Any]:
         """Apply providers in parallel."""
         # Load runner priorities, IaC tool, and provider order from environment config
@@ -1118,6 +1227,11 @@ class Orchestrator:
                 ),
             )
 
+        apply_options: dict[str, Any] = {}
+        if skip_firmware_update:
+            apply_options["skip_firmware_update"] = True
+        if approval is not None:
+            apply_options["approval"] = approval
         return self.deployment_executor.apply_parallel(
             env_name,
             deployment_id,
@@ -1127,8 +1241,8 @@ class Orchestrator:
             max_workers,
             package_filter=package_filter,
             add_only=add_only,
-            **({"skip_firmware_update": True} if skip_firmware_update else {}),
             before_provider=before_provider,
+            **apply_options,
         )
 
     def _apply_single_provider(

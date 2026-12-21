@@ -143,6 +143,8 @@ variables:
 
 AIQUM's own connection is `provider_settings.aiqum` of the environment (above). The first apply adds the data source after the cluster exists; destroy removes it while the cluster is up. The password reference is `package.ontap_password`, never a plaintext value.
 
+When you answer the question of `infra apply`, the plan is made again just before the writes and compared with the approved one (see [What was approved is applied](../usage/cli-reference.md#what-was-approved-is-applied)). One limit: AIQUM reads the password from the secret store only when it writes, so a password changed only in an external secret backend while the question waits is not detected; a change in a file under `envs/<env>` is.
+
 ### Migrating from the ontap-cluster script
 
 The `ontap-aiqum-register.py` script and the `aiqum_admin_user`, `aiqum_admin_password`, `aiqum_ca_cert` and `aiqum_tls_insecure` inputs are removed (a breaking change). Setting the old `aiqum_address` input now fails the render with a pointer here. To migrate:
