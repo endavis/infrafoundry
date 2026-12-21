@@ -570,6 +570,8 @@ foundry infra plan --env dev --verbose
 
 **Options:** `-e/--env TEXT` (required), `--dry-run`, `-r/--resource TEXT` (repeatable), `-p/--package TEXT`, `-P/--provider TEXT` (repeatable), `--enforce-policies`, `--add-only`, `-v/--verbose`, `--device TEXT` (repeatable; one OpenWrt device, `openwrt` for the primary and `openwrt@<name>` for the others; mutually exclusive with `-p` and `-r`)
 
+**`--enforce-policies`:** Blocks on error-level violations. It also stops the run when a policy file could not be loaded or a policy has no evaluator, and warns when no policies are loaded at all; without the flag those cases only log a warning. See [Policy Configuration](../configuration/policy-configuration.md).
+
 **`--add-only`:** Suppresses deletes of managed objects for direct-API runners that compute live-vs-desired diffs (currently `OPNsenseDirectRunner`). The runner never deletes objects InfraFoundry did not apply, with or without this flag; see [How deletes work: the managed set](../development/opnsense-resource-coverage.md#how-deletes-work-the-managed-set-1256). Other runners ignore the flag.
 
 **`-P/--provider`:** Limit the operation to one or more providers. Cross-provider dependencies pointing at filtered-out providers are silently skipped for this run. Unknown provider names raise an error.
@@ -604,7 +606,7 @@ foundry infra apply --env dev --package cluster1 --run-handler cluster1-setup
 
 **Validation:** apply plans first, so it runs the same offline provider validation as `infra plan` and stops on errors before it changes anything ([IF-VALIDATION-007](../reference/errors.md#if-validation-007-configuration-validation-failed); see [Validation during plan and apply](validation.md#validation-during-plan-and-apply)).
 
-**`--enforce-policies`:** Same meaning as for `infra plan`: an error-level policy violation stops the apply. The check runs in the plan step that starts every apply, so it comes before the `before_apply` hooks, the `BEFORE_APPLY` event, handlers and any change to a device. Without the flag, violations are not checked. `infra rollback` does not take it. See [Policy Configuration](../configuration/policy-configuration.md).
+**`--enforce-policies`:** Same meaning as for `infra plan`: an error-level policy violation, a policy file that could not be loaded, or a policy without an evaluator stops the apply. The check runs in the plan step that starts every apply, so it comes before the `before_apply` hooks, the `BEFORE_APPLY` event, handlers and any change to a device. Without the flag, violations are not checked. `infra rollback` does not take it. See [Policy Configuration](../configuration/policy-configuration.md).
 
 **Orphans:** apply plans first, so it stops on the same [IF-VALIDATION-008](../reference/errors.md#if-validation-008-orphaned-resource-conflict) refusal as `infra plan`.
 

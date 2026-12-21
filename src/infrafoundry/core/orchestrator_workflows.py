@@ -35,6 +35,7 @@ from infrafoundry.core.exceptions import (
     EmptyTerraformStateError,
     InfraFoundryError,
     OrphanedResourceConflictError,
+    PolicyError,
     ProviderFilterError,
     RollbackError,
     TerraformError,
@@ -958,7 +959,9 @@ class PlanOrchestrator(HookExecutionMixin):
                 )
             resources_by_provider = _apply_provider_filter(resources_by_provider, provider_filter)
 
-            if self._has_policies():
+            # Enforcing always runs the check: it must also catch policy files that failed to
+            # load and warn when there are none (#2041).
+            if enforce_policies or self._has_policies():
                 self._check_policies(env_name, all_resources, enforce_policies)
 
             # Computed once: a second call would repeat the "not found" warning.
@@ -2867,8 +2870,11 @@ class DestroyOrchestrator(HookExecutionMixin):
         Raises:
             Exception: If an error-level policy is violated.
         """
-        if self._has_policies is None or self._check_policies is None or not self._has_policies():
-            return
+        if self._check_policies is None:
+            raise PolicyError(
+                "Cannot enforce policies: this destroy has no policy check wired in. "
+                "Run without --enforce-policies."
+            )
         wanted = set(resource_filter) if resource_filter else None
         scoped = _apply_provider_filter(resources_by_provider, provider_filter)
         in_scope = [r for rs in scoped.values() for r in rs if wanted is None or r.name in wanted]

@@ -158,6 +158,37 @@ class TestPolicyEngine:
         # No policies loaded from invalid file
         assert len(engine.policies) == 0
 
+    def test_load_errors_record_the_file_and_reason(self, temp_dir: Path) -> None:
+        """Files that fail to load are recorded, valid ones still load (#2041)."""
+        policy_dir = temp_dir / "policies"
+        policy_dir.mkdir()
+        (policy_dir / "bad.yaml").write_text("invalid: yaml: content:\n  bad", encoding="utf-8")
+        (policy_dir / "worse.yaml").write_text("policies:\n  - type: nope\n", encoding="utf-8")
+        (policy_dir / "good.yaml").write_text(
+            "policies:\n  - name: ok\n    type: required_tags\n    rules:\n      tags: [a]\n",
+            encoding="utf-8",
+        )
+
+        engine = PolicyEngine(policy_dir)
+
+        assert sorted(name for name, _ in engine.load_errors) == ["bad.yaml", "worse.yaml"]
+        assert all(reason for _, reason in engine.load_errors)
+        assert [p.name for p in engine.policies] == ["ok"]
+
+    def test_unevaluable_policies_lists_types_without_an_evaluator(self, temp_dir: Path) -> None:
+        policy_dir = temp_dir / "policies"
+        policy_dir.mkdir()
+        (policy_dir / "r.yaml").write_text(
+            "policies:\n  - name: eu\n    type: allowed_regions\n"
+            "  - name: off\n    type: allowed_regions\n    enabled: false\n"
+            "  - name: tags\n    type: required_tags\n",
+            encoding="utf-8",
+        )
+
+        engine = PolicyEngine(policy_dir)
+
+        assert [p.name for p in engine.unevaluable_policies("dev")] == ["eu"]
+
     def test_load_policies_empty_file(self, temp_dir: Path) -> None:
         """Test loading policies from empty file."""
         policy_dir = temp_dir / "policies"

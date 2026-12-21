@@ -35,6 +35,8 @@ class PolicyEngine(BaseManager):
         super().__init__()
         self.policy_dir = policy_dir or Path("policies")
         self.policies: list[Policy] = []
+        #: Policy files that could not be loaded, as ``(file name, reason)`` (#2041).
+        self.load_errors: list[tuple[str, str]] = []
 
         # Initialize evaluator registry
         self._evaluators: dict[PolicyType, PolicyEvaluator] = {
@@ -68,12 +70,16 @@ class PolicyEngine(BaseManager):
                         )
                         self.policies.append(policy)
             except yaml.YAMLError as e:
+                self.load_errors.append((policy_file.name, f"invalid YAML: {e}"))
                 self._log_warning(f"Invalid YAML in policy file {policy_file}: {e}")
             except (KeyError, ValueError) as e:
+                self.load_errors.append((policy_file.name, f"invalid policy structure: {e!r}"))
                 self._log_warning(f"Invalid policy structure in {policy_file}: {e}")
             except PolicyError as e:
+                self.load_errors.append((policy_file.name, f"policy error: {e}"))
                 self._log_warning(f"Policy error in {policy_file}: {e}")
             except Exception as e:
+                self.load_errors.append((policy_file.name, f"unexpected error: {e}"))
                 self._log_warning(f"Unexpected error loading policy file {policy_file}: {e}")
                 self._log_debug(traceback.format_exc())
 
@@ -114,6 +120,24 @@ class PolicyEngine(BaseManager):
                 self._log_warning(f"No evaluator registered for policy type {policy.type}")
 
         return violations
+
+    def unevaluable_policies(self, environment: str) -> list[Policy]:
+        """Return the enabled policies of an environment that have no evaluator.
+
+        :meth:`evaluate_resources` only logs a warning for these, so they never report a
+        violation (#2041).
+
+        Args:
+            environment: Environment name
+
+        Returns:
+            Applicable policies whose type has no registered evaluator
+        """
+        return [
+            p
+            for p in self.get_policies_for_environment(environment)
+            if p.type not in self._evaluators
+        ]
 
     def get_policy(self, name: str) -> Policy | None:
         """Get a specific policy by name.

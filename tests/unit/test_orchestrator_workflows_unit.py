@@ -21,7 +21,11 @@ from infrafoundry.core.events import (
 )
 from infrafoundry.core.events.handlers.python import PythonHandler
 from infrafoundry.core.events.run_handler import RunHandler
-from infrafoundry.core.exceptions import FilteredDestroyRefusedError, ProviderFilterError
+from infrafoundry.core.exceptions import (
+    FilteredDestroyRefusedError,
+    PolicyError,
+    ProviderFilterError,
+)
 from infrafoundry.core.orchestrator_workflows import (
     ApplyOrchestrator,
     DestroyOrchestrator,
@@ -444,13 +448,77 @@ def test_destroy_without_enforce_policies_does_not_check(console: Console) -> No
     check.assert_not_called()
 
 
-def test_destroy_enforce_policies_without_policies_checks_nothing(console: Console) -> None:
+def test_destroy_enforce_policies_checks_even_when_no_policy_is_loaded(console: Console) -> None:
+    """The checker decides: it must see load errors and warn about an empty directory (#2041)."""
     check = MagicMock()
     orchestrator, _, _ = _enforcing_destroy(console, check, has_policies=False)
 
     orchestrator.destroy("dev", None, auto_approve=True, enforce_policies=True)
 
+    check.assert_called_once()
+
+
+def test_destroy_enforce_policies_without_a_wired_check_raises(console: Console) -> None:
+    orchestrator, _, event_manager = _enforcing_destroy(console, MagicMock())
+    orchestrator._check_policies = None
+    orchestrator._has_policies = None
+
+    with pytest.raises(PolicyError, match="no policy check"):
+        orchestrator.destroy("dev", None, auto_approve=True, enforce_policies=True)
+
+    emitted = [c.args[0] for c in event_manager.emit_event.call_args_list]
+    assert EventType.BEFORE_DESTROY not in emitted
+
+
+def _planning(console: Console, check: MagicMock, has: bool) -> PlanOrchestrator:
+    providers: dict[str, ProviderBase] = {"proxmox": MagicMock()}
+    runner_registry = MagicMock()
+    runner_registry.list_runners.return_value = []
+    res = [_resource("vm1")]
+    return PlanOrchestrator(
+        console,
+        MagicMock(**{"create_deployment.return_value": 1}),
+        MagicMock(),
+        runner_registry,
+        get_providers=lambda: providers,
+        load_resources=lambda env: (res, {"proxmox": res}),
+        iter_provider_batches=lambda by, filt, reverse, env_name: [
+            ProviderResourceBatch("proxmox", by["proxmox"], 1)
+        ],
+        validate_resources=MagicMock(),
+        has_policies=lambda: has,
+        check_policies=check,
+        secret_manager_factory=MagicMock(),
+        get_current_user=lambda: "tester",
+        fail_on_missing_secrets=False,
+        get_runner_priorities=lambda _: {},
+    )
+
+
+def test_plan_enforce_policies_runs_the_check_even_when_no_policy_is_loaded(
+    console: Console,
+) -> None:
+    check = MagicMock()
+
+    _planning(console, check, has=False).plan("dev", True, None, True)
+
+    check.assert_called_once()
+    assert check.call_args.args[2] is True
+
+
+def test_plan_without_enforce_skips_the_check_when_no_policy_is_loaded(console: Console) -> None:
+    check = MagicMock()
+
+    _planning(console, check, has=False).plan("dev", True, None, False)
+
     check.assert_not_called()
+
+
+def test_plan_enforce_policies_stops_on_a_policy_load_failure(console: Console) -> None:
+    check = MagicMock(side_effect=PolicyError("Cannot enforce policies: 1 policy file(s)"))
+
+    with pytest.raises(PolicyError, match="Cannot enforce"):
+        _planning(console, check, has=False).plan("dev", True, None, True)
 
 
 def test_validation_orchestrator_warns_on_missing_provider(console: Console) -> None:
