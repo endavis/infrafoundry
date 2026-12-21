@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797856349549,
+  "lastUpdate": 1797856821879,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -13608,6 +13608,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000005562143927843928",
             "extra": "mean: 114.47827221484378 usec\nrounds: 9048"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4ea9329cd6da0ccd3ef8ed6c5e64b7f655f9d9cf",
+          "message": "fix: run opnsense reloads of applied components when a later one fails (merges PR #2060, addresses #2033)\n\n* fix: run the opnsense service reloads of applied components when a later one fails\n\nOPNsenseDirectRunner.apply collected the finalization hook keys of the\ncomponents it wrote and fired them only after every component succeeded.\nEvery earlier failure returned without them, so the stored configuration\nmatched the YAML, the next plan showed no change and the service kept\nrunning its old configuration.\n\nEvery exit of apply now goes through one finish step. It runs the reloads\nof the written components, then fails with the original error first; a\nfailing reload is appended and does not stop the others. The failed\ncomponent's own reload is held back (it may be half written) unless a\nwritten component shares the key. An unreachable firewall (transport\nerror or timeout) or a failed address cutover skips all reloads, and a\nreload that finds the box unreachable ends the run of reloads, so a dead\nfirewall costs one timeout. The HA sync is skipped after a failure.\n\nReloads that did not run stay owed. The runner returns them as\npending_reloads and the executor records them as reload_pending and\nreload_done rows in deployment_events, per provider instance, with no\nschema change. The next apply gets them back as the pending_reloads\nkeyword and runs them, and the HA sync, although the plan shows no\nchange. A failed result now carries the applied outcomes and released\nresources, so applied resources are recorded ACTIVE and released objects\nDELETED. A hook or post-apply error returns a failed result instead of\nraising. gateway, static route and virtual IP reconfigure now fail on a\nstatus of failed.\n\nAddresses #2033\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n* fix: hold back opnsense reloads that could activate half-written config\n\nAfter a failed component the runner now holds back the failed component's\nreload even when a written component shares it, and every reload an earlier\napply left owed. Both stay owed and run after the next successful apply.\n\nThe firewall rule, NAT rule and alias managers reload inside their own apply,\nso they name source_nat_apply in a new FAILURE_HOOK class variable: that hook\nreloads the whole packet filter and could load a partly written ruleset. It\nalso stays owed when one of them fails, so written rows that need no further\nchange still become active.\n\nResources are recorded as applied after a failed run only when the runner\nreports whole resources. A Terraform outcome is one object of a resource, so\nthat resource stays in ERROR.\n\nThe test that expected a shared reload to fire now expects it to be held back.\n\nAddresses #2033\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T12:39:33Z",
+          "tree_id": "8a975a3ba0edc2aeb0a4e03c993208cc02d6763a",
+          "url": "https://github.com/endavis/infrafoundry/commit/4ea9329cd6da0ccd3ef8ed6c5e64b7f655f9d9cf"
+        },
+        "date": 1797856820677,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 81.87507906955143,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0004494798824506121",
+            "extra": "mean: 12.213728662790269 msec\nrounds: 86"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 13383.356918087124,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000005214490624149514",
+            "extra": "mean: 74.71966907260285 usec\nrounds: 14686"
           }
         ]
       }
