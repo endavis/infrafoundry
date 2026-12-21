@@ -183,9 +183,11 @@ ERROR_CATALOG: dict[str, ErrorInfo] = {
         title="Rollback Failed",
         description="The rollback operation failed.",
         suggestions=[
-            "Check the state database for valid rollback points",
+            "Check out the commit the message names in the configuration repository "
+            "(git checkout <sha>), then run the rollback again",
+            "Commit or discard uncommitted changes to the environment's tracked files",
+            "Check the state database for valid rollback points (infra rollback list)",
             "Verify the target deployment ID exists",
-            "Try manual rollback using the generated files",
         ],
     ),
     # State errors (IF-STATE-XXX)

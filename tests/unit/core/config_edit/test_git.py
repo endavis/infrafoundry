@@ -83,3 +83,50 @@ def test_a_rejecting_hook_raises_config_edit_error(repo: Path) -> None:
     (repo / "a.yaml").write_text("k: 2\n")
     with pytest.raises(ConfigEditError, match="git commit failed"):
         ConfigRepoGit().commit_file(repo, "a.yaml", "m")
+
+
+def test_head_returns_the_full_commit(repo: Path) -> None:
+    assert ConfigRepoGit().head(repo) == _git(repo, "rev-parse", "HEAD").strip()
+
+
+def test_head_is_none_outside_a_repo_or_without_a_commit(tmp_path: Path) -> None:
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    _git(empty, "init", "-q")
+    assert ConfigRepoGit().head(empty) is None  # no commit yet
+
+
+def test_head_is_none_for_output_that_is_not_a_full_sha() -> None:
+    git = ConfigRepoGit(
+        run=lambda *_a, **_k: subprocess.CompletedProcess([], 0, stdout="HEAD\n", stderr="")
+    )
+    assert git.head(Path(".")) is None
+
+
+def test_has_tracked_changes_ignores_untracked_files(repo: Path) -> None:
+    git = ConfigRepoGit()
+    assert not git.has_tracked_changes(repo, ".")
+    (repo / "new.yaml").write_text("x: 1\n")
+    assert not git.has_tracked_changes(repo, ".")
+    (repo / "a.yaml").write_text("k: 2\n")
+    assert git.has_tracked_changes(repo, ".")
+
+
+def test_has_tracked_changes_is_scoped_to_the_path(repo: Path) -> None:
+    (repo / "a.yaml").write_text("k: 2\n")
+    assert ConfigRepoGit().has_tracked_changes(repo, "a.yaml")
+    assert not ConfigRepoGit().has_tracked_changes(repo, "b.yaml")
+
+
+def test_has_tracked_changes_counts_staged_changes(repo: Path) -> None:
+    (repo / "a.yaml").write_text("k: 2\n")
+    _git(repo, "add", "a.yaml")
+    assert ConfigRepoGit().has_tracked_changes(repo, "a.yaml")
+
+
+def test_has_tracked_changes_raises_when_git_fails(tmp_path: Path) -> None:
+    git = ConfigRepoGit(
+        run=lambda *_a, **_k: subprocess.CompletedProcess([], 128, stdout="", stderr="fatal: x\n")
+    )
+    with pytest.raises(ConfigEditError, match="status failed"):
+        git.has_tracked_changes(tmp_path, ".")

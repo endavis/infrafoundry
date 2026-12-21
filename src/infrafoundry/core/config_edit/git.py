@@ -6,6 +6,7 @@ Git runs through ``subprocess`` with list arguments. The layer never pushes, nev
 
 from __future__ import annotations
 
+import re
 import subprocess  # nosec B404  # runs git with list args
 from collections.abc import Callable
 from pathlib import Path
@@ -16,6 +17,7 @@ from infrafoundry.core.config_edit.errors import ConfigEditError
 Run = Callable[..., "subprocess.CompletedProcess[Any]"]
 
 _TIMEOUT_SECONDS = 60
+_FULL_SHA = re.compile(r"[0-9a-f]{40}")
 
 
 class ConfigRepoGit:
@@ -61,6 +63,38 @@ class ConfigRepoGit:
         if result.returncode != 0:
             return None
         return Path(str(result.stdout).strip()).resolve()
+
+    def head(self, cwd: Path) -> str | None:
+        """Return the full HEAD commit of the repository containing ``cwd``.
+
+        Args:
+            cwd: A directory inside the work tree.
+
+        Returns:
+            The 40-character commit id, or None outside a repository or without a commit.
+        """
+        result = self._git(cwd, "rev-parse", "HEAD")
+        if result.returncode != 0:
+            return None
+        sha = str(result.stdout).strip()
+        return sha if _FULL_SHA.fullmatch(sha) else None
+
+    def has_tracked_changes(self, cwd: Path, rel: str) -> bool:
+        """Tell whether tracked files under ``rel`` are modified or staged.
+
+        Untracked files are not counted.
+
+        Args:
+            cwd: A directory inside the work tree; ``rel`` is relative to it.
+            rel: The path to check.
+
+        Raises:
+            ConfigEditError: If git fails.
+        """
+        result = self._git(cwd, "status", "--porcelain", "--untracked-files=no", "--", rel)
+        if result.returncode != 0:
+            raise self._fail("status", result)
+        return bool(str(result.stdout).strip())
 
     def is_clean(self, top: Path, rel: str) -> bool:
         """Tell whether ``rel`` has no modified, staged or untracked changes.

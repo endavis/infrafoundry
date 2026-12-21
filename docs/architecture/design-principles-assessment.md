@@ -751,8 +751,8 @@ class DriftOrchestrator:
     def detect(self, env_name) -> dict: ...
 
 class RollbackOrchestrator:
-    """Concern: Rollback to previous state"""
-    def rollback(self, deployment_id, auto_approve, confirm_callback) -> dict: ...
+    """Concern: Rollback to previous state (checks the config commit, then plan, confirm, apply)"""
+    def rollback(self, deployment_id, auto_approve, confirm_callback, lock_timeout, lock_ttl) -> dict: ...
 
 class StatusOrchestrator:
     """Concern: Display infrastructure status"""

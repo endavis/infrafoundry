@@ -21,6 +21,7 @@ from infrafoundry.core.backend_keys import (
 )
 from infrafoundry.core.config import ConfigManager
 from infrafoundry.core.config.backend_config import BackendConfig
+from infrafoundry.core.config_checkout import read_checkout, recordable_commit
 from infrafoundry.core.dependencies import DependencyGraph
 from infrafoundry.core.deployment_executor import DeploymentExecutor, default_max_workers
 from infrafoundry.core.drift_detector import DriftDetector
@@ -207,6 +208,7 @@ class Orchestrator:
             load_environment=self.config_manager.load_environment,
             find_managed_only_providers=self._find_managed_only_providers,
             get_providers=self._get_providers,
+            get_config_commit=lambda env: recordable_commit(self.config_manager.base_dir, env),
         )
         self.destroy_orchestrator = DestroyOrchestrator(
             console=self.console,
@@ -223,8 +225,8 @@ class Orchestrator:
         self.rollback_orchestrator = RollbackOrchestrator(
             console=self.console,
             state_manager=self.state_manager,
-            apply_orchestrator=self.apply_orchestrator,
-            get_current_user=self._get_current_user,
+            run_locked=self._locked_rollback_apply,
+            read_checkout=lambda env: read_checkout(self.config_manager.base_dir, env),
         )
         self.drift_orchestrator = DriftOrchestrator(
             drift_detector=self.drift_detector,
@@ -873,37 +875,110 @@ class Orchestrator:
             timeout=lock_timeout,
             event_manager=self.event_manager,
         ):
-            # First, generate the plans
-            plan_results = self.plan(
+            results = self._plan_and_apply(
                 env_name,
-                dry_run=False,
-                resource_filter=resource_filter,
-                package_filter=package_filter,
-                add_only=add_only,
-                provider_filter=provider_filter,
-                **({"strict": True} if strict else {}),
-            )
-            # Offline transient instances the plan skipped are left out of the apply (#1753).
-            skipped = skipped_offline(plan_results)
-            # Instances the plan deletes or replaces lose their tailnet device first (#1771).
-            planned = planned_deletes(plan_results)
-            extra: dict[str, Any] = {}
-            if skipped:
-                extra["skip_providers"] = skipped
-            if planned:
-                extra["planned_deletes"] = planned
-            if run_handlers:
-                extra["run_handlers"] = list(run_handlers)
-            return self.apply_orchestrator.apply(
-                env_name=env_name,
-                resource_filter=resource_filter,
                 auto_approve=auto_approve,
+                resource_filter=resource_filter,
                 parallel=parallel,
                 max_workers=max_workers,
                 package_filter=package_filter,
                 add_only=add_only,
                 provider_filter=provider_filter,
-                **extra,
+                strict=strict,
+                run_handlers=run_handlers,
+            )
+        return results if results is not None else {}  # None only when an approval declines
+
+    def _plan_and_apply(
+        self,
+        env_name: str,
+        *,
+        auto_approve: bool,
+        resource_filter: list[str] | None,
+        parallel: bool,
+        max_workers: int,
+        package_filter: str | None = None,
+        add_only: bool = False,
+        provider_filter: list[str] | None = None,
+        strict: bool = False,
+        run_handlers: Sequence[RunHandler] = (),
+        approve: Callable[[], bool] | None = None,
+        rollback_from: int | None = None,
+    ) -> dict[str, Any] | None:
+        """Plan, then apply. The caller holds the environment lock.
+
+        Args:
+            env_name: Environment name.
+            auto_approve: Passed through to the apply.
+            resource_filter: Optional resource names to target.
+            parallel: Apply providers concurrently.
+            max_workers: Worker cap for a parallel apply.
+            package_filter: Optional package name to restrict event handlers.
+            add_only: Suppress deletes for live resources missing from YAML.
+            provider_filter: Optional provider names to target.
+            strict: A transient instance that is offline fails the run.
+            run_handlers: Package handlers to run after the apply.
+            approve: Asked after the plan, before the apply; False stops the run.
+            rollback_from: Deployment id the apply rolls back to (#2026).
+
+        Returns:
+            The apply results, or None when ``approve`` returned False.
+        """
+        # First, generate the plans
+        plan_results = self.plan(
+            env_name,
+            dry_run=False,
+            resource_filter=resource_filter,
+            package_filter=package_filter,
+            add_only=add_only,
+            provider_filter=provider_filter,
+            **({"strict": True} if strict else {}),
+        )
+        if approve is not None and not approve():
+            return None
+        # Offline transient instances the plan skipped are left out of the apply (#1753).
+        skipped = skipped_offline(plan_results)
+        # Instances the plan deletes or replaces lose their tailnet device first (#1771).
+        planned = planned_deletes(plan_results)
+        extra: dict[str, Any] = {}
+        if skipped:
+            extra["skip_providers"] = skipped
+        if planned:
+            extra["planned_deletes"] = planned
+        if run_handlers:
+            extra["run_handlers"] = list(run_handlers)
+        if rollback_from is not None:
+            extra["rollback_from"] = rollback_from
+        return self.apply_orchestrator.apply(
+            env_name=env_name,
+            resource_filter=resource_filter,
+            auto_approve=auto_approve,
+            parallel=parallel,
+            max_workers=max_workers,
+            package_filter=package_filter,
+            add_only=add_only,
+            provider_filter=provider_filter,
+            **extra,
+        )
+
+    def _locked_rollback_apply(
+        self,
+        env_name: str,
+        deployment_id: int,
+        approve: Callable[[], bool],
+        lock_timeout: int,
+        lock_ttl: int,
+    ) -> dict[str, Any] | None:
+        """Plan and apply a rollback under the environment lock, asking in between."""
+        with self.environment_lock(env_name, timeout=lock_timeout, ttl=lock_ttl):
+            return self._plan_and_apply(
+                env_name,
+                auto_approve=True,
+                resource_filter=None,
+                parallel=False,
+                max_workers=default_max_workers(),
+                approve=approve,
+                rollback_from=deployment_id,
             )
 
     def _apply_providers_serial(
@@ -1085,21 +1160,32 @@ class Orchestrator:
         deployment_id: int,
         auto_approve: bool = False,
         confirm_callback: Callable[[], bool] | None = None,
+        lock_timeout: int = 0,
+        lock_ttl: int = 600,
     ) -> dict[str, Any]:
         """Rollback infrastructure to a previous deployment state.
 
+        The configuration repository must already be at the deployment's commit. The
+        environment lock is held across the plan, the question and the apply (#2026).
+
         Args:
             deployment_id: ID of deployment to rollback to
-            auto_approve: If True, skip confirmation prompts
+            auto_approve: If True, skip the question (not for a deployment without a
+                recorded commit)
             confirm_callback: Optional callback for user confirmation
+            lock_timeout: Seconds to wait for the environment lock; 0 fails fast.
+            lock_ttl: Lock TTL in seconds.
 
         Returns:
-            Dict with rollback results
+            Dict with rollback results; empty when declined
 
         Raises:
             ValueError: If deployment not found or has no rollback data
+            RollbackError: If the configuration is not at the deployment's commit
         """
-        return self.rollback_orchestrator.rollback(deployment_id, auto_approve, confirm_callback)
+        return self.rollback_orchestrator.rollback(
+            deployment_id, auto_approve, confirm_callback, lock_timeout, lock_ttl
+        )
 
     def status(self, env_name: str) -> None:
         """Show status of infrastructure.

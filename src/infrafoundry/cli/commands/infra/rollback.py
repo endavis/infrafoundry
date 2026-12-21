@@ -1,9 +1,12 @@
 """Rollback infrastructure to previous deployment commands."""
 
+from typing import Any
+
 import click
 from rich.table import Table
 
 from infrafoundry.core.orchestrator import Orchestrator
+from infrafoundry.core.state import StateManager
 
 from ...decorators import with_orchestrator
 from ...utils import console
@@ -60,18 +63,50 @@ def rollback_list(_ctx: click.Context, orchestrator: Orchestrator, env: str, lim
     console.info("Use 'foundry infra rollback to <ID>' to rollback to a specific point")
 
 
+def _deployment_env(params: dict[str, Any]) -> str | None:
+    """Name the environment of the deployment being rolled back to, for its credentials."""
+    state_manager = StateManager()
+    state_manager.initialize()
+    deployment = state_manager.get_deployment_by_id(params["deployment_id"])
+    return deployment.environment if deployment else None
+
+
 @rollback.command("to")
 @click.argument("deployment_id", type=int)
 @click.option(
     "--auto-approve",
     is_flag=True,
-    help="Skip confirmation prompt and apply immediately",
+    help="Skip the confirmation after the plan (not for a deployment without a recorded commit)",
 )
-@with_orchestrator("Rollback command failed", require_env=False, load_credentials=False)
+@click.option(
+    "--lock-timeout",
+    type=int,
+    default=0,
+    show_default=True,
+    help="Seconds to wait for the environment lock (0 fails fast)",
+)
+@click.option(
+    "--lock-ttl",
+    type=int,
+    default=600,
+    show_default=True,
+    help="Lock time-to-live in seconds, renewed while the command runs",
+)
+@with_orchestrator("Rollback command failed", require_env=False, resolve_env=_deployment_env)
 def rollback_to(
-    _ctx: click.Context, orchestrator: Orchestrator, deployment_id: int, auto_approve: bool
+    _ctx: click.Context,
+    orchestrator: Orchestrator,
+    deployment_id: int,
+    auto_approve: bool,
+    lock_timeout: int,
+    lock_ttl: int,
 ) -> None:
-    """Rollback infrastructure to a specific deployment ID."""
+    """Rollback infrastructure to a specific deployment ID.
+
+    Check the configuration repository out at the deployment's commit first (the command
+    refuses otherwise and names the commit). It then plans, asks, and applies under the
+    environment lock.
+    """
 
     def confirm_callback() -> bool:
         return click.confirm("Are you sure you want to rollback?")
@@ -80,4 +115,6 @@ def rollback_to(
         deployment_id=deployment_id,
         auto_approve=auto_approve,
         confirm_callback=confirm_callback,
+        lock_timeout=lock_timeout,
+        lock_ttl=lock_ttl,
     )

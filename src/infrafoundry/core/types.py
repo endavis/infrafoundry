@@ -144,8 +144,8 @@ class DestroyDeploymentMetadata(PlanDeploymentMetadata, total=False):
     auto_approve: bool
 
 
-class RollbackDeploymentMetadata(TypedDict, total=False):
-    """Metadata recorded when performing a rollback deployment."""
+class RollbackDeploymentMetadata(ApplyDeploymentMetadata, total=False):
+    """Metadata recorded on the apply row of a rollback."""
 
     rollback_from: int
     rollback: bool

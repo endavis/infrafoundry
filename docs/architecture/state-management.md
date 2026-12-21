@@ -91,6 +91,8 @@ InfraFoundry tracks deployments and resources through well-defined state transit
 
 **Typical flow:** `PLANNED` → `IN_PROGRESS` → `COMPLETED` or `FAILED` → (optionally) `ROLLED_BACK`
 
+**Configuration commit.** `infra apply` stores the configuration repository's HEAD commit in the deployment's `commit_sha` (empty when tracked files under `envs/<env>` have uncommitted changes, or there is no git repository). `infra rollback to <id>` requires the configuration to be checked out at that commit. A rollback is recorded as one `apply` row, whose metadata carries `rollback: true` and `rollback_from: <id>`, so its status matches the apply that ran.
+
 ### Resource State
 
 **ResourceState** - Tracks individual resource lifecycle:
@@ -443,13 +445,14 @@ concurrent `foundry infra apply --env prod` runs can corrupt the deployment
 history, duplicate resource tracking rows, and race on runner execution even
 when the Terraform backend is locking correctly.
 
-InfraFoundry therefore wraps `apply` and `destroy` in a second lock, stored in
+InfraFoundry therefore wraps `apply`, `destroy` and `rollback to` in a second lock, stored in
 the `deployment_locks` table in the state DB. The unique constraint on
 `environment` is the atomic primitive - exactly one writer wins.
 
 Key behavior:
 
 - **`plan` is not locked.** Preview jobs never queue behind an apply.
+- **Rollback takes the same lock.** `foundry infra rollback to <id>` holds it from the plan through the confirmation to the apply, and accepts `--lock-timeout` and `--lock-ttl` (#2026).
 - **Fail fast by default.** `foundry infra apply --env prod` rejects
   immediately if another run holds the lock. Pass `--lock-timeout <seconds>`
   to wait instead.

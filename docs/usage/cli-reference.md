@@ -177,10 +177,11 @@ See [OPNsense Provider](../providers/opnsense.md#migrating-an-existing-firewall)
 ```bash
 foundry infra history -e <env>
 foundry infra rollback list -e <env>
+# in the configuration repository: git checkout <commit named by the command>
 foundry infra rollback to <deployment-id>
 ```
 
-`rollback to` takes the deployment ID as an argument and asks for confirmation unless you pass `--auto-approve`.
+`rollback to` takes the deployment ID as an argument. Check the configuration repository out at the commit that deployment was applied at first; the command refuses and names the commit otherwise. It then plans, asks for confirmation (unless you pass `--auto-approve`) and applies, holding the environment lock throughout. See [`infra rollback`](#infra-rollback).
 
 ## Global Options
 
@@ -759,7 +760,22 @@ foundry infra rollback to 42 --auto-approve
 **Subcommands:**
 
 - `list` -- `-e/--env TEXT` (required), `-l/--limit INTEGER`
-- `to <deployment-id>` -- `--auto-approve`
+- `to <deployment-id>` -- `--auto-approve`, `--lock-timeout INTEGER` (default 0, fail fast), `--lock-ttl INTEGER` (default 600)
+
+`rollback to` does not take `--env`: the environment is the one the deployment was applied to, and that environment's credentials are loaded.
+
+Order of events:
+
+1. **Check the configuration.** Every deployment made by `infra apply` records the configuration repository's HEAD commit (shown as `Commit` in `rollback list`; empty when the environment had uncommitted changes to tracked files or the configuration is not in a git repository). The command refuses, before taking any lock or planning, when the checkout is at another commit, when tracked files under `envs/<env>` have uncommitted changes, or when the checkout cannot be read. The message names the full commit and `git checkout <commit>`. InfraFoundry never checks the commit out itself. Untracked files and changes to other environments are not checked.
+2. **Lock, plan.** The environment lock is taken (as `infra apply` does) and the plan is shown.
+3. **Confirm.** After the plan, the command asks "Are you sure you want to rollback?". The configuration is checked again after the answer and before the apply.
+4. **Apply** under the same lock. One deployment row records it, with the origin deployment in its metadata.
+
+`--auto-approve` skips only the question in step 3. It does not skip the commit check, the plan or the lock.
+
+A deployment without a recorded commit (one made before commits were recorded) cannot be checked. The command warns, shows the plan and always asks, even with `--auto-approve`; it is refused where nobody can be asked.
+
+The syntax is `foundry infra rollback to <deployment-id>`; there is no `--deployment-id` option.
 
 ### `infra security`
 
@@ -1402,6 +1418,7 @@ foundry
 - **Symptom:** Commands fail due to missing secrets/snippets. **Fix:** Enable `--strict-mode` to surface early, or allow missing during development; ensure SOPS keys are available.
 - **Symptom:** Unexpected resource lists. **Fix:** Use `foundry infra list` (YAML-defined packages) vs `foundry state resources` (state DB tracked resources) to differentiate declared vs tracked resources.
 - **Symptom:** `config envs` shows FS-ONLY or DB-ONLY. **Fix:** Run `foundry config doctor --deep` for a detailed consistency report. FS-ONLY means the environment directory exists but is not tracked in the state database (run `foundry infra plan` to populate). DB-ONLY means the state database has records for an environment whose config directory has been removed.
+- **Symptom:** Rollback refuses with "The configuration repository is at ... but deployment N was applied at ...". **Fix:** Run the `git checkout <commit>` the message names in the configuration repository, then run the rollback again. If it says there are uncommitted changes, commit or discard them. Deployments made before commits were recorded have no commit to check out; the command asks for confirmation instead.
 - **Symptom:** Rollback fails with "deployment not found". **Fix:** Use `foundry infra history` or `foundry infra rollback list --env <env>` to verify deployment ID exists and has rollback data available.
 - **Symptom:** State backup skips database file. **Fix:** Ensure using SQLite backend (default); PostgreSQL and other remote databases cannot be backed up via file copy.
 - **Symptom:** `config diff` shows no differences but configs look different. **Fix:** Check if provider filtering is hiding changes; remove `--provider` flag to see all differences.
