@@ -393,9 +393,9 @@ def test_get_resource_ids_parses_state(runner: TerraformRunner, provider: MagicM
 
 
 def test_parse_plan_for_drift_unparsable_output_is_unknown(runner: TerraformRunner) -> None:
-    """Output with no plan line maps to no changes, flagged as not parsed (#1077)."""
+    """Successful output with no plan line maps to no changes, flagged as not parsed (#1077)."""
     output = "Error: provider crashed"
-    result = runner.parse_plan_for_drift({"success": False, "output": output})
+    result = runner.parse_plan_for_drift({"success": True, "output": output})
     assert result == {
         "has_changes": False,
         "to_add": 0,

@@ -31,7 +31,13 @@ from rich.markup import escape
 from infrafoundry.core.managed_set import ManagedResources, ReleasedResource
 from infrafoundry.core.provider import ProviderBase, ResourceConfig
 from infrafoundry.core.provider_instances import split_provider_id
-from infrafoundry.core.result_types import ApplyResult, DestroyResult, DriftInfo, PlanResult
+from infrafoundry.core.result_types import (
+    ApplyResult,
+    DestroyResult,
+    DriftInfo,
+    PlanResult,
+    drift_info_from_counts_plan,
+)
 from infrafoundry.core.runners.base_runner import BaseRunner
 from infrafoundry.core.types import ResourceOutcome
 
@@ -486,26 +492,7 @@ class OpenWrtAnsibleRunner(BaseRunner):
         Args:
             plan_result: Result of :meth:`plan`.
         """
-        if not plan_result.get("success", False):
-            return DriftInfo(
-                has_changes=False,
-                summary=plan_result.get("error", "plan failed"),
-                to_add=0,
-                to_change=0,
-                to_destroy=0,
-            )
-        try:
-            counts = json.loads(plan_result.get("output", "{}") or "{}")
-        except ValueError:
-            counts = {}
-        add, change, destroy = (int(counts.get(k, 0)) for k in ("create", "update", "delete"))
-        return DriftInfo(
-            has_changes=bool(add or change or destroy),
-            summary=plan_result.get("changes_summary", "No changes"),
-            to_add=add,
-            to_change=change,
-            to_destroy=destroy,
-        )
+        return drift_info_from_counts_plan(plan_result)
 
     def apply(
         self, provider: ProviderBase, auto_approve: bool = True, **kwargs: Any

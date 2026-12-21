@@ -97,7 +97,7 @@ Provider: opnsense-gateway (terraform)
 ### Providers That Could Not Be Checked
 
 A provider whose check failed (Terraform could not reach the API, the plan output could not be
-parsed, the provider is not registered) is listed as `not checked` with its reason. The command
+parsed, the plan failed, the provider is not registered) is listed as `not checked` with its reason. The command
 never prints "No drift detected" for it and exits with code 1, also when drift was found
 elsewhere. An offline transient instance (`skipped`) is listed as `offline, not checked` and does
 not change the exit code.

@@ -6,6 +6,7 @@ mypy type checking while maintaining backward compatibility with existing
 dict-based code.
 """
 
+import json
 from collections.abc import Mapping
 from typing import Any, NotRequired, TypedDict
 
@@ -198,6 +199,59 @@ def drift_check_failed(info: Mapping[str, Any]) -> bool:
         ``True`` when the provider could not be checked and was not skipped on purpose.
     """
     return info.get("parsed") is False and not info.get("skipped") and not info.get("has_changes")
+
+
+def failed_drift_info(summary: str, raw_output: str = "") -> DriftInfo:
+    """Build the drift result of a check that failed, not of one that found no drift.
+
+    Args:
+        summary: Why the check failed.
+        raw_output: The plan output, if any.
+
+    Returns:
+        A ``DriftInfo`` with no changes and ``parsed`` False.
+    """
+    return DriftInfo(
+        has_changes=False,
+        to_add=0,
+        to_change=0,
+        to_destroy=0,
+        summary=summary,
+        raw_output=raw_output,
+        parsed=False,
+    )
+
+
+def drift_info_from_counts_plan(plan_result: Mapping[str, Any]) -> DriftInfo:
+    """Parse the drift of a direct-API runner plan whose ``output`` is JSON counts.
+
+    A failed plan or an output that is not a JSON object of counts is a failed
+    check (``parsed`` False), never "no drift".
+
+    Args:
+        plan_result: The runner's plan result; ``output`` is
+            ``{"create": n, "update": n, "delete": n}``.
+
+    Returns:
+        The drift information.
+    """
+    output = str(plan_result.get("output", "") or "")
+    if not plan_result.get("success", False):
+        return failed_drift_info(str(plan_result.get("error") or "plan failed"), output)
+    try:
+        counts = json.loads(output or "{}")
+        if not isinstance(counts, dict):
+            raise ValueError("plan output is not a JSON object")
+        add, change, destroy = (int(counts.get(k, 0)) for k in ("create", "update", "delete"))
+    except (ValueError, TypeError):
+        return failed_drift_info("Unable to parse plan output", output)
+    return DriftInfo(
+        has_changes=bool(add or change or destroy),
+        summary=str(plan_result.get("changes_summary", "No changes")),
+        to_add=add,
+        to_change=change,
+        to_destroy=destroy,
+    )
 
 
 class ResourceIds(TypedDict):

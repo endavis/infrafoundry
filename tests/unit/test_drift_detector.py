@@ -960,3 +960,95 @@ class TestFailedChecksAreNotNoDrift:
         assert drift_check_failed({"has_changes": False, "parsed": False, "skipped": True}) is False
         assert drift_check_failed({"has_changes": False}) is False
         assert drift_check_failed({"has_changes": True, "parsed": False}) is False
+
+
+class _WrongParseMixin:
+    """Parser that wrongly reports no drift for whatever plan it is given."""
+
+    def parse_plan_for_drift(self, plan_result: Any) -> Any:
+        return {"has_changes": False, "summary": "none"}
+
+
+class _FailingTerraformRunner(_WrongParseMixin, _StubTerraformRunner):
+    """Terraform stub whose plan fails, or is skipped, with a parser that ignores it."""
+
+    outcome: ClassVar[dict[str, Any]] = {"success": False, "error": "boom"}
+
+    def plan(self, provider: Any, **kwargs: Any) -> Any:
+        return dict(type(self).outcome)
+
+
+def _mikrotik_stub_detector(
+    outcome: dict[str, Any], tmp_path: Any
+) -> tuple[DriftDetector, _EnvProvider]:
+    from infrafoundry.core.runners import MikroTikRestRunner, RunnerRegistry
+
+    class _Direct(_WrongParseMixin, MikroTikRestRunner):
+        def plan(self, provider: Any, **kwargs: Any) -> Any:
+            return dict(outcome)
+
+    class _Provider(_EnvProvider):
+        def generate_mikrotik_rest(self) -> None:  # marks the provider as direct-capable
+            return None
+
+    registry = RunnerRegistry()
+    registry.register(_Direct)
+    registry.register(_StubTerraformRunner, "terraform")
+    config_manager = MagicMock()
+    config_manager.load_environment.side_effect = FileNotFoundError
+    config_manager.get_all_resources_all_providers.return_value = [SimpleNamespace(provider="edge")]
+    provider = _Provider("edge", tmp_path)
+    detector = DriftDetector(
+        config_manager, registry, MagicMock(spec=EventManager), {"edge": cast(Any, provider)}
+    )
+    return detector, provider
+
+
+@pytest.mark.unit
+class TestPlanFailureIsEnforcedCentrally:
+    """A failed plan is not-checked whatever the runner's parser says (#2011)."""
+
+    def test_terraform_path_failed_plan_is_not_checked(self, tmp_path: Any) -> None:
+        from infrafoundry.core.result_types import drift_check_failed
+
+        registry_provider = _EnvProvider("proxmox", tmp_path)
+        detector, _ = _multi_detector({"proxmox": registry_provider})
+        detector.runner_registry.register(_FailingTerraformRunner, "terraform")
+        _FailingTerraformRunner.outcome = {"success": False, "error": "boom", "output": "x"}
+
+        results = detector.detect("lab")
+
+        assert drift_check_failed(results["proxmox"])
+        assert results["proxmox"]["summary"] == "boom"
+        assert results["proxmox"]["raw_output"] == "x"
+
+    def test_terraform_path_skipped_plan_stays_a_success(self, tmp_path: Any) -> None:
+        from infrafoundry.core.result_types import drift_check_failed
+
+        detector, _ = _multi_detector({"proxmox": _EnvProvider("proxmox", tmp_path)})
+        detector.runner_registry.register(_FailingTerraformRunner, "terraform")
+        _FailingTerraformRunner.outcome = {"success": True, "skipped": True}
+
+        results = detector.detect("lab")
+
+        assert not drift_check_failed(results["proxmox"])
+        assert results["proxmox"]["has_changes"] is False
+
+    def test_direct_path_failed_plan_is_not_checked(self, tmp_path: Any) -> None:
+        from infrafoundry.core.result_types import drift_check_failed
+
+        detector, _ = _mikrotik_stub_detector({"success": False, "error": "boom"}, tmp_path)
+
+        results = detector.detect("lab")
+
+        assert drift_check_failed(results["edge"])
+        assert results["edge"]["summary"] == "boom"
+
+    def test_direct_path_skipped_plan_stays_a_success(self, tmp_path: Any) -> None:
+        from infrafoundry.core.result_types import drift_check_failed
+
+        detector, _ = _mikrotik_stub_detector({"success": True, "skipped": True}, tmp_path)
+
+        results = detector.detect("lab")
+
+        assert not drift_check_failed(results["edge"])

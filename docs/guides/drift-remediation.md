@@ -135,6 +135,16 @@ With this configuration:
 - ❌ 3 adds, 3 changes, 1 destroy → NOT auto-applied (has destroy)
 - ❌ 6 adds, 5 changes → NOT auto-applied (11 total, exceeds threshold)
 
+### Remediation Is Add-Only
+
+Remediation applies with `add_only`, as a drift run plans
+([ADR-0026](../decisions/0026-mikrotik-routeros-is-managed-natively-over-the-rest-api-by-a-direct-runner.md)).
+For the direct-API providers (MikroTik, OpenWrt, QNAP, ONTAP, AIQUM, Proxmox corosync) it creates
+and updates objects but does **not** delete an object that was removed from the YAML, so the
+threshold never counts one and the apply never runs one. Run `foundry infra apply` to delete
+those. Terraform-based providers ignore `add_only`, so the destroys counted against
+`max_to_destroy` are the destroys that run.
+
 ### History Tracking
 
 All remediation actions are tracked in `.drift_history/` with:

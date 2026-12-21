@@ -15,10 +15,35 @@ from infrafoundry.core.exceptions import (
 from infrafoundry.core.managed_set import build_managed_resources
 from infrafoundry.core.protocols import DriftDetectable, Plannable
 from infrafoundry.core.provider import ProviderBase
-from infrafoundry.core.result_types import DriftInfo, drift_check_failed
+from infrafoundry.core.result_types import (
+    DriftInfo,
+    PlanResult,
+    drift_check_failed,
+    failed_drift_info,
+)
 from infrafoundry.core.runners import BaseRunner, RunnerRegistry
 from infrafoundry.core.state import StateManager
 from infrafoundry.core.transient import provider_offline_reason
+
+
+def _enforce_plan_success(plan_result: PlanResult, drift_info: DriftInfo) -> DriftInfo:
+    """Return a failed check when the plan failed, whatever the runner's parser said.
+
+    A plan skipped on purpose is a success and keeps the parsed result. A runner's
+    ``parse_plan_for_drift`` that reports no drift for a failed plan cannot make the
+    check look clean (#2011).
+
+    Args:
+        plan_result: The runner's plan result.
+        drift_info: What the runner's ``parse_plan_for_drift`` returned for it.
+
+    Returns:
+        ``drift_info``, or a failed-check result when the plan did not succeed.
+    """
+    if plan_result.get("success") or plan_result.get("skipped"):
+        return drift_info
+    summary = plan_result.get("error") or drift_info.get("summary") or "plan failed"
+    return failed_drift_info(str(summary), str(plan_result.get("output") or ""))
 
 
 class DriftDetector(BaseManager):
@@ -280,7 +305,9 @@ class DriftDetector(BaseManager):
         provider.set_environment(env_name)
         # Compare current state with declared config
         plan_result = terraform_runner.plan(provider)
-        return terraform_runner.parse_plan_for_drift(plan_result)
+        return _enforce_plan_success(
+            plan_result, terraform_runner.parse_plan_for_drift(plan_result)
+        )
 
     def _direct_drift_runner(self, provider: ProviderBase) -> BaseRunner | None:
         """Return a direct-API runner that can detect drift for ``provider``.
@@ -320,7 +347,9 @@ class DriftDetector(BaseManager):
                 self.state_manager.get_managed_resources(env_name, provider_name), provider_name
             )
         plan_result = planner.plan(provider, add_only=True, env_name=env_name, **kwargs)
-        return cast(DriftDetectable, runner).parse_plan_for_drift(plan_result)
+        return _enforce_plan_success(
+            plan_result, cast(DriftDetectable, runner).parse_plan_for_drift(plan_result)
+        )
 
     @override
     def cleanup(self) -> None:

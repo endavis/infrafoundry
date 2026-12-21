@@ -218,6 +218,9 @@ class DriftRemediator:
                     env_name=env_name,
                     auto_approve=True,
                     provider_filter=providers_with_drift,
+                    # The threshold counted an add-only plan on direct-API providers
+                    # (ADR-0026), so the apply must not delete beyond it (#2011).
+                    add_only=True,
                 )
                 results["auto_applied"] = True
                 results["remediation_results"] = apply_results

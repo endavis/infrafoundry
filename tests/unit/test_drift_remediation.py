@@ -314,7 +314,7 @@ class TestRemediate:
         assert result["providers_with_drift"] == ["proxmox"]
         assert "within thresholds" in result["reason"].lower()
         mock_apply.assert_called_once_with(
-            env_name="dev", auto_approve=True, provider_filter=["proxmox"]
+            env_name="dev", auto_approve=True, provider_filter=["proxmox"], add_only=True
         )
 
     def test_applies_only_the_providers_that_drifted(
@@ -334,8 +334,21 @@ class TestRemediate:
         assert result["auto_applied"] is True
         assert result["providers_not_checked"] == []
         mock_apply.assert_called_once_with(
-            env_name="dev", auto_approve=True, provider_filter=["openwrt@spare"]
+            env_name="dev", auto_approve=True, provider_filter=["openwrt@spare"], add_only=True
         )
+
+    def test_apply_is_add_only(
+        self, remediator: DriftRemediator, mock_drift_detector: MagicMock
+    ) -> None:
+        """The drift plan counted no pending managed-set deletes, so the apply runs none (#2011)."""
+        mock_drift_detector.detect.return_value = {
+            "proxmox": {"has_changes": True, "to_add": 1, "to_change": 0, "to_destroy": 0},
+        }
+        mock_apply = Mock(return_value={})
+
+        remediator.remediate("dev", DriftRemediationConfig(enabled=True), mock_apply)
+
+        assert mock_apply.call_args.kwargs["add_only"] is True
 
     def test_failed_check_blocks_the_auto_apply(
         self, remediator: DriftRemediator, mock_drift_detector: MagicMock, temp_history_dir: Path
