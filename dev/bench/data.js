@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797861723946,
+  "lastUpdate": 1797862103370,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -14102,6 +14102,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000012073808471987763",
             "extra": "mean: 160.6881909585536 usec\nrounds: 6614"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8c8f1462b6ac8549b8f7fd14320467bbd1747235",
+          "message": "fix: check the new corosync.conf before it replaces the old one (merges PR #2073, addresses #2037)\n\nThe remote script wrote the new file from its input and moved it over\ncorosync.conf at once. When the SSH connection ended early, the input ended\nearly too, and the partial file became the configuration of the whole cluster.\n\nThe script now compares the checksum of what arrived with the checksum of the\ntext that was sent. When they differ it removes the new file, leaves\ncorosync.conf alone and exits with its own code, which the apply reports as\n\"did not arrive intact\".\n\nBREAKING CHANGE: `build_remote_script` in the Proxmox corosync manager takes a\nsecond required argument, the sha256 of the new content. Callers outside this\nrepository must pass it.\n\nAddresses #2037\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T14:07:12Z",
+          "tree_id": "00cf91b677e4f03f992da2d688829eda1ee1013d",
+          "url": "https://github.com/endavis/infrafoundry/commit/8c8f1462b6ac8549b8f7fd14320467bbd1747235"
+        },
+        "date": 1797862102273,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 59.199689078791344,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0014485623816790172",
+            "extra": "mean: 16.891980609375466 msec\nrounds: 64"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 9831.309966687057,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000005822671497038193",
+            "extra": "mean: 101.71584492691758 usec\nrounds: 10595"
           }
         ]
       }
