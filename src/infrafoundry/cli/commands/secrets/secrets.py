@@ -149,7 +149,8 @@ def secrets_decrypt(file: str) -> None:
         if result.returncode != 0:
             raise click.ClickException(f"Decryption failed: {result.stderr}")
 
-        console.print(result.stdout)
+        # File content, byte for byte: no Rich markup parsing, wrapping or extra newline.
+        click.echo(result.stdout, nl=False)
     except click.ClickException:
         raise
     except SecretError as exc:

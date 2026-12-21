@@ -1,7 +1,6 @@
 """Graph command to visualize infrastructure dependencies."""
 
 import click
-from rich.syntax import Syntax
 
 from infrafoundry.core.orchestrator import Orchestrator
 
@@ -30,6 +29,6 @@ def graph(
 
     if format == "mermaid":
         output = dependency_graph.export_to_mermaid()
-        console.print(Syntax(output, "mermaid", theme="monokai", word_wrap=True))
+        click.echo(output)
     else:
         console.error(f"Unsupported format: {format}")

@@ -298,7 +298,8 @@ def _load_env_credentials(env_name: str, config_dir: Path | None = None) -> None
     except CredentialLoaderError as exc:
         # Silently fail - credentials might be in environment already
         if os.getenv("INFRAFOUNDRY_LOG_LEVEL") == "DEBUG":
-            console.print(f"[dim]Could not load env-specific credentials: {exc}[/dim]")
+            # stderr: stdout may carry json, yaml or file content.
+            Console(stderr=True).print(f"[dim]Could not load env-specific credentials: {exc}[/dim]")
 
 
 def _show_welcome(ctx: click.Context) -> None:

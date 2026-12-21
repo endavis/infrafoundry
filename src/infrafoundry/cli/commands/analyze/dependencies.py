@@ -55,7 +55,7 @@ def dependencies(
         return
 
     if fmt == "mermaid":
-        console.print(graph.export_to_mermaid())
+        click.echo(graph.export_to_mermaid())
         return
 
     console.header(f"Dependencies for {env}")
