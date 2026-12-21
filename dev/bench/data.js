@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797862532867,
+  "lastUpdate": 1797862887888,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -14178,6 +14178,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000010436927631552074",
             "extra": "mean: 160.9793007183426 usec\nrounds: 6541"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a30ede463ac6ec5ab089b18b214802a8a2d23d73",
+          "message": "fix: include lag members in the qnap lock-out check without protected_ports (merges PR #2075, addresses #2040)\n\nWithout protected_ports, the lock-out check guarded the members of the\nmanagement VLAN against VLAN changes but not against LACP changes. Shrinking or\ndeleting a LAG that carries the management VLAN, or moving one of its member\nports into a LACP group, was accepted.\n\nThese changes are now refused, unless allow_lockout_risk is set. The message\nsays that protected_ports can name the ports that matter. When protected_ports\nis set, nothing changes.\n\nTwo tests that change LACP groups on management VLAN ports now set\nprotected_ports, because they test something else.\n\nAddresses #2040\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T14:20:15Z",
+          "tree_id": "a154fae07241351c35e2817e4c765fbb7d62c26d",
+          "url": "https://github.com/endavis/infrafoundry/commit/a30ede463ac6ec5ab089b18b214802a8a2d23d73"
+        },
+        "date": 1797862886654,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 63.509089635373265,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0012033093313204909",
+            "extra": "mean: 15.74577758461555 msec\nrounds: 65"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10486.941308284493,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000008980455537620289",
+            "extra": "mean: 95.35668891462358 usec\nrounds: 11222"
           }
         ]
       }
