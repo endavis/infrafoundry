@@ -299,7 +299,10 @@ class TestRollbackScenarios:
             mock_ids.return_value = {}
 
             # Perform rollback
-            result = orchestrator.rollback(deployment_id, auto_approve=True)
+            # The deployment has no recorded commit, so rollback always asks.
+            result = orchestrator.rollback(
+                deployment_id, auto_approve=True, confirm_callback=lambda: True
+            )
 
             assert result is not None
             mock_apply.assert_called()

@@ -148,7 +148,7 @@ Any `✗` makes doctor exit 1. Only references and paths are shown, never secret
 - `--dry-run` runs the check too, so a dry run shows the errors a real plan would hit.
 - A validator that crashes adds an error naming the provider and the exception, and the plan stops: a check that did not run has not shown the configuration valid. Credentials in the exception text, such as URL userinfo, are masked.
 
-Checks that need the network stay in `infra doctor`. Rollback and destroy do not run this pass.
+Checks that need the network stay in `infra doctor`. Destroy does not run this pass. A rollback plans first, so it runs this pass as `apply` does.
 
 | Provider | Checked on plan and apply | Doctor only |
 | :--- | :--- | :--- |

@@ -22,7 +22,8 @@ from rich.table import Table
 from infrafoundry.core import warnings as infra_warnings
 from infrafoundry.core.config import ConfigManager
 from infrafoundry.core.config.models import EnvironmentConfig, IaCTool
-from infrafoundry.core.deployment_executor import default_max_workers, primary_outcomes
+from infrafoundry.core.config_checkout import ConfigCheckout, require_checkout
+from infrafoundry.core.deployment_executor import primary_outcomes
 from infrafoundry.core.dhcp_clients import settle_dhcp_clients
 from infrafoundry.core.drift_detector import DriftDetector
 from infrafoundry.core.events import EventAbortedError, EventManager, EventType
@@ -33,6 +34,7 @@ from infrafoundry.core.exceptions import (
     InfraFoundryError,
     OrphanedResourceConflictError,
     ProviderFilterError,
+    RollbackError,
     TerraformError,
 )
 from infrafoundry.core.failed_resources import mark_resources_failed
@@ -82,7 +84,6 @@ from infrafoundry.core.transient import (
     transient_problems,
 )
 from infrafoundry.core.types import (
-    ApplyDeploymentMetadata,
     DestroyDeploymentMetadata,
     PlanDeploymentMetadata,
     ResourceOutcome,
@@ -1397,26 +1398,57 @@ class PlanOrchestrator(HookExecutionMixin):
 
 
 class RollbackOrchestrator:
-    """Handle rollbacks by orchestrating confirmation and apply execution."""
+    """Handle rollbacks: check the configuration commit, then plan, confirm and apply."""
 
     def __init__(
         self,
         console: Console,
         state_manager: StateManager,
-        apply_orchestrator: ApplyOrchestrator,
-        get_current_user: Callable[[], str],
+        run_locked: Callable[[str, int, Callable[[], bool], int, int], dict[str, Any] | None],
+        read_checkout: Callable[[str], ConfigCheckout],
     ) -> None:
+        """Initialize the rollback workflow.
+
+        Args:
+            console: Console for output.
+            state_manager: State manager holding the deployments.
+            run_locked: Takes the environment lock, plans, calls the approval callback and
+                applies; returns None when the approval was refused.
+            read_checkout: Reads the configuration repository checkout for an environment.
+        """
         self.console = console
         self.state_manager = state_manager
-        self.apply_orchestrator = apply_orchestrator
-        self._get_current_user = get_current_user
+        self._run_locked = run_locked
+        self._read_checkout = read_checkout
 
     def rollback(
         self,
         deployment_id: int,
         auto_approve: bool,
         confirm_callback: Callable[[], bool] | None = None,
+        lock_timeout: int = 0,
+        lock_ttl: int = 600,
     ) -> dict[str, Any]:
+        """Roll the environment back to a recorded deployment.
+
+        The configuration must already be at the deployment's commit. The environment lock
+        is held while the plan runs, the question is asked and the apply runs.
+
+        Args:
+            deployment_id: Deployment to roll back to.
+            auto_approve: Skip the question when the deployment has a recorded commit.
+            confirm_callback: Asks the operator; None means no one can be asked.
+            lock_timeout: Seconds to wait for the environment lock.
+            lock_ttl: Lock time-to-live in seconds.
+
+        Returns:
+            The apply results; empty when the operator declined.
+
+        Raises:
+            ValueError: If the deployment is missing or has no rollback data.
+            RollbackError: If the configuration is not at the deployment's commit, or the
+                deployment has no recorded commit and nobody can be asked.
+        """
         deployment = self.state_manager.get_deployment_by_id(deployment_id)
         if not deployment:
             raise ValueError(f"Deployment {deployment_id} not found")
@@ -1426,52 +1458,40 @@ class RollbackOrchestrator:
 
         rollback_data = deployment.rollback_data
         env_name = rollback_data["environment"]
+        recorded: str | None = deployment.commit_sha or None
         self._print_header(env_name, deployment_id, deployment, rollback_data)
 
-        if not auto_approve:
-            should_continue = False
-            if confirm_callback:
-                should_continue = confirm_callback()
+        require_checkout(recorded, self._read_checkout(env_name), env_name, deployment_id)
+        if recorded is None and confirm_callback is None:
+            raise RollbackError(
+                f"Deployment {deployment_id} has no recorded configuration commit, so the "
+                "configuration cannot be checked and the rollback needs a confirmation. "
+                "Run it from the CLI and confirm."
+            )
 
-            if not should_continue:
-                self.console.print("[yellow]Rollback cancelled.[/yellow]")
-                return {}
+        def approve() -> bool:
+            if recorded is None:
+                self.console.print(
+                    f"[bold yellow]Deployment {deployment_id} has no recorded configuration "
+                    "commit. Make sure the configuration repository is at the state of that "
+                    "deployment; the plan above is what would be applied.[/bold yellow]"
+                )
+            if (not auto_approve or recorded is None) and not (
+                confirm_callback is not None and confirm_callback()
+            ):
+                return False
+            # The question can take a while; check again just before the apply.
+            require_checkout(recorded, self._read_checkout(env_name), env_name, deployment_id)
+            return True
 
-        rollback_metadata: RollbackDeploymentMetadata = {
-            "rollback_from": deployment_id,
-            "rollback": True,
-        }
-        rollback_deployment_id = self.state_manager.create_deployment(
-            environment=env_name,
-            command="apply",
-            user=self._get_current_user(),
-            dry_run=False,
-            metadata=rollback_metadata,
+        results = self._run_locked(env_name, deployment_id, approve, lock_timeout, lock_ttl)
+        if results is None:
+            self.console.print("[yellow]Rollback cancelled.[/yellow]")
+            return {}
+        self.console.print(
+            f"\n[bold green]✓ Rollback to deployment {deployment_id} completed![/bold green]"
         )
-
-        try:
-            self._print_note(deployment_id)
-            results = self.apply_orchestrator.apply(
-                env_name=env_name,
-                resource_filter=None,
-                auto_approve=True,
-                parallel=False,
-                max_workers=default_max_workers(),
-            )
-            self.state_manager.update_deployment_status(
-                rollback_deployment_id, DeploymentStatus.COMPLETED
-            )
-            self.console.print(
-                f"\n[bold green]✓ Rollback to deployment {deployment_id} completed![/bold green]"
-            )
-            return results
-        except Exception as exc:
-            self.state_manager.update_deployment_status(
-                rollback_deployment_id, DeploymentStatus.FAILED, str(exc)
-            )
-            self.console.print(f"\n[bold red]✗ Rollback failed: {exc}[/bold red]")
-            self.console.print(traceback.format_exc(), style="dim red")  # Log full traceback
-            raise
+        return results
 
     def _print_header(
         self,
@@ -1488,15 +1508,6 @@ class RollbackOrchestrator:
                 f"[dim]Deployment from: {deployment.started_at.strftime('%Y-%m-%d %H:%M:%S')}[/dim]"
             )
         self.console.print(f"[dim]Resources: {len(rollback_data.get('resources', []))}[/dim]\n")
-
-    def _print_note(self, deployment_id: int) -> None:
-        self.console.print(
-            f"\n[bold yellow]⚠ Note: Rollback requires the configuration "
-            f"repository to be at the state from deployment {deployment_id}[/bold yellow]"
-        )
-        self.console.print(
-            "[dim]Consider using git to checkout the appropriate commit if needed.[/dim]\n"
-        )
 
 
 class ApplyOrchestrator(HookExecutionMixin):
@@ -1519,12 +1530,14 @@ class ApplyOrchestrator(HookExecutionMixin):
             Callable[[str, dict[str, list[ResourceConfig]]], list[str]] | None
         ) = None,
         get_providers: Callable[[], dict[str, ProviderBase]] | None = None,
+        get_config_commit: Callable[[str], str | None] | None = None,
     ) -> None:
         self.console = console
         self.state_manager = state_manager
         self.event_manager = event_manager
         self._load_resources = load_resources
         self._get_providers = get_providers
+        self._get_config_commit = get_config_commit
         self._apply_serial = apply_serial
         self._apply_parallel = apply_parallel
         self._get_current_user = get_current_user
@@ -1546,6 +1559,7 @@ class ApplyOrchestrator(HookExecutionMixin):
         skip_providers: Collection[str] = (),
         planned_deletes: Mapping[str, Collection[str]] | None = None,
         run_handlers: Sequence[RunHandler] = (),
+        rollback_from: int | None = None,
     ) -> dict[str, Any]:
         """Apply infrastructure across providers.
 
@@ -1563,16 +1577,21 @@ class ApplyOrchestrator(HookExecutionMixin):
                 Their tailnet devices are removed just before the providers apply (#1771).
             run_handlers: Package handlers to run after the ``after_apply`` hooks, whether
                 or not anything changed (#1974).
+            rollback_from: Deployment id this apply rolls back to; recorded on the row (#2026).
         """
-        apply_metadata: ApplyDeploymentMetadata = {
+        apply_metadata: RollbackDeploymentMetadata = {
             "resource_filter": resource_filter,
             "auto_approve": auto_approve,
             "provider_filter": provider_filter,
         }
+        if rollback_from is not None:
+            apply_metadata["rollback_from"] = rollback_from
+            apply_metadata["rollback"] = True
         deployment_id = self.state_manager.create_deployment(
             environment=env_name,
             command="apply",
             user=self._get_current_user(),
+            commit_sha=self._get_config_commit(env_name) if self._get_config_commit else None,
             dry_run=False,
             metadata=apply_metadata,
         )

@@ -200,6 +200,8 @@ sequenceDiagram
 
 ### Rollback Workflow
 
+The configuration repository must already be checked out at the commit the deployment recorded. The check runs before the lock, the plan or any deployment row; the confirmation comes after the plan, under the same environment lock the apply uses (#2026).
+
 ```mermaid
 sequenceDiagram
     actor User
@@ -208,53 +210,42 @@ sequenceDiagram
     participant RollbackOrchestrator
     participant StateManager
     participant ApplyOrchestrator
-    participant ConfigManager
-    participant Provider
     participant Runner
 
-    User->>CLI: infra rollback --deployment-id 123
-    CLI->>Orchestrator: rollback(deployment_id, auto_approve, confirm_callback)
-    Orchestrator->>RollbackOrchestrator: rollback(deployment_id, auto_approve, confirm_callback)
+    User->>CLI: infra rollback to 123
+    CLI->>StateManager: get_deployment_by_id(123) (environment, for its credentials)
+    CLI->>Orchestrator: rollback(deployment_id, auto_approve, confirm_callback, lock_timeout, lock_ttl)
+    Orchestrator->>RollbackOrchestrator: rollback(...)
 
     RollbackOrchestrator->>StateManager: get_deployment_by_id(deployment_id)
-    StateManager-->>RollbackOrchestrator: deployment (with rollback_data)
+    StateManager-->>RollbackOrchestrator: deployment (rollback_data, commit_sha)
 
-    alt not auto_approve
-        RollbackOrchestrator->>User: Display rollback details and prompt
-        User-->>RollbackOrchestrator: confirm (yes/no)
-
-        alt user declined
-            RollbackOrchestrator-->>CLI: cancelled
-            CLI-->>User: Rollback cancelled
-        end
+    RollbackOrchestrator->>RollbackOrchestrator: require_checkout(commit_sha, git HEAD and uncommitted changes, untracked included)
+    alt wrong commit, uncommitted changes or unreadable
+        RollbackOrchestrator-->>CLI: RollbackError naming the commit and git checkout
     end
 
-    Note over RollbackOrchestrator: Extract environment and resources from rollback_data
+    RollbackOrchestrator->>Orchestrator: _locked_rollback_apply(env, deployment_id, approve)
+    Orchestrator->>StateManager: acquire environment lock
+    Orchestrator->>Orchestrator: plan(env) shows the plan
 
-    RollbackOrchestrator->>StateManager: create_deployment(env, "apply", user, False, rollback_metadata)
-    StateManager-->>RollbackOrchestrator: rollback_deployment_id
+    Orchestrator->>RollbackOrchestrator: approve()
+    RollbackOrchestrator->>User: confirm (always when no commit was recorded)
+    User-->>RollbackOrchestrator: yes / no
+    RollbackOrchestrator->>RollbackOrchestrator: require_checkout again
 
-    RollbackOrchestrator->>User: Warning: ensure git repo is at correct state
-
-    RollbackOrchestrator->>ApplyOrchestrator: apply(env_name, None, auto_approve=True, parallel=False, max_workers=default_max_workers())
-
-    Note over ApplyOrchestrator: Standard apply workflow executes
-    ApplyOrchestrator->>ConfigManager: load_resources(env_name)
-
-    loop for each provider
-        ApplyOrchestrator->>Provider: set_environment(env_name)
-        ApplyOrchestrator->>Provider: generate_{tool}(resources)
-        Note over ApplyOrchestrator,Runner: Check if isinstance(runner, Applyable)
-        ApplyOrchestrator->>Runner: apply(provider, auto_approve=True)
+    alt declined
+        RollbackOrchestrator-->>CLI: Rollback cancelled (lock released, no deployment row)
     end
 
-    ApplyOrchestrator-->>RollbackOrchestrator: results
-
-    RollbackOrchestrator->>StateManager: update_deployment_status(rollback_deployment_id, COMPLETED)
-
-    RollbackOrchestrator-->>Orchestrator: results
+    Orchestrator->>ApplyOrchestrator: apply(env, auto_approve=True, parallel=False, rollback_from=123)
+    ApplyOrchestrator->>StateManager: create_deployment(env, "apply", commit_sha, metadata rollback_from/rollback)
+    ApplyOrchestrator->>Runner: apply per provider
+    ApplyOrchestrator->>StateManager: update_deployment_status(COMPLETED or FAILED)
+    ApplyOrchestrator-->>Orchestrator: results
+    Orchestrator->>StateManager: release environment lock
     Orchestrator-->>CLI: results
-    CLI-->>User: Rollback completed successfully
+    CLI-->>User: Rollback completed
 ```
 
 ## Validation and Checks

@@ -25,6 +25,7 @@ def with_orchestrator(
     *,
     require_env: bool = True,
     load_credentials: bool = True,
+    resolve_env: Callable[[dict[str, Any]], str | None] | None = None,
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """Inject orchestrator + shared error handling into CLI commands.
 
@@ -32,6 +33,8 @@ def with_orchestrator(
         action: Human-friendly description for error messages.
         require_env: Whether the command requires an --env option.
         load_credentials: Whether to load environment credentials automatically.
+        resolve_env: Finds the environment from the command's arguments when it has no
+            ``env`` option (a rollback reads it from the deployment). Used only then.
     """
 
     def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
@@ -55,6 +58,8 @@ def with_orchestrator(
                 raise click.ClickException("Environment (--env) is required for this command.")
 
             try:
+                if not env_name and resolve_env is not None:
+                    env_name = resolve_env(bound_params)
                 if load_credentials and env_name:
                     from .main import _load_env_credentials
 

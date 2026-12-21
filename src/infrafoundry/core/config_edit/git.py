@@ -6,6 +6,7 @@ Git runs through ``subprocess`` with list arguments. The layer never pushes, nev
 
 from __future__ import annotations
 
+import re
 import subprocess  # nosec B404  # runs git with list args
 from collections.abc import Callable
 from pathlib import Path
@@ -16,6 +17,7 @@ from infrafoundry.core.config_edit.errors import ConfigEditError
 Run = Callable[..., "subprocess.CompletedProcess[Any]"]
 
 _TIMEOUT_SECONDS = 60
+_FULL_SHA = re.compile(r"[0-9a-f]{40}")
 
 
 class ConfigRepoGit:
@@ -62,20 +64,64 @@ class ConfigRepoGit:
             return None
         return Path(str(result.stdout).strip()).resolve()
 
-    def is_clean(self, top: Path, rel: str) -> bool:
-        """Tell whether ``rel`` has no modified, staged or untracked changes.
+    def head(self, cwd: Path) -> str | None:
+        """Return the full HEAD commit of the repository containing ``cwd``.
 
         Args:
-            top: The work tree root.
-            rel: The file path relative to ``top``.
+            cwd: A directory inside the work tree.
+
+        Returns:
+            The 40-character commit id, or None outside a repository or without a commit.
+        """
+        result = self._git(cwd, "rev-parse", "HEAD")
+        if result.returncode != 0:
+            return None
+        sha = str(result.stdout).strip()
+        return sha if _FULL_SHA.fullmatch(sha) else None
+
+    def dirty_paths(self, cwd: Path, rel: str) -> list[str]:
+        """List the paths under ``rel`` with modified, staged or untracked changes.
+
+        Untracked files count unless git ignores them, and are listed one by one rather than
+        as their directory. This is the one definition of "clean" (see :meth:`is_clean`).
+
+        Args:
+            cwd: A directory inside the work tree; ``rel`` is relative to it.
+            rel: The path to check.
+
+        Returns:
+            The paths relative to the repository root, in git's order; empty when clean.
 
         Raises:
             ConfigEditError: If git fails.
         """
-        result = self._git(top, "status", "--porcelain", "--", rel)
+        result = self._git(cwd, "status", "--porcelain", "-z", "--untracked-files=all", "--", rel)
         if result.returncode != 0:
             raise self._fail("status", result)
-        return not str(result.stdout).strip()
+        entries = str(result.stdout).split("\0")
+        paths: list[str] = []
+        index = 0
+        while index < len(entries):
+            entry = entries[index]
+            index += 1
+            if len(entry) < 4:
+                continue
+            paths.append(entry[3:])
+            if entry[0] in "RC" or entry[1] in "RC":
+                index += 1  # a rename or copy is followed by its source path
+        return paths
+
+    def is_clean(self, top: Path, rel: str) -> bool:
+        """Tell whether ``rel`` has no modified, staged or untracked (not ignored) changes.
+
+        Args:
+            top: The work tree root.
+            rel: The path relative to ``top``.
+
+        Raises:
+            ConfigEditError: If git fails.
+        """
+        return not self.dirty_paths(top, rel)
 
     def commit_file(self, top: Path, rel: str, message: str, author: str | None = None) -> None:
         """Commit only ``rel``, leaving anything else staged untouched.

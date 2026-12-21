@@ -83,3 +83,56 @@ def test_a_rejecting_hook_raises_config_edit_error(repo: Path) -> None:
     (repo / "a.yaml").write_text("k: 2\n")
     with pytest.raises(ConfigEditError, match="git commit failed"):
         ConfigRepoGit().commit_file(repo, "a.yaml", "m")
+
+
+def test_head_returns_the_full_commit(repo: Path) -> None:
+    assert ConfigRepoGit().head(repo) == _git(repo, "rev-parse", "HEAD").strip()
+
+
+def test_head_is_none_outside_a_repo_or_without_a_commit(tmp_path: Path) -> None:
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    _git(empty, "init", "-q")
+    assert ConfigRepoGit().head(empty) is None  # no commit yet
+
+
+def test_head_is_none_for_output_that_is_not_a_full_sha() -> None:
+    git = ConfigRepoGit(
+        run=lambda *_a, **_k: subprocess.CompletedProcess([], 0, stdout="HEAD\n", stderr="")
+    )
+    assert git.head(Path(".")) is None
+
+
+def test_dirty_paths_counts_untracked_files_and_lists_them(repo: Path) -> None:
+    git = ConfigRepoGit()
+    assert git.dirty_paths(repo, ".") == []
+    (repo / "sub").mkdir()
+    (repo / "sub" / "new.yaml").write_text("x: 1\n")
+    assert git.dirty_paths(repo, ".") == ["sub/new.yaml"]
+    (repo / "a.yaml").write_text("k: 2\n")
+    assert sorted(git.dirty_paths(repo, ".")) == ["a.yaml", "sub/new.yaml"]
+
+
+def test_dirty_paths_ignores_git_ignored_files(repo: Path) -> None:
+    (repo / ".git" / "info" / "exclude").write_text("*.bak\n")
+    (repo / "a.bak").write_text("x\n")
+    assert ConfigRepoGit().dirty_paths(repo, ".") == []
+
+
+def test_dirty_paths_is_scoped_to_the_path(repo: Path) -> None:
+    (repo / "a.yaml").write_text("k: 2\n")
+    assert ConfigRepoGit().dirty_paths(repo, "a.yaml") == ["a.yaml"]
+    assert ConfigRepoGit().dirty_paths(repo, "b.yaml") == []
+
+
+def test_dirty_paths_counts_staged_changes_and_names_a_rename_once(repo: Path) -> None:
+    _git(repo, "mv", "a.yaml", "c.yaml")
+    assert ConfigRepoGit().dirty_paths(repo, ".") == ["c.yaml"]
+
+
+def test_dirty_paths_raises_when_git_fails(tmp_path: Path) -> None:
+    git = ConfigRepoGit(
+        run=lambda *_a, **_k: subprocess.CompletedProcess([], 128, stdout="", stderr="fatal: x\n")
+    )
+    with pytest.raises(ConfigEditError, match="status failed"):
+        git.dirty_paths(tmp_path, ".")

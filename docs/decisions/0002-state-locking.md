@@ -72,6 +72,8 @@ Schema change is delivered through `Base.metadata.create_all()` - the existing i
 
 - Lock heartbeat / TTL extension during long applies — delivered in #498. See the "Decision" section above and `docs/architecture/state-management.md` (section "Heartbeat").
 
+- `infra rollback to` takes the same lock, held from the plan through the confirmation to the apply (#2026). Its configuration check counts untracked files that git does not ignore as uncommitted, because the loader reads them like committed ones.
+
 **Out of scope (follow-ups)**
 
 - Distributed coordination backends (Redis, etcd).
