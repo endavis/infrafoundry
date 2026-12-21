@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797881578425,
+  "lastUpdate": 1797882398580,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -14596,6 +14596,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000008082143908434257",
             "extra": "mean: 124.19097479483452 usec\nrounds: 8649"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8935658bd8afe84d450ce8069f9744681434b0ff",
+          "message": "refactor: verify the files and the connection of the aiqum blueprint (merges PR #2094, addresses #2091)\n\n* refactor: verify the files and the connection of the aiqum blueprint\n\nBring the blueprint in line with console-connector. The RPM and the two helper\nscripts need a SHA-256; each file is downloaded with curl -f to a temporary\nname and renamed only after its checksum matched, with one more try. The\nrepository packages come over HTTPS. A failed pre_install_check.sh stops the\ninstallation unless aiqum_continue_on_pre_install_failure is true.\n\nThe setup script trusts exactly the certificate read from the VM over the\npinned SSH connection, and does not connect without it.\n\nThe checksum variables are required: packages that use this blueprint must add\naiqum_rpm_sha256, aiqum_pre_install_check_sha256 and aiqum_install7zip_sha256.\nThe README describes how to get them.\n\nAddresses #2091\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n* test: compare parsed urls and require tls 1.2 in the aiqum tests\n\nAddresses #2091\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T19:45:22Z",
+          "tree_id": "b1856bb68c8f558e3432d27dfcb875f6766b5562",
+          "url": "https://github.com/endavis/infrafoundry/commit/8935658bd8afe84d450ce8069f9744681434b0ff"
+        },
+        "date": 1797882396963,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 83.1480924807928,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00010307326666324522",
+            "extra": "mean: 12.026734109757239 msec\nrounds: 82"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 13101.115747407377,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000005096522476664232",
+            "extra": "mean: 76.3293767706688 usec\nrounds: 14120"
           }
         ]
       }
