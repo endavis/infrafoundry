@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797857557667,
+  "lastUpdate": 1797857956195,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -13722,6 +13722,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00000765412927648828",
             "extra": "mean: 116.24048959377778 usec\nrounds: 8985"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "336321b2418c965122eb517b326c21e87c0634d4",
+          "message": "fix: compare the enabled flag of opnsense interface assignments (merges PR #2063, addresses #2042)\n\nThe enabled flag of an interface assignment was sent on every write but never\ncompared, so changing only enabled in YAML planned nothing, and an interface\nthat was disabled by hand was not reported.\n\nThe live flag is read from the enable element of the interface's config.xml node\n(interfacesInfo) or the enable field of the controller's searchItem row; an\ninterface without the element is disabled. When neither is returned the live\nvalue is unknown: the plan prints a warning and shows no enabled difference.\nAn enabled change is no longer taken for an address-only update, and export\nkeeps a disabled interface disabled.\n\nPlan and apply now refuse enabled: false on the interface whose live static\naddress is the one the run connects through, which would cut the connection.\n\nTest fixtures that model an enabled interface now carry the enable element a\nreal config.xml node has.\n\nAddresses #2042\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T12:58:19Z",
+          "tree_id": "4448aad33e473750cdba77528ee7dfdf17e56009",
+          "url": "https://github.com/endavis/infrafoundry/commit/336321b2418c965122eb517b326c21e87c0634d4"
+        },
+        "date": 1797857954933,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 41.72593445441052,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0038235497409431158",
+            "extra": "mean: 23.96591024444506 msec\nrounds: 45"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6252.211268290701,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000014401589830225704",
+            "extra": "mean: 159.94341155291625 usec\nrounds: 6665"
           }
         ]
       }
