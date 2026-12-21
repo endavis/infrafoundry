@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797850712333,
+  "lastUpdate": 1797851426656,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -13418,6 +13418,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00003442986848459647",
             "extra": "mean: 110.3964895313798 usec\nrounds: 10651"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e265f1855381a754670baef23fb313d593c62e19",
+          "message": "fix: refuse to plan or apply when terraform's state is empty but resources are recorded (merges PR #2054, addresses #2028)\n\nWhen Terraform's state for a provider holds no resources while the state\ndatabase records active Terraform-managed resources for it, plan and apply\nnow stop with IF-STATE-006 before Terraform runs. The error names the\nprovider and the count and lists the ways out, ending in state prune. Drift\ndetection reports such a provider as not checked.\n\nOnly rows whose generated resource block would be created count, so\nproviders managed without Terraform, first deployments, destroyed or\npruned environments and imported resources are not refused. An empty\nremote state (no state file found) is told apart from a failed state list.\nA Terraform apply now reports resources it deleted so stale rows do not\ncause a later false refusal.\n\nAddresses #2028\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T11:09:26Z",
+          "tree_id": "cc44dd324179e61504b5412e8c246c0f2f9414d4",
+          "url": "https://github.com/endavis/infrafoundry/commit/e265f1855381a754670baef23fb313d593c62e19"
+        },
+        "date": 1797851425336,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 63.01756745524538,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0013405246744364414",
+            "extra": "mean: 15.86859094029919 msec\nrounds: 67"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10363.955930972006,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00001087159729557696",
+            "extra": "mean: 96.48825281199481 usec\nrounds: 11024"
           }
         ]
       }
