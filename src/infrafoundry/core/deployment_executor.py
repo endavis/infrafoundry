@@ -10,6 +10,7 @@ from rich.progress import Progress, SpinnerColumn, TextColumn
 
 from infrafoundry.core.config.models import IaCTool
 from infrafoundry.core.events import EventAbortedError, EventManager, EventType
+from infrafoundry.core.events.bus import handler_build_abort
 from infrafoundry.core.exceptions import DeploymentError, InfraFoundryError, ResourceFilterError
 from infrafoundry.core.execution_planner import ExecutionPlanner
 from infrafoundry.core.failed_resources import mark_resources_failed
@@ -1226,6 +1227,18 @@ class DeploymentExecutor:
                         outcome.resource_name,
                         e,
                     )
+                    # Skipping it would record the on_create obligation as done (#2035).
+                    abort = handler_build_abort(
+                        EventType.RESOURCE_CREATED
+                        if outcome.action == "create"
+                        else EventType.RESOURCE_UPDATED
+                        if outcome.action == "update"
+                        else EventType.RESOURCE_DELETED,
+                        tagged_config,
+                        e,
+                    )
+                    if abort is not None:
+                        raise abort from e
                     continue
 
             # Emit per-resource event for resource-level handlers.

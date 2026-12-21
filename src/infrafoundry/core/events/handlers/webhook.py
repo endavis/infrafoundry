@@ -99,14 +99,21 @@ class WebhookHandler(BaseHandler):
         url = self.config["url"]
         timeout = self.config.get("timeout", 30)
         headers = self.config.get("headers", {})
-        url_is_secret = isinstance(url, str) and is_secret_uri(url)
         try:
             url, headers = self._resolve_secret_uris(url, headers, context.environment)
         except SecretUriError as exc:
             return EventResult(
                 success=False,
-                abort=not self.config.get("continue_on_error", False),
+                abort=self.abort_on_failure,
                 reason=f"Cannot resolve webhook secret: {exc}",
+                handler_name=self.name,
+            )
+        bad_header = self._invalid_header(headers)
+        if bad_header is not None:
+            return EventResult(
+                success=False,
+                abort=self.abort_on_failure,
+                reason=bad_header,
                 handler_name=self.name,
             )
         include_context = self.config.get("include_context", True)
@@ -142,6 +149,7 @@ class WebhookHandler(BaseHandler):
             duration = time.monotonic() - start_time
             return EventResult(
                 success=False,
+                abort=self.abort_on_failure,
                 reason=f"HTTP error {e.code}: {e.reason}",
                 stderr=e.read().decode("utf-8") if e.fp else "",
                 duration_seconds=duration,
@@ -153,6 +161,7 @@ class WebhookHandler(BaseHandler):
             duration = time.monotonic() - start_time
             return EventResult(
                 success=False,
+                abort=self.abort_on_failure,
                 reason=f"URL error: {e.reason}",
                 duration_seconds=duration,
                 handler_name=self.name,
@@ -162,6 +171,7 @@ class WebhookHandler(BaseHandler):
             duration = time.monotonic() - start_time
             return EventResult(
                 success=False,
+                abort=self.abort_on_failure,
                 reason=f"Request timeout after {timeout} seconds",
                 duration_seconds=duration,
                 handler_name=self.name,
@@ -169,13 +179,31 @@ class WebhookHandler(BaseHandler):
 
         except Exception as e:
             duration = time.monotonic() - start_time
-            detail = f"{type(e).__name__} for {redact_url(url)}" if url_is_secret else str(e)
+            # The exception text can carry header values, so only its type is reported.
             return EventResult(
                 success=False,
-                reason=f"Webhook error: {detail}",
+                abort=self.abort_on_failure,
+                reason=f"Webhook error: {type(e).__name__} for {redact_url(url)}",
                 duration_seconds=duration,
                 handler_name=self.name,
             )
+
+    @staticmethod
+    def _invalid_header(headers: dict[str, Any]) -> str | None:
+        """Name the first header whose name or value has a line break.
+
+        Args:
+            headers: Resolved request headers.
+
+        Returns:
+            An error naming the header (never its value), or None when all are valid.
+        """
+        for key, value in headers.items():
+            if any(ch in str(key) for ch in "\r\n"):
+                return "Invalid webhook header name: it contains a line break"
+            if any(ch in str(value) for ch in "\r\n"):
+                return f"Invalid value for webhook header '{key}': it contains a line break"
+        return None
 
     def _resolve_secret_uris(
         self, url: str, headers: dict[str, Any], env_name: str

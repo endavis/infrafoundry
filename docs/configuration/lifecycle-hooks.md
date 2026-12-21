@@ -282,11 +282,27 @@ instance:
 
 | Scenario | Behavior |
 |----------|----------|
-| Script not found | Operation fails with clear error message |
-| Script not executable | Operation fails with clear error message |
+| Script not found | Operation fails (unless `continue_on_error: true`) |
+| Script not executable | Operation fails (unless `continue_on_error: true`) |
 | Script exits non-zero | Operation fails (unless `continue_on_error: true`) |
 | Script times out | Operation fails (unless `continue_on_error: true`). The script's whole process group gets SIGTERM, then SIGKILL after 10 seconds. On a jumphost run a second ssh signals the remote process group, best effort. |
 | Secret not found | Warning logged, empty string used |
+| Permission denied or OS error starting the script | Operation fails (unless `continue_on_error: true`) |
+| Python handler cannot be imported, function missing, or the function raises or returns a failed result | Operation fails (unless `continue_on_error: true`) |
+| Webhook returns an HTTP error, cannot be reached, times out or fails otherwise | Operation fails (unless `continue_on_error: true`) |
+
+Every failure of an `on_*` or lifecycle event handler follows `continue_on_error` the same way:
+without it the workflow stops, and an `on_create` handler stays pending for the next apply. A
+handler or webhook that is allowed to fail (a chat notification, a best-effort registration)
+needs `continue_on_error: true`. A handler that cannot be built (unknown `type`, a missing `script`, `module` or `url`) follows the
+same rule: `foundry infra apply` stops before it changes anything, naming the handler, unless the
+handler sets `continue_on_error: true`, in which case it is skipped. The events `before_plan`,
+`before_apply`, `before_destroy`, `drift_detected` and `policy_violation` are abortable, so a
+failing handler on `drift_detected` or `policy_violation` stops the drift or policy check
+that emitted the event, and so the command running it. A webhook error names the header, never its
+value, and a header value containing a line break is rejected before the request is sent.
+Notifiers in `health.notify` are not event handlers: a failed
+notification is logged and never stops a run.
 
 ## Validation
 

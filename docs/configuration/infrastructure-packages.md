@@ -589,8 +589,9 @@ it checks the apply result, and marks it done once the handlers ran.
 - On the next apply, a resource whose `on_create` handlers did not finish fires
   them before its `on_update` handlers, as long as it is still in scope
   (not removed from the config and not excluded by a resource filter).
-- A handler that fails with `abort` leaves the obligation pending; a failure
-  with `continue_on_error` counts as done.
+- Any handler failure (script missing or failing, Python import or exception,
+  webhook error) leaves the obligation pending, unless the handler sets
+  `continue_on_error: true`; then the failure counts as done.
 - Package-level handlers (those with `requires`) fire on the aggregate event,
   which now includes resources still pending from a failed apply. `apply_serial`
   and `apply_parallel` both record and retry these.

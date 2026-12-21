@@ -4669,3 +4669,59 @@ def test_apply_run_handlers_skipped_when_package_not_in_apply(console: Console) 
     )
 
     event_manager.run_handler.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# Handlers that cannot be built fail an apply before it starts (#2035)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("declared_on", ["resource", "config"])
+@pytest.mark.parametrize("continue_on_error", [False, True])
+def test_apply_with_an_unbuildable_handler_stops_before_anything_changes(
+    declared_on: str, continue_on_error: bool
+) -> None:
+    broken = {"type": "no-such-type", "continue_on_error": continue_on_error}
+    resource = _resource("vm1")
+    if declared_on == "resource":
+        resource.events = {"on_create": [broken]}
+    events = UnifiedEventBus()
+    seen: list[EventType] = []
+    events.subscribe_all(lambda event: seen.append(event.event_type))
+    apply_serial = MagicMock(return_value={"proxmox": {"success": True}})
+    state_manager = MagicMock()
+    state_manager.create_deployment.return_value = 42
+
+    def load_resources(_env: str) -> Any:
+        if declared_on == "config":
+            events.load_config({"on_create": [broken]})
+        return [resource], {"proxmox": [resource]}
+
+    orchestrator = ApplyOrchestrator(
+        MagicMock(),
+        state_manager,
+        events,
+        load_resources,
+        apply_serial=apply_serial,
+        apply_parallel=MagicMock(),
+        get_current_user=lambda: "tester",
+    )
+
+    def run() -> None:
+        orchestrator.apply(
+            env_name="dev",
+            resource_filter=None,
+            auto_approve=True,
+            parallel=False,
+            max_workers=1,
+        )
+
+    if continue_on_error:
+        run()
+        apply_serial.assert_called_once()
+        assert EventType.BEFORE_APPLY in seen
+        return
+    with pytest.raises(EventAbortedError, match="Cannot build handler"):
+        run()
+    apply_serial.assert_not_called()
+    assert EventType.BEFORE_APPLY not in seen
