@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797587577944,
+  "lastUpdate": 1797846545133,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -13114,6 +13114,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000003222798678324868",
             "extra": "mean: 75.59564692814217 usec\nrounds: 14405"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "57c36bbfbddbedb70247028ca1f571d6bfafe36c",
+          "message": "chore: synchronize with pyproject-template 506664a (merges PR #2016, addresses #2014)\n\n* chore: synchronize with pyproject-template 506664a\n\nSyncs the template from e543f1d to 506664a. Takes these template improvements:\n- endavis/pyproject-template#1476, #1494, #1498, #1501 (three-way sync check, removed-file report)\n- endavis/pyproject-template#1493, #1495, #1497, #1507 (versioned repository settings file and checks)\n- endavis/pyproject-template#1496, #1499, #1500, #1504, #1506 (command hook split into command_hook/)\n- endavis/pyproject-template#1434-#1440 (command hook fixes, launcher on every host, env-file guard)\n- endavis/pyproject-template#1410, #1444, #1445, #1456 (breaking-change footer, release and dependabot gates)\n- endavis/pyproject-template#1412, #1421, #1465 (pre-commit mypy entry, pyproject-fmt classifiers, tests package path)\n- endavis/pyproject-template#1432, #1433, #1463, #1474, #1477-#1484 (tooling fixes, --keep-branch, gh login cache)\n- endavis/pyproject-template#1470, #1472, #1473, #1485, #1490-#1492 (tests and docs)\n\nLocal decisions (plan and amendment on #2014):\n- pytest pythonpath is [\".\", \"tests\"]; addopts drops -v\n- commitizen bump_pattern and bump_map removed\n- mypy ignores the bare-imported test helpers doc_scan, hook_loader, skill_doc\n- .github/repo-settings.toml matches the live settings, except vulnerability_alerts = \"enabled\"\n- unused noqa ANN401 stripped from the repo settings tooling (pyproject-template#1508)\n- .copilot/commands/ removed (retired commands)\n- tests/test_workflow_scripts.py and tests/test_workflow_gates.py not adopted (#2015)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sdyyWxVq6HCguTK7zX\n\n* fix: install the griffe command in breaking-change detection\n\nThe synced workflow runs griffe from uv.lock, where it arrived through\nmkdocstrings[python]. mkdocstrings-python 2.0.3 depends on griffelib, which\nships no griffe command, so the job failed with \"Failed to spawn: griffe\".\nInstall the CLI in its own step until the template fixes it\n(endavis/pyproject-template#1513).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sdyyWxVq6HCguTK7zX\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T09:48:09Z",
+          "tree_id": "15f5d1099d098c52a5106532b4d1734e48d28758",
+          "url": "https://github.com/endavis/infrafoundry/commit/57c36bbfbddbedb70247028ca1f571d6bfafe36c"
+        },
+        "date": 1797846543730,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 43.96028866275438,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0007205652817272234",
+            "extra": "mean: 22.747803311111014 msec\nrounds: 45"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6228.899093468545,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000009896446909224459",
+            "extra": "mean: 160.54201312212183 usec\nrounds: 6630"
           }
         ]
       }
