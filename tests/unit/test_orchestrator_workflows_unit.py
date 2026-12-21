@@ -4291,6 +4291,7 @@ def _tailnet_apply(
     *,
     tailscale: dict[str, Any] | None = None,
     providers: tuple[str, ...] = ("aws",),
+    fail_provider: str | None = None,
 ) -> ApplyOrchestrator:
     """An apply of AWS instances ``node-a`` and ``node-b`` carrying a ``tailscale:`` block."""
     block = _TAILSCALE_OAUTH if tailscale is None else tailscale
@@ -4308,7 +4309,16 @@ def _tailnet_apply(
 
     def _applied(label: str) -> Any:
         def _run(*args: Any, **kwargs: Any) -> dict[str, Any]:
-            order.append(label)
+            # Like the executor: the hook runs per provider just before it is applied.
+            hook = kwargs.get("before_provider")
+            wanted = args[3]  # the resource filter
+            for pid, all_of_them in by_provider.items():
+                resources = [r for r in all_of_them if not wanted or r.name in wanted]
+                if hook is not None and resources:
+                    hook(pid, resources)
+                order.append(f"{label}:{pid}")
+                if pid == fail_provider:
+                    raise RuntimeError("boom")
             return {pid: {"success": True} for pid in by_provider}
 
         return _run
@@ -4369,7 +4379,7 @@ def test_apply_removes_tailnet_device_of_replaced_instance_before_applying(
     targets, secrets = remove.call_args.args
     assert [t.resource_name for t in targets] == ["node-a"]
     assert secrets == {"tailscale": {"oauth_client_id": "x", "oauth_client_secret": "y"}}
-    assert order == ["remove", "apply_serial"]
+    assert order == ["remove", "apply_serial:aws"]
 
 
 def test_apply_removes_tailnet_device_before_a_parallel_apply(console: Console) -> None:
@@ -4379,7 +4389,27 @@ def test_apply_removes_tailnet_device_before_a_parallel_apply(console: Console) 
     with _recording_remove(order):
         _apply(orchestrator, {"aws": ["node-a"]}, parallel=True)
 
-    assert order == ["remove", "apply_parallel"]
+    assert order == ["remove", "apply_parallel:aws", "apply_parallel:oci"]
+
+
+def test_apply_removes_the_device_only_before_its_own_provider(console: Console) -> None:
+    order: list[str] = []
+    orchestrator = _tailnet_apply(console, order, providers=("aws", "oci"))
+
+    with _recording_remove(order):
+        _apply(orchestrator, {"oci": ["node-a"]})
+
+    assert order == ["apply_serial:aws", "remove", "apply_serial:oci"]
+
+
+def test_apply_keeps_the_device_when_an_earlier_provider_fails(console: Console) -> None:
+    order: list[str] = []
+    orchestrator = _tailnet_apply(console, order, providers=("aws", "oci"), fail_provider="aws")
+
+    with _recording_remove(order), pytest.raises(RuntimeError, match="boom"):
+        _apply(orchestrator, {"oci": ["node-a"]})
+
+    assert order == ["apply_serial:aws"]
 
 
 def test_apply_without_planned_deletes_removes_nothing(console: Console) -> None:
@@ -4390,7 +4420,7 @@ def test_apply_without_planned_deletes_removes_nothing(console: Console) -> None
         _apply(orchestrator, None)
 
     remove.assert_not_called()
-    assert order == ["apply_serial"]
+    assert order == ["apply_serial:aws"]
 
 
 def test_apply_skips_cleanup_when_remove_on_destroy_is_false() -> None:
@@ -4442,7 +4472,7 @@ def test_apply_tailnet_removal_failure_is_only_a_warning() -> None:
     ):
         _apply(orchestrator, {"aws": ["node-a"]})
 
-    assert order == ["apply_serial"]
+    assert order == ["apply_serial:aws"]
     status = cast(MagicMock, orchestrator.state_manager).update_deployment_status
     status.assert_called_with(40, DeploymentStatus.COMPLETED)
     assert "tailnet cleanup failed" in buf.getvalue()

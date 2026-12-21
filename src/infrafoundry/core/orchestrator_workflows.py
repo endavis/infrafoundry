@@ -1587,7 +1587,8 @@ class ApplyOrchestrator(HookExecutionMixin):
             provider_filter: Optional provider ids to target.
             skip_providers: Provider ids to leave out (offline transient instances, #1753).
             planned_deletes: Resource names per provider id the plan deletes or replaces.
-                Their tailnet devices are removed just before the providers apply (#1771).
+                Their tailnet devices are removed just before the provider that owns
+                them is applied (#1771, #2053).
             run_handlers: Package handlers to run after the ``after_apply`` hooks, whether
                 or not anything changed (#1974).
             rollback_from: Deployment id this apply rolls back to; recorded on the row (#2026).
@@ -1680,17 +1681,19 @@ class ApplyOrchestrator(HookExecutionMixin):
                             env_name, "before_apply", resource, resource.provider
                         )
 
-            # Remove the tailnet device of every instance this apply deletes or
-            # replaces, before the replacement joins under the same hostname (#1771).
-            doomed = [
-                r
-                for pid, rs in resources_by_provider.items()
-                for r in rs
-                if r.name in (planned_deletes or {}).get(pid, ())
-                and (not filter_set or r.name in filter_set)
-            ]
-            if doomed:
-                _remove_tailnet_devices(self.console, doomed, env_config)
+            # The tailnet device of an instance this apply deletes or replaces goes just before
+            # its provider is applied, so an earlier failure leaves it, and before the
+            # replacement joins under the same hostname (#1771, #2053).
+            doomed_names = planned_deletes or {}
+            tailnet_kwargs: dict[str, Any] = {}
+            if any(doomed_names.values()):
+
+                def _before_provider(provider_id: str, resources: list[ResourceConfig]) -> None:
+                    doomed = [r for r in resources if r.name in doomed_names.get(provider_id, ())]
+                    if doomed:
+                        _remove_tailnet_devices(self.console, doomed, env_config)
+
+                tailnet_kwargs["before_provider"] = _before_provider
 
             if parallel and len(resources_by_provider) > 1:
                 results = self._apply_parallel(
@@ -1703,6 +1706,7 @@ class ApplyOrchestrator(HookExecutionMixin):
                     package_filter=package_filter,
                     add_only=add_only,
                     **({"skip_firmware_update": True} if skip_firmware_update else {}),
+                    **tailnet_kwargs,
                 )
             else:
                 results = self._apply_serial(
@@ -1714,6 +1718,7 @@ class ApplyOrchestrator(HookExecutionMixin):
                     package_filter=package_filter,
                     add_only=add_only,
                     **({"skip_firmware_update": True} if skip_firmware_update else {}),
+                    **tailnet_kwargs,
                 )
 
             for pid in skipped_ids:

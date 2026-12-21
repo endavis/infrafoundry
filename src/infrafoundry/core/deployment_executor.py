@@ -2,6 +2,7 @@ import logging
 import os
 import traceback
 import warnings
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, cast
 
@@ -34,6 +35,10 @@ logger = logging.getLogger(__name__)
 
 # Registry keys for mutually exclusive IaC runners
 _IAC_TOOL_KEYS = {tool.value for tool in IaCTool}
+
+
+#: Called with a provider id and its resources just before that provider is applied (#2053).
+BeforeProvider = Callable[[str, list[ResourceConfig]], None]
 
 
 def default_max_workers() -> int:
@@ -245,6 +250,7 @@ class DeploymentExecutor:
         *,
         add_only: bool = False,
         skip_firmware_update: bool = False,
+        before_provider: BeforeProvider | None = None,
     ) -> dict[str, Any]:
         """Apply providers sequentially.
 
@@ -259,6 +265,8 @@ class DeploymentExecutor:
                 honor it; ignored by terraform/ansible/pyinfra).
             skip_firmware_update: If True, forwarded to the runners: a firmware update the
                 YAML asks for is not started (drift remediation, #2029).
+            before_provider: Called with the provider id and its resources just before that
+                provider is applied (#2053). Not called for the deferred-resource retry.
 
         Returns:
             Dict with apply results per provider
@@ -309,6 +317,7 @@ class DeploymentExecutor:
                 add_only=add_only,
                 record_package_pending=True,
                 skip_firmware_update=skip_firmware_update,
+                before_provider=before_provider,
             )
             results[provider_name] = result
 
@@ -499,7 +508,7 @@ class DeploymentExecutor:
                     record_package_pending=False,
                     runner_filter=set(by_tool),
                     retry_deferred=True,
-                    **({"skip_firmware_update": True} if skip_firmware_update else {}),
+                    skip_firmware_update=skip_firmware_update,
                 )
             except Exception as exc:  # a retry never fails the deployment (InfraFoundryError too)
                 logger.warning("deferred retry of %s failed: %s", provider_name, exc)
@@ -535,6 +544,7 @@ class DeploymentExecutor:
         *,
         add_only: bool = False,
         skip_firmware_update: bool = False,
+        before_provider: BeforeProvider | None = None,
     ) -> dict[str, Any]:
         """Apply providers in parallel, respecting provider execution order.
 
@@ -554,6 +564,8 @@ class DeploymentExecutor:
                 honor it).
             skip_firmware_update: If True, forwarded to the runners: a firmware update the
                 YAML asks for is not started (drift remediation, #2029).
+            before_provider: Called with the provider id and its resources just before that
+                provider is applied (#2053). Not called for the deferred-resource retry.
 
         Returns:
             Dict with apply results per provider
@@ -632,6 +644,7 @@ class DeploymentExecutor:
                         add_only=add_only,
                         record_package_pending=True,
                         skip_firmware_update=skip_firmware_update,
+                        before_provider=before_provider,
                     )
                     future_to_provider[future] = provider_name
 
@@ -709,6 +722,7 @@ class DeploymentExecutor:
         runner_filter: set[str] | None = None,
         retry_deferred: bool = False,
         skip_firmware_update: bool = False,
+        before_provider: BeforeProvider | None = None,
     ) -> dict[str, Any]:
         """Apply a single provider's resources.
 
@@ -742,10 +756,14 @@ class DeploymentExecutor:
                 second pass over resources a runner reported in ``deferred_resources``.
             skip_firmware_update: If True, forwarded to the runners: a firmware update the
                 YAML asks for is not started (drift remediation, #2029).
+            before_provider: Called with the provider name and ``resources`` before anything
+                is tracked or applied (#2053).
 
         Returns:
             Dict with apply results including terraform outcomes
         """
+        if before_provider is not None:
+            before_provider(provider_name, resources)
         resource_ids: dict[str, int] = {}
         for resource in resources:
             # Only a VM with marked or recorded inputs records metadata (#1928, #1954).
