@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797865042544,
+  "lastUpdate": 1797870941392,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -14368,6 +14368,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00001114952291724587",
             "extra": "mean: 81.00375779396026 usec\nrounds: 13472"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cdc78a9404d7146c74297e18b8fbcb41570aa1d0",
+          "message": "refactor: align ci.yml's python matrix and ci-complete gate with the template (merges PR #2081, addresses #2015)\n\nPort the template's versions-array matrix script (Linux-only per ADR-0001),\nthe full_matrix and all_os inputs, and a ci-complete that requires test, lint\nand docs to succeed. An empty matrix is now a setup error.\n\nAdopt tests/test_workflow_scripts.py and tests/test_workflow_gates.py. The four\nmatrix tests expect Linux-only entries, and the griffe lock-file test is a\nstrict xfail until the local stopgap goes (pyproject-template#1513). Both are\nrecorded in the divergences doc.\n\nAddresses #2015\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T16:34:48Z",
+          "tree_id": "cbf16ec02aa9890f946f52a80c5de97b9e1256be",
+          "url": "https://github.com/endavis/infrafoundry/commit/cdc78a9404d7146c74297e18b8fbcb41570aa1d0"
+        },
+        "date": 1797870940398,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 62.52303123933865,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0003824794101492478",
+            "extra": "mean: 15.994106174602958 msec\nrounds: 63"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 9846.352866947758,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000006929778845484591",
+            "extra": "mean: 101.56044715366646 usec\nrounds: 10663"
           }
         ]
       }
