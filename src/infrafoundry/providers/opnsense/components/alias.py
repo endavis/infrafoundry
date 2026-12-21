@@ -42,6 +42,10 @@ class AliasManager(BaseComponentManager):
     #: Deletes are limited to the rows InfraFoundry applied before (ADR-0018).
     DELETE_SCOPE: ClassVar[str] = "managed_set"
 
+    #: ``source_nat_apply`` reloads the whole packet filter, so after this manager fails it is
+    #: held back and stays owed: it would activate half-written objects (#2033).
+    FAILURE_HOOK: ClassVar[str] = "source_nat_apply"
+
     # ------------------------------------------------------------------
     # Plan / apply / destroy
     # ------------------------------------------------------------------

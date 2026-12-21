@@ -135,9 +135,8 @@ def _is_unreachable(exc: BaseException) -> bool:
 
 @dataclass
 class _ReloadOutcome:
-    """What ``_fire_finalization_hooks`` did: reloads that ran, are owed, or failed (#2033)."""
+    """What ``_fire_finalization_hooks`` left: reloads still owed and their errors (#2033)."""
 
-    done: set[str] = field(default_factory=set)
     outstanding: set[str] = field(default_factory=set)
     errors: list[str] = field(default_factory=list)
 
@@ -1252,9 +1251,12 @@ class OPNsenseDirectRunner(BaseRunner):
 
         Reloads are skipped (and stay owed) when the firewall stopped answering or the
         address cutover failed, since each hook would wait for its own timeout against a
-        box the run cannot reach. The failed component's own reload is never fired: it may
-        be half written. The HA sync (post-apply hook) runs only when every component and
-        reload succeeded; after a failure it stays owed when something was written.
+        box the run cannot reach. After a failure two more kinds of reload are held back and
+        stay owed, because they could activate half-written configuration: the failed
+        component's (``FINALIZATION_HOOK`` or ``FAILURE_HOOK``), even when a written component
+        shares it, and every reload an earlier apply left owed. The HA sync (post-apply hook)
+        runs only when every component and reload succeeded; after a failure it stays owed when
+        something was written.
 
         Args:
             provider: Provider whose components were applied.
@@ -1274,7 +1276,7 @@ class OPNsenseDirectRunner(BaseRunner):
 
         changed = (totals.created + totals.updated + totals.deleted) > 0
         owed_hooks = {key for key in pending_in if key != POST_APPLY_PENDING}
-        if owed_hooks:
+        if owed_hooks and error is None:
             self.console.print(
                 f"  [yellow]{label}: retrying reload(s) left over from an earlier failed apply: "
                 f"{', '.join(sorted(owed_hooks))}[/yellow]"
@@ -1289,11 +1291,15 @@ class OPNsenseDirectRunner(BaseRunner):
                     "the next apply[/yellow]"
                 )
             reloads.outstanding |= keys
-        elif keys:
-            fired = self._fire_finalization_hooks(provider, env_name, keys)
-            # A reload that ran also covers the failed component's key it shares.
-            reloads.outstanding = (reloads.outstanding | fired.outstanding) - fired.done
-            reloads.errors.extend(fired.errors)
+        else:
+            if error is not None:
+                # Either may load what a failed component left half written.
+                reloads.outstanding |= owed_hooks
+                keys -= reloads.outstanding
+            if keys:
+                fired = self._fire_finalization_hooks(provider, env_name, keys)
+                reloads.outstanding |= fired.outstanding
+                reloads.errors.extend(fired.errors)
 
         errors = [error] if error is not None else []
         errors.extend(reloads.errors)
@@ -1425,10 +1431,15 @@ class OPNsenseDirectRunner(BaseRunner):
 
     @staticmethod
     def _note_failed(manager_cls: type[Any], totals: _ApplyTotals, exc: BaseException) -> None:
-        """Record that a manager failed: its reload is not fired, and a dead box stops them all."""
-        hook_key = getattr(manager_cls, "FINALIZATION_HOOK", None)
-        if isinstance(hook_key, str) and hook_key:
-            totals.failed_hook_keys.add(hook_key)
+        """Record that a manager failed: its reload is held back, and a dead box stops them all.
+
+        A manager that reloads inside its own ``apply`` has no ``FINALIZATION_HOOK``. It names
+        in ``FAILURE_HOOK`` the hook that would activate what it left half written.
+        """
+        for attribute in ("FINALIZATION_HOOK", "FAILURE_HOOK"):
+            hook_key = getattr(manager_cls, attribute, None)
+            if isinstance(hook_key, str) and hook_key:
+                totals.failed_hook_keys.add(hook_key)
         if _is_unreachable(exc):
             totals.reloads_unsafe = True
 
@@ -1564,7 +1575,7 @@ class OPNsenseDirectRunner(BaseRunner):
             hook_keys: Hook keys triggered by managers that mutated state.
 
         Returns:
-            The keys that ran, the keys still owed and one error message per failed hook.
+            The keys still owed and one error message per failed hook.
         """
         outcome = _ReloadOutcome()
         getter = getattr(provider, "get_finalization_hooks", None)
@@ -1606,8 +1617,6 @@ class OPNsenseDirectRunner(BaseRunner):
                 if _is_unreachable(exc):
                     outcome.outstanding.update(ordered[index + 1 :])
                     break
-            else:
-                outcome.done.add(key)
         return outcome
 
     def _fire_post_apply_hook(self, provider: ProviderBase, env_name: str, changed: bool) -> None:

@@ -860,7 +860,10 @@ class DeploymentExecutor:
                 raw_outcomes = run_result.get("resource_outcomes", [])
                 outcomes = cast(list[ResourceOutcome], raw_outcomes)
                 all_outcomes.extend(outcomes)
-                applied_names.update(o.resource_name for o in outcomes)
+                if "pending_reloads" in run_result:
+                    # Only a direct runner applies a resource as a whole. A Terraform outcome is
+                    # one object of a resource that may still be incomplete, so it stays ERROR.
+                    applied_names.update(o.resource_name for o in outcomes)
 
                 # Record the on_create obligation before checking the runner's
                 # success: a failed apply can still have created resources (#1524).

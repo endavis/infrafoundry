@@ -2386,6 +2386,21 @@ def test_partial_failure_records_applied_resources_active_and_the_rest_error(
     assert states["db"] == ResourceState.ERROR
 
 
+def test_failed_run_without_a_reload_report_leaves_its_resources_in_error(
+    rig_factory: Any,
+) -> None:
+    """A Terraform outcome is one object, not proof that the whole resource was applied."""
+    from infrafoundry.core.state import ResourceState
+
+    failed = _reload_failure(_create("web"), owed=[])
+    del failed["pending_reloads"]
+    rig = rig_factory([failed])
+    with pytest.raises(DeploymentError, match="rejected"):
+        rig.apply([_resource_with_events("web")])
+    states = {r.name: r.state for r in rig.state.get_resources("dev")}
+    assert states["web"] == ResourceState.ERROR
+
+
 def test_released_resources_are_recorded_although_the_apply_failed(rig_factory: Any) -> None:
     failed = _reload_failure(owed=[])
     failed["released_resources"] = []

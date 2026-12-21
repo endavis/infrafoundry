@@ -2975,7 +2975,7 @@ class TestReloadsAfterFailedApply:
         result = self._apply(provider_with_env)
         assert result["resource_outcomes"] == [outcome]
 
-    def test_key_shared_with_the_failed_component_still_fires(
+    def test_key_shared_with_the_failed_component_is_held_back(
         self, provider_with_env: MagicMock
     ) -> None:
         mocks = self._setup(
@@ -2984,8 +2984,45 @@ class TestReloadsAfterFailedApply:
             second_key="kea_reconfigure",
         )
         result = self._apply(provider_with_env)
+        # The reload would also load what the failed component left half written.
+        mocks["kea_reconfigure"].assert_not_called()
+        assert "kea_reconfigure" in result["pending_reloads"]
+
+    def test_failure_hook_of_the_failed_component_is_held_back(
+        self, provider_with_env: MagicMock
+    ) -> None:
+        """A failed rule manager reloads by itself but shares the packet filter."""
+        mocks = self._setup(
+            provider_with_env, first_key="source_nat_apply", second_error=RuntimeError("rejected")
+        )
+        failing = provider_with_env.get_direct_api_resource_types.return_value[
+            "interfaces.assignments"
+        ]
+        failing.FAILURE_HOOK = "source_nat_apply"
+        result = self._apply(provider_with_env)
+        mocks["source_nat_apply"].assert_not_called()
+        assert "source_nat_apply" in result["pending_reloads"]
+
+    def test_reload_owed_from_an_earlier_apply_waits_for_a_successful_one(
+        self, provider_with_env: MagicMock, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        mocks = self._setup(provider_with_env, second_error=RuntimeError("rejected"))
+        owed = MagicMock()
+        mocks["source_nat_apply"] = owed
+        result = self._apply(provider_with_env, pending_reloads=["source_nat_apply"])
+        owed.assert_not_called()
         mocks["kea_reconfigure"].assert_called_once_with("test-env")
-        assert "kea_reconfigure" not in result["pending_reloads"]
+        assert "source_nat_apply" in result["pending_reloads"]
+        assert "retrying reload" not in capsys.readouterr().out
+
+    def test_packet_filter_managers_name_the_filter_reload(self) -> None:
+        from infrafoundry.providers.opnsense.components.alias import AliasManager
+        from infrafoundry.providers.opnsense.components.firewall_rule import FirewallRuleManager
+        from infrafoundry.providers.opnsense.components.nat_rule import NATRuleManager
+        from infrafoundry.providers.opnsense.components.source_nat import SourceNatManager
+
+        for manager in (AliasManager, FirewallRuleManager, NATRuleManager):
+            assert manager.FAILURE_HOOK == SourceNatManager.FINALIZATION_HOOK
 
     def test_a_failing_reload_is_added_to_the_error_and_the_others_run(
         self, provider_with_env: MagicMock
