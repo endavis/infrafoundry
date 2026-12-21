@@ -175,6 +175,52 @@ class TestPolicyEngine:
         assert all(reason for _, reason in engine.load_errors)
         assert [p.name for p in engine.policies] == ["ok"]
 
+    @pytest.mark.parametrize(
+        ("file_name", "text", "recorded"),
+        [
+            ("typo.yaml", "policy:\n  - name: x\n    type: required_tags\n", True),
+            ("list.yaml", "- name: x\n  type: required_tags\n", True),
+            ("null.yaml", "policies:\n", True),
+            ("short.yml", "policies: []\n", True),
+            ("comment.yaml", "# policies:\n", False),
+            ("none.yaml", "policies: []\n", False),
+        ],
+    )
+    def test_ignored_files_are_recorded(
+        self, temp_dir: Path, file_name: str, text: str, recorded: bool
+    ) -> None:
+        """A file whose policies would be ignored is an error, an empty one is not (#2041)."""
+        policy_dir = temp_dir / "policies"
+        policy_dir.mkdir()
+        (policy_dir / file_name).write_text(text, encoding="utf-8")
+
+        engine = PolicyEngine(policy_dir)
+
+        assert [name for name, _ in engine.load_errors] == ([file_name] if recorded else [])
+
+    @pytest.mark.parametrize(
+        ("environments", "applies"),
+        [("[]", True), ("null", True), ("prod", True), ("[prod]", True), ("production", False)],
+    )
+    def test_environments_mean_the_same_everywhere(
+        self, temp_dir: Path, environments: str, applies: bool
+    ) -> None:
+        """Evaluation and the evaluator check agree on which policies apply (#2041)."""
+        policy_dir = temp_dir / "policies"
+        policy_dir.mkdir()
+        (policy_dir / "p.yaml").write_text(
+            f"policies:\n  - name: eu\n    type: allowed_regions\n"
+            f"    environments: {environments}\n"
+            f"  - name: size\n    type: resource_limit\n    environments: {environments}\n"
+            "    rules:\n      limits:\n        max_cpu: 1\n",
+            encoding="utf-8",
+        )
+        engine = PolicyEngine(policy_dir)
+        vm = ResourceConfig(provider="proxmox", type="vm", name="vm-01", config={"cores": 16})
+
+        assert bool(engine.unevaluable_policies("prod")) is applies
+        assert bool(engine.evaluate_resources([vm], "prod")) is applies
+
     def test_unevaluable_policies_lists_types_without_an_evaluator(self, temp_dir: Path) -> None:
         policy_dir = temp_dir / "policies"
         policy_dir.mkdir()

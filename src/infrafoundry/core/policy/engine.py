@@ -55,10 +55,17 @@ class PolicyEngine(BaseManager):
             try:
                 with open(policy_file, encoding="utf-8") as f:
                     data = yaml.safe_load(f)
-                    if not data or "policies" not in data:
+                    if data is None:
+                        # Empty, or every line commented out: nothing to load.
+                        self._log_warning(f"Policy file {policy_file} is empty")
                         continue
+                    if not isinstance(data, dict) or not isinstance(data.get("policies"), list):
+                        raise ValueError("the file has no 'policies' list")
 
                     for policy_data in data["policies"]:
+                        environments = policy_data.get("environments")
+                        if isinstance(environments, str):
+                            environments = [environments]
                         policy = Policy(
                             name=policy_data["name"],
                             description=policy_data.get("description", ""),
@@ -66,7 +73,7 @@ class PolicyEngine(BaseManager):
                             level=PolicyLevel(policy_data.get("level", "error")),
                             enabled=policy_data.get("enabled", True),
                             rules=policy_data.get("rules", {}),
-                            environments=policy_data.get("environments"),
+                            environments=environments,
                         )
                         self.policies.append(policy)
             except yaml.YAMLError as e:
@@ -82,6 +89,10 @@ class PolicyEngine(BaseManager):
                 self.load_errors.append((policy_file.name, f"unexpected error: {e}"))
                 self._log_warning(f"Unexpected error loading policy file {policy_file}: {e}")
                 self._log_debug(traceback.format_exc())
+
+        for policy_file in self.policy_dir.glob("*.yml"):
+            self.load_errors.append((policy_file.name, "only *.yaml files are loaded; rename it"))
+            self._log_warning(f"Policy file {policy_file} is not loaded: rename it to *.yaml")
 
     def register_evaluator(self, policy_type: PolicyType, evaluator: PolicyEvaluator) -> None:
         """Register a custom evaluator for a policy type.
@@ -104,14 +115,7 @@ class PolicyEngine(BaseManager):
         """
         violations = []
 
-        for policy in self.policies:
-            if not policy.enabled:
-                continue
-
-            # Check if policy applies to this environment
-            if policy.environments and environment not in policy.environments:
-                continue
-
+        for policy in self.get_policies_for_environment(environment):
             # Get evaluator for this policy type
             evaluator = self._evaluators.get(policy.type)
             if evaluator:
@@ -156,6 +160,8 @@ class PolicyEngine(BaseManager):
     def get_policies_for_environment(self, environment: str) -> list[Policy]:
         """Get all policies that apply to an environment.
 
+        A policy without ``environments``, or with an empty list, applies to all of them.
+
         Args:
             environment: Environment name
 
@@ -165,7 +171,7 @@ class PolicyEngine(BaseManager):
         return [
             p
             for p in self.policies
-            if p.enabled and (p.environments is None or environment in p.environments)
+            if p.enabled and (not p.environments or environment in p.environments)
         ]
 
     @override
