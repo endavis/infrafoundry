@@ -370,3 +370,15 @@ class TestOriginValidation:
         assert not any(
             r.check_name == "cron_job_acme-renew_origin_override" for r in report.results
         )
+
+
+class TestResourceName:
+    """The name is written into the identity tag, so it must match ``[a-z0-9-]+`` (#2044)."""
+
+    def test_invalid_name_is_an_error(self) -> None:
+        failures = _failures(_run([_resource("Acme_Renew")]), "cron_job_Acme_Renew_name")
+        assert len(failures) == 1
+        assert "[a-z0-9-]+" in failures[0].message
+
+    def test_valid_name_passes(self) -> None:
+        assert not _failures(_run([_resource("acme-renew")]), "cron_job_acme-renew_name")

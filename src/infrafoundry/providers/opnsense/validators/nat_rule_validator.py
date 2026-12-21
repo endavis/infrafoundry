@@ -40,7 +40,10 @@ from typing import Any, override
 from infrafoundry.core.protocols import SpecializedValidator
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.validation import ValidationLevel, ValidationReport
-from infrafoundry.providers.opnsense.services._identity import has_identity_marker
+from infrafoundry.providers.opnsense.services._identity import (
+    has_identity_marker,
+    identity_name_error,
+)
 from infrafoundry.providers.opnsense.validators._net_keywords import accepted_net_keywords
 from infrafoundry.providers.opnsense.validators._xref import XRefIndex, resolve_xref
 from infrafoundry.providers.opnsense.validators.context import OPNsenseValidationContext
@@ -100,6 +103,7 @@ class NATRuleValidator(SpecializedValidator[OPNsenseValidationContext]):
         net_keywords: frozenset[str],
     ) -> None:
         """Run all checks for a single NAT-rule entry."""
+        self._validate_name(rule)
         kind = self._validate_kind(rule)
         self._validate_description_prefix(rule)
         self._validate_lock(rule)
@@ -207,6 +211,17 @@ class NATRuleValidator(SpecializedValidator[OPNsenseValidationContext]):
             )
             return None
         return str(kind)
+
+    def _validate_name(self, rule: ResourceConfig) -> None:
+        """Reject a name the identity tag cannot carry (#2044)."""
+        error = identity_name_error(rule.name, record_label="nat_rule")
+        if error is not None:
+            self.report.add_check(
+                check_name=f"nat_rule_{rule.name}_name",
+                passed=False,
+                message=error,
+                level=ValidationLevel.ERROR,
+            )
 
     def _validate_description_prefix(self, rule: ResourceConfig) -> None:
         """Reject operator-set descriptions that forge the InfraFoundry prefix."""

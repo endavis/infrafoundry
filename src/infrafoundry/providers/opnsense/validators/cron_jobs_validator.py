@@ -22,7 +22,10 @@ from typing import Any, override
 from infrafoundry.core.protocols import SpecializedValidator
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.validation import ValidationLevel, ValidationReport
-from infrafoundry.providers.opnsense.services._identity import has_identity_marker
+from infrafoundry.providers.opnsense.services._identity import (
+    has_identity_marker,
+    identity_name_error,
+)
 from infrafoundry.providers.opnsense.validators.context import OPNsenseValidationContext
 
 # ---------------------------------------------------------------------------
@@ -93,12 +96,24 @@ class CronJobsValidator(SpecializedValidator[OPNsenseValidationContext]):
     def _validate_one(self, resource: ResourceConfig) -> None:
         name = resource.name
         config = resource.config
+        self._validate_name(resource)
         self._validate_description(name, config)
         self._validate_command(name, config)
         self._validate_who(name, config)
         self._validate_origin(name, config)
         for field_name, (low, high) in _SCHEDULE_RANGES.items():
             self._validate_schedule_field(name, config, field_name, low, high)
+
+    def _validate_name(self, resource: ResourceConfig) -> None:
+        """Reject a name the identity tag cannot carry (#2044)."""
+        error = identity_name_error(resource.name, record_label="cron_job")
+        if error is not None:
+            self.report.add_check(
+                check_name=f"cron_job_{resource.name}_name",
+                passed=False,
+                message=error,
+                level=ValidationLevel.ERROR,
+            )
 
     def _validate_description(self, name: str, config: dict[str, Any]) -> None:
         description = config.get("description", "")

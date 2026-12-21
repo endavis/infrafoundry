@@ -1233,3 +1233,54 @@ class TestInterfaceNetKeywords:
             )
         )
         assert _warnings(report, "firewall_rule_bad_source_net")
+
+
+class TestResourceName:
+    """The name is written into the identity tag, so it must match ``[a-z0-9-]+`` (#2044)."""
+
+    def _validate(self, validator: FirewallRuleValidator, name: str) -> None:
+        validator.validate(
+            OPNsenseValidationContext(
+                firewall_rules=[_rule(name)],
+                alias_names=set(),
+                interface_assignment_names=set(),
+                gateway_names=set(),
+                existing_interfaces={"lan": {}},
+                existing_aliases={},
+                existing_gateways=set(),
+            )
+        )
+
+    @pytest.mark.parametrize("name", ["Allow_DNS", "allow_dns", "allow dns"])
+    def test_invalid_name_is_an_error(
+        self, validator: FirewallRuleValidator, report: ValidationReport, name: str
+    ) -> None:
+        self._validate(validator, name)
+        failures = _failures(report, f"firewall_rule_{name}_name")
+        assert len(failures) == 1
+        assert failures[0].level == ValidationLevel.ERROR
+        assert "[a-z0-9-]+" in failures[0].message
+
+    def test_invalid_name_with_a_description_is_reported_too(
+        self, validator: FirewallRuleValidator, report: ValidationReport
+    ) -> None:
+        rule = _rule("Allow_DNS")
+        rule.config["description"] = "DNS from the LAN"
+        validator.validate(
+            OPNsenseValidationContext(
+                firewall_rules=[rule],
+                alias_names=set(),
+                interface_assignment_names=set(),
+                gateway_names=set(),
+                existing_interfaces={"lan": {}},
+                existing_aliases={},
+                existing_gateways=set(),
+            )
+        )
+        assert len(_failures(report, "firewall_rule_Allow_DNS_name")) == 1
+
+    def test_valid_name_passes(
+        self, validator: FirewallRuleValidator, report: ValidationReport
+    ) -> None:
+        self._validate(validator, "allow-dns-2")
+        assert not [c for c in report.results if c.check_name.endswith("_name") and not c.passed]
