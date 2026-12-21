@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797854446718,
+  "lastUpdate": 1797855566083,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -13532,6 +13532,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00000673162059235963",
             "extra": "mean: 95.65579700467102 usec\nrounds: 11084"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "04cadc24e312a29f4e51c8dfa7d41db03edcd188",
+          "message": "fix: make every event handler failure follow continue_on_error (merges PR #2058, addresses #2035)\n\n* fix: make every event handler failure follow continue_on_error\n\nA handler failure stopped the workflow only when its result carried abort.\nA missing or non-executable script, a permission or OS error, a Python\nhandler that failed to import, lacked its function or raised, a webhook\nHTTP, URL, timeout or other error, and any exception a handler raised\nreturned success=False without abort. The apply went on and the failed\non_create work was recorded as done.\n\nBaseHandler.abort_on_failure now holds the rule (abort unless\ncontinue_on_error is set) and every handler failure result and the bus's\nraised-exception result take abort from it. A Python handler that returns\na failed EventResult without abort follows it too. The bus now runs\nsubscriber callbacks (audit, notifications, health) before it raises\nEventAbortedError, so an aborted event is still recorded. Subscribers stay\nnon-fatal: their exceptions are logged, never raised. Events that are not\nabortable, such as apply_failed and plan_failed, still ignore abort, so\nerror handling never hides the original error.\n\nAddresses #2035\n\nBREAKING CHANGE: a configured script, python or webhook event handler that\nfails for any reason now stops the workflow (and leaves an on_create\nobligation pending) unless it sets continue_on_error: true. Setups that\nrelied on a missing script, a failing webhook or a raising Python handler\nbeing ignored must add continue_on_error: true to those handlers.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n* fix: keep on_create pending for unbuildable handlers and name the header in webhook errors\n\nAn on_create handler whose config could not be built (unknown type, a\nmissing script, module or url) was logged and skipped, so the obligation\nwas recorded as done. Resource-level handlers now abort the apply with a\nclear message unless they set continue_on_error, and the obligation stays\npending. Handlers loaded from environment and package events are recorded\nwhen load_config cannot build them; the apply checks them, and the\nresource-level apply-time handlers, right after the resources load, before\nanything changes. Destroy handlers are not checked and the destroy path is\nunchanged.\n\nWebhook errors now name the header and never its value: a header value\nwith a line break is rejected before the request is sent, with the header\nnamed and the result following continue_on_error. An unexpected request\nerror reports only its exception type and the redacted URL, and the bus\ndoes the same when a webhook handler raises, in the result and the log.\n\nTests drive DeploymentExecutor with a real event bus and script handlers:\nthe apply raises, the obligation stays pending, the next apply runs the\nhandler once, and continue_on_error counts it as done, for resource and\npackage (serial and parallel) handlers.\n\nAddresses #2035\n\nBREAKING CHANGE: a configured script, python or webhook event handler that\nfails for any reason, or whose config cannot be built (unknown type,\nmissing script, module or url), now stops the workflow and leaves an\non_create obligation pending unless it sets continue_on_error: true. A\nfailing handler on drift_detected or policy_violation now stops that check\ntoo. Setups that relied on a missing script, a failing webhook, a raising\nPython handler or an invalid handler being ignored must add\ncontinue_on_error: true to those handlers or fix them.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n* test: check that apply refuses an unbuildable handler before it starts\n\nRuns the apply workflow with a real event bus and a handler of an unknown\ntype, declared on a resource or in the event configuration. The apply\nstops before the first event and before any provider is applied, unless\nthe handler sets continue_on_error.\n\nAddresses #2035\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T12:18:09Z",
+          "tree_id": "cff744239f75f0b86fbaef71dab898e7b6016338",
+          "url": "https://github.com/endavis/infrafoundry/commit/04cadc24e312a29f4e51c8dfa7d41db03edcd188"
+        },
+        "date": 1797855564405,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 92.17297273388127,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00036236475321773433",
+            "extra": "mean: 10.849167281250294 msec\nrounds: 96"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12949.134981784493,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000004597834621068701",
+            "extra": "mean: 77.22523561664133 usec\nrounds: 14044"
           }
         ]
       }
