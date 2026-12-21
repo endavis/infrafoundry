@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797874628082,
+  "lastUpdate": 1797881578425,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -14558,6 +14558,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00000604753043401661",
             "extra": "mean: 115.22100972369593 usec\nrounds: 9050"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "035c5a6f9873df219b4557a108fb7061d55d5bed",
+          "message": "feat: warn when a short package secret is used in a plain field (merges PR #2093, addresses #2090)\n\nState rows hold a marker in place of values from a package's secrets.yaml, but\nvalues under 8 characters are matched only in fields with a secret-like name.\ninfra plan and infra doctor now warn when such a value is the whole content of\nanother field. The warning names the package, variable, resource and field,\nnever the value, and blocks nothing.\n\nThe check shares its rule with stored_config, so the two cannot disagree.\nNumbers, values under 4 characters and identity fields are not reported.\n\nAddresses #2090\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T19:31:57Z",
+          "tree_id": "0328910a8b4d056e1cb06350c192382b8410801c",
+          "url": "https://github.com/endavis/infrafoundry/commit/035c5a6f9873df219b4557a108fb7061d55d5bed"
+        },
+        "date": 1797881577389,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 50.75459169592894,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0005416834257510708",
+            "extra": "mean: 19.702650865383884 msec\nrounds: 52"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 8052.114911345337,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000008082143908434257",
+            "extra": "mean: 124.19097479483452 usec\nrounds: 8649"
           }
         ]
       }
