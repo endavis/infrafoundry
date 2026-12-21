@@ -12,7 +12,7 @@ from infrafoundry.core.exceptions import SecretError
 from infrafoundry.core.secrets import rotation
 from infrafoundry.core.secrets.age_key_manager import environment_age_key_file, public_keys
 from infrafoundry.core.secrets.rotation import SecretsRotator
-from infrafoundry.core.secrets.sops_rules import age_recipients
+from infrafoundry.core.secrets.sops_rules import age_recipients, age_recipients_of_text
 
 pytestmark = pytest.mark.unit
 
@@ -324,3 +324,49 @@ class TestGenerateAgeKey:
         rotator = SecretsRotator(env.dir, run=failing)
         with pytest.raises(SecretError, match="Failed to generate age key"):
             rotator.generate_age_key(tmp_path / "x.key")
+
+
+def test_ciphertext_that_cannot_be_judged_is_reported(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    broken = env.dir / "broken.yaml"
+    broken.write_text("a: ENC[AES256_GCM,data:x]\n  b: : [\n", encoding="utf-8")
+
+    result = SecretsRotator(env.dir, run=env.run).rotate(new_key_file=env.new_key)
+
+    assert result["unreadable"] == ["broken.yaml"]
+    assert "broken.yaml" not in result["files_rotated"]
+
+
+def test_oversized_file_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    env = Env(tmp_path)
+    big = env.dir / "big.yaml"
+    big.write_text(sops_text(OLD) + "# " + "x" * 4000 + "\n", encoding="utf-8")
+    monkeypatch.setattr("infrafoundry.core.secrets.sops_rules.MAX_FILE_BYTES", 3000)
+
+    result = SecretsRotator(env.dir, run=env.run).rotate(new_key_file=env.new_key)
+
+    assert result["unreadable"] == ["big.yaml"]
+
+
+def test_rules_that_keep_the_old_key_are_reported(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    env.config.write_text(
+        "creation_rules:\n"
+        f"  - path_regex: envs/dev/.*\n    age: {OLD}\n"
+        f"  - path_regex: envs/.*\n    age: {OLD}\n",
+        encoding="utf-8",
+    )
+    nested = env.dir / "empty"
+    nested.mkdir()
+    (nested / ".sops.yaml").write_text(f"creation_rules:\n  - age: {OLD}\n", encoding="utf-8")
+
+    result = SecretsRotator(env.dir, run=env.run).rotate(new_key_file=env.new_key)
+
+    assert result["config_files"] == ["../../.sops.yaml"]
+    assert result["rules_left"] == ["../../.sops.yaml (rule 1)", "empty/.sops.yaml (rule 0)"]
+
+
+def test_unknown_yaml_tags_do_not_hide_a_sops_file() -> None:
+    text = "role: !Ref Something\nitems: !Sub [a, b]\nmap: !Map {k: v}\n" + sops_text(OLD)
+
+    assert age_recipients_of_text(text) == [OLD]

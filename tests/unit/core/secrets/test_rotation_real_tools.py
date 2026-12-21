@@ -18,6 +18,7 @@ from tests.unit.core.secrets.rotation_helpers import (
     Repo,
     build_repo,
     decrypt,
+    encrypt,
     make_key,
     snapshot,
 )
@@ -178,8 +179,6 @@ def test_file_for_neither_key_is_refused_before_any_change(repo: Repo, tmp_path:
     stranger_pub = make_key(stranger)
     foreign_config = repo.env_dir / "foreign.sops.yaml"
     foreign_config.write_text(f"creation_rules:\n  - age: {stranger_pub}\n", encoding="utf-8")
-    from tests.unit.core.secrets.rotation_helpers import encrypt
-
     target = repo.env_dir / "foreign.yaml"
     target.write_text("a: b\n", encoding="utf-8")
     encrypt(foreign_config, target)
@@ -300,3 +299,63 @@ def test_generated_key_inside_repo_is_refused(repo: Repo, monkeypatch: pytest.Mo
 
     assert snapshot(repo.root) == before
     assert not (repo.root / ".infrafoundry").exists()
+
+
+def test_kept_backup_is_not_rotated_by_a_later_run(repo: Repo) -> None:
+    kept = repo.root / "envs" / ".secrets_backups" / "backup_old" / "secrets.yaml"
+    kept.parent.mkdir(parents=True)
+    kept.write_bytes((repo.env_dir / "secrets.yaml").read_bytes())
+    new_key, _ = repo.key("new.key")
+
+    result = SecretsRotator(repo.env_dir).rotate(new_key_file=new_key)
+
+    assert result["outside_files"] == ["../prod/secrets.yaml"]
+    assert age_recipients(kept) == [repo.old_pub]
+
+
+def test_multi_document_and_tagged_yaml_are_rotated(repo: Repo) -> None:
+    multi = repo.env_dir / "multi.yaml"
+    multi.write_text("a: one\n---\nb: two\n", encoding="utf-8")
+    encrypt(repo.sops_config, multi)
+    new_key, new_pub = repo.key("new.key")
+
+    result = SecretsRotator(repo.env_dir).rotate(new_key_file=new_key)
+
+    assert "multi.yaml" in result["files_rotated"]
+    assert result["unreadable"] == []
+    assert age_recipients(multi) == [new_pub]
+    assert decrypt(multi, repo.old_key).returncode != 0
+    assert "one" in decrypt(multi, new_key).stdout
+
+
+def test_run_interrupted_before_the_config_swap_is_finished_by_the_next_run(repo: Repo) -> None:
+    new_key, new_pub = repo.key("new.key")
+    old_config = repo.sops_config.read_bytes()
+    prod = repo.root / "envs" / "prod" / "secrets.yaml"
+    old_prod = prod.read_bytes()
+    SecretsRotator(repo.env_dir).rotate(new_key_file=new_key)
+    # A killed run: the environment's files were swapped, the rest was not.
+    repo.sops_config.write_bytes(old_config)
+    prod.write_bytes(old_prod)
+
+    result = SecretsRotator(repo.env_dir).rotate(new_key_file=new_key)
+
+    assert result["files_rotated"] == []
+    assert result["outside_files"] == ["../prod/secrets.yaml"]
+    assert SopsConfig.load(repo.sops_config).rules[0].recipients == (new_pub,)
+    assert age_recipients(prod) == [new_pub]
+
+
+def test_config_only_run_finishes_and_then_nothing_is_left(repo: Repo) -> None:
+    new_key, new_pub = repo.key("new.key")
+    old_config = repo.sops_config.read_bytes()
+    SecretsRotator(repo.env_dir).rotate(new_key_file=new_key)
+    repo.sops_config.write_bytes(old_config)
+
+    result = SecretsRotator(repo.env_dir).rotate(new_key_file=new_key)
+    again = SecretsRotator(repo.env_dir).rotate(new_key_file=new_key)
+
+    assert result["files_rotated"] == result["outside_files"] == []
+    assert result["config_files"] == ["../../.sops.yaml"]
+    assert SopsConfig.load(repo.sops_config).rules[0].recipients == (new_pub,)
+    assert again["config_files"] == []

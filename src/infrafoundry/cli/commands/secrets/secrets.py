@@ -288,14 +288,18 @@ def secrets_rotate(
             for planned in plan.to_rotate:
                 suffix = "" if planned.in_env else "  (outside the environment)"
                 console.print(f"  - {rotator.display(planned.path)}{suffix}")
+            if plan.outside:
+                console.print(_OUTSIDE_NEEDS_KEY)
             console.print(f"[cyan]Total files:[/cyan] {len(plan.to_rotate)}")
             if plan.config_edits:
                 console.print("\n[cyan].sops.yaml rules that would change:[/cyan]")
                 for edit in plan.config_edits:
-                    console.print(f"  - {rotator.display(edit.path)} (rule {edit.rule_index})")
+                    console.print(f"  - {rotator.describe_rule(edit)}")
             _print_rotation_notes(
                 [rotator.display(p) for p in plan.already_done],
                 [rotator.display(p) for p in plan.left_behind],
+                [rotator.describe_rule(r) for r in plan.rules_left],
+                [rotator.display(p) for p in plan.unreadable],
                 env,
             )
             console.print("\n[yellow]Run without --dry-run to perform rotation[/yellow]")
@@ -310,19 +314,28 @@ def secrets_rotate(
             keep_backup=not no_backup,
         )
 
-        if not result["files_rotated"] and not result["outside_files"]:
+        notes = (
+            result["already_done"],
+            result["left_behind"],
+            result["rules_left"],
+            result["unreadable"],
+            env,
+        )
+        if not any(result[key] for key in ("files_rotated", "outside_files", "config_files")):
             console.print("\n[green]✓[/green] Nothing to rotate: the files are already done.")
-            _print_rotation_notes(result["already_done"], result["left_behind"], env)
+            _print_rotation_notes(*notes)
             return
 
         console.print("\n[green]✓[/green] Secrets rotation completed successfully!\n")
-        console.print("[cyan]Files rotated:[/cyan]")
+        if result["files_rotated"]:
+            console.print("[cyan]Files rotated:[/cyan]")
         for filename in result["files_rotated"]:
             console.print(f"  - {filename}")
         if result["outside_files"]:
             console.print("[cyan]Files rotated outside the environment:[/cyan]")
             for filename in result["outside_files"]:
                 console.print(f"  - {filename} (outside the environment)")
+            console.print(_OUTSIDE_NEEDS_KEY)
         if result["config_files"]:
             console.print("[cyan].sops.yaml changed:[/cyan]")
             for filename in result["config_files"]:
@@ -330,7 +343,7 @@ def secrets_rotate(
         console.print(f"\n[cyan]New public key:[/cyan] {result['new_public_key']}")
         if result.get("backup_path"):
             console.print(f"[cyan]Backup of the old files:[/cyan] {result['backup_path']}")
-        _print_rotation_notes(result["already_done"], result["left_behind"], env)
+        _print_rotation_notes(*notes)
 
         key_path = result["new_key_file"]
         console.print("\n[bold yellow]NEXT STEPS:[/bold yellow]")
@@ -366,8 +379,32 @@ def secrets_rotate(
         raise_cli_error("Rotation failed", exc)
 
 
-def _print_rotation_notes(already_done: list[str], left_behind: list[str], env: str) -> None:
-    """Print the files a rotation skipped or left behind."""
+_OUTSIDE_NEEDS_KEY = (
+    "[yellow]The environments of the files outside this one need the new key too: replace "
+    "their age.key, or they can no longer decrypt these files.[/yellow]"
+)
+
+
+def _print_rotation_notes(
+    already_done: list[str],
+    left_behind: list[str],
+    rules_left: list[str],
+    unreadable: list[str],
+    env: str,
+) -> None:
+    """Print what a rotation skipped, left behind or could not judge."""
+    if unreadable:
+        console.print(
+            "\n[bold yellow]NOT rotated, because their SOPS data could not be read:[/bold yellow]"
+        )
+        for name in unreadable:
+            console.print(f"  - {name}", markup=False)
+        console.print("Check these by hand; the old key may still decrypt them.")
+    if rules_left:
+        console.print("\n[yellow].sops.yaml rules that still list the old key:[/yellow]")
+        for name in rules_left:
+            console.print(f"  - {name}", markup=False)
+        console.print("Files created under these rules are encrypted for the old key.")
     if already_done:
         console.print("\n[cyan]Already encrypted for the new key (skipped):[/cyan]")
         for name in already_done:

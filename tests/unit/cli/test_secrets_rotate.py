@@ -11,7 +11,7 @@ from click.testing import CliRunner
 
 from infrafoundry.cli.main import main
 from infrafoundry.core.secrets.rotation import SecretsRotator
-from tests.unit.core.secrets.test_rotation_mocked import NEW, Env
+from tests.unit.core.secrets.test_rotation_mocked import NEW, OLD, Env, sops_text
 
 pytestmark = pytest.mark.unit
 
@@ -131,3 +131,37 @@ def test_files_left_behind_are_listed_with_the_finishing_command(tmp_path: Path)
     assert "Still encrypted for the old key" in result.output
     assert "pkg/secrets.yaml" in result.output
     assert "Finish with" in result.output
+
+
+@pytest.mark.parametrize("extra", [(), ("--dry-run",)])
+def test_unreadable_files_and_leftover_rules_are_printed(
+    tmp_path: Path, extra: tuple[str, ...]
+) -> None:
+    env = Env(tmp_path)
+    (env.dir / "broken.yaml").write_text("a: ENC[AES256_GCM,data:x]\n  b: : [\n", encoding="utf-8")
+    with env.config.open("a", encoding="utf-8") as handle:
+        handle.write(f"  - path_regex: other/.*\n    age: {OLD}\n")
+
+    result = invoke(env, tmp_path, "--new-key-file", str(env.new_key), *extra)
+
+    assert result.exit_code == 0, result.output
+    assert "NOT rotated" in result.output
+    assert "broken.yaml" in result.output
+    assert "still list the old key" in result.output
+    assert "(rule 1)" in result.output
+
+
+@pytest.mark.parametrize("extra", [(), ("--dry-run",)])
+def test_files_of_other_environments_come_with_a_key_warning(
+    tmp_path: Path, extra: tuple[str, ...]
+) -> None:
+    env = Env(tmp_path)
+    other = env.root / "envs" / "prod" / "secrets.yaml"
+    other.parent.mkdir()
+    other.write_text(sops_text(OLD), encoding="utf-8")
+
+    result = invoke(env, tmp_path, "--new-key-file", str(env.new_key), *extra)
+
+    assert result.exit_code == 0, result.output
+    assert "../prod/secrets.yaml" in result.output
+    assert "need the new key too" in result.output

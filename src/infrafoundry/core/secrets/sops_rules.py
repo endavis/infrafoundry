@@ -22,8 +22,11 @@ import yaml
 from infrafoundry.core.exceptions import SecretError
 
 CONFIG_NAME = ".sops.yaml"
-SKIP_DIRS = frozenset({".git", "node_modules", ".venv", "__pycache__"})
+BACKUP_DIR_NAME = ".secrets_backups"
+"""Holds the originals a rotation replaced; a backup must stay readable with the old key."""
+SKIP_DIRS = frozenset({".git", "node_modules", ".venv", "__pycache__", BACKUP_DIR_NAME})
 MAX_FILE_BYTES = 8 * 1024 * 1024
+_MARKER = b"ENC[AES256_GCM,"
 
 _DOTENV_MAC = re.compile(r"^sops_mac=", re.MULTILINE)
 _DOTENV_RECIPIENT = re.compile(r"^sops_age__list_\d+__map_recipient=(\S+)", re.MULTILINE)
@@ -31,6 +34,21 @@ _INI_HEADER = re.compile(r"^\[sops\]\s*$", re.MULTILINE)
 _INI_MAC = re.compile(r"^mac\s*=", re.MULTILINE)
 _INI_RECIPIENT = re.compile(r"^age__list_\d+__map_recipient\s*=\s*(\S+)", re.MULTILINE)
 _RECIPIENT_SPLIT = re.compile(r"[,\s]+")
+
+
+class _TagTolerantLoader(yaml.SafeLoader):
+    """A ``SafeLoader`` that reads unknown tags (``!Ref``) as plain data."""
+
+
+def _plain_data(loader: yaml.SafeLoader, _suffix: str, node: yaml.Node) -> Any:
+    if isinstance(node, yaml.MappingNode):
+        return loader.construct_mapping(node, deep=True)
+    if isinstance(node, yaml.SequenceNode):
+        return loader.construct_sequence(node, deep=True)
+    return node.value
+
+
+_TagTolerantLoader.add_multi_constructor("!", _plain_data)
 
 
 def _unique(items: list[str]) -> list[str]:
@@ -65,20 +83,23 @@ def age_recipients_of_text(text: str) -> list[str] | None:
         return _unique(_DOTENV_RECIPIENT.findall(text))
     if _INI_HEADER.search(text) and _INI_MAC.search(text):
         return _unique(_INI_RECIPIENT.findall(text))
-    data: Any
+    documents: list[Any]
     try:
-        data = json.loads(text)
+        documents = [json.loads(text)]
     except ValueError:
         try:
-            data = yaml.safe_load(text)
-        except yaml.YAMLError:
+            # _TagTolerantLoader extends SafeLoader and builds plain data for unknown tags.
+            documents = list(yaml.load_all(text, Loader=_TagTolerantLoader))
+        except (yaml.YAMLError, ValueError, TypeError):
             return None
-    if not isinstance(data, dict):
+    metas = [
+        meta
+        for data in documents
+        if isinstance(data, dict) and isinstance(meta := data.get("sops"), dict) and "mac" in meta
+    ]
+    if not metas:
         return None
-    meta = data.get("sops")
-    if not isinstance(meta, dict) or "mac" not in meta:
-        return None
-    return _recipients_from_metadata(meta)
+    return _unique([key for meta in metas for key in _recipients_from_metadata(meta)])
 
 
 def age_recipients(path: Path) -> list[str] | None:
@@ -98,10 +119,67 @@ def age_recipients(path: Path) -> list[str] | None:
     return age_recipients_of_text(text)
 
 
-def find_sops_files(root: Path) -> list[tuple[Path, list[str]]]:
-    """List every SOPS file under ``root``, in any format.
+@dataclass(frozen=True)
+class SopsScan:
+    """What a directory search found.
 
-    Plain files, ``.sops.yaml`` itself, symlinks and files over 8 MiB are skipped.
+    Attributes:
+        files: ``(path, recipients)`` of every SOPS file, sorted by path.
+        unreadable: Files that hold SOPS ciphertext, or may do, whose recipients could not be
+            read: unreadable, over 8 MiB or not parseable.
+    """
+
+    files: list[tuple[Path, list[str]]]
+    unreadable: list[Path]
+
+
+def scan_sops_files(root: Path) -> SopsScan:
+    """Search ``root`` for SOPS files, in any format.
+
+    Plain files, ``.sops.yaml`` itself, symlinks and rotation backups are skipped.
+
+    Args:
+        root: The directory to search recursively.
+
+    Returns:
+        The SOPS files, and the files that could not be judged.
+    """
+    found: list[tuple[Path, list[str]]] = []
+    unreadable: list[Path] = []
+    for current, dirs, names in os.walk(root, followlinks=False):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+        for name in names:
+            path = Path(current) / name
+            if name == CONFIG_NAME or path.is_symlink() or not path.is_file():
+                continue
+            try:
+                if not _has_ciphertext(path):
+                    continue
+                too_big = path.stat().st_size > MAX_FILE_BYTES
+            except OSError:
+                unreadable.append(path)
+                continue
+            recipients = None if too_big else age_recipients(path)
+            if recipients is None:
+                unreadable.append(path)
+            else:
+                found.append((path, recipients))
+    return SopsScan(sorted(found, key=lambda item: item[0]), sorted(unreadable))
+
+
+def _has_ciphertext(path: Path) -> bool:
+    """Report whether the file holds the SOPS ciphertext marker, reading it in chunks."""
+    tail = b""
+    with path.open("rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            if _MARKER in tail + chunk:
+                return True
+            tail = chunk[-len(_MARKER) :]
+    return False
+
+
+def find_sops_files(root: Path) -> list[tuple[Path, list[str]]]:
+    """List the SOPS files under ``root``; see :func:`scan_sops_files`.
 
     Args:
         root: The directory to search recursively.
@@ -109,24 +187,7 @@ def find_sops_files(root: Path) -> list[tuple[Path, list[str]]]:
     Returns:
         ``(path, recipients)`` pairs sorted by path.
     """
-    found: list[tuple[Path, list[str]]] = []
-    for current, dirs, names in os.walk(root, followlinks=False):
-        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
-        for name in names:
-            path = Path(current) / name
-            if name == CONFIG_NAME or path.is_symlink():
-                continue
-            try:
-                if path.stat().st_size > MAX_FILE_BYTES:
-                    continue
-                if b"ENC[AES256_GCM," not in path.read_bytes():
-                    continue
-            except OSError:
-                continue
-            recipients = age_recipients(path)
-            if recipients is not None:
-                found.append((path, recipients))
-    return sorted(found, key=lambda item: item[0])
+    return scan_sops_files(root).files
 
 
 @dataclass(frozen=True)
@@ -247,6 +308,20 @@ class SopsConfig:
                     f"{self.path}: creation rule {rule.index} has an invalid path_regex"
                 ) from None
         return None
+
+
+def find_sops_configs(root: Path) -> list[Path]:
+    """List the ``.sops.yaml`` files under ``root``, sorted.
+
+    Args:
+        root: The directory to search recursively.
+    """
+    found: list[Path] = []
+    for current, dirs, names in os.walk(root, followlinks=False):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+        if CONFIG_NAME in names:
+            found.append(Path(current) / CONFIG_NAME)
+    return sorted(found)
 
 
 def _age_nodes(rule_node: yaml.Node) -> list[yaml.ScalarNode]:

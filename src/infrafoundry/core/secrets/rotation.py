@@ -34,10 +34,12 @@ from typing import Any
 from infrafoundry.core.exceptions import SecretError
 from infrafoundry.core.secrets.age_key_manager import environment_age_key_file, public_keys
 from infrafoundry.core.secrets.sops_rules import (
+    BACKUP_DIR_NAME,
     SopsConfig,
     age_recipients,
-    find_sops_files,
+    find_sops_configs,
     replace_recipient,
+    scan_sops_files,
 )
 
 Run = Callable[..., "subprocess.CompletedProcess[Any]"]
@@ -95,6 +97,8 @@ class RotationPlan:
     already_done: list[Path] = field(default_factory=list)
     left_behind: list[Path] = field(default_factory=list)
     config_edits: list[ConfigEdit] = field(default_factory=list)
+    rules_left: list[ConfigEdit] = field(default_factory=list)
+    unreadable: list[Path] = field(default_factory=list)
 
     @property
     def outside(self) -> list[PlannedFile]:
@@ -147,7 +151,7 @@ class SecretsRotator:
             key_dir: Where a generated key goes (defaults to ``~/.infrafoundry/age-keys``).
         """
         self.secrets_dir = secrets_dir
-        self.backup_dir = backup_dir or secrets_dir.parent / ".secrets_backups"
+        self.backup_dir = backup_dir or secrets_dir.parent / BACKUP_DIR_NAME
         self.key_dir = key_dir
         self._run: Run = run or subprocess.run
         self.current_backup: Path | None = None
@@ -157,6 +161,10 @@ class SecretsRotator:
     def display(self, path: Path) -> str:
         """Return ``path`` relative to the environment directory, with ``/`` separators."""
         return Path(os.path.relpath(path, self.secrets_dir)).as_posix()
+
+    def describe_rule(self, edit: ConfigEdit) -> str:
+        """Return a rule as ``<path> (rule <index>)``."""
+        return f"{self.display(edit.path)} (rule {edit.rule_index})"
 
     def _sops_env(self, key_file: Path) -> dict[str, str]:
         env = {k: v for k, v in os.environ.items() if k not in _KEY_ENV_VARS}
@@ -289,9 +297,14 @@ class SecretsRotator:
                     " set HOME outside it or pass --new-key-file"
                 )
 
-        env_files = find_sops_files(self.secrets_dir)
+        scan = scan_sops_files(self.secrets_dir)
+        env_files = scan.files
         if not env_files:
-            raise SecretError(f"No encrypted files found to rotate in {self.secrets_dir}")
+            unread = ", ".join(self.display(path) for path in scan.unreadable)
+            raise SecretError(
+                f"No encrypted files found to rotate in {self.secrets_dir}"
+                + (f"; the SOPS data of these files could not be read: {unread}" if unread else "")
+            )
         selected = self._select(env_files, file_patterns)
         selected_paths = {path for path, _ in selected}
 
@@ -313,15 +326,19 @@ class SecretsRotator:
             new_key_file=new_key_file or generated_path,
             generate=generate_new_key,
             old_identities=old_identities,
+            unreadable=scan.unreadable,
         )
         if len(done) == len(selected):
-            plan.already_done = sorted(done)
-            return plan
+            # An interrupted run can leave the files done and .sops.yaml still on the old key.
+            candidates = self._old_keys_in_rules(done, old_identities, new_public)
+            if not candidates:
+                plan.already_done = sorted(done)
+                return plan
         if len(candidates) != 1:
             reason = (
                 "none of the selected files lists a key from the old key file"
                 if not candidates
-                else "the selected files list several keys from the old key file"
+                else "the selected files or their rules list several keys from the old key file"
             )
             raise SecretError(f"Cannot tell which key to replace: {reason}")
         old = candidates[0]
@@ -348,6 +365,18 @@ class SecretsRotator:
         self._plan_configs(plan, old)
         return plan
 
+    def _old_keys_in_rules(
+        self, files: list[Path], old_identities: list[str], new_public: str | None
+    ) -> list[str]:
+        """Return the old keys that the rules governing ``files`` still list."""
+        listed: set[str] = set()
+        for path in files:
+            config = SopsConfig.find_for(path)
+            rule = config.rule_for(path) if config else None
+            if rule is not None:
+                listed.update(rule.recipients)
+        return [key for key in old_identities if key != new_public and key in listed]
+
     def _select(
         self, env_files: list[tuple[Path, list[str]]], patterns: list[str] | None
     ) -> list[tuple[Path, list[str]]]:
@@ -372,15 +401,30 @@ class SecretsRotator:
     def _plan_configs(self, plan: RotationPlan, old: str) -> None:
         env_root = self.secrets_dir.resolve()
         edits: set[tuple[Path, int]] = set()
-        for planned in list(plan.to_rotate):
-            config = SopsConfig.find_for(planned.path)
-            rule = config.rule_for(planned.path) if config else None
+        governing: set[Path] = set()
+        for path in [*(f.path for f in plan.to_rotate), *plan.already_done]:
+            config = SopsConfig.find_for(path)
+            rule = config.rule_for(path) if config else None
+            if config is not None:
+                governing.add(config.path.resolve())
             if config is not None and rule is not None and old in rule.recipients:
                 edits.add((config.path.resolve(), rule.index))
         for config_path, index in sorted(edits):
             plan.config_edits.append(ConfigEdit(config_path, index))
             known = {f.path.resolve() for f in plan.to_rotate}
-            for path, recips in find_sops_files(config_path.parent):
+            scan = scan_sops_files(config_path.parent)
+            for path in scan.unreadable:
+                other = SopsConfig.find_for(path)
+                rule = other.rule_for(path) if other else None
+                if (
+                    other is not None
+                    and other.path.resolve() == config_path
+                    and rule is not None
+                    and rule.index == index
+                    and not path.resolve().is_relative_to(env_root)
+                ):
+                    plan.unreadable.append(path)
+            for path, recips in scan.files:
                 resolved = path.resolve()
                 if resolved in known or resolved.is_relative_to(env_root) or old not in recips:
                     continue
@@ -391,6 +435,13 @@ class SecretsRotator:
                 if rule is not None and rule.index == index:
                     plan.to_rotate.append(PlannedFile(path, tuple(recips), False))
                     known.add(resolved)
+        nested = {path.resolve() for path in find_sops_configs(self.secrets_dir)}
+        plan.rules_left = [
+            ConfigEdit(path, rule.index)
+            for path in sorted(governing | nested)
+            for rule in SopsConfig.load(path).rules
+            if old in rule.recipients and (path, rule.index) not in edits
+        ]
 
     # ------------------------------------------------------------------- rotate
 
@@ -414,8 +465,9 @@ class SecretsRotator:
 
         Returns:
             A dict with ``success``, ``files_rotated``, ``outside_files``, ``left_behind``,
-            ``already_done``, ``config_files``, ``old_public_key``, ``new_public_key``,
-            ``new_key_file``, ``backup_path`` and ``errors``.
+            ``already_done``, ``config_files``, ``rules_left``, ``unreadable``,
+            ``old_public_key``, ``new_public_key``, ``new_key_file``, ``backup_path`` and
+            ``errors``.
 
         Raises:
             SecretError: If the request is refused or the rotation fails. Every file and
@@ -429,13 +481,15 @@ class SecretsRotator:
             "left_behind": [self.display(p) for p in plan.left_behind],
             "already_done": [self.display(p) for p in plan.already_done],
             "config_files": [],
+            "rules_left": [self.describe_rule(r) for r in plan.rules_left],
+            "unreadable": [self.display(p) for p in plan.unreadable],
             "old_public_key": plan.old_public or "",
             "new_public_key": plan.new_public or "",
             "new_key_file": "",
             "backup_path": "",
             "errors": [],
         }
-        if not plan.to_rotate:
+        if not plan.to_rotate and not plan.config_edits:
             return result
 
         generated: Path | None = None
