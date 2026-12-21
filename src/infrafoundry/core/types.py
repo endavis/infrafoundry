@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 
 class ProxmoxProviderSettings(TypedDict, total=False):
@@ -231,6 +231,7 @@ class RollbackResourceSnapshot(TypedDict):
     provider: str
     type: str
     name: str
+    config: NotRequired[dict[str, Any]]  # only in snapshots of earlier versions
 
 
 class RollbackData(TypedDict):
