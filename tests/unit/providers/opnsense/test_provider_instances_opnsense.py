@@ -12,6 +12,7 @@ from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.validation import ValidationReport
 from infrafoundry.providers.opnsense import OPNsenseProvider
 from tests.helpers.env import make_env_config
+from tests.helpers.mocks import opnsense_client_mock
 
 MULTI: dict[str, Any] = {
     "primary": "fw-a",
@@ -168,7 +169,7 @@ class TestValidationLabels:
 
 @pytest.mark.parametrize("firewall", [None, "fw-b"])
 def test_check_endpoint_support_resolves_the_instance(tmp_path: Path, firewall: str | None) -> None:
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.detect_version.return_value = "26.1.6"
     with patch(
         "infrafoundry.providers.opnsense.services.base.BaseService.client_from_environment",

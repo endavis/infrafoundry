@@ -12,6 +12,7 @@ import pytest
 from infrafoundry.core.exceptions import APIError, InvalidConfigurationError
 from infrafoundry.providers.opnsense.components.monit_settings import MonitSettingsManager
 from infrafoundry.providers.opnsense.services.monit_settings import REDACTED, MonitSettingsService
+from tests.helpers.mocks import opnsense_client_mock
 from tests.helpers.opnsense_monit import SECRET, FakeMonitBox, single
 
 SECRETS_CM = "infrafoundry.providers.opnsense.components._secrets.ConfigManager"
@@ -33,7 +34,7 @@ def box() -> FakeMonitBox:
 
 @pytest.fixture
 def manager(box: FakeMonitBox, tmp_path: Path) -> Iterator[MonitSettingsManager]:
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.side_effect = box.request
     with (
         patch.object(

@@ -16,7 +16,6 @@ Coverage:
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -34,6 +33,7 @@ from infrafoundry.providers.opnsense.services.static_route import (
     compute_diff,
     static_route_configs_from_resources,
 )
+from tests.helpers.mocks import opnsense_client_mock
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -548,7 +548,7 @@ class TestSynthesizeName:
 
 class TestServiceSearch:
     def test_search_calls_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": []}
         svc = StaticRouteService(client)
         result = svc.search()
@@ -556,7 +556,7 @@ class TestServiceSearch:
         assert result == []
 
     def test_search_normalizes_rows(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [
                 {"uuid": "u1", "network": "192.0.2.0/24", "gateway": "WAN_DHCP"},
@@ -571,13 +571,13 @@ class TestServiceSearch:
         assert result[1].uuid == "u2"
 
     def test_search_handles_non_dict_response(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = "not-a-dict"
         svc = StaticRouteService(client)
         assert svc.search() == []
 
     def test_search_handles_missing_rows_key(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {}
         svc = StaticRouteService(client)
         assert svc.search() == []
@@ -585,7 +585,7 @@ class TestServiceSearch:
 
 class TestServiceGet:
     def test_get_uses_get_verb(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"route": {"network": "192.0.2.0/24"}}
         svc = StaticRouteService(client)
         result = svc.get("u1")
@@ -595,7 +595,7 @@ class TestServiceGet:
 
 class TestServiceWriteOps:
     def test_add_posts_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved", "uuid": "new"}
         svc = StaticRouteService(client)
         route = _route("foo")
@@ -605,7 +605,7 @@ class TestServiceWriteOps:
         )
 
     def test_update_posts_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = StaticRouteService(client)
         route = _route("foo")
@@ -615,24 +615,24 @@ class TestServiceWriteOps:
         )
 
     def test_delete_posts_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = StaticRouteService(client)
         svc.delete("u1")
         client.request.assert_called_once_with("POST", "routes/routes/delroute/u1")
 
     def test_reconfigure_posts_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = StaticRouteService(client)
         svc.reconfigure()
         client.request.assert_called_once_with("POST", "routes/routes/reconfigure")
 
     def test_reconfigure_returns_an_ok_reply(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"status": "ok"}
         assert StaticRouteService(client).reconfigure() == {"status": "ok"}
 
     def test_reconfigure_raises_on_a_failed_status(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"status": "failed"}
         with pytest.raises(APIError, match="reconfigure static routes"):
             StaticRouteService(client).reconfigure()
@@ -640,14 +640,14 @@ class TestServiceWriteOps:
 
 class TestApplyDiff:
     def test_empty_diff_is_noop(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = StaticRouteService(client)
         counts = svc.apply_diff(Diff())
         client.request.assert_not_called()
         assert counts == {"created": 0, "updated": 0, "deleted": 0}
 
     def test_add_calls_reconfigure_once(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = StaticRouteService(client)
         diff = Diff(adds=[_route("foo"), _route("bar", network="198.51.100.0/24")])
@@ -658,7 +658,7 @@ class TestApplyDiff:
         assert counts == {"created": 2, "updated": 0, "deleted": 0}
 
     def test_update_calls_reconfigure_once(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = StaticRouteService(client)
         live = _live("u1")
@@ -671,7 +671,7 @@ class TestApplyDiff:
         assert counts == {"created": 0, "updated": 1, "deleted": 0}
 
     def test_delete_calls_reconfigure_once(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = StaticRouteService(client)
         diff = Diff(
             deletes=[
@@ -687,7 +687,7 @@ class TestApplyDiff:
         assert counts == {"created": 0, "updated": 0, "deleted": 2}
 
     def test_mixed_diff_single_reconfigure(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = StaticRouteService(client)
         live_for_update = _live("u1")
@@ -707,7 +707,7 @@ class TestApplyDiff:
 
 class TestComputeDiffServiceWrapper:
     def test_service_wrapper_delegates(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = StaticRouteService(client)
         # Module-level compute_diff is the source of truth; just make
         # sure the wrapper threads add_only.
@@ -722,7 +722,7 @@ class TestComputeDiffServiceWrapper:
 
 class TestExportToYaml:
     def test_routes_appear_in_export(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         # First call: searchroute. Subsequent calls: per-uuid getroute.
         client.request.side_effect = [
             {
@@ -760,7 +760,7 @@ class TestExportToYaml:
         assert "enabled: true" in text
 
     def test_export_with_no_routes_yields_empty_resources(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": []}
         svc = StaticRouteService(client)
         text = svc.export_to_yaml()
@@ -828,7 +828,7 @@ class TestApplyDiffRejectedWrite:
     """A ``result: failed`` answer fails the apply instead of counting (#1151)."""
 
     def test_failed_add_raises_with_validations_and_skips_reconfigure(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "result": "failed",
             "validations": {"route.gateway": "Option not in list."},
@@ -842,7 +842,7 @@ class TestApplyDiffRejectedWrite:
         assert "routes/routes/reconfigure" not in endpoints
 
     def test_failed_update_raises(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "failed"}
         svc = StaticRouteService(client)
 

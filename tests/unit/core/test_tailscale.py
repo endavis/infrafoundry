@@ -38,6 +38,7 @@ from infrafoundry.core.tailscale import (
     remove_tailnet_devices,
     request_oauth_token,
 )
+from tests.helpers.mocks import requests_session_mock
 
 
 def test_module_source_has_three_segments() -> None:
@@ -172,14 +173,14 @@ def _target(hostname: str = "node-a", tags: tuple[str, ...] = ("tag:example",)) 
     )
 
 
-def _resp(status: int = 200, body: Any = None) -> MagicMock:
+def _resp(status: int = 200, body: Any = None) -> Any:
     return MagicMock(status_code=status, json=lambda: body)
 
 
 def _session(
     devices: list[dict[str, Any]], delete_status: int = 200, token_status: int = 200
-) -> MagicMock:
-    session = MagicMock()
+) -> Any:
+    session = requests_session_mock()
     session.post.return_value = _resp(token_status, {"access_token": TOKEN})
     session.get.return_value = _resp(200, {"devices": devices})
     session.delete.return_value = _resp(delete_status)
@@ -505,7 +506,7 @@ class TestRemoveTailnetDevices:
 
 class TestMintHelpers:
     def test_request_oauth_token_returns_token(self) -> None:
-        session = MagicMock()
+        session = requests_session_mock()
         session.post.return_value = _resp(200, {"access_token": "fake-token"})
         assert request_oauth_token(session, "https://api.example.com", "cid", "csec", 5.0) == (
             "fake-token"
@@ -517,14 +518,14 @@ class TestMintHelpers:
         }
 
     def test_request_oauth_token_status_only_error(self) -> None:
-        session = MagicMock()
+        session = requests_session_mock()
         session.post.return_value = _resp(401, {"error": "csec"})
         with pytest.raises(RuntimeError, match="HTTP 401") as info:
             request_oauth_token(session, "https://api.example.com", "cid", "csec", 5.0)
         assert "csec" not in str(info.value)
 
     def test_request_oauth_token_rejects_non_string(self) -> None:
-        session = MagicMock()
+        session = requests_session_mock()
         session.post.return_value = _resp(200, {"access_token": 5})
         with pytest.raises(TypeError):
             request_oauth_token(session, "https://api.example.com", "cid", "csec", 5.0)
@@ -543,7 +544,7 @@ class TestMintHelpers:
         )
 
     def test_create_auth_key_request_and_result(self) -> None:
-        session = MagicMock()
+        session = requests_session_mock()
         session.post.return_value = _resp(200, {"key": "tskey-auth-fake"})
         assert self._create(session) == "tskey-auth-fake"
         call = session.post.call_args
@@ -565,14 +566,14 @@ class TestMintHelpers:
         }
 
     def test_create_auth_key_status_only_error(self) -> None:
-        session = MagicMock()
+        session = requests_session_mock()
         session.post.return_value = _resp(403, {"message": "tskey-auth-leak"})
         with pytest.raises(RuntimeError, match="HTTP 403") as info:
             self._create(session)
         assert "leak" not in str(info.value)
 
     def test_create_auth_key_rejects_non_string_key(self) -> None:
-        session = MagicMock()
+        session = requests_session_mock()
         session.post.return_value = _resp(200, {"key": ["x"]})
         with pytest.raises(TypeError):
             self._create(session)
@@ -598,7 +599,7 @@ class TestMintErrorDetail:
         )
 
     def test_key_error_includes_message(self) -> None:
-        session = MagicMock()
+        session = requests_session_mock()
         session.post.return_value = _resp(400, {"message": "keys: description had invalid chars"})
         with pytest.raises(RuntimeError) as info:
             self._key(session)
@@ -607,7 +608,7 @@ class TestMintErrorDetail:
         )
 
     def test_token_error_includes_message(self) -> None:
-        session = MagicMock()
+        session = requests_session_mock()
         session.post.return_value = _resp(401, {"message": "invalid client"})
         with pytest.raises(RuntimeError) as info:
             self._token(session)
@@ -619,7 +620,7 @@ class TestMintErrorDetail:
     )
     def test_falls_back_to_status_only(self, body: Any) -> None:
         for call, text in ((self._key, "auth key"), (self._token, "token")):
-            session = MagicMock()
+            session = requests_session_mock()
             session.post.return_value = _resp(500, body)
             with pytest.raises(RuntimeError) as info:
                 call(session)
@@ -630,14 +631,14 @@ class TestMintErrorDetail:
             raise ValueError("not json")
 
         for call, text in ((self._key, "auth key"), (self._token, "token")):
-            session = MagicMock()
+            session = requests_session_mock()
             session.post.return_value = MagicMock(status_code=502, json=_raise)
             with pytest.raises(RuntimeError) as info:
                 call(session)
             assert str(info.value) == f"{text} request failed with HTTP 502"
 
     def test_key_like_tokens_in_message_are_redacted(self) -> None:
-        session = MagicMock()
+        session = requests_session_mock()
         session.post.return_value = _resp(400, {"message": "bad tskey-auth-AbC_1-x and tskey-k1"})
         with pytest.raises(RuntimeError) as info:
             self._key(session)
@@ -647,7 +648,7 @@ class TestMintErrorDetail:
 
     def test_passed_in_secrets_never_appear(self) -> None:
         for call in (self._key, self._token):
-            session = MagicMock()
+            session = requests_session_mock()
             session.post.return_value = _resp(403, {"message": "forbidden"})
             with pytest.raises(RuntimeError) as info:
                 call(session)

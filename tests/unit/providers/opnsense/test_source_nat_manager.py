@@ -12,6 +12,7 @@ from infrafoundry.core.config.package_loader import PackageLoader
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.providers.opnsense.components.source_nat import SourceNatManager
 from infrafoundry.providers.opnsense.services.source_nat import SourceNatService
+from tests.helpers.mocks import opnsense_client_mock
 
 SERVICE_PATH = "infrafoundry.providers.opnsense.components.source_nat.SourceNatService"
 
@@ -26,7 +27,7 @@ def _resource(config: dict[str, Any]) -> ResourceConfig:
 
 def _run(method: str, tmp_path: Path, resources: list[ResourceConfig]) -> tuple[Any, MagicMock]:
     service = SourceNatService(MagicMock())
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.return_value = LIVE
     service.client = client
     set_mock = MagicMock(return_value={"result": "saved"})
@@ -83,7 +84,7 @@ def test_get_resource_ids_is_global(tmp_path: Path) -> None:
 
 
 def test_migrate_yaml_loads_back_as_one_resource(tmp_path: Path) -> None:
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.return_value = LIVE
     service = SourceNatService(client)
     with patch(SERVICE_PATH) as cls:

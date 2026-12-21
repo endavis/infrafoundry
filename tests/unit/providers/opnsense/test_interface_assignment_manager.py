@@ -42,6 +42,7 @@ from infrafoundry.providers.opnsense.services.interface_assignment import (
     InterfaceAssignmentService,
     LiveInterfaceAssignment,
 )
+from tests.helpers.mocks import opnsense_client_mock
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -187,9 +188,9 @@ class TestPlan:
 # ---------------------------------------------------------------------------
 
 
-def _absent_device_client() -> MagicMock:
+def _absent_device_client() -> Any:
     """Client whose ``interfacesInfo`` omits ``opt2`` while ``searchItem`` lists it."""
-    client = MagicMock()
+    client = opnsense_client_mock()
 
     def _request(method: str, path: str, **_: Any) -> dict[str, Any]:
         if path.endswith("searchItem"):
@@ -239,9 +240,9 @@ class TestAbsentDeviceAssignment:
 # ---------------------------------------------------------------------------
 
 
-def _static_opt1_client() -> MagicMock:
+def _static_opt1_client() -> Any:
     """Client whose ``interfacesInfo`` row carries a static ``config`` node and ``idassoc6``."""
-    client = MagicMock()
+    client = opnsense_client_mock()
 
     def _request(method: str, path: str, **_: Any) -> dict[str, Any]:
         if path.endswith("interfacesInfo"):

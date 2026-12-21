@@ -12,6 +12,7 @@ from infrafoundry.core.exceptions import InvalidConfigurationError
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.providers.opnsense.components.syslog_settings import SyslogSettingsManager
 from infrafoundry.providers.opnsense.services.syslog_settings import SyslogSettingsService
+from tests.helpers.mocks import opnsense_client_mock
 
 SERVICE_PATH = "infrafoundry.providers.opnsense.components.syslog_settings.SyslogSettingsService"
 
@@ -31,7 +32,7 @@ def _resource(config: dict[str, Any]) -> ResourceConfig:
 
 def _run(method: str, tmp_path: Path, resources: list[ResourceConfig]) -> tuple[Any, MagicMock]:
     service = SyslogSettingsService(MagicMock())
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.return_value = LIVE
     service.client = client
     set_mock = MagicMock(return_value={"result": "saved"})
@@ -110,7 +111,7 @@ def test_two_resources_rejected(tmp_path: Path) -> None:
 
 def _migrate_service() -> SyslogSettingsService:
     service = SyslogSettingsService(MagicMock())
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.return_value = LIVE
     service.client = client
     return service

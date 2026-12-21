@@ -10,6 +10,7 @@ import pytest
 from infrafoundry.core.certs.models import CertificateInstallError
 from infrafoundry.core.exceptions import APIError, AuthenticationError
 from infrafoundry.providers.proxmox.node_certificate import install_node_certificate
+from tests.helpers.mocks import proxmox_client_mock
 
 pytestmark = pytest.mark.unit
 
@@ -56,7 +57,7 @@ def test_a_403_names_the_missing_permission() -> None:
 
 
 def test_a_listing_failure_is_a_install_error() -> None:
-    api = MagicMock()
+    api = proxmox_client_mock()
     api.get_json.side_effect = APIError("down", provider="proxmox")
     with pytest.raises(CertificateInstallError, match="listing nodes"):
         install_node_certificate(api, "node1", "C", "", KEY)

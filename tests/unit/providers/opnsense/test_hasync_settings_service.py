@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import MagicMock
 
 import pytest
 import yaml
@@ -19,6 +18,7 @@ from infrafoundry.providers.opnsense.services.hasync_settings import (
     redacted,
     wants_password_update,
 )
+from tests.helpers.mocks import opnsense_client_mock
 
 FAKE = "FAKE-SYNC-PASSWORD-0001"
 OTHER = "FAKE-SYNC-PASSWORD-0002"
@@ -49,7 +49,7 @@ def _resource(**config: Any) -> ResourceConfig:
 
 
 def _service(response: Any = None) -> HasyncSettingsService:
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.return_value = response
     return HasyncSettingsService(client)
 

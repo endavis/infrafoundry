@@ -18,6 +18,7 @@ from infrafoundry.providers.opnsense.services.interfaces_settings import (
     InterfacesSettingsService,
     _flatten,
 )
+from tests.helpers.mocks import opnsense_client_mock
 
 
 def _vlan(selected: str) -> dict[str, Any]:
@@ -46,8 +47,8 @@ def _live(**overrides: Any) -> dict[str, Any]:
 
 def _svc(response: Any = None) -> InterfacesSettingsService:
     service = InterfacesSettingsService(MagicMock())
-    service.client = MagicMock()
-    service.client.request.return_value = response
+    service.client = opnsense_client_mock()
+    service.client.request.return_value = response  # type: ignore[attr-defined]
     return service
 
 

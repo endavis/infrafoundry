@@ -17,6 +17,7 @@ from infrafoundry.providers.opnsense.components.interfaces_settings import (
 from infrafoundry.providers.opnsense.services.interfaces_settings import (
     InterfacesSettingsService,
 )
+from tests.helpers.mocks import opnsense_client_mock
 
 SERVICE_PATH = (
     "infrafoundry.providers.opnsense.components.interfaces_settings.InterfacesSettingsService"
@@ -52,7 +53,7 @@ def _resource(config: dict[str, Any]) -> ResourceConfig:
 
 def _service() -> InterfacesSettingsService:
     service = InterfacesSettingsService(MagicMock())
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.return_value = LIVE
     service.client = client
     return service

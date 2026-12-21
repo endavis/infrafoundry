@@ -19,7 +19,6 @@ import logging
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -29,6 +28,7 @@ from infrafoundry.providers.opnsense.services._category_marker import (
     ensure_infrafoundry_category,
     reset_cache_for_tests,
 )
+from tests.helpers.mocks import opnsense_client_mock
 
 
 @pytest.fixture(autouse=True)
@@ -37,14 +37,14 @@ def _reset_cache() -> None:
     reset_cache_for_tests()
 
 
-def _make_client(base_url: str = "https://opnsense.example") -> MagicMock:
+def _make_client(base_url: str = "https://opnsense.example") -> Any:
     """Build a MagicMock client with a deterministic ``base_url`` attribute.
 
     Using a string ``base_url`` keeps cache-key behavior deterministic
     across tests; without this, ``MagicMock.base_url`` would return a
     fresh sub-mock per access whose ``str()`` includes a unique id.
     """
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.base_url = base_url
     return client
 

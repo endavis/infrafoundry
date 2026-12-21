@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from infrafoundry.core.validation import ValidationReport
 from infrafoundry.providers.opnsense import OPNsenseProvider
 from tests.helpers.env import make_env_config
+from tests.helpers.mocks import opnsense_client_mock
 
 _BASE = "infrafoundry.providers.opnsense.services.base.BaseService.client_from_environment"
 
@@ -17,7 +18,7 @@ def _provider(tmp_path: Path) -> OPNsenseProvider:
 
 
 def test_check_endpoint_support_returns_errors_and_warnings(tmp_path: Path) -> None:
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.detect_version.return_value = "26.1.6_2"
     with patch(_BASE, return_value=client):
         result = _provider(tmp_path).check_endpoint_support("dev", ["system.hostname"])
@@ -26,7 +27,7 @@ def test_check_endpoint_support_returns_errors_and_warnings(tmp_path: Path) -> N
 
 
 def test_check_endpoint_support_clean(tmp_path: Path) -> None:
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.detect_version.return_value = "26.1.6"
     with patch(_BASE, return_value=client):
         result = _provider(tmp_path).check_endpoint_support("dev", ["firewall.rules"])

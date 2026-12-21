@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock
 
 import pytest
 import yaml
@@ -21,6 +20,7 @@ from infrafoundry.providers.opnsense.services.tailscale_subnets import (
     normalize_cidr,
     subnet_configs_from_resources,
 )
+from tests.helpers.mocks import opnsense_client_mock
 
 
 def _want(subnet: str, description: str = "", *, lock: bool = False) -> TailscaleSubnetConfig:
@@ -34,7 +34,7 @@ def _live(uuid: str, subnet: str, description: str = "") -> LiveTailscaleSubnet:
 
 
 def _service(*responses: Any) -> TailscaleSubnetService:
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.side_effect = list(responses)
     return TailscaleSubnetService(client)
 

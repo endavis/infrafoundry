@@ -14,6 +14,7 @@ from infrafoundry.core.exceptions import (
 )
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.providers.opnsense.services.source_nat import SourceNatService
+from tests.helpers.mocks import opnsense_client_mock
 
 LIVE_AUTOMATIC: dict[str, Any] = {
     "filter": {
@@ -34,7 +35,7 @@ def _resource(config: dict[str, Any]) -> ResourceConfig:
 
 
 def _service(response: Any = None) -> tuple[SourceNatService, MagicMock]:
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.return_value = response
     return SourceNatService(client), client
 

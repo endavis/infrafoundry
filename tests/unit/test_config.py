@@ -117,14 +117,9 @@ class TestConfigManager:
         (proxmox_dir / "vms.yaml").write_text("invalid: yaml: content::")
 
         config = ConfigManager(envs_dir)
-        # Should handle gracefully (return empty or raise)
-        try:
-            resources = config.get_all_resources("bad", "proxmox")
-            # If it succeeds, should return empty list
-            assert isinstance(resources, list)
-        except Exception:
-            # If it raises, that's also acceptable
-            pass
+        # A malformed file is reported, never silently read as "no resources".
+        with pytest.raises(yaml.YAMLError, match=r"vms\.yaml"):
+            config.get_all_resources("bad", "proxmox")
 
     def test_get_resources_with_resource_filter(self, mock_config_dir: Any) -> None:
         """Test filtering resources by name."""

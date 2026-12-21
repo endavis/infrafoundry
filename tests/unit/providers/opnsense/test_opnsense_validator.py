@@ -20,6 +20,7 @@ from infrafoundry.providers.opnsense.validators.context import OPNsenseValidatio
 from infrafoundry.providers.opnsense.validators.gateway_validator import GatewayValidator
 from infrafoundry.providers.opnsense.validators.nat_rule_validator import NATRuleValidator
 from tests.helpers.env import make_env_config
+from tests.helpers.mocks import opnsense_client_mock
 
 
 @pytest.fixture
@@ -1019,13 +1020,13 @@ class TestValidateHaHealth:
         )
 
     @staticmethod
-    def _client(target: str, version: Any = None) -> MagicMock:
+    def _client(target: str, version: Any = None) -> Any:
         replies: dict[str, Any] = {
             "diagnostics/interface/getVipStatus": TestValidateHaHealth._VIPS,
             "core/hasync/get": {"hasync": {"synchronizetoip": target}},
             "core/hasync_status/version": version if version is not None else {"response": False},
         }
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = lambda method, path, *a, **k: replies[path]
         return client
 
@@ -1091,7 +1092,7 @@ class TestValidateHaHealth:
 
         from infrafoundry.core.exceptions import APIError
 
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = (
             APIError("boom", response="", provider="opnsense")
             if error == "api"

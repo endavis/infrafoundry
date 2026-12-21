@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import logging
 from typing import Any
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -36,6 +35,7 @@ from infrafoundry.providers.opnsense.services.nat_rule import (
     nat_rule_configs_from_resources,
     parse_identity,
 )
+from tests.helpers.mocks import opnsense_client_mock
 
 
 @pytest.fixture(autouse=True)
@@ -1123,7 +1123,7 @@ class TestRowToLive:
 
 class TestServiceSearch:
     def test_outbound_search_calls_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": []}
         svc = NATRuleService(client)
         result = svc.search("outbound")
@@ -1134,14 +1134,14 @@ class TestServiceSearch:
         assert result == []
 
     def test_one_to_one_search_calls_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": []}
         svc = NATRuleService(client)
         svc.search("one_to_one")
         client.request.assert_called_once_with("POST", "firewall/one_to_one/searchRule")
 
     def test_search_normalizes_rows(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [
                 {"uuid": "u1", "description": "desc [infrafoundry:a]"},
@@ -1156,7 +1156,7 @@ class TestServiceSearch:
         assert result[1].managed_name is None
 
     def test_search_all_calls_all_controllers(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": []}
         svc = NATRuleService(client)
         svc.search_all()
@@ -1216,7 +1216,7 @@ class TestSearchAllTolerant:
         # outbound + 1:1 return rows; port_forward 404s. Result should
         # contain rows from the two surviving kinds only, and a single
         # WARNING should fire naming ``port_forward``.
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = _make_per_kind_request(
             outbound_response={"rows": [{"uuid": "u-out", "description": "out [infrafoundry:o1]"}]},
             one_to_one_response={
@@ -1244,7 +1244,7 @@ class TestSearchAllTolerant:
 
     def test_two_kinds_404(self, caplog: pytest.LogCaptureFixture) -> None:
         # outbound + port_forward 404; only 1:1 survives. Two warnings.
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = _make_per_kind_request(
             outbound_response=APIError("404", status_code=404),
             one_to_one_response={
@@ -1271,7 +1271,7 @@ class TestSearchAllTolerant:
 
     def test_all_three_kinds_404(self, caplog: pytest.LogCaptureFixture) -> None:
         # All three controllers 404. Result is empty; three warnings.
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = _make_per_kind_request(
             outbound_response=APIError("404", status_code=404),
             one_to_one_response=APIError("404", status_code=404),
@@ -1289,7 +1289,7 @@ class TestSearchAllTolerant:
     def test_non_404_api_error_propagates(self) -> None:
         # 500 errors must not be swallowed — apply-time and migrate
         # alike should fail loudly on a real server-side error.
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = _make_per_kind_request(
             outbound_response={"rows": []},
             one_to_one_response=APIError("Internal Server Error", status_code=500),
@@ -1303,7 +1303,7 @@ class TestSearchAllTolerant:
     def test_authentication_error_propagates(self) -> None:
         # AuthenticationError is a subclass of APIError with 401/403 —
         # it must NOT be swallowed even though it is an APIError.
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = _make_per_kind_request(
             outbound_response=AuthenticationError("Unauthorized", status_code=401),
             one_to_one_response={"rows": []},
@@ -1322,7 +1322,7 @@ class TestSearchAllTolerant:
         rows_port_forward = [{"uuid": "u-pf", "descr": "pf [infrafoundry:p1]"}]
 
         # Run search_all_tolerant.
-        client_a = MagicMock()
+        client_a = opnsense_client_mock()
         client_a.request.side_effect = _make_per_kind_request(
             outbound_response={"rows": rows_outbound},
             one_to_one_response={"rows": rows_one_to_one},
@@ -1336,7 +1336,7 @@ class TestSearchAllTolerant:
 
         # Run search_all on a separate client/instance with the same
         # configured responses to compare outputs.
-        client_b = MagicMock()
+        client_b = opnsense_client_mock()
         client_b.request.side_effect = _make_per_kind_request(
             outbound_response={"rows": rows_outbound},
             one_to_one_response={"rows": rows_one_to_one},
@@ -1354,7 +1354,7 @@ class TestSearchAllTolerant:
         # End-to-end: when port_forward 404s, ``export_to_yaml`` produces
         # YAML containing the outbound + 1:1 managed rules and a
         # WARNING is logged naming ``port_forward``.
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = _make_per_kind_request(
             outbound_response={
                 "rows": [
@@ -1401,7 +1401,7 @@ def _expected_with_category(rule: NATRuleConfig, category_uuid: str = "fake-cat"
 
 class TestServiceWriteOps:
     def test_add_outbound_posts_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved", "uuid": "new"}
         svc = NATRuleService(client)
         svc._category_uuid = "fake-cat"  # short-circuit category bootstrap
@@ -1412,7 +1412,7 @@ class TestServiceWriteOps:
         )
 
     def test_add_one_to_one_posts_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = NATRuleService(client)
         svc._category_uuid = "fake-cat"
@@ -1423,7 +1423,7 @@ class TestServiceWriteOps:
         )
 
     def test_update_outbound(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = NATRuleService(client)
         svc._category_uuid = "fake-cat"
@@ -1434,31 +1434,31 @@ class TestServiceWriteOps:
         )
 
     def test_delete_outbound_uses_outbound_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = NATRuleService(client)
         svc.delete("u1", "outbound")
         client.request.assert_called_once_with("POST", "firewall/source_nat/delRule/u1")
 
     def test_delete_one_to_one_uses_one_to_one_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = NATRuleService(client)
         svc.delete("u1", "one_to_one")
         client.request.assert_called_once_with("POST", "firewall/one_to_one/delRule/u1")
 
     def test_apply_changes_outbound(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = NATRuleService(client)
         svc.apply_changes("outbound")
         client.request.assert_called_once_with("POST", "firewall/source_nat/apply")
 
     def test_apply_changes_one_to_one(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = NATRuleService(client)
         svc.apply_changes("one_to_one")
         client.request.assert_called_once_with("POST", "firewall/one_to_one/apply")
 
     def test_add_port_forward_posts_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved", "uuid": "new"}
         svc = NATRuleService(client)
         svc._category_uuid = "fake-cat"
@@ -1469,7 +1469,7 @@ class TestServiceWriteOps:
         )
 
     def test_update_port_forward(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = NATRuleService(client)
         svc._category_uuid = "fake-cat"
@@ -1480,19 +1480,19 @@ class TestServiceWriteOps:
         )
 
     def test_delete_port_forward_uses_d_nat_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = NATRuleService(client)
         svc.delete("u-pf", "port_forward")
         client.request.assert_called_once_with("POST", "firewall/d_nat/delRule/u-pf")
 
     def test_apply_changes_port_forward(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = NATRuleService(client)
         svc.apply_changes("port_forward")
         client.request.assert_called_once_with("POST", "firewall/d_nat/apply")
 
     def test_port_forward_search_calls_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": []}
         svc = NATRuleService(client)
         svc.search("port_forward")
@@ -1501,14 +1501,14 @@ class TestServiceWriteOps:
 
 class TestApplyDiff:
     def test_empty_diff_is_noop(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = NATRuleService(client)
         counts = svc.apply_diff(Diff())
         client.request.assert_not_called()
         assert counts == {"created": 0, "updated": 0, "deleted": 0}
 
     def test_outbound_add_applies_only_outbound_changes(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = NATRuleService(client)
         svc._category_uuid = "fake-cat"  # short-circuit category bootstrap
@@ -1521,7 +1521,7 @@ class TestApplyDiff:
         assert counts["created"] == 1
 
     def test_mixed_kinds_apply_changes_for_both(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = NATRuleService(client)
         svc._category_uuid = "fake-cat"
@@ -1537,7 +1537,7 @@ class TestApplyDiff:
         assert "firewall/one_to_one/apply" in endpoints
 
     def test_delete_dispatches_per_kind(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = NATRuleService(client)
         live_out = _live("u1", "foo", "outbound")
         live_oto = _live("u2", "bar", "one_to_one")
@@ -1549,7 +1549,7 @@ class TestApplyDiff:
         assert counts["deleted"] == 2
 
     def test_port_forward_only_apply_calls_d_nat_apply(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = NATRuleService(client)
         svc._category_uuid = "fake-cat"
@@ -1564,7 +1564,7 @@ class TestApplyDiff:
         assert counts["created"] == 1
 
     def test_three_kind_apply_calls_all_three_apply_endpoints(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = NATRuleService(client)
         svc._category_uuid = "fake-cat"
@@ -1582,7 +1582,7 @@ class TestApplyDiff:
         assert "firewall/d_nat/apply" in endpoints
 
     def test_port_forward_delete_uses_d_nat_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = NATRuleService(client)
         live_pf = _live("u-pf", "stale", "port_forward")
         diff = Diff(deletes=[live_pf])
@@ -1599,7 +1599,7 @@ class TestApplyDiff:
 
 class TestExportToYaml:
     def test_managed_rules_appear_in_export(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         # ``search_all`` iterates ALLOWED_KINDS in order:
         # outbound → one_to_one → port_forward.
         client.request.side_effect = [
@@ -1654,7 +1654,7 @@ class TestExportToYaml:
         assert "kind: port_forward" in text
 
     def test_export_with_no_managed_rules_yields_empty_resources(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": []}
         svc = NATRuleService(client)
         text = svc.export_to_yaml()
@@ -1669,7 +1669,7 @@ class TestExportToYaml:
 
 class TestCategoryBootstrap:
     def test_returns_existing_category_uuid_from_search(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [
                 {"uuid": "other-uuid", "name": "other"},
@@ -1683,7 +1683,7 @@ class TestCategoryBootstrap:
         client.request.assert_called_once_with("POST", "firewall/category/searchItem")
 
     def test_creates_category_when_search_returns_no_match(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = [
             {"rows": []},  # searchItem: no match
             {"uuid": "new-uuid"},  # addItem: created
@@ -1695,7 +1695,7 @@ class TestCategoryBootstrap:
         assert endpoints == ["firewall/category/searchItem", "firewall/category/addItem"]
 
     def test_creates_category_when_search_returns_other_names_only(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = [
             {"rows": [{"uuid": "x", "name": "other"}]},
             {"uuid": "new-uuid"},
@@ -1705,7 +1705,7 @@ class TestCategoryBootstrap:
         assert uuid == "new-uuid"
 
     def test_caches_uuid_across_calls(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": [{"uuid": "cached", "name": "infrafoundry"}]}
         svc = NATRuleService(client)
         first = svc._ensure_infrafoundry_category()
@@ -1717,7 +1717,7 @@ class TestCategoryBootstrap:
     def test_raises_when_add_item_returns_no_uuid(self) -> None:
         from infrafoundry.core.exceptions import InfraFoundryError
 
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = [
             {"rows": []},
             {"result": "failed"},  # addItem: no uuid
@@ -1730,7 +1730,7 @@ class TestCategoryBootstrap:
         # Two distinct service instances against the same client share the
         # process-wide cache: only the first instance triggers searchItem;
         # the second hits the cache via the shared helper (#746).
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": [{"uuid": "shared-uuid", "name": "infrafoundry"}]}
         svc_a = NATRuleService(client)
         svc_b = NATRuleService(client)
@@ -1741,7 +1741,7 @@ class TestCategoryBootstrap:
         assert client.request.call_count == 1
 
     def test_add_includes_category_in_payload(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = NATRuleService(client)
         svc._category_uuid = "cat-uuid"
@@ -1754,7 +1754,7 @@ class TestCategoryBootstrap:
         assert sent_data["rule"]["categories"] == "cat-uuid"
 
     def test_update_includes_category_in_payload(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = NATRuleService(client)
         svc._category_uuid = "cat-uuid"
@@ -1794,7 +1794,7 @@ class TestOutboundReadByMode:
     @pytest.mark.parametrize("mode", ["automatic", "disabled"])
     def test_inert_mode_reads_the_model_not_search_rule(self, mode: str) -> None:
         want = _outbound("lan-out", description="x")
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = _make_per_kind_request(
             outbound_response=_model_response(mode, {"u-1": _model_row(want)}),
             one_to_one_response={"rows": []},
@@ -1811,7 +1811,7 @@ class TestOutboundReadByMode:
 
     @pytest.mark.parametrize("mode", ["hybrid", "advanced"])
     def test_listing_modes_use_search_rule(self, mode: str) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = [
             _model_response(mode),
             {"rows": [{"uuid": "u-9", "description": "o [infrafoundry:o]"}]},
@@ -1828,7 +1828,7 @@ class TestOutboundReadByMode:
         [{"filter": {"general": {}, "snatrules": {"rule": {}}}}, {"rows": []}, [], None],
     )
     def test_unknown_mode_falls_back_to_search_rule(self, first: Any) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = [first, {"rows": []}]
         assert NATRuleService(client).search("outbound") == []
         assert client.request.call_args_list[-1].args == (
@@ -1839,7 +1839,7 @@ class TestOutboundReadByMode:
     def test_four_copies_are_four_live_entries_and_none_is_added(self) -> None:
         want = _outbound("lan-out")
         rules = {f"u-{i}": _model_row(want) for i in range(4)}
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = _model_response("automatic", rules)
         live = NATRuleService(client).search("outbound")
         assert len(live) == 4
@@ -1853,7 +1853,7 @@ class TestOutboundReadByMode:
             "protocol": [],
             "description": "d [infrafoundry:d]",
         }
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = _model_response("automatic", {"u-1": row})
         (live,) = NATRuleService(client).search("outbound")
         assert live.raw == {
@@ -1865,14 +1865,14 @@ class TestOutboundReadByMode:
         }
 
     def test_non_dict_rule_entries_are_skipped(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = _model_response("automatic", {"u-1": "junk"})  # type: ignore[dict-item]
         assert NATRuleService(client).search("outbound") == []
 
     def test_404_on_the_model_get_skips_outbound_in_tolerant_search(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = _make_per_kind_request(
             outbound_response=APIError("404", status_code=404),
             one_to_one_response={"rows": []},
@@ -1883,7 +1883,7 @@ class TestOutboundReadByMode:
         assert len([r for r in caplog.records if "outbound" in r.getMessage()]) == 1
 
     def test_500_on_the_model_get_propagates(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = _make_per_kind_request(
             outbound_response=APIError("boom", status_code=500),
             one_to_one_response={"rows": []},
@@ -1895,20 +1895,20 @@ class TestOutboundReadByMode:
 
 class TestGetSnatMode:
     def test_returns_the_selected_key(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = _model_response("hybrid")
         assert NATRuleService(client).get_snat_mode() == "hybrid"
 
     @pytest.mark.parametrize("response", [_model_response(None), {}, "x"])
     def test_none_when_absent(self, response: Any) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = response
         assert NATRuleService(client).get_snat_mode() is None
 
 
 class TestWriteFailureChecks:
     def test_add_and_update_raise_on_failed(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = NATRuleService(client)
         svc._category_uuid = "cat-1"
         failed = {"result": "failed", "validations": {"rule.target": "bad"}}
@@ -1919,7 +1919,7 @@ class TestWriteFailureChecks:
             svc.update("u-1", _outbound("o"))
 
     def test_add_and_update_return_the_response_on_saved(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = NATRuleService(client)
         svc._category_uuid = "cat-1"
         client.request.return_value = {"result": "saved", "uuid": "u-1"}

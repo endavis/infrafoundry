@@ -12,6 +12,7 @@ from infrafoundry.core.exceptions import InvalidConfigurationError
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.providers.opnsense.components.unbound_advanced import UnboundAdvancedManager
 from infrafoundry.providers.opnsense.services.unbound_advanced import UnboundAdvancedService
+from tests.helpers.mocks import opnsense_client_mock
 
 SERVICE_PATH = "infrafoundry.providers.opnsense.components.unbound_advanced.UnboundAdvancedService"
 
@@ -35,7 +36,7 @@ def _resource(config: dict[str, Any]) -> ResourceConfig:
 
 def _service() -> UnboundAdvancedService:
     service = UnboundAdvancedService(MagicMock())
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.return_value = LIVE
     service.client = client
     return service

@@ -5,13 +5,14 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 import yaml
 
 from infrafoundry.core.exceptions import ReferenceValidationError
 from infrafoundry.providers.opnsense.components import monit as comp
+from tests.helpers.mocks import opnsense_client_mock
 from tests.helpers.opnsense_monit import FakeMonitBox, res
 
 A, T, S = "monit.alerts", "monit.tests", "monit.services"
@@ -23,7 +24,7 @@ def box() -> FakeMonitBox:
 
 
 def _manager(cls: type[comp._MonitListManager], box: FakeMonitBox, tmp_path: Path) -> Any:
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.side_effect = box.request
     service_cls = cls.SERVICE
     patch.object(service_cls, "from_environment", return_value=service_cls(client)).start()

@@ -16,6 +16,7 @@ from infrafoundry.providers.oci.validators import (
     NetworkValidator,
 )
 from tests.helpers.env import make_env_config
+from tests.helpers.mocks import oci_client_mock
 
 
 @pytest.fixture
@@ -308,7 +309,7 @@ class TestValidateAPIReferences:
 
     def test_fetches_and_delegates_to_validators(self, validator: OCIValidator) -> None:
         """API references fetches data and delegates to specialized validators."""
-        mock_client = MagicMock()
+        mock_client = oci_client_mock()
         mock_client.identity_url.return_value = "https://identity.us-phoenix-1.oraclecloud.com"
         mock_client.iaas_url.return_value = "https://iaas.us-phoenix-1.oraclecloud.com"
 
@@ -365,7 +366,7 @@ class TestValidateAPIReferences:
 
     def test_tenancy_ocid_reaches_compartment_context(self, validator: OCIValidator) -> None:
         """The tenancy OCID is passed to the compartment validator's context."""
-        mock_client = MagicMock()
+        mock_client = oci_client_mock()
         mock_client.list_resources.return_value = []
         validator._create_client = MagicMock(return_value=mock_client)  # type: ignore[method-assign]
         validator.compartment_validator.validate = MagicMock()  # type: ignore[method-assign]
@@ -383,7 +384,7 @@ class TestSafeList:
 
     def test_returns_list_on_success(self, validator: OCIValidator) -> None:
         """Returns list when client succeeds."""
-        mock_client = MagicMock()
+        mock_client = oci_client_mock()
         mock_client.list_resources.return_value = [{"id": "test"}]
 
         result = validator._safe_list(mock_client, "https://example.com", "/path")
@@ -392,7 +393,7 @@ class TestSafeList:
 
     def test_returns_none_on_api_error(self, validator: OCIValidator) -> None:
         """Returns None when client raises APIError."""
-        mock_client = MagicMock()
+        mock_client = oci_client_mock()
         mock_client.list_resources.side_effect = APIError("failed", provider="oci")
 
         result = validator._safe_list(mock_client, "https://example.com", "/path")
@@ -407,10 +408,13 @@ class TestValidateConnectivity:
         """Test connectivity validation with missing credentials."""
         env_config = make_env_config(provider_settings={"oci": {}})
         validator = OCIValidator(env_config, report)
+        validator._create_client = MagicMock()  # type: ignore[method-assign]
 
         validator.validate_connectivity()
 
-        # Should not crash, credentials check should fail gracefully
+        # Missing credentials end the check before any client is built.
+        validator._create_client.assert_not_called()
+        assert report.mock_calls != []
 
     def test_connectivity_with_valid_credentials(
         self, validator: OCIValidator, report: MagicMock
@@ -425,7 +429,7 @@ class TestValidateConnectivity:
                 "region": "us-phoenix-1",
             }
         )
-        mock_client = MagicMock()
+        mock_client = oci_client_mock()
         mock_client.identity_url.return_value = "https://identity.us-phoenix-1.oraclecloud.com"
         mock_client.list_resources.return_value = [{"name": "AD-1"}]
         validator._create_client = MagicMock(return_value=mock_client)  # type: ignore[method-assign]
@@ -473,7 +477,7 @@ class TestCreateClient:
 
     def test_returns_client_on_success(self, validator: OCIValidator, tmp_path: Path) -> None:
         """Returns OCIClient when creation succeeds."""
-        mock_client = MagicMock()
+        mock_client = oci_client_mock()
         with patch(
             "infrafoundry.providers.oci.validator.OCIClient.from_provider_settings",
             return_value=mock_client,

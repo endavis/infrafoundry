@@ -15,6 +15,7 @@ from infrafoundry.providers.opnsense.services.hasync_status import (
     resolve_ha_sync_options,
     run_ha_sync_after_apply,
 )
+from tests.helpers.mocks import opnsense_client_mock
 
 BACKUP = "192.0.2.2"
 MODULE = "infrafoundry.providers.opnsense.services.hasync_status"
@@ -48,7 +49,7 @@ class TestResolveOptions:
 
 
 def _service(reply: Any = None, exc: Exception | None = None) -> HasyncStatusService:
-    client = MagicMock()
+    client = opnsense_client_mock()
     if exc is not None:
         client.request.side_effect = exc
     else:
@@ -138,7 +139,7 @@ def _run(
     replies: list[Any] | None = None,
 ) -> tuple[str, MagicMock]:
     """Run the flow with patched config and client; return the line and the client."""
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.side_effect = [
         {"hasync": {"synchronizetoip": target}},
         *(
@@ -215,7 +216,7 @@ class TestRunHaSync:
             )
 
     def test_version_error_never_calls_restart_all(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = [
             {"hasync": {"synchronizetoip": BACKUP}},
             {"status": "error", "message": "down"},

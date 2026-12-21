@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import click
 import pytest
@@ -19,6 +19,7 @@ from infrafoundry.providers.mikrotik import register_cli
 from infrafoundry.providers.mikrotik.client import RouterOSAPIError
 from infrafoundry.providers.mikrotik.components.update import UPDATE_TYPE, RouterOSUpgrader
 from infrafoundry.providers.mikrotik.settings import MikroTikSettings
+from tests.helpers.mocks import orchestrator_mock
 
 from .conftest import resource
 from .update_fake import FakeClock, FakeUpdateDevice
@@ -37,7 +38,7 @@ class Harness:
         self.lock_error: Exception | None = None
         self.upgrade_timeouts: list[int] = []
         found = [resource(UPDATE_TYPE, "ros", **config)] if resources is None else resources
-        self.orchestrator = MagicMock()
+        self.orchestrator = orchestrator_mock()
         manager = self.orchestrator.config_manager
         manager.base_dir = Path("/unused-config-dir")
         manager.get_all_resources_all_providers.return_value = found

@@ -18,8 +18,9 @@ Coverage (full-CRUD path, #720):
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any
-from unittest.mock import MagicMock, call
+from unittest.mock import call
 
 import pytest
 import yaml
@@ -46,6 +47,7 @@ from infrafoundry.providers.opnsense.services.interface_assignment import (
     management_family,
     management_update,
 )
+from tests.helpers.mocks import opnsense_client_mock
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -174,7 +176,7 @@ class TestLiveInterfaceAssignment:
             macaddr="aa:bb:cc:dd:ee:ff",
             mtu=1500,
         )
-        with pytest.raises(Exception):  # noqa: B017  # frozen dataclass: any write raises
+        with pytest.raises(dataclasses.FrozenInstanceError):
             live.identifier = "wan"  # type: ignore[misc]
 
     def test_diff_key_is_identifier(self) -> None:
@@ -529,7 +531,7 @@ class TestRowToLiveAssignment:
 
 class TestServiceList:
     def test_calls_get_interfacesinfo(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": []}
         service = InterfaceAssignmentService(client)
         result = service.list()
@@ -542,7 +544,7 @@ class TestServiceList:
     def test_search_alias(self) -> None:
         # `search` is a VLAN-style alias for `list` — must call the same
         # underlying endpoint.
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": []}
         service = InterfaceAssignmentService(client)
         service.search()
@@ -552,7 +554,7 @@ class TestServiceList:
         ]
 
     def test_skips_rows_with_empty_identifier(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [
                 _row(identifier="lan", device="vtnet1"),
@@ -565,19 +567,19 @@ class TestServiceList:
         assert {r.identifier for r in result} == {"lan", "wan"}
 
     def test_handles_non_dict_response(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = "garbage"
         service = InterfaceAssignmentService(client)
         assert service.list() == []
 
     def test_handles_non_list_rows(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": "garbage"}
         service = InterfaceAssignmentService(client)
         assert service.list() == []
 
     def test_filters_non_dict_rows(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [_row(identifier="lan"), "not-a-dict", _row(identifier="wan", device="vtnet0")]
         }
@@ -610,9 +612,9 @@ def _search_row(
     return row
 
 
-def _routed_client(info: Any, search: Any) -> MagicMock:
+def _routed_client(info: Any, search: Any) -> Any:
     """Client whose reply depends on the path; an exception instance is raised."""
-    client = MagicMock()
+    client = opnsense_client_mock()
 
     def _request(method: str, path: str, **_: Any) -> Any:
         reply = search if path.endswith("searchItem") else info
@@ -737,7 +739,7 @@ class TestSearchRowProjection:
 
 class TestServiceWriteCRUD:
     def test_add_calls_add_item_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved", "ifname": "opt5"}
         service = InterfaceAssignmentService(client)
         cfg = _cfg("opt5", device="em0", description="x")
@@ -748,7 +750,7 @@ class TestServiceWriteCRUD:
         assert result["result"] == "saved"
 
     def test_update_calls_set_item_with_identifier(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         service = InterfaceAssignmentService(client)
         cfg = _cfg("opt3", device="em1", description="x")
@@ -758,14 +760,14 @@ class TestServiceWriteCRUD:
         )
 
     def test_delete_calls_del_item_with_identifier(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "deleted"}
         service = InterfaceAssignmentService(client)
         service.delete("opt3")
         client.request.assert_called_once_with("POST", "interfaces/assign_settings/delItem/opt3")
 
     def test_get_calls_get_item_with_identifier(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "ok"}
         service = InterfaceAssignmentService(client)
         service.get("opt3")
@@ -1102,7 +1104,7 @@ class TestLockoutPrevention:
 
 class TestApplyDiff:
     def test_empty_diff_returns_zero_counts(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         service = InterfaceAssignmentService(client)
         result = service.apply_diff(Diff())
         assert result.created == 0
@@ -1112,7 +1114,7 @@ class TestApplyDiff:
         client.request.assert_not_called()
 
     def test_apply_dispatches_adds(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved", "ifname": "opt5"}
         service = InterfaceAssignmentService(client)
         cfg = _cfg("opt5", device="em0")
@@ -1125,7 +1127,7 @@ class TestApplyDiff:
         assert call.args[1] == "interfaces/assign_settings/addItem"
 
     def test_apply_dispatches_updates(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         service = InterfaceAssignmentService(client)
         live = _live("opt3", device="em0")
@@ -1136,7 +1138,7 @@ class TestApplyDiff:
         assert "setItem/opt3" in client.request.call_args.args[1]
 
     def test_apply_dispatches_deletes(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "deleted"}
         service = InterfaceAssignmentService(client)
         live = _live("opt9", device="em7")
@@ -1145,7 +1147,7 @@ class TestApplyDiff:
         assert "delItem/opt9" in client.request.call_args.args[1]
 
     def test_apply_mixed_sequence(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         service = InterfaceAssignmentService(client)
         live_update = _live("opt3", device="em0")
@@ -1171,7 +1173,7 @@ class TestApplyDiff:
         # further ops. We mock the controller to fail on the second
         # add — first add must have succeeded, second must be the
         # last call.
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.side_effect = [
             {"result": "saved"},  # add opt5 succeeds
             {"result": "failed", "errorMessage": "device collision"},  # add opt6 fails
@@ -1194,7 +1196,7 @@ class TestApplyDiff:
         assert client.request.call_count == 2
 
     def test_failure_without_error_message_falls_back_to_response(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "failed"}
         service = InterfaceAssignmentService(client)
         result = service.apply_diff(Diff(adds=[_cfg("opt5", device="em0")]))
@@ -1203,7 +1205,7 @@ class TestApplyDiff:
         assert "opt5" in result.failure_message
 
     def test_failure_with_non_dict_response(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = "garbage"
         service = InterfaceAssignmentService(client)
         result = service.apply_diff(Diff(adds=[_cfg("opt5", device="em0")]))
@@ -1233,7 +1235,7 @@ class TestExportToYaml:
     """Nested ``opnsense:`` schema per ADR-0016 (#793 Phase 4)."""
 
     def test_round_trip_structure(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [
                 _row(
@@ -1259,14 +1261,14 @@ class TestExportToYaml:
         assert names == {"lan", "wan"}
 
     def test_export_with_no_assignments(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": []}
         service = InterfaceAssignmentService(client)
         parsed = yaml.safe_load(service.export_to_yaml())
         assert parsed == {"opnsense": {"interfaces": {"assignments": []}}}
 
     def test_export_skips_unassigned_interfaces(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [_row(identifier="lan"), _row(identifier="", device="vtnet5")]
         }
@@ -1352,7 +1354,7 @@ class TestRowReadsConfigNode:
         assert _row_to_live_assignment(row).ipv4 == {"ipaddr": "dhcp"}
 
     def test_list_projects_static_from_config(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": [_info_row(config=_STATIC_CONFIG)]}
         live = InterfaceAssignmentService(client).list()[0]
         cfg = _parse_live_to_config(live)
@@ -1463,7 +1465,7 @@ class TestWipeRegression:
         )
         diff = compute_diff(want, self._live())
         assert len(diff.updates) == 1
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         InterfaceAssignmentService(client).apply_diff(diff)
         call = client.request.call_args
@@ -1481,7 +1483,7 @@ class TestWipeRegression:
 
 class TestExportTypedBlocks:
     def _export(self, config: dict[str, Any]) -> dict[str, Any]:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": [_info_row(config=config)]}
         parsed = yaml.safe_load(InterfaceAssignmentService(client).export_to_yaml())
         entry: dict[str, Any] = parsed["opnsense"]["interfaces"]["assignments"][0]
@@ -1504,7 +1506,7 @@ class TestExportTypedBlocks:
 
     def test_export_round_trips_to_no_update(self) -> None:
         config = {"ipaddr": "192.0.2.1", "subnet": "24", "ipaddrv6": "dhcp6"}
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": [_info_row(config=config)]}
         service = InterfaceAssignmentService(client)
         parsed = yaml.safe_load(service.export_to_yaml())
@@ -1578,7 +1580,7 @@ class TestIsAddressOnlyChange:
 
 class TestSetAddressWrite:
     def test_set_address_payload(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         InterfaceAssignmentService(client).set_address("lan", "198.51.100.1", 24, detach=True)
         client.request.assert_called_once_with(
@@ -1595,7 +1597,7 @@ class TestSetAddressWrite:
 
     @pytest.mark.parametrize("name", ["lan", "wan", "opt1"])
     def test_address_only_update_uses_set_address(self, name: str) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         diff = Diff(updates=[(_static_live(name), _static_cfg(name))])
         result = InterfaceAssignmentService(client).apply_diff(diff)
@@ -1606,14 +1608,14 @@ class TestSetAddressWrite:
 
     @pytest.mark.parametrize("name", ["lan", "wan", "opt1"])
     def test_mixed_update_uses_set_item(self, name: str) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         diff = Diff(updates=[(_static_live(name), _static_cfg(name, description="other"))])
         InterfaceAssignmentService(client).apply_diff(diff)
         assert client.request.call_args.args[1] == f"interfaces/assign_settings/setItem/{name}"
 
     def test_set_address_failure_stops_with_label(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "failed", "errorMessage": "nope"}
         diff = Diff(updates=[(_static_live("opt1"), _static_cfg("opt1"))])
         result = InterfaceAssignmentService(client).apply_diff(diff)
@@ -1735,7 +1737,7 @@ class TestIpv6Normalisation:
 
 class TestSetAddressIpv6:
     def test_ipv6_payload_has_no_v4_keys(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         InterfaceAssignmentService(client).set_address("lan", "2001:db8::2", 64, detach=True)
         client.request.assert_called_once_with(
@@ -1746,7 +1748,7 @@ class TestSetAddressIpv6:
 
     @pytest.mark.parametrize("name", ["lan", "wan", "opt1"])
     def test_v6_only_change_uses_set_address(self, name: str) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         live = _static_live(
             name, "198.51.100.1", ipv6={"ipaddrv6": "2001:db8::1", "subnetv6": "64"}
@@ -1765,13 +1767,13 @@ class TestSetAddressIpv6:
         assert "ipv4Address" not in call.kwargs["data"]["assign"]
 
     def test_both_families_changing_uses_set_item(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         InterfaceAssignmentService(client).apply_diff(Diff(updates=[(_v6_live(), _v6_cfg())]))
         assert client.request.call_args.args[1] == "interfaces/assign_settings/setItem/lan"
 
     def test_static_to_track_uses_set_item(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         want = _static_cfg("lan", "192.0.2.9", ipv6_type="track-interface", ipv6_track="wan")
         InterfaceAssignmentService(client).apply_diff(Diff(updates=[(_v6_live(), want)]))
@@ -1848,7 +1850,7 @@ class TestEnabledFlag:
         assert _cfg("opt1", enabled=False).to_payload(for_update=True)["assign"]["enable"] is False
 
     def test_export_keeps_a_disabled_interface_disabled(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [_info_row(config={"ipaddr": "dhcp"}, enabled=False)]
         }

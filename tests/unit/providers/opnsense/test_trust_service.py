@@ -25,6 +25,7 @@ from infrafoundry.providers.opnsense.services.trust import (
     trust_ca_configs_from_resources,
     trust_cert_configs_from_resources,
 )
+from tests.helpers.mocks import opnsense_client_mock
 
 CRT = "-----BEGIN CERTIFICATE-----\nFAKE\n-----END CERTIFICATE-----"
 CRT2 = "-----BEGIN CERTIFICATE-----\nFAKE2\n-----END CERTIFICATE-----"
@@ -235,7 +236,7 @@ def test_cert_refids_by_name() -> None:
 
 class TestService:
     def _service(self, response: Any = None) -> tuple[TrustService, MagicMock]:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = response if response is not None else {"result": "saved"}
         return TrustService(client), client
 

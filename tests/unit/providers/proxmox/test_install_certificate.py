@@ -11,6 +11,7 @@ from infrafoundry.core.certs.models import CertificateInstallError
 from infrafoundry.core.certs.ssh_installer import SshCertificateInstaller
 from infrafoundry.core.protocols import InstallsCertificate
 from infrafoundry.providers.proxmox import ProxmoxProvider
+from tests.helpers.mocks import proxmox_client_mock
 from tests.unit.core.certs.fakes import FakeRun, vm_resource, vm_target
 
 pytestmark = pytest.mark.unit
@@ -56,11 +57,10 @@ def node_target() -> CertificateTarget:
 def test_a_node_target_uses_the_api_and_never_ssh(
     provider: ProxmoxProvider, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from unittest.mock import MagicMock
 
     run = FakeRun()
     provider._certificate_installer = SshCertificateInstaller(run)
-    api = MagicMock()
+    api = proxmox_client_mock()
     api.get_json.return_value = {"data": [{"node": "node1"}]}
     monkeypatch.setattr(provider, "_api_client", lambda: api)
     provider.install_certificate(node_target(), "CERT\n", "CHAIN\n", KEY)

@@ -19,7 +19,6 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock
 
 import pytest
 import yaml
@@ -43,6 +42,7 @@ from infrafoundry.providers.opnsense.services.cron_jobs import (
     parse_identity,
     plugin_conflicts,
 )
+from tests.helpers.mocks import opnsense_client_mock
 
 # ---------------------------------------------------------------------------
 # Fixtures / helpers
@@ -528,8 +528,8 @@ class TestRowToLive:
 # ---------------------------------------------------------------------------
 
 
-def _make_client(*, search_rows: list[dict[str, Any]] | None = None) -> MagicMock:
-    client = MagicMock()
+def _make_client(*, search_rows: list[dict[str, Any]] | None = None) -> Any:
+    client = opnsense_client_mock()
 
     def _request(method: str, path: str, **kwargs: Any) -> Any:
         if "searchJobs" in path:

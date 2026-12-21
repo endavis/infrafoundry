@@ -25,6 +25,7 @@ from infrafoundry.providers.opnsense.services.tailscale_auth import (
     redacted,
     wants_key_update,
 )
+from tests.helpers.mocks import opnsense_client_mock
 
 SENTINEL = "tskey-auth-SENTINEL-0001"
 OTHER = "tskey-auth-OTHER-0002"
@@ -41,7 +42,7 @@ def _resource(**config: Any) -> ResourceConfig:
 
 
 def _service(response: Any = None) -> TailscaleAuthService:
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.return_value = response
     return TailscaleAuthService(client)
 

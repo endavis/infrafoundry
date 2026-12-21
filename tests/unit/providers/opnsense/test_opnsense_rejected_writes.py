@@ -25,6 +25,7 @@ from infrafoundry.providers.opnsense.services import (
 )
 from infrafoundry.providers.opnsense.services.base import raise_on_failed_write
 from infrafoundry.providers.opnsense.services.kea_dhcp import KeaDHCPService
+from tests.helpers.mocks import opnsense_client_mock
 
 _DETAIL = "rejected-by-model-validation"
 _FAILED: dict[str, Any] = {"result": "failed", "validations": {"field": _DETAIL}}
@@ -32,8 +33,8 @@ _FAILED: dict[str, Any] = {"result": "failed", "validations": {"field": _DETAIL}
 Call = Callable[[MagicMock], Any]
 
 
-def _client() -> MagicMock:
-    client = MagicMock()
+def _client() -> Any:
+    client = opnsense_client_mock()
     client.request.return_value = dict(_FAILED)
     return client
 
@@ -139,7 +140,7 @@ def test_rejected_write_raises_api_error(call: Call) -> None:
 
 @pytest.mark.parametrize("call", list(_CASES.values()), ids=list(_CASES))
 def test_saved_write_does_not_raise(call: Call) -> None:
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.return_value = {"result": "saved", "status": "ok"}
     call(client)
 
@@ -149,7 +150,7 @@ _RECONFIGURE_CASES = {k: v for k, v in _CASES.items() if k.endswith(".reconfigur
 
 @pytest.mark.parametrize("call", list(_RECONFIGURE_CASES.values()), ids=list(_RECONFIGURE_CASES))
 def test_reconfigure_status_failed_raises_api_error(call: Call) -> None:
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.return_value = {"status": "failed"}
     with pytest.raises(APIError, match="status failed"):
         call(client)

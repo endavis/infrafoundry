@@ -29,7 +29,6 @@ Coverage:
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import MagicMock
 
 import pytest
 import yaml
@@ -47,6 +46,7 @@ from infrafoundry.providers.opnsense.services.unbound_host_override import (
     compute_diff,
     unbound_host_override_configs_from_resources,
 )
+from tests.helpers.mocks import opnsense_client_mock
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -330,7 +330,7 @@ class TestLiveToExportConfig:
 
 class TestServiceSearch:
     def test_search_calls_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": []}
         svc = UnboundHostOverrideService(client)
         result = svc.search()
@@ -338,7 +338,7 @@ class TestServiceSearch:
         assert result == []
 
     def test_search_normalizes_rows(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [
                 _row("web", "example.com", uuid="u1", server="192.0.2.1"),
@@ -362,19 +362,19 @@ class TestServiceSearch:
         assert result[1].rr == "AAAA"
 
     def test_search_handles_non_dict_response(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = "not-a-dict"
         svc = UnboundHostOverrideService(client)
         assert svc.search() == []
 
     def test_search_handles_missing_rows_key(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {}
         svc = UnboundHostOverrideService(client)
         assert svc.search() == []
 
     def test_search_handles_non_list_rows_value(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": "not-a-list"}
         svc = UnboundHostOverrideService(client)
         assert svc.search() == []
@@ -387,7 +387,7 @@ class TestServiceSearch:
 
 class TestExportToYaml:
     def test_overrides_appear_in_export(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [
                 _row(
@@ -409,7 +409,7 @@ class TestExportToYaml:
         assert "enabled: true" in text
 
     def test_export_with_no_overrides_yields_empty_resources(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": []}
         svc = UnboundHostOverrideService(client)
         text = svc.export_to_yaml()
@@ -417,7 +417,7 @@ class TestExportToYaml:
         assert "host_overrides: []" in text
 
     def test_export_round_trip_loads_back_to_dict(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {
             "rows": [
                 _row("web", "example.com", uuid="u1", server="192.0.2.1"),
@@ -469,7 +469,7 @@ class TestExportToYaml:
         # order on the entry dict, so under nested format each entry's
         # ``name`` precedes ``config``. Operator diffs are noisy if this
         # churns.
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": [_row("web", "example.com", server="192.0.2.1")]}
         svc = UnboundHostOverrideService(client)
         text = svc.export_to_yaml()
@@ -979,7 +979,7 @@ class TestConfigsFromResources:
 
 class TestServiceGet:
     def test_get_uses_get_verb(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"host": {"hostname": "web"}}
         svc = UnboundHostOverrideService(client)
         result = svc.get("u1")
@@ -989,7 +989,7 @@ class TestServiceGet:
 
 class TestServiceWriteOps:
     def test_add_posts_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved", "uuid": "new"}
         svc = UnboundHostOverrideService(client)
         override = _override("foo")
@@ -999,7 +999,7 @@ class TestServiceWriteOps:
         )
 
     def test_add_aaaa_posts_correct_payload(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved", "uuid": "new"}
         svc = UnboundHostOverrideService(client)
         override = _override("v6", rr="AAAA", server="2001:db8::10")
@@ -1010,7 +1010,7 @@ class TestServiceWriteOps:
         assert payload["host"]["server"] == "2001:db8::10"
 
     def test_add_mx_posts_correct_payload(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved", "uuid": "new"}
         svc = UnboundHostOverrideService(client)
         override = _override("mx", rr="MX", server="", mxprio="10", mx="mail.example.com")
@@ -1023,7 +1023,7 @@ class TestServiceWriteOps:
         assert payload["host"]["mx"] == "mail.example.com"
 
     def test_update_posts_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = UnboundHostOverrideService(client)
         override = _override("foo")
@@ -1033,13 +1033,13 @@ class TestServiceWriteOps:
         )
 
     def test_delete_posts_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = UnboundHostOverrideService(client)
         svc.delete("u1")
         client.request.assert_called_once_with("POST", "unbound/settings/delHostOverride/u1")
 
     def test_reconfigure_posts_correct_endpoint(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = UnboundHostOverrideService(client)
         svc.reconfigure()
         client.request.assert_called_once_with("POST", "unbound/service/reconfigure")
@@ -1047,7 +1047,7 @@ class TestServiceWriteOps:
 
 class TestApplyDiff:
     def test_empty_diff_is_noop(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = UnboundHostOverrideService(client)
         counts = svc.apply_diff(Diff())
         client.request.assert_not_called()
@@ -1057,7 +1057,7 @@ class TestApplyDiff:
         # Per #776 the service no longer calls reconfigure inline; the
         # runner fires the shared ``unbound_reconfigure`` finalization
         # hook exactly once per apply across all three unbound managers.
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = UnboundHostOverrideService(client)
         diff = Diff(adds=[_override("foo"), _override("bar", hostname="db2")])
@@ -1068,7 +1068,7 @@ class TestApplyDiff:
         assert counts == {"created": 2, "updated": 0, "deleted": 0}
 
     def test_update_does_not_call_reconfigure(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = UnboundHostOverrideService(client)
         live = _live_for_diff("u1")
@@ -1081,7 +1081,7 @@ class TestApplyDiff:
         assert counts == {"created": 0, "updated": 1, "deleted": 0}
 
     def test_delete_does_not_call_reconfigure(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = UnboundHostOverrideService(client)
         diff = Diff(deletes=[_live_for_diff("u1"), _live_for_diff("u2", hostname="db2")])
         counts = svc.apply_diff(diff)
@@ -1092,7 +1092,7 @@ class TestApplyDiff:
         assert counts == {"created": 0, "updated": 0, "deleted": 2}
 
     def test_mixed_diff_does_not_call_reconfigure(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"result": "saved"}
         svc = UnboundHostOverrideService(client)
         live_for_update = _live_for_diff("u1")
@@ -1112,7 +1112,7 @@ class TestApplyDiff:
 
 class TestComputeDiffServiceWrapper:
     def test_service_wrapper_delegates(self) -> None:
-        client = MagicMock()
+        client = opnsense_client_mock()
         svc = UnboundHostOverrideService(client)
         diff = svc.compute_diff([], [_live_for_diff("u1")], add_only=True)
         assert diff.deletes == []
@@ -1122,7 +1122,7 @@ class TestExportReservedNames:
     """Synthesized names avoid reserved and repeated names (#1337)."""
 
     def _service(self, rows: list[dict[str, Any]]) -> UnboundHostOverrideService:
-        client = MagicMock()
+        client = opnsense_client_mock()
         client.request.return_value = {"rows": rows}
         return UnboundHostOverrideService(client)
 

@@ -16,6 +16,7 @@ from infrafoundry.providers.opnsense.services.hostdiscovery import (
     HostDiscoveryService,
     _flatten,
 )
+from tests.helpers.mocks import opnsense_client_mock
 
 
 def _live(**overrides: Any) -> dict[str, Any]:
@@ -37,8 +38,8 @@ def _live(**overrides: Any) -> dict[str, Any]:
 
 def _svc(response: Any = None) -> HostDiscoveryService:
     service = HostDiscoveryService(MagicMock())
-    service.client = MagicMock()
-    service.client.request.return_value = response
+    service.client = opnsense_client_mock()
+    service.client.request.return_value = response  # type: ignore[attr-defined]
     return service
 
 

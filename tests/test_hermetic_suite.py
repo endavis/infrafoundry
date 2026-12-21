@@ -127,3 +127,62 @@ def test_path_prefix_is_a_real_directory() -> None:
     assert (first / "gh").exists(), "the POSIX/Git-Bash launcher must be present"
     if os.name == "nt":
         assert (first / "gh.CMD").exists(), "Windows needs a PATHEXT-resolvable launcher"
+
+
+def test_developer_environment_names_are_selected_by_prefix() -> None:
+    """The fixture clears InfraFoundry and provider variables, and nothing else (#2051)."""
+    from tests.conftest import _developer_env_names
+
+    environ = dict.fromkeys(
+        [
+            "INFRAFOUNDRY_CONFIG_REPO",
+            "INFRA_ENABLE_EXPERIMENTAL",
+            "SOPS_AGE_KEY_FILE",
+            "KUBECONFIG",
+            "PROXMOX_API_URL",
+            "OPNSENSE_API_KEY",
+            "TAILSCALE_API_KEY",
+            "AWS_REGION",
+            "PATH",
+            "HOME",
+            "HOSTNAME",
+            "HYPOTHESIS_PROFILE",
+            "OPNSENSE_INTEGRATION_TESTS",
+        ],
+        "x",
+    )
+    assert sorted(_developer_env_names(environ)) == [
+        "AWS_REGION",
+        "INFRAFOUNDRY_CONFIG_REPO",
+        "INFRA_ENABLE_EXPERIMENTAL",
+        "KUBECONFIG",
+        "OPNSENSE_API_KEY",
+        "PROXMOX_API_URL",
+        "SOPS_AGE_KEY_FILE",
+        "TAILSCALE_API_KEY",
+    ]
+
+
+def test_every_variable_the_code_reads_is_covered() -> None:
+    """A variable named in ``src`` must be cleared, so a new one cannot slip through."""
+    import re
+
+    from tests.conftest import _developer_env_names
+
+    pattern = re.compile(r"(?:environ\.get|getenv|environ\[)\(?\s*\"([A-Z][A-Z0-9_]+)\"")
+    names: set[str] = set()
+    for path in (REPO_ROOT / "src").rglob("*.py"):
+        names.update(pattern.findall(path.read_text(encoding="utf-8")))
+    # Process-level names the suite keeps: the login name and the shell.
+    names -= {"USER", "USERNAME", "SHELL"}
+    uncovered = sorted(set(names) - set(_developer_env_names(dict.fromkeys(names, "x"))))
+    assert not uncovered, f"add these to the cleared variables in tests/conftest.py: {uncovered}"
+
+
+def test_the_shell_environment_does_not_reach_a_test() -> None:
+    """Whatever the developer exported, the fixture removed it before this test."""
+    from tests.conftest import _developer_env_names
+
+    assert _developer_env_names(dict(os.environ)) == [
+        name for name in os.environ if name == "INFRAFOUNDRY_STATE_HOME"
+    ]

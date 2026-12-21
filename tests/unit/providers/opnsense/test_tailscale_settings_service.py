@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock
 
 import pytest
 import yaml
@@ -16,6 +15,7 @@ from infrafoundry.providers.opnsense.services.tailscale_settings import (
     TailscaleSettingsService,
     serialize_setting,
 )
+from tests.helpers.mocks import opnsense_client_mock
 
 
 def _live(**overrides: Any) -> dict[str, Any]:
@@ -42,7 +42,7 @@ def _resource(**config: Any) -> ResourceConfig:
 
 
 def _service(response: Any = None) -> TailscaleSettingsService:
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.return_value = response if response is not None else _live()
     return TailscaleSettingsService(client)
 

@@ -31,6 +31,7 @@ from infrafoundry.providers.opnsense.components.system_firmware import (
     SystemFirmwareManager,
 )
 from infrafoundry.providers.opnsense.services.system_firmware import SystemFirmwareService
+from tests.helpers.mocks import system_client_mock
 
 SERVICE_PATH = "infrafoundry.providers.opnsense.components.system_firmware.SystemFirmwareService"
 
@@ -61,7 +62,7 @@ def _make_service_mock(
     """
     installed_set = set(installed or [])
     service = SystemFirmwareService(MagicMock())
-    client = MagicMock()
+    client = system_client_mock()
 
     def _info() -> dict[str, Any]:
         return {
@@ -782,6 +783,8 @@ class TestWaitForUpdate:
         with patch(TIME_PATH) as fake_time:
             fake_time.monotonic.return_value = 0.0
             service.wait_for_update("26.1.7", timeout=100, interval=1)
+        # The 503 was retried, not raised: the info was read a second time.
+        assert client.get_firmware_info.call_count == 2
 
     def test_failed_update_reports_log_tail(self) -> None:
         service = self._service(["26.1.6_2"])

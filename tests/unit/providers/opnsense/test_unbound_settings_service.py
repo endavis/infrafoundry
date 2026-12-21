@@ -18,6 +18,7 @@ from infrafoundry.providers.opnsense.services.unbound_settings import (
     UnboundSettingsService,
     check_config,
 )
+from tests.helpers.mocks import opnsense_client_mock
 
 DOCS_EXAMPLE = """\
 opnsense:
@@ -72,7 +73,7 @@ def _resource(config: dict[str, Any]) -> ResourceConfig:
 
 def _service(response: Any = None) -> UnboundSettingsService:
     service = UnboundSettingsService(MagicMock())
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.return_value = response
     service.client = client
     return service

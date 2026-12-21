@@ -16,6 +16,7 @@ from infrafoundry.providers.proxmox.ova_power import (
     declared_power,
     plan_ova_power,
 )
+from tests.helpers.mocks import proxmox_client_mock
 
 pytestmark = pytest.mark.unit
 
@@ -41,7 +42,7 @@ def _client(
     settle: str | None = "running",
     list_errors: dict[str, APIError] | None = None,
     post_error: APIError | None = None,
-) -> MagicMock:
+) -> Any:
     """``live`` maps a node to its qemu listing; ``settle`` is what status/current returns."""
     live = live if live is not None else {"pve1": [{"vmid": 950, "status": "stopped"}]}
     list_errors = list_errors or {}
@@ -54,7 +55,7 @@ def _client(
             raise list_errors[node]
         return {"data": live.get(node, [])}
 
-    client = MagicMock()
+    client = proxmox_client_mock()
     client.get_json = MagicMock(side_effect=get_json)
     client.post_json = MagicMock(side_effect=post_error)
     return client

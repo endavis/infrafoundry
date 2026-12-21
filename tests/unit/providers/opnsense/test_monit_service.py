@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 from typing import Any
-from unittest.mock import MagicMock
 
 import pytest
 import yaml
@@ -16,13 +15,14 @@ from infrafoundry.core.exceptions import (
 )
 from infrafoundry.providers.opnsense.services import monit as svc
 from infrafoundry.providers.opnsense.services._identity import OpnsenseDriftError
+from tests.helpers.mocks import opnsense_client_mock
 from tests.helpers.opnsense_monit import FakeMonitBox, res
 
 A, T, S = "monit.alerts", "monit.tests", "monit.services"
 
 
 def _service(cls: type[svc.MonitListService], box: FakeMonitBox) -> svc.MonitListService:
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.side_effect = box.request
     return cls(client)
 
@@ -289,7 +289,7 @@ def test_live_items_rejects_a_missing_or_malformed_section() -> None:
 
 
 def test_get_model_rejects_a_missing_envelope() -> None:
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.return_value = {"other": 1}
     with pytest.raises(APIError, match="no monit object"):
         svc.MonitTestsService(client).get_model()
@@ -323,7 +323,7 @@ def test_apply_diff_adds_updates_and_deletes() -> None:
 
 
 def test_write_rejection_raises_with_validation_keys() -> None:
-    client = MagicMock()
+    client = opnsense_client_mock()
     client.request.return_value = {"result": "failed", "validations": {"x": "bad"}}
     service = svc.MonitTestsService(client)
     with pytest.raises(APIError, match="rejected add monit test"):
