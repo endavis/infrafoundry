@@ -244,6 +244,69 @@ _ASYMMETRIC_SUBNET_FIELDS: Final[tuple[str, ...]] = ("valid_lifetime", "interfac
 # whenever its live value is empty.
 _EMPTY_IS_VALUE_WHEN_RETURNED: Final[frozenset[str]] = frozenset({"valid_lifetime"})
 
+# Subnet fields a YAML entry may leave out, and what leaving them out means (#2048).
+#
+# A write to an existing subnet changes only the fields it sends, so a field that
+# was dropped from YAML keeps its live value unless the update sends ``""``.
+# ``pools``, ``valid_lifetime``, ``description`` and the DHCPv6 DNS options are
+# *cleared*: the entry is the whole truth about them, and a stale pool or DNS server
+# keeps being handed to clients. The DHCPv4 options are unmanaged instead unless
+# ``auto_collect`` is explicitly off, see ``subnet4_update_payload``; the DHCPv4
+# ``match_client_id`` / ``auto_collect`` flags and ``interface`` are always unmanaged
+# (a flag has no "removed" state, and an interface cannot be cleared).
+_CLEARED_SUBNET_FIELDS: Final[tuple[str, ...]] = ("pools", "valid_lifetime", "description")
+_CLEARED_SUBNET6_OPTIONS: Final[tuple[str, ...]] = ("dns_servers", "domain_search")
+
+
+def subnet6_update_payload(subnet_data: dict[str, Any]) -> dict[str, Any]:
+    """Return the DHCPv6 subnet payload for an update, clearing what YAML left out.
+
+    Args:
+        subnet_data: Payload built from the YAML entry (a key is present only when
+            YAML set the field).
+
+    Returns:
+        A copy that sends ``""`` for ``pools``, ``valid_lifetime``, ``description``,
+        ``dns_servers`` and ``domain_search`` when they are absent, so the update
+        removes the live value the YAML no longer declares (#2048).
+    """
+    payload = dict(subnet_data)
+    for field in _CLEARED_SUBNET_FIELDS:
+        payload.setdefault(field, "")
+    option_data = dict(payload.get("option_data") or {})
+    for option in _CLEARED_SUBNET6_OPTIONS:
+        option_data.setdefault(option, "")
+    payload["option_data"] = option_data
+    return payload
+
+
+def subnet4_update_payload(subnet_data: dict[str, Any]) -> dict[str, Any]:
+    """Return the DHCPv4 subnet payload for an update, clearing what YAML left out.
+
+    ``pools``, ``valid_lifetime`` and ``description`` that YAML left out are sent as
+    ``""``. The ``option_data`` entries it left out are sent as ``""`` only when the
+    payload sets ``option_data_autocollect`` to ``"0"``: with auto-collect on, or not
+    managed, OPNsense fills the options (or the GUI owns them), so an empty option is
+    left to it and not touched (#2048, #1165). ``match_client_id`` and
+    ``option_data_autocollect`` are never sent unless YAML sets them.
+
+    Args:
+        subnet_data: Payload built from the YAML entry (a key is present only when
+            YAML set the field).
+
+    Returns:
+        A copy of ``subnet_data`` with the clearing values added.
+    """
+    payload = dict(subnet_data)
+    for field in _CLEARED_SUBNET_FIELDS:
+        payload.setdefault(field, "")
+    if payload.get("option_data_autocollect") == "0":
+        option_data = dict(payload.get("option_data") or {})
+        for option in _SUBNET4_OPTION_DATA_FIELDS:
+            option_data.setdefault(option, "")
+        payload["option_data"] = option_data
+    return payload
+
 
 def _drop_non_round_trip_subnet_fields(
     current_fields: dict[str, str],
@@ -495,7 +558,8 @@ def _drop_non_round_trip_subnet4_fields(
     :func:`_drop_non_round_trip_subnet_fields` for the DHCPv6 case; the
     desired-side payload sent to ``update_dhcp4_subnet`` still includes
     these fields, so apply continues to set them. This helper only
-    governs whether a diff is *triggered* by them. ``interface`` is
+    governs whether a diff is *triggered* by them. It also drops the fields
+    the YAML does not manage (#2048). ``interface`` is
     included because OPNsense 26.1 returns no per-subnet interface on GET
     (#1253); a non-empty live value is still compared. ``returned_fields``
     keeps an empty ``valid_lifetime`` in the comparison, as in the DHCPv6
@@ -514,12 +578,20 @@ def _drop_non_round_trip_subnet4_fields(
             current_fields.pop(field, None)
             desired_fields.pop(field, None)
     # An option the YAML does not set is left to OPNsense (auto_collect, or the
-    # GUI), so a live value for it is not drift (#1165).
-    for field in _SUBNET4_OPTION_DATA_FIELDS:
-        key = f"option_data.{field}"
-        if not desired_fields.get(key):
-            current_fields.pop(key, None)
-            desired_fields.pop(key, None)
+    # GUI), so a live value for it is not drift (#1165). With ``auto_collect``
+    # explicitly off nothing fills the options, so an omitted one is compared as
+    # empty and cleared by the update (#2048, ``subnet4_update_payload``).
+    if desired_fields.get("option_data_autocollect") != "0":
+        for field in _SUBNET4_OPTION_DATA_FIELDS:
+            key = f"option_data.{field}"
+            if not desired_fields.get(key):
+                current_fields.pop(key, None)
+                desired_fields.pop(key, None)
+    # A flag or the interface the YAML does not set is not managed (#2048).
+    for field in ("match_client_id", "option_data_autocollect", "interface"):
+        if not desired_fields.get(field):
+            current_fields.pop(field, None)
+            desired_fields.pop(field, None)
 
 
 class KeaDHCPService(BaseService):
