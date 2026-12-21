@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797847814820,
+  "lastUpdate": 1797848328448,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -13190,6 +13190,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000008361881188588059",
             "extra": "mean: 103.56692311303766 usec\nrounds: 10652"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "098b6dc09232e5ce054b30c3efcded714ba713f9",
+          "message": "fix: fail infra apply --parallel when a provider fails (merges PR #2022, addresses #2009)\n\napply_parallel swallowed provider failures as error entries, so later\nbatches still ran, the deployment was recorded as completed and the CLI\nexited 0. The running batch now finishes, no later batch starts, and a\nDeploymentError naming every failed provider is raised. Resources the\nbatch applied stay recorded, the orchestrator marks the deployment\nfailed and the CLI exits non-zero. An abort from an event handler is\nre-raised unchanged, as on the serial path.\n\nTwo executor tests asserted the old error-entry behavior and now assert\nthe raised error.\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T10:17:50Z",
+          "tree_id": "977120c42a94895967bfaf528c6e029cc05222ca",
+          "url": "https://github.com/endavis/infrafoundry/commit/098b6dc09232e5ce054b30c3efcded714ba713f9"
+        },
+        "date": 1797848327302,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 83.08511728727512,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0004038661748805562",
+            "extra": "mean: 12.035849892856257 msec\nrounds: 84"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 13035.454884922396,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000055212266421888905",
+            "extra": "mean: 76.71385531445176 usec\nrounds: 14141"
           }
         ]
       }
