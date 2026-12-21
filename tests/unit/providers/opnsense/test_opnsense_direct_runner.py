@@ -1183,6 +1183,35 @@ class TestPostDestroyHook:
         assert result.get("success") is False
         provider_with_env.post_apply_hook.assert_not_called()
 
+    def test_a_failed_component_leaves_the_ha_sync_owed(self, provider_with_env: MagicMock) -> None:
+        # Earlier types are gone from the box and this one may be partly gone (#2034).
+        instance = self._setup(provider_with_env)
+        instance.destroy.side_effect = RuntimeError("boom")
+        result = self._destroy(provider_with_env)
+        assert result.get("pending_reloads") == ["post_apply_sync"]
+
+    def test_a_failed_hook_leaves_the_ha_sync_owed(self, provider_with_env: MagicMock) -> None:
+        self._setup(provider_with_env)
+        provider_with_env.post_apply_hook.side_effect = RuntimeError("sync failed")
+        assert self._destroy(provider_with_env).get("pending_reloads") == ["post_apply_sync"]
+
+    def test_an_owed_sync_runs_with_changed_true_and_is_cleared(
+        self, provider_with_env: MagicMock
+    ) -> None:
+        self._setup(provider_with_env, destroyed=0)
+        resources = [_vlan_resource("v1", "igb0", 10)]
+        with patch.object(OPNsenseDirectRunner, "_load_provider_resources", return_value=resources):
+            result = OPNsenseDirectRunner().destroy(
+                provider_with_env, pending_reloads=["post_apply_sync", "kea_reconfigure"]
+            )
+        provider_with_env.post_apply_hook.assert_called_once_with("test-env", True)
+        # Other owed work belongs to apply: it is carried, not run.
+        assert result.get("pending_reloads") == ["kea_reconfigure"]
+
+    def test_success_reports_nothing_owed(self, provider_with_env: MagicMock) -> None:
+        self._setup(provider_with_env)
+        assert self._destroy(provider_with_env).get("pending_reloads") == []
+
     def test_not_called_when_nothing_is_dispatched(self, provider_with_env: MagicMock) -> None:
         self._setup(provider_with_env)
         with patch.object(OPNsenseDirectRunner, "_load_provider_resources", return_value=[]):

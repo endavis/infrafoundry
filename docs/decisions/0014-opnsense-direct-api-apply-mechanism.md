@@ -64,6 +64,7 @@ tags:
 
 **Amended:** 2026-11-17 (#1442) — `destroy` also calls `post_apply_hook(env_name, changed)` once, after every component has destroyed, so the HA backup loses the deleted resources too; a hook error fails the destroy.
 **Amended:** 2026-12-21 (#2033) — a failed apply still runs the reloads of the components that were written; reloads that could not run stay owed in a `deployment_events` ledger and run on the next apply (see "Finalization hooks").
+**Amended:** 2026-12-22 (#2034) — a destroy that fails partway leaves the HA sync owed: `OPNsenseDirectRunner.destroy` returns `pending_reloads: ["post_apply_sync"]`, the destroy orchestrator keeps it in the same `deployment_events` ledger, and the next apply or destroy runs the sync with `changed` true. The direct-API runner reports no per-resource outcomes, so a failed destroy records all its resources as failed (see "Finalization hooks").
 **Status:** Accepted
 
 ## Status
@@ -820,6 +821,7 @@ The runner integration via ADR-0010 protocols keeps the CLI surface consistent: 
 
 - Issue [#1903](https://github.com/endavis/infrafoundry/issues/1903): feat: change an OPNsense interface address in place with a management address cutover.
 - Issue [#2033](https://github.com/endavis/infrafoundry/issues/2033): fix: run the service reloads of applied components when a later one fails; owed reloads are kept in a `deployment_events` ledger. Recorded under "Finalization hooks" above.
+- Issue [#2034](https://github.com/endavis/infrafoundry/issues/2034): fix: record and clean up each resource by its own outcome in `infra destroy`; a failed OPNsense destroy leaves the HA sync owed in the reload ledger. Behaviour in [Lifecycle hooks](../configuration/lifecycle-hooks.md#a-destroy-that-fails-partway).
 - Issue [#709](https://github.com/endavis/infrafoundry/issues/709): feat: add `OPNsenseDirectRunner` and migrate VLAN component to direct-API (first implementation).
 - Issue [#711](https://github.com/endavis/infrafoundry/issues/711): feat: add OPNsense `interface_assignments` component (read-only / migrate; dispatch-table refactor).
 - Issue [#707](https://github.com/endavis/infrafoundry/issues/707): chore: write ADR-0014 codifying OPNsense direct-API apply mechanism (this ADR).

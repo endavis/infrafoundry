@@ -149,6 +149,13 @@ class DestroyResult(BaseResult):
     resources_destroyed: NotRequired[int]
     """Number of resources destroyed."""
 
+    pending_reloads: NotRequired[list[str]]
+    """Work a direct-API runner still owes after this destroy (#2034).
+
+    Same contract as ``ApplyResult.pending_reloads``: the orchestrator records it in the
+    state ledger and hands it back on the next run.
+    """
+
 
 class DriftInfo(TypedDict):
     """Information about infrastructure drift.

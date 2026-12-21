@@ -23,10 +23,11 @@ from infrafoundry.core import warnings as infra_warnings
 from infrafoundry.core.config import ConfigManager
 from infrafoundry.core.config.models import EnvironmentConfig, IaCTool
 from infrafoundry.core.config_checkout import ConfigCheckout, require_checkout
-from infrafoundry.core.deployment_executor import primary_outcomes
+from infrafoundry.core.deployment_executor import is_helper_outcome, primary_outcomes
 from infrafoundry.core.dhcp_clients import settle_dhcp_clients
 from infrafoundry.core.drift_detector import DriftDetector
 from infrafoundry.core.events import EventAbortedError, EventManager, EventType
+from infrafoundry.core.events.bus import handler_build_abort
 from infrafoundry.core.events.context import EventContext
 from infrafoundry.core.events.run_handler import RunHandler
 from infrafoundry.core.exceptions import (
@@ -68,6 +69,7 @@ from infrafoundry.core.provider import (
     unsupported_resource_reason,
 )
 from infrafoundry.core.provider_instances import split_provider_id
+from infrafoundry.core.reload_ledger import read_owed_reloads, sync_reload_ledger
 from infrafoundry.core.result_types import PlanResult
 from infrafoundry.core.runner_results import raise_on_runner_failure
 from infrafoundry.core.runners import RunnerRegistry
@@ -1865,6 +1867,16 @@ class ApplyOrchestrator(HookExecutionMixin):
             self.console.print(f"\n[{style}]{label} infrastructure for: {env_name}[/{style}]")
 
 
+# Event types a destroy fires, so an unbuildable handler of another type does not block it (#2034).
+DESTROY_EVENT_TYPES = (
+    EventType.BEFORE_DESTROY,
+    EventType.AFTER_DESTROY,
+    EventType.DESTROY_FAILED,
+    EventType.RESOURCE_DELETING,
+    EventType.RESOURCE_DELETED,
+)
+
+
 class DestroyOrchestrator(HookExecutionMixin):
     """Handle destroy operations with consistent tracking."""
 
@@ -1943,6 +1955,9 @@ class DestroyOrchestrator(HookExecutionMixin):
 
         try:
             _, resources_by_provider = self._load_resources(env_name)
+            # A destroy handler that cannot be built fails the destroy now, before anything
+            # is destroyed, unless it sets continue_on_error (#2034, as for apply in #2035).
+            self._check_destroy_handlers(resources_by_provider, resource_filter, provider_filter)
             # after `_load_resources` so package handlers are registered (#1405)
             self._emit_workflow_event(
                 EventType.BEFORE_DESTROY,
@@ -1989,6 +2004,9 @@ class DestroyOrchestrator(HookExecutionMixin):
             }
             providers = self._get_providers()
             destroyed_resources: list[ResourceConfig] = []
+            # The first failure of the run, raised after the cleanup of what was deleted (#2034).
+            failure: Exception | None = None
+            cleanup_errors: list[Exception] = []
 
             # Execute environment-level before_destroy hooks
             self._execute_env_hooks(env_name, "before_destroy", env_config)
@@ -2066,6 +2084,12 @@ class DestroyOrchestrator(HookExecutionMixin):
 
                 provider_results: dict[str, Any] = {}
                 all_outcomes: list[ResourceOutcome] = []
+                provider_failure: Exception | None = None
+                owed_reloads = read_owed_reloads(self.state_manager, env_name, provider_name)
+                reports_outcomes = False
+                verifiers: list[VerifiesDestroy] = []
+                still_present: set[str] | None = None
+                verify_failed = False
                 active_iac = env_config.iac_tool.value if env_config else IaCTool.TERRAFORM.value
                 for tool_name, runner in self.runners.items():
                     # Skip IaC runners that don't match the configured tool
@@ -2106,19 +2130,31 @@ class DestroyOrchestrator(HookExecutionMixin):
                     try:
                         if isinstance(runner, ForgetsKeptOnDestroy):
                             runner.forget_kept_on_destroy(provider, resources)
+                        extra_kwargs: dict[str, Any] = (
+                            {"pending_reloads": owed_reloads} if owed_reloads else {}
+                        )
                         runner_result = runner.destroy(
                             provider,
                             auto_approve=auto_approve,
                             target_resources=resource_filter if resource_filter else None,
                             parallelism=provider.terraform_parallelism,
                             resource_names=[r.name for r in generate_resources],
+                            **extra_kwargs,
                         )
                         provider_results[tool_name] = runner_result
+                        sync_reload_ledger(
+                            self.state_manager,
+                            deployment_id,
+                            provider_name,
+                            owed_reloads,
+                            runner_result.get("pending_reloads"),
+                        )
 
                         # Collect resource outcomes from IaC runner
                         raw_outcomes = runner_result.get("resource_outcomes", [])
                         outcomes = cast(list[ResourceOutcome], raw_outcomes)
                         all_outcomes.extend(outcomes)
+                        reports_outcomes = reports_outcomes or "resource_outcomes" in runner_result
 
                         # Honor the runner's success flag: if terraform
                         # exited non-zero (e.g. prevent_destroy), raise so
@@ -2136,15 +2172,18 @@ class DestroyOrchestrator(HookExecutionMixin):
                         # where terraform exits 0 but a resource is still
                         # present in state.
                         if isinstance(runner, VerifiesDestroy):
+                            verifiers.append(runner)
                             expected_names = [r.name for r in resources]
-                            still_present = runner.verify_destroyed(provider, expected_names)
-                            if still_present:
+                            remaining = runner.verify_destroyed(provider, expected_names)
+                            if remaining:
+                                still_present = (still_present or set()) | set(remaining)
+                                verify_failed = True
                                 raise TerraformError(
                                     (
                                         f"Destroy reported success for provider "
                                         f"'{provider_name}' but "
-                                        f"{len(still_present)} resource(s) remain "
-                                        f"in state: {still_present}"
+                                        f"{len(remaining)} resource(s) remain "
+                                        f"in state: {remaining}"
                                     ),
                                     exit_code=runner_result.get("exit_code"),
                                 )
@@ -2186,37 +2225,29 @@ class DestroyOrchestrator(HookExecutionMixin):
                             target_resources=resource_filter,
                             package_filter=package_filter,
                         )
-                        mark_resources_failed(
-                            self.state_manager,
-                            self.event_manager,
-                            env_name,
-                            provider_name,
-                            resource_ids,
-                            phase="destroy",
-                            package_filter=package_filter,
-                        )
-                        raise
+                        # Settled below, resource by resource: what was deleted keeps
+                        # its cleanup, the rest is marked failed (#2034).
+                        provider_failure = exc
+                        if isinstance(runner, VerifiesDestroy) and runner not in verifiers:
+                            verifiers.append(runner)
+                        break
 
-                # Fire resource lifecycle events for on_destroy handlers
-                self._fire_destroy_lifecycle_events(
+                settled = self._settle_provider(
                     env_name,
                     provider_name,
+                    provider,
                     resources,
+                    resource_ids,
                     all_outcomes,
-                    resource_filter,
-                    package_filter,
+                    reports_outcomes=reports_outcomes,
+                    completed=provider_failure is None or verify_failed,
+                    verifiers=verifiers,
+                    still_present=still_present,
+                    resource_filter=resource_filter,
+                    package_filter=package_filter,
+                    cleanup_errors=cleanup_errors,
                 )
-
-                self._finalize_destroyed_resources(
-                    env_name, provider_name, resource_ids, package_filter
-                )
-
-                deleted = {o.resource_name for o in all_outcomes if o.action == "delete"}
-                destroyed_resources.extend(r for r in resources if r.name in deleted)
-
-                # Execute resource-level after_destroy hooks
-                for resource in resources:
-                    self._execute_resource_hooks(env_name, "after_destroy", resource, provider_name)
+                destroyed_resources.extend(settled)
 
                 # Replace ResourceOutcome objects with JSON-safe dicts
                 for result in provider_results.values():
@@ -2226,12 +2257,30 @@ class DestroyOrchestrator(HookExecutionMixin):
                             for o in result["resource_outcomes"]
                         ]
                 results[provider_name] = provider_results
+                if provider_failure is not None:
+                    failure = provider_failure
+                    break
 
-            self._forget_destroyed_hosts(destroyed_resources, all_resources)
-            self._remove_tailnet_devices(destroyed_resources, env_config)
+            # What was deleted gets its cleanup even when a later provider failed (#2034).
+            self._cleanup_destroyed(
+                env_name,
+                destroyed_resources,
+                all_resources,
+                env_config,
+                package_filter,
+                cleanup_errors,
+            )
 
-            # Aggregate RESOURCE_DELETED for group handlers (requires: [...])
-            self._emit_aggregate_destroy_events(env_name, destroyed_resources, package_filter)
+            if failure is not None:
+                for cleanup_error in cleanup_errors:
+                    failure.add_note(
+                        f"cleanup after the failed destroy also failed: {cleanup_error}"
+                    )
+                raise failure
+            if cleanup_errors:
+                for extra in cleanup_errors[1:]:
+                    cleanup_errors[0].add_note(f"cleanup also failed: {extra}")
+                raise cleanup_errors[0]
 
             # Execute environment-level after_destroy hooks
             self._execute_env_hooks(env_name, "after_destroy", env_config)
@@ -2394,71 +2443,320 @@ class DestroyOrchestrator(HookExecutionMixin):
         outcomes: list[ResourceOutcome],
         resource_filter: list[str] | None,
         package_filter: str | None = None,
+        *,
+        errors: list[Exception] | None = None,
     ) -> None:
-        """Fire on_destroy resource lifecycle events based on terraform outcomes.
+        """Fire on_destroy resource lifecycle events for the deleted resources.
+
+        Each resource's handlers run once, however many delete outcomes it has.
 
         Args:
             env_name: Environment name
             provider_name: Provider name
             resources: List of resource configurations
-            outcomes: List of terraform resource outcomes
+            outcomes: Delete outcomes of the resources to clean up
             resource_filter: Optional resource name filter
             package_filter: Optional package name to restrict event handlers
+            errors: When given, a handler error is added here and the other resources still
+                get their handlers (#2034); otherwise it is raised.
+
+        Raises:
+            EventAbortedError: A handler aborts, or cannot be built and has no
+                ``continue_on_error``, and ``errors`` is not given.
         """
         if not outcomes:
             return
 
         resource_by_name: dict[str, ResourceConfig] = {r.name: r for r in resources}
+        done: set[str] = set()
 
         for outcome in outcomes:
-            if outcome.action != "delete":
+            if outcome.action != "delete" or outcome.resource_name in done:
+                continue
+            done.add(outcome.resource_name)
+            try:
+                self._fire_resource_destroy_handlers(
+                    env_name, provider_name, resource_by_name, outcome, package_filter
+                )
+            except Exception as exc:
+                if errors is None:
+                    raise
+                logger.error("on_destroy for '%s' failed: %s", outcome.resource_name, exc)
+                errors.append(exc)
+
+    def _fire_resource_destroy_handlers(
+        self,
+        env_name: str,
+        provider_name: str,
+        resource_by_name: dict[str, ResourceConfig],
+        outcome: ResourceOutcome,
+        package_filter: str | None,
+    ) -> None:
+        """Register and emit one deleted resource's ``on_destroy`` handlers."""
+        resource = resource_by_name.get(outcome.resource_name)
+        if not resource or not resource.events:
+            return
+
+        handlers = resource.events.get("on_destroy", [])
+        if not handlers:
+            return
+
+        logger.info(
+            "Firing on_destroy handlers for resource '%s'",
+            outcome.resource_name,
+        )
+
+        qualified_owner = f"{provider_name}:{outcome.resource_name}"
+        for handler_config in handlers:
+            tagged_config = {**handler_config, "_resource_owner": qualified_owner}
+            try:
+                self.event_manager.register_handler(EventType.RESOURCE_DELETED, tagged_config)
+            except ValueError as e:
+                logger.error(
+                    "Failed to register on_destroy handler for resource '%s': %s",
+                    outcome.resource_name,
+                    e,
+                )
+                # Skipping it would drop the cleanup of a resource that is gone (#2034).
+                abort = handler_build_abort(EventType.RESOURCE_DELETED, tagged_config, e)
+                if abort is not None:
+                    raise abort from e
                 continue
 
-            resource = resource_by_name.get(outcome.resource_name)
-            if not resource or not resource.events:
-                continue
+        handler_results = self.event_manager.emit_event(
+            EventType.RESOURCE_DELETED,
+            env_name,
+            {
+                "provider": provider_name,
+                "name": outcome.resource_name,
+                "address": outcome.address,
+                "action": outcome.action,
+            },
+            resource_scoped=True,
+            provider=provider_name,
+            resource=outcome.resource_name,
+            target_resources=[qualified_owner, outcome.resource_name],
+            package_variables=resource.package_variables or {},
+            package_filter=package_filter,
+        )
+        for hr in handler_results:
+            if not hr.success and hr.abort:
+                raise EventAbortedError(EventType.RESOURCE_DELETED, hr)
 
-            handlers = resource.events.get("on_destroy", [])
-            if not handlers:
-                continue
+    def _check_destroy_handlers(
+        self,
+        resources_by_provider: dict[str, list[ResourceConfig]],
+        resource_filter: list[str] | None,
+        provider_filter: list[str] | None,
+    ) -> None:
+        """Fail before anything is destroyed when a destroy handler cannot be built (#2034).
 
-            logger.info(
-                "Firing on_destroy handlers for resource '%s'",
-                outcome.resource_name,
-            )
+        Args:
+            resources_by_provider: Every resource of the environment, by provider.
+            resource_filter: Resource names the destroy is limited to, if any.
+            provider_filter: Providers the destroy is limited to, if any.
 
-            qualified_owner = f"{provider_name}:{outcome.resource_name}"
-            for handler_config in handlers:
-                tagged_config = {**handler_config, "_resource_owner": qualified_owner}
-                try:
-                    self.event_manager.register_handler(EventType.RESOURCE_DELETED, tagged_config)
-                except ValueError as e:
-                    logger.error(
-                        "Failed to register on_destroy handler for resource '%s': %s",
-                        outcome.resource_name,
-                        e,
-                    )
-                    continue
+        Raises:
+            EventAbortedError: For the first handler that cannot be built and has no
+                ``continue_on_error``.
+        """
+        self.event_manager.raise_on_invalid_handlers(DESTROY_EVENT_TYPES)
+        scoped = _apply_provider_filter(resources_by_provider, provider_filter)
+        self.event_manager.check_resource_handlers(
+            [
+                r
+                for rs in scoped.values()
+                for r in rs
+                if not resource_filter or r.name in resource_filter
+            ],
+            destroy=True,
+        )
 
-            handler_results = self.event_manager.emit_event(
-                EventType.RESOURCE_DELETED,
+    def _settle_provider(
+        self,
+        env_name: str,
+        provider_name: str,
+        provider: ProviderBase,
+        resources: list[ResourceConfig],
+        resource_ids: dict[str, int],
+        outcomes: list[ResourceOutcome],
+        *,
+        reports_outcomes: bool,
+        completed: bool,
+        verifiers: list[VerifiesDestroy],
+        still_present: set[str] | None,
+        resource_filter: list[str] | None,
+        package_filter: str | None,
+        cleanup_errors: list[Exception],
+    ) -> list[ResourceConfig]:
+        """Record and clean up each resource of a provider by what happened to it (#2034).
+
+        A resource counts as deleted when a runner reported a ``delete`` outcome for its
+        primary object and no verifier finds any of its objects still present. A resource
+        with several terraform objects is therefore deleted only when all are gone.
+
+        - Every runner returned success: all resources are recorded deleted (a runner that
+          succeeded has nothing left to delete; outcomes only list what it changed), except
+          those a verifier still finds. Those without a delete outcome are named in the
+          output. Cleanup (on_destroy handlers, known_hosts, tailnet) needs a delete outcome,
+          because a resource that was never created must not run it. A provider whose
+          runners report no per-resource outcomes (the key is absent) has all its resources
+          cleaned up, since its success covers all of them.
+        - A runner failed: only resources with a delete outcome that no verifier finds are
+          deleted. The rest are marked failed, including all resources of a runner that
+          reports no outcomes. A verifier that cannot answer counts as "still present".
+
+        Cleanup errors are added to ``cleanup_errors`` and never stop the other resources.
+
+        Args:
+            env_name: Environment name.
+            provider_name: Provider name.
+            provider: Provider instance.
+            resources: Resources of this provider in the destroy.
+            resource_ids: State row id of each resource.
+            outcomes: Resource outcomes of every runner that ran.
+            reports_outcomes: Whether any runner returned a ``resource_outcomes`` key.
+            completed: Whether every runner reported success.
+            verifiers: Runners able to list resources still present.
+            still_present: Names a verifier already reported as present, if any.
+            resource_filter: Optional resource name filter.
+            package_filter: Optional package name to restrict event handlers.
+            cleanup_errors: Collects errors of the cleanup.
+
+        Returns:
+            The resources that got their cleanup (the ones that were really deleted).
+        """
+        names = [r.name for r in resources]
+        evidence: dict[str, ResourceOutcome] = {}
+        for outcome in outcomes:
+            if (
+                outcome.action == "delete"
+                and outcome.resource_name in resource_ids
+                and outcome.resource_name not in evidence
+                and not is_helper_outcome(provider, outcome)
+            ):
+                evidence[outcome.resource_name] = outcome
+
+        remaining = set(still_present or ())
+        if still_present is None and not completed and verifiers:
+            remaining = self._remaining_after_failure(provider, names, verifiers, set(evidence))
+
+        if completed:
+            deleted = {n for n in names if n not in remaining}
+            cleanup = deleted if not reports_outcomes else deleted & set(evidence)
+            quiet = sorted(deleted - set(evidence)) if reports_outcomes else []
+            if quiet:
+                self.console.print(
+                    f"  [dim]{provider_name}: recorded as gone without a delete outcome: "
+                    f"{', '.join(quiet)}[/dim]"
+                )
+        else:
+            deleted = set(evidence) - remaining
+            cleanup = deleted
+
+        failed_ids = {n: i for n, i in resource_ids.items() if n not in deleted}
+        if failed_ids:
+            mark_resources_failed(
+                self.state_manager,
+                self.event_manager,
                 env_name,
-                {
-                    "provider": provider_name,
-                    "name": outcome.resource_name,
-                    "address": outcome.address,
-                    "action": outcome.action,
-                },
-                resource_scoped=True,
-                provider=provider_name,
-                resource=outcome.resource_name,
-                target_resources=[qualified_owner, outcome.resource_name],
-                package_variables=resource.package_variables or {},
+                provider_name,
+                failed_ids,
+                phase="destroy",
                 package_filter=package_filter,
             )
-            for hr in handler_results:
-                if not hr.success and hr.abort:
-                    raise EventAbortedError(EventType.RESOURCE_DELETED, hr)
+
+        cleaned = [r for r in resources if r.name in cleanup]
+        delete_outcomes = [
+            evidence.get(r.name)
+            or ResourceOutcome(address="", action="delete", resource_name=r.name)
+            for r in cleaned
+        ]
+        self._fire_destroy_lifecycle_events(
+            env_name,
+            provider_name,
+            resources,
+            delete_outcomes,
+            resource_filter,
+            package_filter,
+            errors=cleanup_errors,
+        )
+        self._finalize_destroyed_resources(
+            env_name,
+            provider_name,
+            {n: i for n, i in resource_ids.items() if n in deleted},
+            package_filter,
+        )
+
+        # The resource's own after_destroy hooks follow it, since a second destroy never finds
+        # it again. The environment's after_destroy hooks, like after_apply, wait for a
+        # destroy that succeeded as a whole.
+        for resource in resources:
+            if resource.name not in deleted:
+                continue
+            try:
+                self._execute_resource_hooks(env_name, "after_destroy", resource, provider_name)
+            except Exception as exc:
+                logger.error("after_destroy hook of '%s' failed: %s", resource.name, exc)
+                cleanup_errors.append(exc)
+        return cleaned
+
+    def _remaining_after_failure(
+        self,
+        provider: ProviderBase,
+        names: list[str],
+        verifiers: list[VerifiesDestroy],
+        evidence: set[str],
+    ) -> set[str]:
+        """Ask the verifiers which resources a failed destroy left behind.
+
+        A verifier that raises cannot vouch for anything: every resource with a delete
+        outcome then counts as still present.
+        """
+        remaining: set[str] = set()
+        for verifier in verifiers:
+            try:
+                remaining.update(verifier.verify_destroyed(provider, names))
+            except Exception as exc:
+                logger.warning("Could not verify the failed destroy: %s", exc)
+                self.console.print(
+                    f"  [yellow]Warning: could not check what the failed destroy left behind: "
+                    f"{exc}[/yellow]"
+                )
+                return set(names) | evidence
+        return remaining
+
+    def _cleanup_destroyed(
+        self,
+        env_name: str,
+        destroyed: list[ResourceConfig],
+        all_resources: list[ResourceConfig],
+        env_config: EnvironmentConfig | None,
+        package_filter: str | None,
+        cleanup_errors: list[Exception],
+    ) -> None:
+        """Run the environment-wide cleanup of the deleted resources, each step on its own.
+
+        Args:
+            env_name: Environment name.
+            destroyed: Resources that were deleted, across the providers destroyed so far.
+            all_resources: Every resource of the environment, unfiltered.
+            env_config: Environment configuration.
+            package_filter: Optional package name to restrict event handlers.
+            cleanup_errors: Collects errors of the steps.
+        """
+        steps: list[Callable[[], None]] = [
+            lambda: self._forget_destroyed_hosts(destroyed, all_resources),
+            lambda: self._remove_tailnet_devices(destroyed, env_config),
+            # Aggregate RESOURCE_DELETED for group handlers (requires: [...])
+            lambda: self._emit_aggregate_destroy_events(env_name, destroyed, package_filter),
+        ]
+        for step in steps:
+            try:
+                step()
+            except Exception as exc:
+                logger.error("Destroy cleanup step failed: %s", exc)
+                cleanup_errors.append(exc)
 
     def _with_deployed_inputs(
         self, env_name: str, provider_name: str, resources: list[ResourceConfig]

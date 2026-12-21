@@ -1697,13 +1697,17 @@ class OPNsenseDirectRunner(BaseRunner):
         each registered component manager's ``destroy``. Aggregates counts
         across types. After every component has destroyed, the provider's optional
         ``post_apply_hook(env_name, changed)`` fires once (#1442); a hook error
-        returns a failed result, and a failed component skips the hook.
+        returns a failed result, and a failed component skips the hook. The skipped
+        HA sync is returned as ``pending_reloads`` (``post_apply_sync``), which the
+        orchestrator keeps in the state ledger and hands back on the next run, so a
+        destroy that failed partway does not leave the HA backup unsynced (#2034).
 
         Args:
             provider: OPNsense provider instance (env must be set).
             auto_approve: Always treated as True.
             **kwargs: Runner options:
                 - target_resources: Optional list of resource names.
+                - pending_reloads: Keys an earlier failed run left owed (#2034).
 
         Returns:
             DestroyResult with the count of resources removed.
@@ -1717,6 +1721,11 @@ class OPNsenseDirectRunner(BaseRunner):
 
         env_name = self._resolve_env_name(provider)
         target_resources = kwargs.get("target_resources")
+        # Work an earlier failed run left owed (#2034): the HA sync runs with ``changed``.
+        raw_owed = kwargs.get("pending_reloads")
+        owed: set[str] = (
+            {str(key) for key in raw_owed} if isinstance(raw_owed, list | set | tuple) else set()
+        )
 
         resources = self._load_provider_resources(provider)
 
@@ -1747,7 +1756,13 @@ class OPNsenseDirectRunner(BaseRunner):
                 )
             except Exception as exc:
                 logger.exception("opnsense_direct %s destroy failed", type_name)
-                return DestroyResult(success=False, error=str(exc))
+                # Earlier types are already gone from the box, and this one may be partly gone:
+                # the HA backup must be synced on a later run (#2034).
+                return DestroyResult(
+                    success=False,
+                    error=str(exc),
+                    pending_reloads=sorted(owed | {POST_APPLY_PENDING}),
+                )
 
             destroyed = int(result.get("resources_destroyed", 0))
             total_destroyed += destroyed
@@ -1766,12 +1781,22 @@ class OPNsenseDirectRunner(BaseRunner):
             return DestroyResult(success=True, resources_destroyed=0)
 
         try:
-            self._fire_post_apply_hook(provider, env_name, changed=total_destroyed > 0)
+            self._fire_post_apply_hook(
+                provider, env_name, changed=total_destroyed > 0 or POST_APPLY_PENDING in owed
+            )
         except Exception as exc:
             logger.exception("opnsense_direct post-destroy hook failed")
-            return DestroyResult(success=False, error=str(exc))
+            return DestroyResult(
+                success=False,
+                error=str(exc),
+                pending_reloads=sorted(owed | {POST_APPLY_PENDING}),
+            )
 
-        return DestroyResult(success=True, resources_destroyed=total_destroyed)
+        return DestroyResult(
+            success=True,
+            resources_destroyed=total_destroyed,
+            pending_reloads=sorted(owed - {POST_APPLY_PENDING}),
+        )
 
     def get_resource_ids(self, provider: ProviderBase) -> dict[str, str]:
         """Return ``{resource_name: opnsense_uuid}`` for live direct-API resources.
