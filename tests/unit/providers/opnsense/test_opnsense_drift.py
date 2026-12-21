@@ -42,6 +42,7 @@ class FakeFirewall:
         self.writes: list[str] = []
         self.version_error: Exception | None = None
         self.request_error: Exception | None = None
+        self.firmware_status: dict[str, Any] = {"status": "none", "all_packages": {}}
 
     def detect_version(self) -> str:
         if self.version_error is not None:
@@ -65,7 +66,7 @@ class FakeFirewall:
             raise AssertionError(f"write call during a read-only drift check: {method} {endpoint}")
         self.reads.append(f"{method} {endpoint}")
         if endpoint == "core/firmware/status":
-            return {"status": "none", "all_packages": {}}
+            return self.firmware_status
         if endpoint == "core/firmware/info":
             return {"package": [], "plugin": []}
         if endpoint == "core/firmware/get":
@@ -466,3 +467,252 @@ def test_remediation_applies_only_drifted_firewalls_add_only_and_counts_their_su
     )
     assert over["auto_applied"] is False
     apply_fn.assert_not_called()
+
+
+def _firmware(update: bool = True, plugins: list[str] | None = None) -> ResourceConfig:
+    return ResourceConfig(
+        name="firmware",
+        type="system.firmware",
+        provider="opnsense",
+        config={"update": update, "plugins": plugins or []},
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "needle"),
+    [
+        ({"status": "none"}, "no check data cached"),
+        ({"status": "error", "status_msg": "mirror down"}, "mirror down"),
+    ],
+)
+def test_unusable_cached_firmware_status_is_not_checked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: dict[str, Any], needle: str
+) -> None:
+    """``update: true`` with no usable cached check is not checked, never no drift (#2029)."""
+    fw = FakeFirewall()
+    fw.firmware_status = status
+    _install(monkeypatch, {"opnsense": fw})
+    runner = OPNsenseDirectRunner()
+
+    plan = _plan(runner, _provider(tmp_path), [_firmware()])
+    info = runner.parse_plan_for_drift(plan)
+
+    assert plan["success"] is False
+    assert drift_check_failed(info)
+    assert needle in info["summary"]
+    assert "infra plan" in info["summary"]
+    assert fw.writes == []
+
+
+def test_cached_firmware_status_without_an_update_is_no_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cached "no update" answers the question, however old the check is."""
+    fw = FakeFirewall()
+    _install(monkeypatch, {"opnsense": fw})
+    runner = OPNsenseDirectRunner()
+
+    info = runner.parse_plan_for_drift(_plan(runner, _provider(tmp_path), [_firmware()]))
+
+    assert info["has_changes"] is False
+    assert info.get("parsed") is not False
+
+
+def test_type_deferred_until_the_firmware_update_is_not_checked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fw = FakeFirewall()
+    _install(monkeypatch, {"opnsense": fw})
+    runner = OPNsenseDirectRunner()
+    provider = _provider(tmp_path)
+
+    def support(env_name: str, types: list[str]) -> dict[str, list[str]]:
+        errors = (
+            ["interfaces.vlans is not served by this version"]
+            if "interfaces.vlans" in types
+            else []
+        )
+        return {"errors": errors, "warnings": []}
+
+    with patch.object(provider, "check_endpoint_support", side_effect=support):
+        plan = _plan(runner, provider, [_firmware(), _vlan()])
+    info = runner.parse_plan_for_drift(plan)
+
+    assert drift_check_failed(info)
+    assert "not checked" in info["summary"]
+    assert "interfaces.vlans" in info["summary"]
+    assert "firmware update" in info["summary"]
+
+
+def test_unchecked_firmware_makes_the_command_exit_1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from click.testing import CliRunner
+
+    from infrafoundry.cli.main import main
+    from infrafoundry.core.orchestrator import Orchestrator
+
+    fw = FakeFirewall()
+    fw.firmware_status = {"status": "none"}
+    _install(monkeypatch, {"opnsense": fw})
+    detector = _detector({"opnsense": _provider(tmp_path)})
+    with patch.object(OPNsenseDirectRunner, "_load_provider_resources", return_value=[_firmware()]):
+        results = detector.detect("lab")
+    orchestrator = MagicMock(spec=Orchestrator)
+    orchestrator.detect_drift.return_value = results
+
+    with patch("infrafoundry.cli.main._get_orchestrator", return_value=orchestrator):
+        result = CliRunner().invoke(main, ["infra", "drift", "detect", "--env", "lab"])
+
+    assert result.exit_code == 1
+    assert "opnsense: not checked" in result.output
+    assert "No drift detected" not in result.output
+
+
+class _UpdateSpies:
+    """Replaces every firmware call that checks, updates or waits, and records it."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from infrafoundry.providers.opnsense.services import system_firmware as svc
+
+        self.calls: list[str] = []
+        pending = svc.PendingUpdate("26.1.5", "26.1.6", reboot=False)
+
+        def spy(name: str, result: Any = None) -> Any:
+            def call(*args: Any, **kwargs: Any) -> Any:
+                self.calls.append(name)
+                return result
+
+            return call
+
+        cls = svc.SystemFirmwareService
+        monkeypatch.setattr(cls, "check_for_updates", spy("check", {"status": "update"}))
+        monkeypatch.setattr(cls, "status_problem", lambda self, status: None)
+        monkeypatch.setattr(cls, "pending_update", lambda self, status: pending)
+        monkeypatch.setattr(cls, "start_update", spy("start_update", {}))
+        monkeypatch.setattr(cls, "wait_for_update", spy("wait_for_update"))
+
+
+def _apply(
+    runner: OPNsenseDirectRunner,
+    provider: OPNsenseProvider,
+    resources: list[ResourceConfig],
+    **kw: Any,
+) -> Any:
+    with (
+        patch.object(OPNsenseDirectRunner, "_load_provider_resources", return_value=resources),
+        patch.object(OPNsenseDirectRunner, "_fire_finalization_hooks"),
+        patch.object(OPNsenseDirectRunner, "_fire_post_apply_hook"),
+    ):
+        return runner.apply(provider, env_name="lab", **kw)
+
+
+class _WritableFirewall(FakeFirewall):
+    """A firewall that accepts writes, for the apply path."""
+
+    def request(self, method: str, endpoint: str, data: Any = None, params: Any = None) -> Any:
+        if method.upper() != "GET" and not endpoint.split("/")[2].lower().startswith("search"):
+            self.writes.append(f"{method} {endpoint}")
+            return {"result": "saved", "status": "ok"}
+        return super().request(method, endpoint, data, params)
+
+
+def test_remediation_never_checks_or_updates_firmware_and_still_installs_plugins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fw = _WritableFirewall()
+    _install(monkeypatch, {"opnsense": fw})
+    spies = _UpdateSpies(monkeypatch)
+    installed: list[str] = []
+    from infrafoundry.providers.opnsense.services.system_firmware import SystemFirmwareService
+
+    def install_plugin(self: Any, name: str) -> dict[str, Any]:
+        installed.append(name)
+        return {}
+
+    monkeypatch.setattr(SystemFirmwareService, "install_plugin", install_plugin)
+    runner = OPNsenseDirectRunner()
+
+    result = _apply(
+        runner, _provider(tmp_path), [_firmware(plugins=["os-example"])], skip_firmware_update=True
+    )
+
+    assert result["success"] is True, result.get("error")
+    assert spies.calls == []
+    assert installed == ["os-example"]
+    assert "core/firmware/check" not in " ".join(fw.writes)
+    assert "core/firmware/update" not in " ".join(fw.writes)
+    assert "skipped in this run" in capsys.readouterr().out
+
+
+def test_a_normal_apply_still_updates_the_firmware(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install(monkeypatch, {"opnsense": _WritableFirewall()})
+    spies = _UpdateSpies(monkeypatch)
+    runner = OPNsenseDirectRunner()
+
+    result = _apply(runner, _provider(tmp_path), [_firmware()])
+
+    assert result["success"] is True, result.get("error")
+    assert spies.calls == ["check", "start_update", "wait_for_update"]
+
+
+def test_add_only_apply_still_updates_the_firmware(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install(monkeypatch, {"opnsense": _WritableFirewall()})
+    spies = _UpdateSpies(monkeypatch)
+
+    result = _apply(OPNsenseDirectRunner(), _provider(tmp_path), [_firmware()], add_only=True)
+
+    assert result["success"] is True, result.get("error")
+    assert "start_update" in spies.calls
+
+
+def test_remediation_plan_does_not_check_or_plan_the_update(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fw = FakeFirewall()
+    _install(monkeypatch, {"opnsense": fw})
+    spies = _UpdateSpies(monkeypatch)
+    runner = OPNsenseDirectRunner()
+
+    with patch.object(OPNsenseDirectRunner, "_load_provider_resources", return_value=[_firmware()]):
+        plan = runner.plan(
+            _provider(tmp_path), add_only=True, skip_firmware_update=True, env_name="lab"
+        )
+
+    assert plan["success"] is True
+    assert spies.calls == []
+    assert "GET core/firmware/status" not in fw.reads
+
+
+def test_remediation_fails_a_type_the_box_cannot_serve_instead_of_waiting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install(monkeypatch, {"opnsense": FakeFirewall()})
+    spies = _UpdateSpies(monkeypatch)
+    provider = _provider(tmp_path)
+
+    def support(env_name: str, types: list[str]) -> dict[str, list[str]]:
+        errors = (
+            ["interfaces.vlans is not served by this version"]
+            if "interfaces.vlans" in types
+            else []
+        )
+        return {"errors": errors, "warnings": []}
+
+    with (
+        patch.object(provider, "check_endpoint_support", side_effect=support),
+        patch.object(
+            OPNsenseDirectRunner, "_load_provider_resources", return_value=[_firmware(), _vlan()]
+        ),
+    ):
+        plan = OPNsenseDirectRunner().plan(
+            provider, add_only=True, skip_firmware_update=True, env_name="lab"
+        )
+
+    assert plan["success"] is False
+    assert "interfaces.vlans" in plan["error"]
+    assert spies.calls == []

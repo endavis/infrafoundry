@@ -442,7 +442,7 @@ opnsense:
 
 ## Drift Detection
 
-`foundry infra drift detect` reads each OPNsense firewall through the API: it runs the same plan as `infra plan --add-only`, read-only, and counts the changes. A declared object that is missing from the firewall or differs from the YAML is drift. See the [drift detection guide](../guides/drift-detection.md#opnsense-and-the-other-direct-api-providers) for what is and is not reported.
+`foundry infra drift detect` reads each OPNsense firewall through the API: it runs the same plan as `infra plan --add-only`, read-only, and counts the changes. A declared object that is missing from the firewall or differs from the YAML is drift. With `system.firmware` `update: true` the check reads the cached firmware status and never starts a firmware check; a firewall with no usable cached status is reported as not checked (run `infra plan` once). `infra drift remediate` never updates firmware: it skips the update, says so, and applies the rest. See the [drift detection guide](../guides/drift-detection.md#opnsense-and-the-other-direct-api-providers) for what is and is not reported.
 
 ## Endpoint and Version Check
 

@@ -294,5 +294,9 @@ def test_remediate_applies_only_drifted_providers(
 
     assert result.exit_code == 0
     mock.apply.assert_called_once_with(
-        env_name="test", auto_approve=True, provider_filter=["proxmox"], add_only=True
+        env_name="test",
+        auto_approve=True,
+        provider_filter=["proxmox"],
+        add_only=True,
+        skip_firmware_update=True,
     )
