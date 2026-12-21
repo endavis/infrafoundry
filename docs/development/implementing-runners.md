@@ -93,6 +93,36 @@ class BaseRunner(ABC):
         return 50
 ```
 
+### Holding an apply to the approved plan
+
+When the operator answered the question of `infra apply` or `infra rollback to`, the executor
+holds the apply to the plan that was shown (#2083, [ADR-0023](../decisions/0023-infra-plan-runs-providers-offline-validation-live-checks-stay-in-infra-doctor.md)).
+A runner takes part through optional keyword arguments of `plan` and `apply` and an optional key of
+the plan result. Every one is additive: a runner that ignores them keeps working, and gets no check.
+
+| Name | Where | Meaning |
+|------|-------|---------|
+| `plan_key` | `plan` keyword | The per-run key (bytes). With it, return `fingerprint` in the plan result. |
+| `fingerprint` | `PlanResult` key | `plan_fingerprint(plan_key, material)` from `infrafoundry.core.approved_plan`, where `material` is everything the apply would write. |
+| `plan_out` | `plan` keyword | A file to save the plan to (only given to Terraform-style runners that save plans). Needs `plan_key`. The file holds secrets in clear text and is removed by the run. |
+| `plan_file` | `PlanResult` key, then `apply` keyword | The saved plan. Apply it as it is: build no target, replacement or state check again. |
+| `strict_outputs` | `plan` keyword | Resolve output references as an apply does. |
+
+The executor plans again just before a provider is applied, compares `fingerprint` with the approved
+one, and stops (or asks again, once an earlier provider was applied) when they differ. Rules for the
+material:
+
+- Include what would be written, including secret values: the fingerprint is an HMAC, so it does not
+  reveal them. A diff that shows a secret redacted must also hand the real value to the
+  fingerprint, or a changed secret goes unnoticed.
+- Leave out what changes on its own: counters, status, timestamps, generated ids, random values and
+  raw live rows. Two plans of an unchanged device must give the same fingerprint, or every run stops
+  for nothing. Sort what the device may return in any order (`sorted_material`).
+- `plan_fingerprint` raises `TypeError` for a type with no stable form rather than falling back to
+  `repr`, which holds memory addresses. Use `with_fingerprint` to turn that into a failed plan.
+- A runner without a fingerprint is simply not checked; list it as an exception in the runner's
+  documentation.
+
 ### Optional apply result keys
 
 An apply result is a dict with the standard keys (`success`, `resource_outcomes`, and the counts).

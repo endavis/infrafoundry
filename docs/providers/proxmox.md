@@ -152,6 +152,8 @@ is the declared state:
 `proxmox_ova_power: 1 to start: vm1`, and `infra apply` starts it. Nothing is
 rebuilt; `started` is not a replace trigger. A running VM produces no change.
 
+When you answer the question of `infra apply`, the power and corosync runners are planned again just before their provider is applied and compared with the approved plan; Terraform applies the saved plan file (see [What was approved is applied](../usage/cli-reference.md#what-was-approved-is-applied)).
+
 The runner runs before Terraform. Blueprints start their VM in an `on_create`
 role after preparing it while stopped, so a VM created or rebuilt in the same
 apply is left stopped for its bootstrap. A VM with no bootstrap that was just

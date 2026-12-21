@@ -294,7 +294,10 @@ class TestRollbackScenarios:
                 "infrafoundry.core.runners.terraform_runner.TerraformRunner.get_resource_ids"
             ) as mock_ids,
         ):
-            mock_subprocess.return_value = Mock(returncode=0, stdout="", stderr="")
+            # An approved plan is read back with `terraform show -json` (#2083): always JSON.
+            mock_subprocess.side_effect = lambda cmd, *_args, **_kwargs: Mock(
+                returncode=0, stdout="{}" if "show" in cmd else "", stderr=""
+            )
             mock_apply.return_value = {"exit_code": 0, "success": True}
             mock_ids.return_value = {}
 

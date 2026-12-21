@@ -390,6 +390,21 @@ class RollbackError(DeploymentError):
     """Rollback operation failed."""
 
 
+class PlanChangedError(DeploymentError):
+    """What an apply would do is no longer what the operator approved (#2083).
+
+    Raised before the first write of a provider, so nothing of that provider was changed.
+    """
+
+
+class ApplyDeclinedError(DeploymentError):
+    """The operator declined a renewed question partway through an apply (#2083).
+
+    Providers applied before the question stay applied. The CLI reports it as a warning
+    and exits 0, like a no at the first question.
+    """
+
+
 # Policy Errors
 
 
@@ -470,6 +485,7 @@ __all__ = [
     # API/Network
     "APIError",
     "AnsibleError",
+    "ApplyDeclinedError",
     "AuthenticationError",
     "CircularDependencyError",
     # Configuration
@@ -497,6 +513,7 @@ __all__ = [
     # Package
     "PackageMoveRollbackError",
     "PackageNotFoundError",
+    "PlanChangedError",
     # Policy
     "PolicyError",
     "PolicyNotFoundError",

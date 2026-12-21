@@ -129,8 +129,13 @@ result: PlanResult = {
     "changes_summary": "3 resources to add, 2 to change",
     "output": "Full plan output...",
     "plan_file": "/path/to/plan.tfplan",  # Optional, tool-specific
+    "fingerprint": "...",  # Optional: keyed digest of what an apply would write (#2083)
 }
 ```
+
+`plan_key`, `plan_out`, `fingerprint` and `plan_file` let the executor hold an answered apply to the
+plan that was shown. A runner that returns no `fingerprint` is not checked. See
+[Holding an apply to the approved plan](implementing-runners.md#holding-an-apply-to-the-approved-plan).
 
 ### ApplyResult
 

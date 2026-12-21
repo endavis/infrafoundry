@@ -1,5 +1,7 @@
 """Plan infrastructure changes command."""
 
+from typing import Any
+
 import click
 
 from infrafoundry.core.config.host_key_scope import host_key_scope
@@ -141,6 +143,7 @@ def plan(
         )
         overrides = resolve_connect_addresses(orchestrator, env, connect_address)
 
+        strict_option: dict[str, Any] = {"strict": True} if strict else {}
         with OperationTimer() as timer, connect_addresses(overrides):
             orchestrator.plan(
                 env,
@@ -151,7 +154,7 @@ def plan(
                 add_only=add_only,
                 provider_filter=provider_filter,
                 verbose=verbose,
-                **({"strict": True} if strict else {}),
+                **strict_option,
             )
 
     if dry_run:

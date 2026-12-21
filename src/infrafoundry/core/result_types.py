@@ -88,7 +88,17 @@ class PlanResult(BaseResult):
     """Human-readable summary of planned changes."""
 
     plan_file: NotRequired[str]
-    """Path to saved plan file (Terraform-specific)."""
+    """Path to the saved plan file the runner wrote with ``plan_out`` (Terraform, #2083).
+
+    Holds secret values in clear text: it lives in a private directory the run removes.
+    """
+
+    fingerprint: NotRequired[str]
+    """Keyed digest of what an apply would write, set when ``plan_key`` was given (#2083).
+
+    Two plans of the same state have the same fingerprint, whatever order the device
+    returned its rows in. It is an HMAC, so it does not reveal the values it covers.
+    """
 
     planned_deletes: NotRequired[list[dict[str, str]]]
     """Addresses the plan deletes or replaces, as ``ResourceOutcome`` dicts (#1771)."""

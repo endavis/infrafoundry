@@ -19,6 +19,7 @@ from typing import Any, Protocol, cast, override
 from rich.console import Console
 from rich.markup import escape
 
+from infrafoundry.core.approved_plan import sorted_material, with_fingerprint
 from infrafoundry.core.provider import ProviderBase, ResourceConfig
 from infrafoundry.core.result_types import ApplyResult, DestroyResult, PlanResult
 from infrafoundry.core.runners.base_runner import BaseRunner
@@ -32,6 +33,7 @@ class _Plan(Protocol):
     """What the runner reads from a provider plan."""
 
     warnings: list[str]
+    actions: list[Any]
 
     @property
     def has_changes(self) -> bool:
@@ -229,11 +231,15 @@ class ProxmoxOvaPowerRunner(BaseRunner):
             self.console.print(f"  [dim]proxmox_ova_power: {escape(line)}[/dim]")
         for warning in plan.warnings:
             self.console.print(f"  [yellow]proxmox_ova_power: {escape(warning)}[/yellow]")
-        return PlanResult(
-            success=True,
-            has_changes=plan.has_changes,
-            changes_summary=" | ".join(lines) if plan.has_changes else "No changes",
-            output=json.dumps(plan.counts),
+        return with_fingerprint(
+            PlanResult(
+                success=True,
+                has_changes=plan.has_changes,
+                changes_summary=" | ".join(lines) if plan.has_changes else "No changes",
+                output=json.dumps(plan.counts),
+            ),
+            kwargs.get("plan_key"),
+            lambda: sorted_material(plan.actions),
         )
 
     def apply(

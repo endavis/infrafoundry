@@ -192,8 +192,9 @@ def apply(
         # Without --auto-approve the heading prints first, then the plan runs and prints, and
         # only then is the question asked, so the operator sees the plan before approving
         # (#2080). The orchestrator asks it with the environment lock held, always, also
-        # when nothing was planned. The apply compares with the live state again, so a
-        # change made while the question waits can change what is applied.
+        # when nothing was planned. What was approved is what is applied, or the run stops
+        # (#2083): Terraform applies its saved plan, a direct runner is planned again and
+        # compared just before its provider, and an edit to the configuration stops the run.
         declined = False
         if not auto_approve:
             if package_name:

@@ -329,7 +329,7 @@ opnsense_direct: kea.dhcp4.subnets: 0 to add, 1 to update, 0 to delete, 0 locked
 - Resource names and values come from the YAML and the box, so control characters and bidirectional marks are dropped, a newline becomes a space, text is cut at 200 characters and nothing is read as markup. A name that looks like secret material prints as `<type> #<n>` instead.
 - At most 20 resources per action are listed; the rest are named on one line (`+ and 3 more: a, b, c`), and an update lists at most 20 fields. `--verbose` lifts both caps.
 - A resource of a type that cannot say what changes is listed by name only. The count line, the plan summary and the counts [drift detection](../guides/drift-detection.md#opnsense-and-the-other-direct-api-providers) reads are the same as before.
-- `infra apply` plans first, prints this plan, and only then asks `Do you want to continue?`; the apply compares with the live device again, so a change made outside InfraFoundry while the question waits can change what is applied. `--auto-approve` asks nothing. See [`infra apply`](../usage/cli-reference.md#infra-apply).
+- `infra apply` plans first, prints this plan, and only then asks `Do you want to continue?`; just before the apply of this provider the plan is made again, read-only, and compared with the one you approved. A different plan stops the run before the first write, or asks again when an earlier provider was applied (a changed secret counts, and is never shown). A device change in the moments between that check and the write is not caught, and the types that wait for the firmware update are not covered. `--auto-approve` asks nothing and checks nothing. See [`infra apply`](../usage/cli-reference.md#infra-apply).
 
 ### A router that an update would clear
 

@@ -123,14 +123,20 @@ class TailscaleAuthManager(BaseComponentManager):
             shown = redacted(desired)
             if mint:
                 shown["pre_auth_key"] = MINT_PLACEHOLDER
-            return SingletonDiff(shown or None, warnings=[PLUGIN_MISSING_WARNING])
+            return SingletonDiff(
+                shown or None,
+                warnings=[PLUGIN_MISSING_WARNING],
+                approved_values=desired if shown else None,
+            )
         if mint:
             drift = service.changed_fields(live, desired, False)
             shown = redacted(desired) if drift else {}
             if not running:
                 shown = {**redacted(desired), "pre_auth_key": MINT_PLACEHOLDER}
             return SingletonDiff(
-                shown or None, deltas=[make_delta(key, None, None) for key in drift]
+                shown or None,
+                deltas=[make_delta(key, None, None) for key in drift],
+                approved_values=desired if shown else None,
             )
         warnings: list[str] = []
         if "pre_auth_key" in desired and not update_key and key_unreadable(live):
@@ -140,6 +146,7 @@ class TailscaleAuthManager(BaseComponentManager):
             redacted(desired) if changed else None,
             warnings=warnings or None,
             deltas=[make_delta(key, None, None) for key in changed],
+            approved_values=desired if changed else None,
         )
 
     def apply(

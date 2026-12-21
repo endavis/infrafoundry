@@ -20,10 +20,14 @@ from rich.markup import escape
 from rich.table import Table
 
 from infrafoundry.core import warnings as infra_warnings
+from infrafoundry.core.approved_plan import ApprovedRun
 from infrafoundry.core.config import ConfigManager
 from infrafoundry.core.config.models import EnvironmentConfig, IaCTool
 from infrafoundry.core.config_checkout import ConfigCheckout, require_checkout
-from infrafoundry.core.deployment_executor import is_helper_outcome, primary_outcomes
+from infrafoundry.core.deployment_executor import (
+    is_helper_outcome,
+    planned_delete_names,
+)
 from infrafoundry.core.dhcp_clients import settle_dhcp_clients
 from infrafoundry.core.drift_detector import DriftDetector
 from infrafoundry.core.events import EventAbortedError, EventManager, EventType
@@ -31,10 +35,12 @@ from infrafoundry.core.events.bus import handler_build_abort
 from infrafoundry.core.events.context import EventContext
 from infrafoundry.core.events.run_handler import RunHandler
 from infrafoundry.core.exceptions import (
+    ApplyDeclinedError,
     ConfigValidationError,
     EmptyTerraformStateError,
     InfraFoundryError,
     OrphanedResourceConflictError,
+    PlanChangedError,
     PolicyError,
     ProviderFilterError,
     RollbackError,
@@ -75,6 +81,7 @@ from infrafoundry.core.result_types import PlanResult
 from infrafoundry.core.runner_results import raise_on_runner_failure
 from infrafoundry.core.runners import RunnerRegistry
 from infrafoundry.core.runners.base_runner import SKIPPED_PLAN_SUMMARY, BaseRunner
+from infrafoundry.core.runners.terraform_runner import TerraformRunner
 from infrafoundry.core.secrets.secret_manager import SecretManager
 from infrafoundry.core.ssh_host_keys import has_public_only_pin, rebuild_problems
 from infrafoundry.core.state import DeploymentStatus, ResourceState, StateManager
@@ -938,6 +945,7 @@ class PlanOrchestrator(HookExecutionMixin):
         verbose: bool = False,
         strict: bool = False,
         skip_firmware_update: bool = False,
+        approval: ApprovedRun | None = None,
     ) -> dict[str, Any]:
         """Execute the plan workflow for the requested environment.
 
@@ -957,6 +965,9 @@ class PlanOrchestrator(HookExecutionMixin):
             strict: Fail instead of skipping a transient instance that is offline.
             skip_firmware_update: Forwarded to the runners; a firmware update the YAML asks
                 for is not planned (drift remediation, #2029).
+            approval: The approval of an apply that asks (#2083). Each runner plans with the
+                per-run key (and a file for Terraform), and what its plan returned is kept for
+                the check just before its provider is applied. Without it nothing changes.
         """
         plan_metadata: PlanDeploymentMetadata = {
             "resource_filter": resource_filter,
@@ -1155,6 +1166,15 @@ class PlanOrchestrator(HookExecutionMixin):
                                         else {}
                                     ),
                                     **({"verbose": True} if verbose else {}),
+                                    **(
+                                        approval.plan_options(
+                                            provider_name,
+                                            tool_name,
+                                            saves_plan=isinstance(runner, TerraformRunner),
+                                        )
+                                        if approval is not None
+                                        else {}
+                                    ),
                                 )
                                 provider_results[f"{tool_name}_plan"] = runner_result
 
@@ -1170,6 +1190,8 @@ class PlanOrchestrator(HookExecutionMixin):
                                     phase="plan",
                                     runner_name=tool_name,
                                 )
+                                if approval is not None:
+                                    approval.remember(provider_name, tool_name, runner_result)
 
                                 # Surface the runner's plan to the operator. The
                                 # opnsense_direct runner already prints its own
@@ -1328,11 +1350,7 @@ class PlanOrchestrator(HookExecutionMixin):
             provider_results: The provider's result dict, which receives
                 ``planned_deletes`` (sorted, unique names) when any exist.
         """
-        raw = runner_result.get("planned_deletes") if isinstance(runner_result, dict) else None
-        if not isinstance(raw, list) or not raw:
-            return
-        outcomes = [ResourceOutcome(**d) for d in raw if isinstance(d, dict)]
-        names = {o.resource_name for o in primary_outcomes(provider, resources, outcomes, "delete")}
+        names = planned_delete_names(provider, resources, runner_result)
         names.update(provider_results.get("planned_deletes", ()))
         if names:
             provider_results["planned_deletes"] = sorted(names)
@@ -1460,7 +1478,7 @@ class RollbackOrchestrator:
         self,
         console: Console,
         state_manager: StateManager,
-        run_locked: Callable[[str, int, Callable[[], bool], int, int], dict[str, Any] | None],
+        run_locked: Callable[..., dict[str, Any] | None],
         read_checkout: Callable[[str], ConfigCheckout],
     ) -> None:
         """Initialize the rollback workflow.
@@ -1469,7 +1487,9 @@ class RollbackOrchestrator:
             console: Console for output.
             state_manager: State manager holding the deployments.
             run_locked: Takes the environment lock, plans, calls the approval callback and
-                applies; returns None when the approval was refused.
+                applies; returns None when the approval was refused. It gets
+                ``check_plan=False`` when the rollback asks nobody, so the plan is not held
+                to what was approved (#2083).
             read_checkout: Reads the configuration repository checkout for an environment.
         """
         self.console = console
@@ -1544,7 +1564,17 @@ class RollbackOrchestrator:
             require_checkout(recorded, self._read_checkout(env_name), env_name, deployment_id)
             return True
 
-        results = self._run_locked(env_name, deployment_id, approve, lock_timeout, lock_ttl)
+        # A confirmed rollback gets the guarantee that the plan shown is the plan applied; one
+        # that only passes the saved commit asked nobody, so it is not checked (#2083).
+        unchecked = auto_approve and recorded is not None
+        results = self._run_locked(
+            env_name,
+            deployment_id,
+            approve,
+            lock_timeout,
+            lock_ttl,
+            **({"check_plan": False} if unchecked else {}),
+        )
         if results is None:
             self.console.print("[yellow]Rollback cancelled.[/yellow]")
             return {}
@@ -1621,6 +1651,7 @@ class ApplyOrchestrator(HookExecutionMixin):
         run_handlers: Sequence[RunHandler] = (),
         rollback_from: int | None = None,
         skip_firmware_update: bool = False,
+        approval: ApprovedRun | None = None,
     ) -> dict[str, Any]:
         """Apply infrastructure across providers.
 
@@ -1642,6 +1673,10 @@ class ApplyOrchestrator(HookExecutionMixin):
             rollback_from: Deployment id this apply rolls back to; recorded on the row (#2026).
             skip_firmware_update: Forwarded to the runners; a firmware update the YAML asks
                 for is not started (drift remediation, #2029).
+            approval: The approval of a run in which the operator was asked (#2083). Each
+                provider is checked against the plan that was approved just before it is
+                applied; a hook or handler that ran before the apply marks the run as having
+                changed something, so a difference then asks again instead of stopping.
         """
         apply_metadata: RollbackDeploymentMetadata = {
             "resource_filter": resource_filter,
@@ -1690,7 +1725,7 @@ class ApplyOrchestrator(HookExecutionMixin):
             self.event_manager.raise_on_invalid_handlers()
             self.event_manager.check_resource_handlers(all_resources)
             # after `_load_resources` so package handlers are registered (#1405)
-            self._emit_workflow_event(
+            before_apply_results = self._emit_workflow_event(
                 EventType.BEFORE_APPLY,
                 env_name,
                 {"deployment_id": deployment_id, "auto_approve": auto_approve},
@@ -1698,6 +1733,8 @@ class ApplyOrchestrator(HookExecutionMixin):
                 package_filter=package_filter,
                 provider_filter=provider_filter,
             )
+            if approval is not None and before_apply_results:
+                approval.run_changed = True  # a handler may have prepared a device
             if not add_only and not resource_filter:
                 resources_by_provider = _add_managed_only_providers(
                     resources_by_provider,
@@ -1719,12 +1756,20 @@ class ApplyOrchestrator(HookExecutionMixin):
             filter_set = set(resource_filter) if resource_filter else None
 
             # Execute environment-level before_apply hooks
+            if (
+                approval is not None
+                and env_config
+                and getattr(env_config.hooks, "before_apply", None)
+            ):
+                approval.run_changed = True
             self._execute_env_hooks(env_name, "before_apply", env_config)
 
             # Execute resource-level before_apply hooks
             for resources in resources_by_provider.values():
                 for resource in resources:
                     if not filter_set or resource.name in filter_set:
+                        if approval is not None and getattr(resource.hooks, "before_apply", None):
+                            approval.run_changed = True
                         self._execute_resource_hooks(
                             env_name, "before_apply", resource, resource.provider
                         )
@@ -1732,9 +1777,15 @@ class ApplyOrchestrator(HookExecutionMixin):
             # The tailnet device of an instance this apply deletes or replaces goes just before
             # its provider is applied, so an earlier failure leaves it, and before the
             # replacement joins under the same hostname (#1771, #2053).
-            doomed_names = planned_deletes or {}
+            doomed_names: Mapping[str, Collection[str]] = (
+                approval.planned_deletes if approval is not None else (planned_deletes or {})
+            )
+            if approval is not None and planned_deletes:
+                for provider_id, names in planned_deletes.items():
+                    approval.planned_deletes.setdefault(provider_id, set()).update(names)
             tailnet_kwargs: dict[str, Any] = {}
-            if any(doomed_names.values()):
+            # With an approval a later provider can gain a replacement, so the hook stays.
+            if approval is not None or any(doomed_names.values()):
 
                 def _before_provider(provider_id: str, resources: list[ResourceConfig]) -> None:
                     doomed = [r for r in resources if r.name in doomed_names.get(provider_id, ())]
@@ -1742,6 +1793,8 @@ class ApplyOrchestrator(HookExecutionMixin):
                         _remove_tailnet_devices(self.console, doomed, env_config)
 
                 tailnet_kwargs["before_provider"] = _before_provider
+            if approval is not None:
+                tailnet_kwargs["approval"] = approval
 
             if parallel and len(resources_by_provider) > 1:
                 results = self._apply_parallel(
@@ -1819,7 +1872,8 @@ class ApplyOrchestrator(HookExecutionMixin):
                 package_filter=package_filter,
                 provider_filter=provider_filter,
             )
-            if not isinstance(exc, ProviderFilterError):  # the CLI renders that one cleanly
+            # the CLI renders these cleanly
+            if not isinstance(exc, ProviderFilterError | PlanChangedError | ApplyDeclinedError):
                 self.console.print(traceback.format_exc(), style="dim red")
             raise
         finally:
