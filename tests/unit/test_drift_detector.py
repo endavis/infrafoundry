@@ -409,7 +409,31 @@ class TestDirectRunnerDrift:
 
         assert _StubTerraformRunner.calls == ["proxmox"]
 
-    def test_opnsense_keeps_terraform_path(self) -> None:
+    def test_opnsense_is_planned_through_its_direct_runner(self, tmp_path: Any) -> None:
+        """OPNsense reads drift through the API, not through its Terraform scaffold (#2029)."""
+        from infrafoundry.core.runners import OPNsenseDirectRunner
+        from infrafoundry.providers.opnsense import OPNsenseProvider
+
+        provider = OPNsenseProvider(tmp_path, tmp_path / "generated")
+        detector, _ = _direct_detector(provider, "opnsense")
+        plan = {
+            "success": True,
+            "has_changes": True,
+            "changes_summary": "1 to add",
+            "output": '{"create": 1, "update": 0, "delete": 0}',
+        }
+
+        with patch.object(OPNsenseDirectRunner, "plan", return_value=plan) as direct_plan:
+            results = detector.detect("lab")
+
+        assert _StubTerraformRunner.calls == []
+        assert direct_plan.call_args.kwargs["add_only"] is True
+        assert direct_plan.call_args.kwargs["read_only"] is True
+        assert results["opnsense"]["has_changes"] is True
+        assert results["opnsense"]["to_add"] == 1
+
+    def test_provider_class_without_direct_hook_keeps_terraform(self) -> None:
+        """A provider whose class has no ``generate_opnsense_direct`` stays on Terraform."""
         provider = SimpleNamespace(
             name="opnsense",
             generate_opnsense_direct=lambda r: None,

@@ -37,6 +37,7 @@ InfraFoundry drift detection supports runners that implement the `DriftDetectabl
 
 - ✅ **Terraform** - Full drift detection support via plan output parsing
 - ✅ **Pulumi** - Drift detection via preview/refresh operations
+- ✅ **Direct-API providers** - MikroTik, OPNsense and others compare the declared resources with the device through its API (see [below](#opnsense-and-the-other-direct-api-providers))
 - ❌ **Ansible** - Not supported (Ansible is idempotent but doesn't track state)
 - ❌ **PyInfra** - Not supported
 
@@ -101,6 +102,20 @@ parsed, the plan failed, the provider is not registered) is listed as `not check
 never prints "No drift detected" for it and exits with code 1, also when drift was found
 elsewhere. An offline transient instance (`skipped`) is listed as `offline, not checked` and does
 not change the exit code.
+
+### OPNsense and the other direct-API providers
+
+A provider managed by a direct runner (OPNsense, MikroTik and others) is not planned through Terraform. `infra drift detect` runs the runner's plan add-only and counts its changes ([ADR-0014](../decisions/0014-opnsense-direct-api-apply-mechanism.md), [ADR-0026](../decisions/0026-mikrotik-routeros-is-managed-natively-over-the-rest-api-by-a-direct-runner.md)). For OPNsense (#2029):
+
+- **Reported:** a declared object that is missing on the firewall (`To Add`) or that differs from the YAML (`To Change`).
+- **Not reported:** a live object the YAML does not declare, including a managed object whose YAML entry was removed. The check is add-only, so it never counts deletes; `infra plan` and `infra apply` show and remove those.
+- **Read-only:** the check only reads. It creates nothing on the firewall, writes no state and fires no hooks. With `system.firmware` `update: true` it reads the cached firmware status instead of starting a firmware check, so a pending update appears only once the firewall has checked for updates.
+- **Not checked:** a firewall that cannot be reached, or a plan that fails for any component (for example a pending management address change that needs `--connect-address`), is reported as `not checked` with the reason and the command exits with code 1. It is never reported as no drift.
+- **Several firewalls:** every firewall of the environment (`opnsense`, `opnsense@fw-b`, ADR-0024) is checked and listed under its own provider id; one that cannot be reached does not hide the others.
+- **Always reported while set:** `update_password: true` on `hasync.settings` and `update_pre_auth_key: true` on `tailscale.auth` always count as a change, so the resource is reported on every check. Remove the flag once the value is written. `system.firmware` with `update: true` is reported while an update is pending, and `tailscale.auth` with `mint` while the node is not running.
+- **Known gaps:** a Kea subnet field removed from YAML never converges and is reported on every check until #2048 is fixed. The interface assignment `enabled` flag (#2042) and firewall rule categories (#2043) are not compared, so a difference in them is not reported.
+
+`infra drift remediate` applies only the providers with drift, add-only, and its `--max-add`, `--max-change` and `--max-changes` limits count the adds and updates of all drifted firewalls together.
 
 ### Drift Types
 
@@ -212,7 +227,7 @@ drift-check:
 **Cause:** Provider's runner doesn't implement the `DriftDetectable` protocol
 
 **Solutions:**
-1. Only Terraform and Pulumi runners support drift detection
+1. Only Terraform, Pulumi and the direct-API runners (MikroTik, OPNsense and others) support drift detection
 2. For Ansible/PyInfra, use manual comparison or state tracking
 3. Consider implementing drift detection for custom runners
 

@@ -34,7 +34,7 @@ Plugins are read from ``core/firmware/info`` and settings from
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, ClassVar
 
 from infrafoundry.core.exceptions import APIError
 from infrafoundry.core.provider import ResourceConfig
@@ -50,6 +50,9 @@ logger = logging.getLogger(__name__)
 class SystemFirmwareManager(BaseComponentManager):
     """Manager for OPNsense system-firmware singleton operations."""
 
+    #: ``plan`` accepts ``read_only``; the runner passes it on a drift run (#2029).
+    READ_ONLY_PLAN: ClassVar[bool] = True
+
     def plan(
         self,
         env_name: str,
@@ -57,6 +60,7 @@ class SystemFirmwareManager(BaseComponentManager):
         *,
         add_only: bool = False,
         provider_name: str = "opnsense",
+        read_only: bool = False,
     ) -> SingletonDiff:
         """Compute the install-missing list + settings diff.
 
@@ -81,6 +85,9 @@ class SystemFirmwareManager(BaseComponentManager):
                 ``ResourceConfig``.
             add_only: No-op for firmware (we never delete plugins).
             provider_name: Provider identifier.
+            read_only: If True (drift runs, #2029), with ``update: true`` the
+                cached ``core/firmware/status`` is read instead of starting a
+                firmware check job, so a pending update shows only once a check ran.
 
         Returns:
             ``SingletonDiff``.
@@ -92,7 +99,7 @@ class SystemFirmwareManager(BaseComponentManager):
         pending: PendingUpdate | None = None
         update_enabled, _ = service.desired_update(resources[0])
         if update_enabled:
-            status = service.check_for_updates()
+            status = service.cached_update_status() if read_only else service.check_for_updates()
             problem = service.status_problem(status)
             if problem is not None:
                 warnings.append(f"system.firmware: cannot plan a firmware update: {problem}")

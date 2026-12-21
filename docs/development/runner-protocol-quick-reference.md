@@ -42,7 +42,7 @@ it to dispatch a provider that has managed rows but no YAML resources (#1260).
 | **AnsibleRunner** | ✅ | ✅ | ❌ | ❌ | ❌ |
 | **PyInfraRunner** | ✅ | ✅ | ❌ | ❌ | ❌ |
 | **PulumiRunner** | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **OPNsenseDirectRunner** | ✅ | ✅ | ✅ | ✅ | ❌ |
+| **OPNsenseDirectRunner** | ✅ | ✅ | ✅ | ✅ | ✅ |
 
 ## Common Usage Patterns
 
