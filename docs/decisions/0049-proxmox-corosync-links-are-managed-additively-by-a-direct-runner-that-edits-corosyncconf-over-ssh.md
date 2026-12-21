@@ -24,7 +24,7 @@ Add a `corosync` resource to the Proxmox provider, managed by a direct runner (`
 
 - Plan reads the API. Apply edits `corosync.conf` on one node over SSH with strict host key checking against the operator's known_hosts ([ADR-0033](0033-package-ssh-connections-check-host-keys-against-the-operators-known-hosts.md)).
 - Additive only: links and node addresses are added, never removed or re-addressed. Anything else is a refusal.
-- Gates: the cluster must be quorate and every new address must be on one of the node's interfaces. The remote script checks the file's sha256, writes a backup (`corosync.conf.infrafoundry-bak`) and swaps the file in.
+- Gates: the cluster must be quorate and every new address must be on one of the node's interfaces. The remote script checks the file's sha256, writes a backup (`corosync.conf.infrafoundry-bak`), checks the sha256 of the new text it received (a cut-short SSH input must not become the cluster's configuration) and swaps the file in.
 - Apply then polls until the cluster is quorate, the API shows the addresses and `corosync-cfgtool -s` reports every link up on every node.
 - No automatic rollback and no corosync restart: a second rewrite during a partial reload is riskier than stopping with the backup path. Destroy never removes a link.
 
