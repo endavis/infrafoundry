@@ -243,6 +243,19 @@ Use cron or systemd timers to run periodic checks:
 2. Use `--auto-approve` flag if not configured
 3. Verify thresholds are not set to 0
 
+### Issue: A provider could not be checked
+
+**Symptoms:**
+- Reason: "Drift check failed for: <providers> - not auto-applying"
+- The command exits with code 1
+
+**Cause:** Remediation never applies while a provider's drift is unknown, because that provider
+may have changes the thresholds did not count. Offline transient instances do not block it.
+
+**Solutions:**
+1. Fix the failed check (see the reason in `foundry infra drift detect --env <env>`) and rerun
+2. When remediation does apply, it applies only the providers that drifted, not the whole environment
+
 ### Issue: Changes exceed threshold
 
 **Symptoms:**

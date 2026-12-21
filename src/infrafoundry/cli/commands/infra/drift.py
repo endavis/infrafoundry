@@ -1,5 +1,6 @@
 """Detect infrastructure drift and remediation commands."""
 
+import sys
 from typing import Any
 
 import click
@@ -8,6 +9,7 @@ from rich.table import Table
 from infrafoundry.core.config.models import DriftRemediationConfig
 from infrafoundry.core.drift_remediation import DriftRemediator
 from infrafoundry.core.orchestrator import Orchestrator
+from infrafoundry.core.result_types import drift_check_failed
 
 from ...decorators import with_orchestrator
 from ...utils import console, raise_cli_error
@@ -58,10 +60,16 @@ def drift_detect(
 
     total_drift = False
     not_checked = 0
+    failed: list[str] = []
     for provider_name, drift_info in results.items():
         if drift_info.get("skipped"):
             not_checked += 1
             console.warning(f"{provider_name}: offline, not checked")
+            continue
+        if drift_check_failed(drift_info):
+            not_checked += 1
+            failed.append(provider_name)
+            console.warning(f"{provider_name}: not checked - {drift_info.get('summary', '')}")
             continue
         if drift_info.get("has_changes"):
             total_drift = True
@@ -81,14 +89,26 @@ def drift_detect(
 
             console.warning(f"Summary: {drift_info['summary']}")
 
-    if not total_drift:
-        if not_checked:
-            console.success(f"No drift detected in what was checked ({not_checked} not checked)")
-        else:
-            console.success("No drift detected - infrastructure matches configuration")
-    else:
+    if total_drift:
         console.warning("Drift detected!")
         console.status("Run 'infra plan' to see detailed changes, or 'infra apply' to reconcile.")
+    elif failed:
+        console.warning(
+            f"Drift check incomplete: {len(failed)} provider(s) could not be checked "
+            f"({', '.join(failed)})"
+        )
+    elif not_checked:
+        console.success(f"No drift detected in what was checked ({not_checked} not checked)")
+    else:
+        console.success("No drift detected - infrastructure matches configuration")
+
+    if failed:
+        if total_drift:
+            console.warning(
+                f"Drift check incomplete: {len(failed)} provider(s) could not be checked "
+                f"({', '.join(failed)})"
+            )
+        sys.exit(1)
 
 
 @drift.command("remediate")
@@ -208,7 +228,16 @@ def drift_remediate(
         # Display results
         console.print("\n[cyan]Results:[/cyan]")
 
+        not_checked = results.get("providers_not_checked", [])
+        if not_checked:
+            console.warning(
+                f"Drift check failed for {len(not_checked)} provider(s): {', '.join(not_checked)}"
+            )
+
         if not results["drift_detected"]:
+            if not_checked:
+                console.warning("Drift check incomplete - nothing was remediated")
+                sys.exit(1)
             console.success("✓ No drift detected - infrastructure matches configuration")
             return
 
@@ -224,7 +253,12 @@ def drift_remediate(
         # Show remediation decision
         console.print(f"\n[cyan]Remediation Decision:[/cyan] {results['reason']}")
 
-        if results["auto_applied"]:
+        if not_checked:
+            console.warning(
+                "Drift check incomplete - not remediating. Fix the failed checks and rerun."
+            )
+            sys.exit(1)
+        elif results["auto_applied"]:
             console.success("✓ Drift automatically remediated!")
             console.print("\n[cyan]Remediation completed successfully[/cyan]")
         elif remediation_config.dry_run:

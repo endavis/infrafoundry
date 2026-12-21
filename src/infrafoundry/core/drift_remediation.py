@@ -12,6 +12,7 @@ from infrafoundry.core.config.models import DriftRemediationConfig
 from infrafoundry.core.drift_detector import DriftDetector
 from infrafoundry.core.events import EventManager, EventType
 from infrafoundry.core.exceptions import InfraFoundryError
+from infrafoundry.core.result_types import drift_check_failed
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +127,8 @@ class DriftRemediator:
                 - drift_detected: bool
                 - auto_applied: bool
                 - providers_with_drift: list[str]
+                - providers_not_checked: list[str] (providers whose check failed; any
+                  entry blocks the auto-apply)
                 - remediation_results: dict[str, Any] (if applied)
                 - reason: str (why auto-apply was/wasn't done)
                 - timestamp: str
@@ -134,6 +137,7 @@ class DriftRemediator:
             "drift_detected": False,
             "auto_applied": False,
             "providers_with_drift": [],
+            "providers_not_checked": [],
             "remediation_results": {},
             "reason": "",
             "timestamp": datetime.now().isoformat(),
@@ -159,6 +163,9 @@ class DriftRemediator:
             }
 
             providers_with_drift = []
+            providers_not_checked = [
+                name for name, info in drift_results.items() if drift_check_failed(info)
+            ]
             for provider_name, drift_info in drift_results.items():
                 if drift_info.get("has_changes"):
                     providers_with_drift.append(provider_name)
@@ -169,6 +176,7 @@ class DriftRemediator:
 
             results["drift_detected"] = total_drift_info["has_changes"]
             results["providers_with_drift"] = providers_with_drift
+            results["providers_not_checked"] = providers_not_checked
             results["drift_info"] = total_drift_info
 
             # Notify on drift detection
@@ -185,6 +193,13 @@ class DriftRemediator:
 
             # Determine if we should auto-apply
             should_apply, reason = self.should_auto_apply(total_drift_info, config)
+            if providers_not_checked:
+                # An unchecked provider may have drift the thresholds never counted.
+                should_apply = False
+                reason = (
+                    "Drift check failed for: "
+                    f"{', '.join(providers_not_checked)} - not auto-applying"
+                )
             results["reason"] = reason
 
             if should_apply:
@@ -199,7 +214,11 @@ class DriftRemediator:
                     },
                 )
 
-                apply_results = apply_fn(env_name=env_name, auto_approve=True)
+                apply_results = apply_fn(
+                    env_name=env_name,
+                    auto_approve=True,
+                    provider_filter=providers_with_drift,
+                )
                 results["auto_applied"] = True
                 results["remediation_results"] = apply_results
 

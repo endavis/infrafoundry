@@ -15,7 +15,7 @@ from infrafoundry.core.exceptions import (
 from infrafoundry.core.managed_set import build_managed_resources
 from infrafoundry.core.protocols import DriftDetectable, Plannable
 from infrafoundry.core.provider import ProviderBase
-from infrafoundry.core.result_types import DriftInfo
+from infrafoundry.core.result_types import DriftInfo, drift_check_failed
 from infrafoundry.core.runners import BaseRunner, RunnerRegistry
 from infrafoundry.core.state import StateManager
 from infrafoundry.core.transient import provider_offline_reason
@@ -83,7 +83,7 @@ class DriftDetector(BaseManager):
                         "to_destroy": int,
                         "summary": str,
                         "raw_output": str,
-                        "parsed": False,  # only when the plan output was unparsable
+                        "parsed": False,  # the check failed or the plan output was unparsable
                         "skipped": True,  # only for an offline transient instance (#1753)
                     }
                 }
@@ -138,6 +138,16 @@ class DriftDetector(BaseManager):
 
             for provider_name, _resources in resources_by_provider.items():
                 if provider_name not in self.providers:
+                    self._log_warning(f"{provider_name} is not registered, not checked")
+                    results[provider_name] = DriftInfo(
+                        has_changes=False,
+                        to_add=0,
+                        to_change=0,
+                        to_destroy=0,
+                        summary="provider not registered, not checked",
+                        raw_output="",
+                        parsed=False,
+                    )
                     continue
 
                 provider = self.providers[provider_name]
@@ -178,6 +188,15 @@ class DriftDetector(BaseManager):
                     )
                     continue
                 if drift_info is None:
+                    results[provider_name] = DriftInfo(
+                        has_changes=False,
+                        to_add=0,
+                        to_change=0,
+                        to_destroy=0,
+                        summary="runner cannot detect drift, not checked",
+                        raw_output="",
+                        parsed=False,
+                    )
                     continue
 
                 if drift_info["has_changes"]:
@@ -203,6 +222,9 @@ class DriftDetector(BaseManager):
                 env_name,
                 {
                     "drift_detected": drift_detected,
+                    "not_checked": [
+                        name for name, info in results.items() if drift_check_failed(info)
+                    ],
                     "results": results,
                 },
             )

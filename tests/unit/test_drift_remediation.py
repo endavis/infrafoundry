@@ -313,7 +313,72 @@ class TestRemediate:
         assert result["auto_applied"] is True
         assert result["providers_with_drift"] == ["proxmox"]
         assert "within thresholds" in result["reason"].lower()
-        mock_apply.assert_called_once_with(env_name="dev", auto_approve=True)
+        mock_apply.assert_called_once_with(
+            env_name="dev", auto_approve=True, provider_filter=["proxmox"]
+        )
+
+    def test_applies_only_the_providers_that_drifted(
+        self, remediator: DriftRemediator, mock_drift_detector: MagicMock
+    ) -> None:
+        """The apply is scoped to the drifted providers, not the whole environment (#2011)."""
+        mock_drift_detector.detect.return_value = {
+            "openwrt@spare": {"has_changes": True, "to_add": 1, "to_change": 0, "to_destroy": 0},
+            "kea": {"has_changes": False, "to_add": 0, "to_change": 0, "to_destroy": 0},
+            "skipped-one": {"has_changes": False, "parsed": False, "skipped": True},
+        }
+        config = DriftRemediationConfig(enabled=True, auto_apply_threshold=5)
+        mock_apply = Mock(return_value={})
+
+        result = remediator.remediate("dev", config, mock_apply)
+
+        assert result["auto_applied"] is True
+        assert result["providers_not_checked"] == []
+        mock_apply.assert_called_once_with(
+            env_name="dev", auto_approve=True, provider_filter=["openwrt@spare"]
+        )
+
+    def test_failed_check_blocks_the_auto_apply(
+        self, remediator: DriftRemediator, mock_drift_detector: MagicMock, temp_history_dir: Path
+    ) -> None:
+        """One drifted and one unchecked provider: nothing is applied (#2011)."""
+        mock_drift_detector.detect.return_value = {
+            "proxmox": {"has_changes": True, "to_add": 1, "to_change": 0, "to_destroy": 0},
+            "opnsense": {
+                "has_changes": False,
+                "to_add": 0,
+                "to_change": 0,
+                "to_destroy": 0,
+                "parsed": False,
+                "summary": "Drift check failed: plan failed",
+            },
+        }
+        config = DriftRemediationConfig(enabled=True, auto_apply_threshold=5)
+        mock_apply = Mock()
+
+        result = remediator.remediate("dev", config, mock_apply)
+
+        assert result["drift_detected"] is True
+        assert result["auto_applied"] is False
+        assert result["providers_with_drift"] == ["proxmox"]
+        assert result["providers_not_checked"] == ["opnsense"]
+        assert "opnsense" in result["reason"]
+        mock_apply.assert_not_called()
+        assert list(temp_history_dir.glob("remediation_dev_*.yaml"))
+
+    def test_failed_check_without_drift_is_reported(
+        self, remediator: DriftRemediator, mock_drift_detector: MagicMock
+    ) -> None:
+        """A failed check with no drift elsewhere is not "No drift detected" (#2011)."""
+        mock_drift_detector.detect.return_value = {
+            "opnsense": {"has_changes": False, "parsed": False, "summary": "not registered"},
+        }
+        config = DriftRemediationConfig(enabled=True, auto_apply_threshold=5)
+
+        result = remediator.remediate("dev", config, Mock())
+
+        assert result["drift_detected"] is False
+        assert result["providers_not_checked"] == ["opnsense"]
+        assert "opnsense" in result["reason"]
 
     def test_drift_multiple_providers(
         self, remediator: DriftRemediator, mock_drift_detector: MagicMock

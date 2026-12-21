@@ -897,3 +897,66 @@ class TestTransientDriftWithDeviceFilter:
         assert list(results) == ["openwrt"]
         assert "skipped" not in results["openwrt"]
         probe.assert_not_called()
+
+
+@pytest.mark.unit
+class TestFailedChecksAreNotNoDrift:
+    """A provider that could not be checked is recorded, never dropped (#2011)."""
+
+    def test_unregistered_provider_is_recorded_as_not_checked(self, tmp_path: Any) -> None:
+        registered = _EnvProvider("proxmox", tmp_path)
+        detector, _ = _multi_detector({"proxmox": registered})
+        cast(MagicMock, detector.config_manager).get_all_resources_all_providers.return_value = [
+            SimpleNamespace(provider="proxmox"),
+            SimpleNamespace(provider="ghost"),
+        ]
+
+        results = detector.detect("lab")
+
+        assert results["ghost"]["has_changes"] is False
+        assert results["ghost"]["parsed"] is False
+        assert results["ghost"]["to_add"] == 0
+        assert "not registered" in results["ghost"]["summary"]
+        assert "skipped" not in results["ghost"]
+
+    def test_completed_event_lists_the_providers_not_checked(self, tmp_path: Any) -> None:
+        bad = _EnvProvider("proxmox", tmp_path)
+        good = _EnvProvider("other", tmp_path)
+        detector, events = _multi_detector({"proxmox": bad, "other": good})
+        _DirRecordingRunner.fail_for = {"proxmox"}
+
+        detector.detect("lab")
+
+        completed = [
+            c
+            for c in events.emit_event.call_args_list
+            if c.args[0] == EventType.DRIFT_CHECK_COMPLETED
+        ]
+        payload = completed[-1].args[2]
+        assert payload["not_checked"] == ["proxmox"]
+        assert payload["drift_detected"] is False
+        assert set(payload["results"]) == {"proxmox", "other"}
+
+    def test_runner_that_cannot_detect_drift_is_not_checked(self, tmp_path: Any) -> None:
+        provider = _EnvProvider("proxmox", tmp_path)
+        detector, events = _multi_detector({"proxmox": provider})
+
+        with patch.object(DriftDetector, "_detect_provider", return_value=None):
+            results = detector.detect("lab")
+
+        assert results["proxmox"]["parsed"] is False
+        assert "not checked" in results["proxmox"]["summary"]
+        completed = [
+            c
+            for c in events.emit_event.call_args_list
+            if c.args[0] == EventType.DRIFT_CHECK_COMPLETED
+        ]
+        assert completed[-1].args[2]["not_checked"] == ["proxmox"]
+
+    def test_offline_skipped_is_not_a_failed_check(self) -> None:
+        from infrafoundry.core.result_types import drift_check_failed
+
+        assert drift_check_failed({"has_changes": False, "parsed": False}) is True
+        assert drift_check_failed({"has_changes": False, "parsed": False, "skipped": True}) is False
+        assert drift_check_failed({"has_changes": False}) is False
+        assert drift_check_failed({"has_changes": True, "parsed": False}) is False

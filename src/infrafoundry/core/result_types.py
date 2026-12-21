@@ -6,6 +6,7 @@ mypy type checking while maintaining backward compatibility with existing
 dict-based code.
 """
 
+from collections.abc import Mapping
 from typing import Any, NotRequired, TypedDict
 
 from infrafoundry.core.managed_set import ReleasedResource
@@ -181,6 +182,22 @@ class DriftInfo(TypedDict):
 
     ``has_changes`` is then ``False`` only because nothing was checked.
     """
+
+
+def drift_check_failed(info: Mapping[str, Any]) -> bool:
+    """Return whether a drift result means the check failed, not that nothing drifted.
+
+    A failed check (an exception, an unparsable plan, an unregistered provider) is
+    ``parsed`` False with ``has_changes`` False. An offline transient instance
+    (``skipped``) is not a failure: it was deliberately not checked (#1753).
+
+    Args:
+        info: One provider's drift result.
+
+    Returns:
+        ``True`` when the provider could not be checked and was not skipped on purpose.
+    """
+    return info.get("parsed") is False and not info.get("skipped") and not info.get("has_changes")
 
 
 class ResourceIds(TypedDict):
