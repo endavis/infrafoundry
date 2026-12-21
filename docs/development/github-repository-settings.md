@@ -245,9 +245,9 @@ unknown is read from the log of a run.
 
 - **CI** uses a matrix strategy with Python versions from
   `.github/python-versions.json`; only the oldest and newest versions are tested on
-  every PR (Linux for both, plus Windows on the newest). Adding the `full-matrix` label to a PR triggers the dedicated
+  every PR (Linux only, [ADR-0001](../decisions/0001-linux-only-ci-testing.md)). Adding the `full-matrix` label to a PR triggers the dedicated
   `CI (full matrix)` workflow, which calls `ci.yml` with
-  `full_matrix: true` and `all_os: true` to test every supported version on every OS.
+  `full_matrix: true` and `all_os: true` to test every supported version on Linux.
 - **Merge Gate** requires the `ready-to-merge` label on a PR before the
   `require-label` status check passes. This is a manual gate added by a reviewer.
 - **Release** publishes to TestPyPI first, then PyPI, then creates a GitHub
