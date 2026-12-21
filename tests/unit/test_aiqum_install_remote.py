@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from functools import partial
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -190,10 +191,10 @@ def test_matching_files_are_installed(env: Env) -> None:
 def test_repository_packages_come_over_https(env: Env) -> None:
     env.run()
 
-    curls = [c for c in env.calls() if c.startswith("curl ")]
-    assert any("https://dl.fedoraproject.org/" in c for c in curls)
-    assert any("https://repo.mysql.com/" in c for c in curls)
-    assert not any("http://repo.mysql.com" in c for c in curls)
+    words = [w for c in env.calls() if c.startswith("curl ") for w in c.split()]
+    urls = [urlsplit(w) for w in words if "://" in w]
+    remote = {(u.scheme, u.hostname) for u in urls if u.hostname != "127.0.0.1"}
+    assert remote == {("https", "dl.fedoraproject.org"), ("https", "repo.mysql.com")}
 
 
 def test_http_error_stops_before_install(env: Env) -> None:
