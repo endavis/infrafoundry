@@ -23,6 +23,7 @@ from infrafoundry.providers.opnsense.services import (
     unbound_host_override,
     vlan,
 )
+from infrafoundry.providers.opnsense.services.base import raise_on_failed_write
 from infrafoundry.providers.opnsense.services.kea_dhcp import KeaDHCPService
 
 _DETAIL = "rejected-by-model-validation"
@@ -141,3 +142,36 @@ def test_saved_write_does_not_raise(call: Call) -> None:
     client = MagicMock()
     client.request.return_value = {"result": "saved", "status": "ok"}
     call(client)
+
+
+_RECONFIGURE_CASES = {k: v for k, v in _CASES.items() if k.endswith(".reconfigure")}
+
+
+@pytest.mark.parametrize("call", list(_RECONFIGURE_CASES.values()), ids=list(_RECONFIGURE_CASES))
+def test_reconfigure_status_failed_raises_api_error(call: Call) -> None:
+    client = MagicMock()
+    client.request.return_value = {"status": "failed"}
+    with pytest.raises(APIError, match="status failed"):
+        call(client)
+
+
+def test_reconfigure_cases_cover_six_services_and_kea() -> None:
+    assert len(_RECONFIGURE_CASES) == 7
+
+
+def test_helper_raises_on_result_failed() -> None:
+    with pytest.raises(APIError, match=_DETAIL):
+        raise_on_failed_write(dict(_FAILED), "do thing")
+
+
+def test_helper_raises_on_status_failed() -> None:
+    with pytest.raises(APIError, match="rejected do thing: status failed"):
+        raise_on_failed_write({"status": "failed"}, "do thing")
+
+
+@pytest.mark.parametrize(
+    "response",
+    [{"result": "saved"}, {"status": "ok"}, {"status": "running"}, {}, [], None, "failed", 3],
+)
+def test_helper_passes_other_responses_through(response: Any) -> None:
+    assert raise_on_failed_write(response, "do thing") is response

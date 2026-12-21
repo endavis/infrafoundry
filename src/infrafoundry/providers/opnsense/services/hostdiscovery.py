@@ -135,12 +135,6 @@ class HostDiscoveryService(BaseService):
             endpoints.HOSTDISCOVERY_RECONFIGURE.path(),
         )
         raise_on_failed_write(response, "reconfigure host discovery")
-        if isinstance(response, dict) and response.get("status") == "failed":
-            raise APIError(
-                "OPNsense rejected reconfigure host discovery: status failed",
-                response=str(response),
-                provider="opnsense",
-            )
         return response
 
     def live_general(self, response: Any) -> dict[str, Any]:
