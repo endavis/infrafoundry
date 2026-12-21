@@ -119,11 +119,11 @@ DEFAULT_ALERT_EVENT_TYPES = [
 
 
 def make_ssl_context() -> ssl.SSLContext:
-    """Build a permissive SSL context for AIQUM's self-signed FEW certificate.
+    """Build a context that does not validate the peer certificate.
 
-    The freshly deployed AIQUM appliance ships with a self-signed cert that
-    cannot be validated. FEW automation by definition runs before the operator
-    has had a chance to install a trusted cert, so we disable verification.
+    Used only where the caller pins the certificate itself afterwards (the ONTAP DNS
+    pre-check compares the presented certificate with ``ontap_cert_fingerprint`` before it
+    sends anything). The AIQUM connection uses :func:`make_pinned_context` instead.
 
     Returns:
         An ``ssl.SSLContext`` that does not validate the peer certificate.
@@ -131,6 +131,40 @@ def make_ssl_context() -> ssl.SSLContext:
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
+    return ctx
+
+
+def make_pinned_context(pem_file: str) -> ssl.SSLContext:
+    """Build a context that trusts exactly the certificate in ``pem_file``.
+
+    The PEM is the certificate the AIQUM VM serves, read over the pinned SSH channel. The
+    certificate is self-signed and carries the short host name while the script may connect
+    by address, so the host name is not compared; the chain check against that single
+    certificate stays on, so any other certificate fails the handshake.
+
+    Args:
+        pem_file: Path to a PEM file holding exactly one certificate.
+
+    Returns:
+        A verifying ``ssl.SSLContext`` (TLS 1.2 or newer) with that certificate as its only
+        trust anchor.
+
+    Raises:
+        ValueError: If the file does not hold exactly one certificate.
+        OSError: If the file cannot be read.
+    """
+    with open(pem_file, encoding="ascii") as fh:
+        pem = fh.read()
+    count = pem.count("-----BEGIN CERTIFICATE-----")
+    if count != 1:
+        raise ValueError(f"{pem_file} holds {count} certificates, expected exactly one")
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_REQUIRED
+    # Trust the certificate itself, also when it is not self-signed.
+    ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+    ctx.load_verify_locations(cadata=pem)
     return ctx
 
 
@@ -159,7 +193,7 @@ class AIQUMClient:
             base_url: AIQUM base URL, no trailing slash.
             user: Basic auth username.
             password: Basic auth password.
-            ssl_context: SSL context (usually from :func:`make_ssl_context`).
+            ssl_context: SSL context (from :func:`make_pinned_context`).
             timeout: Per-request timeout in seconds.
         """
         self.base_url = base_url.rstrip("/")
@@ -724,7 +758,20 @@ def main() -> int:
     print("=== AIQUM Initial Setup (First Experience Wizard) ===")
     print(f"  Target: {base_url}")
 
-    client = AIQUMClient(base_url, user, DEFAULT_PASSWORD, make_ssl_context())
+    pem_file = os.environ.get("AIQUM_CA_PEM_FILE", "")
+    if not pem_file:
+        print(
+            "  ERROR: AIQUM_CA_PEM_FILE is not set: the setup needs the certificate read from "
+            "the VM, and does not connect without verifying it"
+        )
+        return 1
+    try:
+        ssl_context = make_pinned_context(pem_file)
+    except (OSError, ValueError, ssl.SSLError) as exc:
+        print(f"  ERROR: cannot use the AIQUM certificate from {pem_file}: {exc}")
+        return 1
+
+    client = AIQUMClient(base_url, user, DEFAULT_PASSWORD, ssl_context)
 
     # Determine current password
     code, _ = client.get(

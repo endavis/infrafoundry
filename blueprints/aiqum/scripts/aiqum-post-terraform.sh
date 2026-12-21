@@ -109,6 +109,27 @@ case "${CERT_EXPORT}" in
         ;;
 esac
 
+# The checksums and the URL are passed on the remote command line: check their form here, before
+# the long install, so a bad value stops the run early and cannot break the quoting.
+AIQUM_URL_BASE_ARG="${aiqum_url_base:-}"
+for sha_var in aiqum_rpm_sha256 aiqum_pre_install_check_sha256 aiqum_install7zip_sha256; do
+    if ! [[ "${!sha_var:-}" =~ ^[0-9a-fA-F]{64}$ ]]; then
+        echo "ERROR: ${sha_var} must be a 64-character hex SHA-256 (see the aiqum blueprint README)" >&2
+        exit 1
+    fi
+done
+if [ -n "${AIQUM_URL_BASE_ARG}" ] && ! [[ "${AIQUM_URL_BASE_ARG}" =~ ^https?://[A-Za-z0-9._~:/@%+-]+$ ]]; then
+    echo "ERROR: aiqum_url_base must be an http(s) URL without spaces or quotes" >&2
+    exit 1
+fi
+case "${aiqum_continue_on_pre_install_failure:-false}" in
+    true | True | false | False) ;;
+    *)
+        echo "ERROR: aiqum_continue_on_pre_install_failure must be true or false" >&2
+        exit 1
+        ;;
+esac
+
 if ! ssh-add -l >/dev/null 2>&1; then
     rc=$?
     if [ $rc -eq 1 ]; then
@@ -190,7 +211,7 @@ remote_upload "${REMOTE_SCRIPT}" "${ip_address}" "/tmp/aiqum-install-remote.sh"
 
 # Step 2: Run the install script on the VM
 echo "  Running install script on VM (downloading 1.9GB RPM + installing)..."
-remote_cmd_long "${ip_address}" "chmod +x /tmp/aiqum-install-remote.sh && AIQUM_URL_BASE='${aiqum_url_base}' bash /tmp/aiqum-install-remote.sh"
+remote_cmd_long "${ip_address}" "chmod +x /tmp/aiqum-install-remote.sh && AIQUM_URL_BASE='${AIQUM_URL_BASE_ARG}' AIQUM_RPM_SHA256='${aiqum_rpm_sha256}' AIQUM_PRE_INSTALL_CHECK_SHA256='${aiqum_pre_install_check_sha256}' AIQUM_INSTALL7ZIP_SHA256='${aiqum_install7zip_sha256}' AIQUM_CONTINUE_ON_PRE_INSTALL_FAILURE='${aiqum_continue_on_pre_install_failure:-false}' bash /tmp/aiqum-install-remote.sh"
 
 echo "  AIQUM RPM installed successfully"
 
@@ -259,18 +280,21 @@ echo "  AIQUM web UI is back"
 # the pinned SSH channel (the helper is piped over stdin: the jumphost remote_cmd wraps the
 # command in single quotes, so it must hold none), then compared with the one served over
 # the network and written atomically.
+# The same certificate is the only one the setup wizard (Phase 5) trusts, so it is always read,
+# whether or not it is exported.
+echo ""
+log "--- Phase 4b: Reading the HTTPS certificate ---"
+CERT_PEM=$(mktemp)
+CERT_ERR=$(mktemp)
+if ! remote_cmd "${ip_address}" "python3 - served-cert 127.0.0.1 443" \
+    <"${SCRIPT_DIR}/aiqum-cert-export.py" >"$CERT_PEM" 2>"$CERT_ERR"; then
+    if host_key_error "$CERT_ERR"; then fail_host_key "$CERT_ERR"; fi
+    echo "ERROR: cannot read the HTTPS certificate on ${vm_name} (${ip_address}):" >&2
+    sed 's/^/    /' "$CERT_ERR" >&2
+    exit 1
+fi
 if [ -n "${CERT_EXPORT}" ]; then
-    echo ""
-    log "--- Phase 4b: Exporting HTTPS certificate ---"
-    CERT_PEM=$(mktemp)
-    CERT_ERR=$(mktemp)
-    if ! remote_cmd "${ip_address}" "python3 - served-cert 127.0.0.1 443" \
-        <"${SCRIPT_DIR}/aiqum-cert-export.py" >"$CERT_PEM" 2>"$CERT_ERR"; then
-        if host_key_error "$CERT_ERR"; then fail_host_key "$CERT_ERR"; fi
-        echo "ERROR: cannot read the HTTPS certificate on ${vm_name} (${ip_address}):" >&2
-        sed 's/^/    /' "$CERT_ERR" >&2
-        exit 1
-    fi
+    echo "  Exporting HTTPS certificate"
     python3 "${SCRIPT_DIR}/aiqum-cert-export.py" export \
         --pem-file "$CERT_PEM" --host "${ip_address}" --out "${CERT_EXPORT}"
 fi
@@ -278,7 +302,7 @@ fi
 # --- Phase 5: Run initial setup wizard (FEW) ---
 echo ""
 log "--- Phase 5: Running initial setup wizard ---"
-python3 "${SCRIPT_DIR}/aiqum-initial-setup.py"
+AIQUM_CA_PEM_FILE="$CERT_PEM" python3 "${SCRIPT_DIR}/aiqum-initial-setup.py"
 
 echo ""
 log "=== AIQUM Setup Complete ==="

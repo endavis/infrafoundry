@@ -26,7 +26,12 @@ variables:
   # --- AIQUM ---
   aiqum_admin_password: "CHANGE_ME"
   aiqum_admin_email: "admin@example.com"
-  aiqum_url_base: "http://your-web-server/applications/aiqum"
+  aiqum_url_base: "https://your-web-server/applications/aiqum"
+  # SHA-256 of the three files at aiqum_url_base: sha256sum <file>
+  aiqum_rpm_sha256: "0000000000000000000000000000000000000000000000000000000000000000"  # CHANGE_ME
+  aiqum_pre_install_check_sha256: "0000000000000000000000000000000000000000000000000000000000000000"  # CHANGE_ME
+  aiqum_install7zip_sha256: "0000000000000000000000000000000000000000000000000000000000000000"  # CHANGE_ME
+  # aiqum_continue_on_pre_install_failure: true  # install even when pre_install_check.sh fails
 
   # --- SSH jumphost (for remote VM access during install) ---
   jumphost: "ansible@ansible.example.com"

@@ -52,7 +52,10 @@ infra apply --env <env> --package aiqum
 | `dhcp_subnet` | OPNsense Kea subnet reference | `opt1-servers` |
 | `aiqum_admin_password` | AIQUM admin password (replaces default `admin`) | (secret) |
 | `aiqum_admin_email` | Admin email for notifications | `admin@example.com` |
-| `aiqum_url_base` | Base URL hosting the AIQUM RPM | `http://web/aiqum` |
+| `aiqum_url_base` | Base URL hosting the AIQUM RPM and the two helper scripts; `https` preferred, `http` is allowed because the checksums below cover the content | `https://web.example.com/aiqum` |
+| `aiqum_rpm_sha256` | SHA-256 of `netapp-um-9.18-el9.x86_64.rpm` | (64 hex characters) |
+| `aiqum_pre_install_check_sha256` | SHA-256 of `pre_install_check.sh` | (64 hex characters) |
+| `aiqum_install7zip_sha256` | SHA-256 of `install7zip.sh` | (64 hex characters) |
 | `jumphost` | SSH jumphost for VM access during install | `ansible@host` |
 | `smtp_server` | SMTP relay server | `smtp.example.com` |
 | `smtp_user` | SMTP auth username | `aiqum` |
@@ -73,6 +76,7 @@ infra apply --env <env> --package aiqum
 | `bridge` | `vmbr0` | Network bridge |
 | `vlan_tag` | `10` | VLAN tag for the VM NIC. Empty: untagged, e.g. on an SDN vnet |
 | `mac_address` | `""` | VM MAC (empty = Proxmox auto-assigns) |
+| `aiqum_continue_on_pre_install_failure` | `false` | `true`: a failed `pre_install_check.sh` is reported and the installation goes on; `false`: it stops (see [Verified downloads](#verified-downloads)) |
 | `aiqum_admin_user` | `umadmin` | AIQUM admin username |
 | `aiqum_cert_export` | `""` | Path to write the PEM of the HTTPS certificate AIQUM serves, relative to the config repo root (`envs/<env>/certs/aiqum-https.pem`); an absolute or `~` path must lie under the config repo. Empty: no export (see [Keeping AIQUM in step with ontap-cluster](#keeping-aiqum-in-step-with-ontap-cluster)) |
 | `smtp_port` | `587` | SMTP port |
@@ -82,6 +86,37 @@ infra apply --env <env> --package aiqum
 | `dns_domain` | `""` | Domain for the override; required when `publish_dns` is true |
 | `cloud_init_snippets_storage` | `""` | Proxmox storage for the cloud-init snippet file; empty: provider default |
 | `extra_tags` | `[]` | Additional Proxmox tags to append |
+
+## Verified downloads
+
+The checksum variables are required: a package that used this blueprint before must add the
+three of them. Get each value from the files you host at `aiqum_url_base`:
+
+```bash
+sha256sum netapp-um-9.18-el9.x86_64.rpm pre_install_check.sh install7zip.sh
+```
+
+On the VM, `aiqum-install-remote.sh` downloads with `curl -f`, to a temporary name
+(`<file>.part`), and renames the file only after its SHA-256 matches. Nothing is run or
+installed before that.
+
+- An HTTP error, a partial file or a file that does not match deletes the temporary file and
+  fetches it once more; after the second failure the install stops with a message naming the file.
+- A complete, matching RPM left in `/tmp/aiqum-install/` by an earlier run is used again; one
+  that does not match is deleted and fetched again.
+- The EPEL and MySQL repository packages are fetched over `https` (`curl -f`, renamed after
+  success). No checksum is published for them in a form the script checks, and none is made up.
+  `yum` does not check the signature of a local RPM file unless `localpkg_gpgcheck` is enabled
+  on the VM, so for these two files the protection is the `https` connection.
+- A failed `pre_install_check.sh` stops the installation. Set
+  `aiqum_continue_on_pre_install_failure: true` to install anyway; the failure is still printed.
+
+The setup wizard (`aiqum-initial-setup.py`) connects to AIQUM only after checking the
+certificate it serves. After Phase 4 regenerated the certificates, the post-terraform script
+reads that certificate on the VM over the pinned SSH channel and hands it to the wizard, which
+trusts exactly that certificate. The certificate is self-signed and named after the short host
+name while the wizard may connect by address, so the host name is not compared; any other
+certificate fails the connection. There is no fallback to an unverified connection.
 
 ## Publishing DNS
 
@@ -159,7 +194,9 @@ and [ADR-0032](../../docs/decisions/0032-blueprint-vms-get-pre-generated-ssh-hos
 ## Prerequisites
 
 - The `rocky9-template` blueprint applied (provides VM ID `901` to clone from)
-- AIQUM RPM and install scripts hosted at `${aiqum_url_base}/`:
+- AIQUM RPM and install scripts hosted at `${aiqum_url_base}/`, with their SHA-256 values in
+  `aiqum_rpm_sha256`, `aiqum_pre_install_check_sha256` and `aiqum_install7zip_sha256`
+  (see [Verified downloads](#verified-downloads)):
   - `netapp-um-9.18-el9.x86_64.rpm` (~1.9 GB)
   - `pre_install_check.sh`
   - `install7zip.sh`
@@ -185,16 +222,16 @@ infra apply --package aiqum
             +-- Phase 1: Wait for VM SSH (via ansible jumphost)
             +-- Phase 2: Upload and run aiqum-install-remote.sh on VM
             |    +-- Install wget, unzip
-            |    +-- Configure EPEL + MySQL 8.4 repos
-            |    +-- Install 7-Zip
+            |    +-- Configure EPEL + MySQL 8.4 repos (https)
+            |    +-- Install 7-Zip (checksum-verified install7zip.sh)
             |    +-- Configure firewall (all AIQUM ports)
-            |    +-- Download AIQUM RPM from aiqum_url_base (~1.9GB)
-            |    +-- Run pre_install_check.sh
+            |    +-- Download AIQUM RPM from aiqum_url_base (~1.9GB), verify its SHA-256
+            |    +-- Run pre_install_check.sh (a failure stops, unless told to continue)
             |    +-- Install AIQUM RPM + 225 dependencies
             +-- Phase 3: Wait for AIQUM web UI
             +-- Phase 4: Regenerate certificates (FQDN-based)
-            +-- Phase 4b: Export the HTTPS certificate (only if aiqum_cert_export is set)
-            +-- Phase 5: Run aiqum-initial-setup.py (FEW wizard)
+            +-- Phase 4b: Read the HTTPS certificate over SSH; export it if aiqum_cert_export is set
+            +-- Phase 5: Run aiqum-initial-setup.py (FEW wizard), trusting that certificate
                  +-- Step 1: Configure email + SMTP
                  +-- Step 2: Enable AutoSupport
                  +-- Step 3: Change admin password

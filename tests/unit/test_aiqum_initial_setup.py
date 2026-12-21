@@ -54,6 +54,7 @@ AIQUMClient = aiqum_setup.AIQUMClient
 create_alert = aiqum_setup.create_alert
 load_config = aiqum_setup.load_config
 make_ssl_context = aiqum_setup.make_ssl_context
+make_pinned_context = aiqum_setup.make_pinned_context
 send_test_email = aiqum_setup.send_test_email
 DEFAULT_ALERT_SEVERITIES = aiqum_setup.DEFAULT_ALERT_SEVERITIES
 DEFAULT_ALERT_EVENT_TYPES = aiqum_setup.DEFAULT_ALERT_EVENT_TYPES
@@ -63,6 +64,13 @@ DEFAULT_ALERT_EVENT_TYPES = aiqum_setup.DEFAULT_ALERT_EVENT_TYPES
 # Fixtures and helpers
 # ---------------------------------------------------------------------------
 BASE_URL = "https://198.51.100.50"
+
+
+@pytest.fixture(autouse=True)
+def _pinned_certificate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give ``main()`` a certificate file and a stand-in context (the client is mocked)."""
+    monkeypatch.setenv("AIQUM_CA_PEM_FILE", "/nonexistent/aiqum.pem")
+    monkeypatch.setattr(aiqum_setup, "make_pinned_context", lambda _pem: MagicMock())
 
 
 def _make_client() -> Any:
@@ -1051,3 +1059,153 @@ class TestStdlibOnly:
                 if root not in stdlib:
                     offenders.append(node.module)
         assert offenders == [], f"Non-stdlib imports found: {offenders}"
+
+
+# ---------------------------------------------------------------------------
+# Certificate verification of the AIQUM connection
+# ---------------------------------------------------------------------------
+def _gen_named_cert(directory: Path, name: str) -> tuple[Path, Path]:
+    """Generate a self-signed certificate whose CN is not the address it is served on."""
+    cert, key = directory / f"{name}.pem", directory / f"{name}.key"
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "1",
+            "-subj",
+            f"/CN={name}",
+            "-keyout",
+            str(key),
+            "-out",
+            str(cert),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    return cert, key
+
+
+@pytest.fixture
+def served_certs(tmp_path: Path) -> Iterator[tuple[Path, int, Path]]:
+    """A local HTTPS server on 127.0.0.1; yields ``(its cert, port, another cert)``."""
+    if shutil.which("openssl") is None:
+        pytest.skip("openssl CLI not available to generate test certificates")
+    cert, key = _gen_named_cert(tmp_path, "aiqum-short-name")
+    other, _ = _gen_named_cert(tmp_path, "other-name")
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            body = b"{}"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.load_cert_chain(str(cert), str(key))
+    server.socket = ctx.wrap_socket(server.socket, server_side=True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield cert, int(server.server_address[1]), other
+    server.shutdown()
+    server.server_close()
+
+
+class TestPinnedContext:
+    """The AIQUM connection trusts exactly the certificate read from the VM."""
+
+    def test_context_requires_verification(self, served_certs: tuple[Path, int, Path]) -> None:
+        cert, _port, _other = served_certs
+        ctx = make_pinned_context(str(cert))
+        assert ctx.verify_mode == ssl.CERT_REQUIRED
+        assert ctx.minimum_version >= ssl.TLSVersion.TLSv1_2
+
+    def test_the_served_certificate_is_accepted_when_connecting_by_address(
+        self, served_certs: tuple[Path, int, Path]
+    ) -> None:
+        cert, port, _other = served_certs
+        client = AIQUMClient(
+            f"https://127.0.0.1:{port}", "umadmin", "secret", make_pinned_context(str(cert))
+        )
+
+        code, _body = client.get("/api/management-server/admin/options")
+
+        assert code == 200
+
+    def test_another_certificate_is_refused(self, served_certs: tuple[Path, int, Path]) -> None:
+        _cert, port, other = served_certs
+        client = AIQUMClient(
+            f"https://127.0.0.1:{port}", "umadmin", "secret", make_pinned_context(str(other))
+        )
+
+        with pytest.raises((URLError, ssl.SSLError, OSError)):
+            client.get("/api/management-server/admin/options")
+
+    def test_the_unverified_context_is_not_used_for_the_connection(self) -> None:
+        text = SCRIPT_PATH.read_text()
+        main_src = text.split("def main()", 1)[1]
+        assert "make_ssl_context" not in main_src
+
+    @pytest.mark.parametrize("content", ["", "no certificate here\n"])
+    def test_a_file_without_a_certificate_is_rejected(self, tmp_path: Path, content: str) -> None:
+        pem = tmp_path / "empty.pem"
+        pem.write_text(content)
+        with pytest.raises(ValueError, match="expected exactly one"):
+            make_pinned_context(str(pem))
+
+    def test_two_certificates_are_rejected(self, served_certs: tuple[Path, int, Path]) -> None:
+        cert, _port, other = served_certs
+        both = cert.parent / "both.pem"
+        both.write_text(cert.read_text() + other.read_text())
+        with pytest.raises(ValueError, match="expected exactly one"):
+            make_pinned_context(str(both))
+
+
+class TestMainRequiresTheCertificate:
+    """``main()`` never falls back to an unverified connection."""
+
+    @patch("aiqum_initial_setup.AIQUMClient")
+    @patch("aiqum_initial_setup.load_config")
+    def test_missing_variable_stops_before_any_request(
+        self,
+        mock_load_config: MagicMock,
+        mock_client_cls: MagicMock,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        monkeypatch.delenv("AIQUM_CA_PEM_FILE")
+        mock_load_config.return_value = _make_config("")
+
+        assert aiqum_setup.main() == 1
+
+        mock_client_cls.assert_not_called()
+        assert "AIQUM_CA_PEM_FILE" in capsys.readouterr().out
+
+    @patch("aiqum_initial_setup.AIQUMClient")
+    @patch("aiqum_initial_setup.load_config")
+    def test_unusable_file_stops_before_any_request(
+        self,
+        mock_load_config: MagicMock,
+        mock_client_cls: MagicMock,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        monkeypatch.setattr(aiqum_setup, "make_pinned_context", make_pinned_context)
+        monkeypatch.setenv("AIQUM_CA_PEM_FILE", str(tmp_path / "missing.pem"))
+        mock_load_config.return_value = _make_config("")
+
+        assert aiqum_setup.main() == 1
+
+        mock_client_cls.assert_not_called()
+        assert "cannot use the AIQUM certificate" in capsys.readouterr().out
