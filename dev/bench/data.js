@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797863728691,
+  "lastUpdate": 1797864177999,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -14292,6 +14292,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000014661656635337994",
             "extra": "mean: 100.28773803482248 usec\nrounds: 10677"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6276284cfc7fc967a99acbfb0a5235a6fc55fb5b",
+          "message": "feat: add state prune-history to limit the history kept in the state database (merges PR #2078, addresses #2049)\n\nThe state database only grows: resource rows, deployments, events, audit\nentries and health results are appended and never removed, so every query\nslows down with each apply and scheduled health check. `state prune` only\nremoves a whole environment or provider.\n\n`foundry state prune-history --keep-days <n> [--env <name>] [--dry-run]`\ndeletes old rows that nothing reads, in one transaction and in batches of\nids, after a backup that must succeed. It always keeps the newest row of\neach resource and what the managed set, reconcile and `infra deployed`\nread, deployments that hold a lock, run or back one of the newest rollback\npoints, the newest on_create and reload ledger rows, and the newest health\nresult per target. The audit trail is kept unless `--include-audit` is\ngiven; its entries have per-entry checksums, so removing old ones keeps\n`state audit verify` valid. It holds the lock of\nevery affected environment while it backs up and deletes, and refuses while\nanother run holds one. `--vacuum` shrinks a SQLite file afterwards. `infra rollback to` of\na pruned id now says so.\n\nAddresses #2049\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T14:41:43Z",
+          "tree_id": "4ec5a60e2bf72d6159c1e2da5e31f06b3a75a957",
+          "url": "https://github.com/endavis/infrafoundry/commit/6276284cfc7fc967a99acbfb0a5235a6fc55fb5b"
+        },
+        "date": 1797864176737,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 44.748849854619,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0002644878836486416",
+            "extra": "mean: 22.34694306666698 msec\nrounds: 45"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6209.808713716361,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000009886209880502002",
+            "extra": "mean: 161.03555618245989 usec\nrounds: 6559"
           }
         ]
       }
