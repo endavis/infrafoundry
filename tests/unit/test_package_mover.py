@@ -95,6 +95,35 @@ def _create_resource_file(pkg_dir: Path, filename: str, resources: list[dict[str
     (pkg_dir / filename).write_text(yaml.dump(data))
 
 
+def _local_setup(
+    config_dir: Path,
+    generated_dir: Path,
+    source_names: list[str],
+    target_names: list[str] | None,
+    *,
+    vms: list[str] | None = None,
+) -> tuple[PackageMover, FakeStateRunner, Path, Path, Path]:
+    """Build a package plus local source (and optional target) states and a fake runner."""
+    pkg = _create_package(
+        config_dir / "envs", "prod", "my-cluster", provider_subdir="proxmox", resources=["vm.yaml"]
+    )
+    _create_resource_file(pkg, "vm.yaml", [{"name": n} for n in vms or ["web-01"]])
+    (config_dir / "envs" / "staging").mkdir(parents=True)
+    source_tf = generated_dir / "prod" / "terraform" / "proxmox"
+    source_tf.mkdir(parents=True)
+    (source_tf / "terraform.tfstate").write_text(state_doc(source_names))
+    target_tf = generated_dir / "staging" / "terraform" / "proxmox"
+    if target_names is not None:
+        target_tf.mkdir(parents=True)
+        (target_tf / "terraform.tfstate").write_text(state_doc(target_names, lineage="lineage-b"))
+    fake = FakeStateRunner({})
+    fake.runner.state_list.return_value = [f"terraform_data.{n}" for n in source_names]
+    mover = PackageMover(
+        config_dir=config_dir, generated_dir=generated_dir, terraform_runner=fake.runner
+    )
+    return mover, fake, pkg, source_tf, target_tf
+
+
 class TestFindPackage:
     """Tests for PackageMover.find_package."""
 
@@ -358,107 +387,47 @@ class TestExecute:
         ).read_text()
         assert manifest_text.count("provider:") == 1
 
-    def test_copies_state_file(
-        self,
-        mover: PackageMover,
-        config_dir: Path,
-        generated_dir: Path,
-        mock_terraform_runner: MagicMock,
+    def test_moves_only_the_package_addresses_without_target_state(
+        self, config_dir: Path, generated_dir: Path
     ) -> None:
-        """execute() copies state file when target has none."""
-        pkg = _create_package(
-            config_dir / "envs",
-            "prod",
-            "my-cluster",
-            provider_subdir="proxmox",
-            resources=["vm.yaml"],
+        """With no target state, only the package's address reaches the new target file."""
+        mover, fake, _, source_tf, target_tf = _local_setup(
+            config_dir, generated_dir, ["web_01", "db_01"], None
         )
-        _create_resource_file(pkg, "vm.yaml", [{"name": "web-01"}])
-        (config_dir / "envs" / "staging").mkdir(parents=True)
-
-        source_tf = generated_dir / "prod" / "terraform" / "proxmox"
-        source_tf.mkdir(parents=True)
-        (source_tf / "terraform.tfstate").write_text('{"version": 4}')
-        (source_tf / "terraform.tfstate.backup").write_text('{"version": 3}')
-
-        mock_terraform_runner.state_list.return_value = ["proxmox_virtual_environment_vm.web_01"]
-        mock_terraform_runner.state_rm.return_value = True
 
         mover.execute("prod", "my-cluster", "staging")
 
-        target_tf = generated_dir / "staging" / "terraform" / "proxmox"
-        assert (target_tf / "terraform.tfstate").exists()
-        assert (target_tf / "terraform.tfstate.backup").exists()
+        assert resource_names((target_tf / "terraform.tfstate").read_text()) == ["web_01"]
+        assert resource_names((source_tf / "terraform.tfstate").read_text()) == ["db_01"]
+        fake.runner.state_rm.assert_not_called()
 
-    def test_skips_state_copy_when_target_has_state(
-        self,
-        mover: PackageMover,
-        config_dir: Path,
-        generated_dir: Path,
-        mock_terraform_runner: MagicMock,
+    def test_target_state_keeps_its_resources_and_gains_the_package(
+        self, config_dir: Path, generated_dir: Path
     ) -> None:
-        """execute() skips state copy when target already has terraform.tfstate."""
-        pkg = _create_package(
-            config_dir / "envs",
-            "prod",
-            "my-cluster",
-            provider_subdir="proxmox",
-            resources=["vm.yaml"],
+        """A target that has its own state keeps its resources and gains the package's."""
+        mover, _, _, source_tf, target_tf = _local_setup(
+            config_dir, generated_dir, ["web_01", "db_01"], ["other"]
         )
-        _create_resource_file(pkg, "vm.yaml", [{"name": "web-01"}])
-        (config_dir / "envs" / "staging").mkdir(parents=True)
-
-        source_tf = generated_dir / "prod" / "terraform" / "proxmox"
-        source_tf.mkdir(parents=True)
-        (source_tf / "terraform.tfstate").write_text('{"version": 4}')
-
-        target_tf = generated_dir / "staging" / "terraform" / "proxmox"
-        target_tf.mkdir(parents=True)
-        (target_tf / "terraform.tfstate").write_text('{"version": 99}')
-
-        mock_terraform_runner.state_list.return_value = ["proxmox_virtual_environment_vm.web_01"]
-        mock_terraform_runner.state_rm.return_value = True
 
         mover.execute("prod", "my-cluster", "staging")
 
-        # Target state should be unchanged
-        assert (target_tf / "terraform.tfstate").read_text() == '{"version": 99}'
-
-    def test_calls_state_rm_for_resources(
-        self,
-        mover: PackageMover,
-        config_dir: Path,
-        generated_dir: Path,
-        mock_terraform_runner: MagicMock,
-    ) -> None:
-        """execute() calls terraform state rm for each matched resource address."""
-        pkg = _create_package(
-            config_dir / "envs",
-            "prod",
-            "my-cluster",
-            provider_subdir="proxmox",
-            resources=["vm.yaml"],
-        )
-        _create_resource_file(pkg, "vm.yaml", [{"name": "web-01"}, {"name": "db-01"}])
-        (config_dir / "envs" / "staging").mkdir(parents=True)
-
-        source_tf = generated_dir / "prod" / "terraform" / "proxmox"
-        source_tf.mkdir(parents=True)
-        (source_tf / "terraform.tfstate").write_text("{}")
-
-        mock_terraform_runner.state_list.return_value = [
-            "proxmox_virtual_environment_vm.web_01",
-            "proxmox_virtual_environment_vm.db_01",
+        assert resource_names((target_tf / "terraform.tfstate").read_text()) == [
+            "other",
+            "web_01",
         ]
-        mock_terraform_runner.state_rm.return_value = True
+        assert resource_names((source_tf / "terraform.tfstate").read_text()) == ["db_01"]
+
+    def test_moves_each_matched_address(self, config_dir: Path, generated_dir: Path) -> None:
+        """execute() runs terraform state mv for each matched resource address."""
+        mover, fake, _, _, _ = _local_setup(
+            config_dir, generated_dir, ["web_01", "db_01"], None, vms=["web-01", "db-01"]
+        )
 
         mover.execute("prod", "my-cluster", "staging")
 
-        assert mock_terraform_runner.state_rm.call_count == 2
-        calls = [c.args for c in mock_terraform_runner.state_rm.call_args_list]
-        addresses = [c[1] for c in calls]
-        assert "proxmox_virtual_environment_vm.web_01" in addresses
-        assert "proxmox_virtual_environment_vm.db_01" in addresses
+        moved = [c.args[2] for c in fake.runner.state_mv_files.call_args_list]
+        assert moved == [["terraform_data.web_01", "terraform_data.db_01"]]
+        fake.runner.state_rm.assert_not_called()
 
     def test_removes_source_directory(
         self, mover: PackageMover, config_dir: Path, mock_terraform_runner: MagicMock
@@ -514,7 +483,6 @@ class TestExecute:
         result = mover.execute("prod", "my-cluster", "staging")
 
         assert result["state_addresses"] == {}
-        assert result["state_rm_results"] == []
         assert (config_dir / "envs" / "staging" / "my-cluster" / "infrafoundry.yml").exists()
 
     def test_remote_backed_with_matches_moves_state(
@@ -654,7 +622,7 @@ class TestExecute:
         config_dir: Path,
         generated_dir: Path,
     ) -> None:
-        """One provider moves remotely, the other still copies local state and rm's."""
+        """One provider moves remotely, the other between local files."""
         pkg = _create_package(
             config_dir / "envs", "prod", "web-01", provider_subdir="proxmox", resources=["vm.yaml"]
         )
@@ -664,7 +632,7 @@ class TestExecute:
         remote_tgt = generated_dir / "staging" / "terraform" / "proxmox"
         local_src = generated_dir / "prod" / "terraform" / "opnsense"
         local_src.mkdir(parents=True)
-        (local_src / "terraform.tfstate").write_text("{}")
+        (local_src / "terraform.tfstate").write_text(state_doc(["web_01", "keep_me"]))
         _make_remote(remote_src, initialised=True)
         _make_remote(remote_tgt, initialised=True)
         fake = FakeStateRunner(
@@ -678,10 +646,11 @@ class TestExecute:
         result = mover.execute("prod", "web-01", "staging")
 
         assert sorted(result["state_addresses"]) == ["opnsense", "proxmox"]
-        assert result["state_move_count"] == 1
-        assert result["state_rm_count"] == 1
-        fake.runner.state_rm.assert_called_once_with(local_src, "terraform_data.web_01")
-        assert (generated_dir / "staging" / "terraform" / "opnsense" / "terraform.tfstate").exists()
+        assert result["state_move_count"] == 2
+        fake.runner.state_rm.assert_not_called()
+        local_tgt = generated_dir / "staging" / "terraform" / "opnsense" / "terraform.tfstate"
+        assert resource_names(local_tgt.read_text()) == ["web_01"]
+        assert resource_names((local_src / "terraform.tfstate").read_text()) == ["keep_me"]
 
     def test_uninitialised_remote_backed_refused(
         self,
@@ -825,37 +794,60 @@ class TestExecuteRollback:
         # Target should be cleaned up
         assert not (config_dir / "envs" / "staging" / "my-cluster").exists()
 
-    def test_rollback_on_terraform_state_rm_failure(
-        self,
-        mover: PackageMover,
-        config_dir: Path,
-        generated_dir: Path,
-        mock_terraform_runner: MagicMock,
+    def test_rollback_on_terraform_state_mv_failure(
+        self, config_dir: Path, generated_dir: Path
     ) -> None:
-        """On terraform state_rm failure (exception), config copy is undone."""
-        pkg = _create_package(
-            config_dir / "envs",
-            "prod",
-            "my-cluster",
-            provider_subdir="proxmox",
-            resources=["vm.yaml"],
+        """When terraform state mv fails, config and both states are left as they were."""
+        mover, fake, pkg, source_tf, target_tf = _local_setup(
+            config_dir, generated_dir, ["web_01", "db_01"], ["other"]
         )
-        _create_resource_file(pkg, "vm.yaml", [{"name": "web-01"}])
-        (config_dir / "envs" / "staging").mkdir(parents=True)
+        fake.runner.state_mv_files.side_effect = RuntimeError("state mv exploded")
+        source_before = (source_tf / "terraform.tfstate").read_bytes()
+        target_before = (target_tf / "terraform.tfstate").read_bytes()
 
-        source_tf = generated_dir / "prod" / "terraform" / "proxmox"
-        source_tf.mkdir(parents=True)
-        (source_tf / "terraform.tfstate").write_text('{"version": 4}')
-
-        mock_terraform_runner.state_list.return_value = ["proxmox_virtual_environment_vm.web_01"]
-        mock_terraform_runner.state_rm.side_effect = RuntimeError("state rm exploded")
-
-        with pytest.raises(RuntimeError, match="state rm exploded"):
+        with pytest.raises(RuntimeError, match="state mv exploded"):
             mover.execute("prod", "my-cluster", "staging")
 
-        # Source directory should be preserved
         assert pkg.exists()
-        # Target directory should be cleaned up
+        assert not (config_dir / "envs" / "staging" / "my-cluster").exists()
+        assert (source_tf / "terraform.tfstate").read_bytes() == source_before
+        assert (target_tf / "terraform.tfstate").read_bytes() == target_before
+
+    def test_rollback_after_state_move_restores_both_states(
+        self, config_dir: Path, generated_dir: Path
+    ) -> None:
+        """A failure after the states were written puts both back byte for byte."""
+        mover, _, pkg, source_tf, target_tf = _local_setup(
+            config_dir, generated_dir, ["web_01", "db_01"], ["other"]
+        )
+        source_before = (source_tf / "terraform.tfstate").read_bytes()
+        target_before = (target_tf / "terraform.tfstate").read_bytes()
+
+        with (
+            patch.object(mover, "_update_state_db", side_effect=RuntimeError("DB connection lost")),
+            pytest.raises(RuntimeError, match="DB connection lost"),
+        ):
+            mover.execute("prod", "my-cluster", "staging")
+
+        assert (source_tf / "terraform.tfstate").read_bytes() == source_before
+        assert (target_tf / "terraform.tfstate").read_bytes() == target_before
+        assert not (source_tf / "terraform.tfstate.backup").exists()
+        assert not (target_tf / "terraform.tfstate.backup").exists()
+        assert pkg.exists()
+
+    def test_address_in_target_stops_before_any_change(
+        self, config_dir: Path, generated_dir: Path
+    ) -> None:
+        """An address the target holds raises a clear error and changes nothing."""
+        mover, fake, pkg, _, _ = _local_setup(
+            config_dir, generated_dir, ["web_01", "db_01"], ["web_01"]
+        )
+
+        with pytest.raises(ConfigurationError, match=r"terraform_data\.web_01.*already exists"):
+            mover.execute("prod", "my-cluster", "staging")
+
+        fake.runner.state_mv_files.assert_not_called()
+        assert pkg.exists()
         assert not (config_dir / "envs" / "staging" / "my-cluster").exists()
 
     def test_rollback_error_raises_package_move_rollback_error(
