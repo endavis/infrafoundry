@@ -22,8 +22,8 @@ from infrafoundry.core.jumphost_preflight import deployment_state
 from infrafoundry.core.orchestrator import Orchestrator
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.provider_instances import declared_instances, instance_provider_id
-from infrafoundry.core.secrets import SecretManager
 from infrafoundry.core.secrets.age_key_manager import create_sops_config
+from infrafoundry.core.secrets.rotation import SecretsRotator
 
 from ...decorators import with_orchestrator
 from ...utils import console, raise_cli_error
@@ -176,29 +176,30 @@ def secrets_decrypt(file: str) -> None:
 @click.option(
     "--generate-new-key",
     is_flag=True,
-    help="Generate a new age key automatically",
+    help="Generate a new age key under ~/.infrafoundry/age-keys (outside the config repo)",
 )
 @click.option(
     "--files",
     multiple=True,
     help=(
-        "Specific file patterns to rotate (e.g., 'secrets.yaml'). Can be specified multiple times."
+        "Only rotate SOPS files matching this glob, relative to the environment directory "
+        "(e.g., 'secrets.yaml' or 'packages/*/secrets.yaml'). Can be given multiple times."
     ),
 )
 @click.option(
     "--no-verify",
     is_flag=True,
-    help="Skip verification after re-encryption (not recommended)",
+    help="Skip the decrypt checks after re-encryption (recipient checks still run)",
 )
 @click.option(
     "--no-backup",
     is_flag=True,
-    help="Don't keep backup after successful rotation (not recommended)",
+    help="Delete the backup of the old files after a successful rotation",
 )
 @click.option(
     "--dry-run",
     is_flag=True,
-    help="Show what would be rotated without actually rotating",
+    help="Show what would be rotated without changing or creating anything",
 )
 @click.pass_context
 def secrets_rotate(
@@ -211,40 +212,44 @@ def secrets_rotate(
     no_backup: bool,
     dry_run: bool,
 ) -> None:
-    """Rotate secrets with a new age encryption key.
+    """Rotate an environment's SOPS files to a new age key.
 
-    Re-encrypts all secrets (or specific files) with a new age key. This is useful
-    when rotating encryption keys for security compliance or after key compromise.
+    Every SOPS-encrypted file under envs/<env> (packages included, any format) is
+    re-encrypted with `sops rotate`, which also creates a new data key. The old key is
+    envs/<env>/age.key, else the file SOPS_AGE_KEY_FILE names. In the governing .sops.yaml
+    rule only the old recipient is replaced by the new one; other recipients, rules and
+    comments stay. Plain files are left alone.
 
-    The rotation process:
-    1. Creates a backup of all encrypted files
-    2. Generates a new age key (or uses provided key)
-    3. Decrypts all secrets with the old key
-    4. Updates .sops.yaml with the new public key
-    5. Re-encrypts all secrets with the new key
-    6. Verifies decryption works with new key
-    7. Keeps backup (unless --no-backup specified)
+    If that rule also governs files outside the environment, those are rotated too and
+    listed. The command never commits.
 
-    On failure, automatically rolls back to the backup.
+    The rotation:
+    1. Plans (nothing is created or changed if a check refuses).
+    2. Re-encrypts each file to a temporary copy and checks it: the new key decrypts it to
+       the same content, the old key no longer does.
+    3. Backs up the old files, then swaps the new ones and .sops.yaml in.
+    4. Verifies the result.
+
+    On any failure every file and .sops.yaml is restored byte for byte. The old key file
+    is never deleted or overwritten.
 
     Examples:
 
-        # Generate new key and rotate all secrets for dev environment
+        # Generate a new key and rotate every SOPS file of the dev environment
         infra secrets rotate --env dev --generate-new-key
 
         # Rotate with an existing new key file
         infra secrets rotate --env prod --new-key-file /path/to/new_age.key
 
         # Rotate specific files only
-        infra secrets rotate --env dev --generate-new-key --files proxmox.yaml --files opnsense.yaml
+        infra secrets rotate --env dev --generate-new-key --files secrets.yaml
 
-        # Dry run to see what would be rotated
+        # Show the plan only
         infra secrets rotate --env dev --generate-new-key --dry-run
 
-    IMPORTANT: After rotation, you must:
-    1. Update SOPS_AGE_KEY_FILE to point to the new key
-    2. Securely delete or archive the old key
-    3. Distribute the new key to team members (if applicable)
+    After a rotation, make the new key the one the environment uses, review and commit the
+    changes, and distribute the new key. Old git history is still readable with the old
+    key, so after a compromise the secrets themselves must also be changed.
     """
     try:
         if not generate_new_key and not new_key_file:
@@ -253,7 +258,6 @@ def secrets_rotate(
         if generate_new_key and new_key_file:
             raise click.ClickException("Cannot specify both --new-key-file and --generate-new-key")
 
-        # Get config directory
         config_dir = (ctx.obj or {}).get("config_dir")
         if not config_dir:
             config_repo = os.getenv("INFRAFOUNDRY_CONFIG_REPO")
@@ -269,77 +273,101 @@ def secrets_rotate(
         console.print(f"\n[bold]Rotating secrets for environment: {env}[/bold]\n")
         console.print(f"[cyan]Secrets directory:[/cyan] {secrets_dir}")
 
-        # Initialize secret manager
-        secret_manager = SecretManager(env_name=env, secrets_dir=secrets_dir)
+        rotator = SecretsRotator(secrets_dir=secrets_dir)
+        patterns = list(files) if files else None
 
-        # Dry run mode
         if dry_run:
+            plan = rotator.plan(new_key_file, generate_new_key, patterns)
             console.print("\n[yellow]DRY RUN MODE - No changes will be made[/yellow]\n")
-
-            file_patterns = list(files) if files else None
-            from infrafoundry.core.secrets.rotation import SecretsRotator
-
-            rotator = SecretsRotator(secrets_dir=secrets_dir)
-            encrypted_files = rotator.get_encrypted_files(file_patterns)
-
-            console.print("[cyan]Files that would be rotated:[/cyan]")
-            for f in encrypted_files:
-                console.print(f"  • {f.name}")
-
-            console.print(f"\n[cyan]Total files:[/cyan] {len(encrypted_files)}")
-
+            console.print(f"[cyan]Old key file:[/cyan] {plan.old_key_file}")
             if generate_new_key:
-                console.print("\n[cyan]Action:[/cyan] Generate new age key")
+                console.print(f"[cyan]Action:[/cyan] generate a new key at {plan.new_key_file}")
             else:
-                console.print(f"\n[cyan]Action:[/cyan] Use key from {new_key_file}")
-
+                console.print(f"[cyan]Action:[/cyan] use the key in {new_key_file}")
+            console.print("\n[cyan]Files that would be rotated:[/cyan]")
+            for planned in plan.to_rotate:
+                suffix = "" if planned.in_env else "  (outside the environment)"
+                console.print(f"  - {rotator.display(planned.path)}{suffix}")
+            if plan.outside:
+                console.print(_OUTSIDE_NEEDS_KEY)
+            console.print(f"[cyan]Total files:[/cyan] {len(plan.to_rotate)}")
+            if plan.config_edits:
+                console.print("\n[cyan].sops.yaml rules that would change:[/cyan]")
+                for edit in plan.config_edits:
+                    console.print(f"  - {rotator.describe_rule(edit)}")
+            _print_rotation_notes(
+                [rotator.display(p) for p in plan.already_done],
+                [rotator.display(p) for p in plan.left_behind],
+                [rotator.describe_rule(r) for r in plan.rules_left],
+                [rotator.display(p) for p in plan.unreadable],
+                env,
+            )
             console.print("\n[yellow]Run without --dry-run to perform rotation[/yellow]")
             return
 
-        # Perform rotation
         console.print("\n[bold]Starting rotation...[/bold]")
-
-        result = secret_manager.rotate_secrets(
+        result = rotator.rotate(
             new_key_file=new_key_file,
             generate_new_key=generate_new_key,
-            file_patterns=list(files) if files else None,
+            file_patterns=patterns,
             verify=not no_verify,
             keep_backup=not no_backup,
         )
 
-        if result["success"]:
-            console.print("\n[green]✓[/green] Secrets rotation completed successfully!\n")
+        notes = (
+            result["already_done"],
+            result["left_behind"],
+            result["rules_left"],
+            result["unreadable"],
+            env,
+        )
+        if not any(result[key] for key in ("files_rotated", "outside_files", "config_files")):
+            console.print("\n[green]✓[/green] Nothing to rotate: the files are already done.")
+            _print_rotation_notes(*notes)
+            return
 
+        console.print("\n[green]✓[/green] Secrets rotation completed successfully!\n")
+        if result["files_rotated"]:
             console.print("[cyan]Files rotated:[/cyan]")
-            for filename in result["files_rotated"]:
-                console.print(f"  • {filename}")
+        for filename in result["files_rotated"]:
+            console.print(f"  - {filename}")
+        if result["outside_files"]:
+            console.print("[cyan]Files rotated outside the environment:[/cyan]")
+            for filename in result["outside_files"]:
+                console.print(f"  - {filename} (outside the environment)")
+            console.print(_OUTSIDE_NEEDS_KEY)
+        if result["config_files"]:
+            console.print("[cyan].sops.yaml changed:[/cyan]")
+            for filename in result["config_files"]:
+                console.print(f"  - {filename}")
+        console.print(f"\n[cyan]New public key:[/cyan] {result['new_public_key']}")
+        if result.get("backup_path"):
+            console.print(f"[cyan]Backup of the old files:[/cyan] {result['backup_path']}")
+        _print_rotation_notes(*notes)
 
-            console.print(f"\n[cyan]New public key:[/cyan] {result['new_public_key']}")
-
-            if result.get("backup_path"):
-                console.print(f"[cyan]Backup location:[/cyan] {result['backup_path']}")
-
-            console.print("\n[bold yellow]IMPORTANT NEXT STEPS:[/bold yellow]")
-            console.print("1. Update SOPS_AGE_KEY_FILE environment variable to point to new key")
-            console.print("2. Test decryption with new key:")
-            console.print(f"   export SOPS_AGE_KEY_FILE={secrets_dir}/age.key.new")
-            console.print(f"   infra secrets decrypt envs/{env}/secrets.yaml")
-            console.print("3. Securely delete or archive the old key")
-            console.print("4. Distribute new key to team members (if applicable)")
-
-            if generate_new_key:
-                new_key_path = secrets_dir / "age.key.new"
-                console.print(f"\n[cyan]New key saved to:[/cyan] {new_key_path}")
-                console.print(
-                    "[yellow]Rename to 'age.key' after testing:[/yellow] "
-                    f"mv {new_key_path} {secrets_dir}/age.key"
-                )
-
-        else:
-            console.print("\n[red]✗[/red] Secrets rotation failed\n")
-            if result.get("errors"):
-                for error in result["errors"]:
-                    console.print(f"[red]Error:[/red] {error}")
+        key_path = result["new_key_file"]
+        console.print("\n[bold yellow]NEXT STEPS:[/bold yellow]")
+        console.print(
+            f"1. The new key is {key_path}. Make it the key this environment uses:",
+            soft_wrap=True,
+        )
+        console.print(
+            f"   cp {key_path} {secrets_dir}/age.key   (after archiving the old one)",
+            soft_wrap=True,
+        )
+        console.print("   or: export SOPS_AGE_KEY_FILE=" + str(key_path), soft_wrap=True)
+        console.print(
+            "   The old key was not touched; keep it until you are sure nothing needs it."
+        )
+        console.print("2. Review and commit the changed files (nothing was committed):")
+        console.print("   git status && git diff --stat")
+        console.print("3. Test: infra secrets decrypt on one rotated file with the new key.")
+        console.print("4. Distribute the new key to everyone who deploys this environment.")
+        console.print("5. Delete the backup once the result is committed and tested.")
+        console.print(
+            "[yellow]The old key still reads the old git history. After a key compromise, "
+            "change the secrets themselves too.[/yellow]"
+        )
 
     except click.ClickException:
         raise
@@ -349,6 +377,46 @@ def secrets_rotate(
         raise_cli_error("Rotation failed", exc)
     except Exception as exc:
         raise_cli_error("Rotation failed", exc)
+
+
+_OUTSIDE_NEEDS_KEY = (
+    "[yellow]The environments of the files outside this one need the new key too: replace "
+    "their age.key, or they can no longer decrypt these files.[/yellow]"
+)
+
+
+def _print_rotation_notes(
+    already_done: list[str],
+    left_behind: list[str],
+    rules_left: list[str],
+    unreadable: list[str],
+    env: str,
+) -> None:
+    """Print what a rotation skipped, left behind or could not judge."""
+    if unreadable:
+        console.print(
+            "\n[bold yellow]NOT rotated, because their SOPS data could not be read:[/bold yellow]"
+        )
+        for name in unreadable:
+            console.print(f"  - {name}", markup=False)
+        console.print("Check these by hand; the old key may still decrypt them.")
+    if rules_left:
+        console.print("\n[yellow].sops.yaml rules that still list the old key:[/yellow]")
+        for name in rules_left:
+            console.print(f"  - {name}", markup=False)
+        console.print("Files created under these rules are encrypted for the old key.")
+    if already_done:
+        console.print("\n[cyan]Already encrypted for the new key (skipped):[/cyan]")
+        for name in already_done:
+            console.print(f"  - {name}")
+    if left_behind:
+        console.print("\n[yellow]Still encrypted for the old key (not selected):[/yellow]")
+        for name in left_behind:
+            console.print(f"  - {name}")
+        console.print(
+            f"Finish with: infra secrets rotate --env {env} --new-key-file <new key> "
+            "(without --files)"
+        )
 
 
 def _host_key_candidates(

@@ -135,7 +135,7 @@ A controller can decrypt every secret in the config repo and reach every managed
 - **Scope Terraform backend credentials** to the state bucket or container. Turn on versioning where the backend supports it.
 - **Keep a break-glass controller current.** Pull the config repo and update tools on a schedule. A controller that is months behind can plan against an old config.
 - **Give each controller its own API key** where the provider allows it (for example an OCI API key per controller), so one machine's key can be revoked alone.
-- **Revoke access when a controller retires.** Remove its database access and backend credentials. If the age key may have leaked, rotate it with `foundry secrets rotate`.
+- **Revoke access when a controller retires.** Remove its database access and backend credentials. If the age key may have leaked, rotate it with `foundry secrets rotate`, then change the secrets themselves: the old key still decrypts the old git history.
 
 ## Validation and Checks
 

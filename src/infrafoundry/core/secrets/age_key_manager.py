@@ -1,9 +1,17 @@
 """Manages age key and SOPS configuration."""
 
 import os
+import shutil
+import subprocess  # nosec B404  # runs age-keygen with list args
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import yaml
+
+from infrafoundry.core.exceptions import SecretError
+
+Run = Callable[..., "subprocess.CompletedProcess[Any]"]
 
 
 def check_age_key() -> None:
@@ -38,3 +46,65 @@ def create_sops_config(secrets_dir: Path, age_public_key: str) -> None:
     config_file = secrets_dir / ".sops.yaml"
     with open(config_file, "w", encoding="utf-8") as f:
         yaml.dump(sops_config, f)
+
+
+def environment_age_key_file(env_dir: Path) -> Path | None:
+    """Return the age key file an environment decrypts with.
+
+    The order is the one ``CredentialLoader`` uses: ``<env_dir>/age.key`` first, then the file
+    ``SOPS_AGE_KEY_FILE`` names.
+
+    Args:
+        env_dir: The environment directory, ``<envs>/<env>``.
+
+    Returns:
+        The key file, or None when neither exists.
+    """
+    env_key = env_dir / "age.key"
+    if env_key.is_file():
+        return env_key
+    from_env = os.environ.get("SOPS_AGE_KEY_FILE")
+    if from_env and Path(from_env).is_file():
+        return Path(from_env)
+    return None
+
+
+def public_keys(key_file: Path, run: Run = subprocess.run) -> list[str]:
+    """Read the public keys of an age key file with ``age-keygen -y``.
+
+    Args:
+        key_file: The private key file. Its content is never read here or logged.
+        run: ``subprocess.run`` or a stand-in.
+
+    Returns:
+        One public key per identity in the file.
+
+    Raises:
+        SecretError: If age-keygen is missing, fails, or the file holds no identity.
+    """
+    tool = shutil.which("age-keygen")
+    if tool is None:
+        raise SecretError(
+            "age-keygen not found. Install with: brew install age (macOS) "
+            "or see https://github.com/FiloSottile/age"
+        )
+    try:
+        result = run(  # fixed age-keygen argv, no shell
+            [tool, "-y", str(key_file)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise SecretError(f"Failed to extract public key from {key_file.name}: {exc}") from None
+    if result.returncode != 0:
+        detail = (result.stderr or "").strip().splitlines()
+        raise SecretError(
+            f"Failed to extract public key from {key_file.name}"
+            + (f": {detail[-1]}" if detail else "")
+        )
+    keys = [line.strip() for line in (result.stdout or "").splitlines() if line.strip()]
+    if not keys:
+        raise SecretError(f"No age identity found in {key_file.name}")
+    return keys

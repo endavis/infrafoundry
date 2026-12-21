@@ -89,5 +89,5 @@ SecretManager.cleanup_secret_files(path1, path2)
    plaintext state files on disk.
 3. **Restrict access** to the `generated/` directory tree, which is gitignored but may
    contain plaintext secrets during apply operations.
-4. **Rotate secrets regularly** using `SecretManager.rotate_secrets()`.
+4. **Rotate the age key regularly** with `foundry secrets rotate` (`SecretManager.rotate_secrets()` in code). It re-encrypts every SOPS file of the environment and restores them all on failure. The old key still reads old git history, so after a compromise change the secrets too.
 5. **Audit file permissions** periodically -- all secret files should be 0o600.

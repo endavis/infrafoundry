@@ -1121,16 +1121,28 @@ foundry secrets decrypt envs/dev/secrets.yaml
 
 ### `secrets rotate`
 
-Rotate secrets with a new age encryption key. Re-encrypts all secrets with a new key, with automatic rollback on failure.
+Rotate an environment's SOPS files to a new age key. Every SOPS-encrypted file under `envs/<env>` (packages included, any format: YAML, JSON, dotenv, INI) is re-encrypted by `sops rotate`, which also creates a new data key. Plain files are left alone.
+
+The old key is `envs/<env>/age.key`, else the file `SOPS_AGE_KEY_FILE` names. In the `.sops.yaml` rule that governs the files, only the old recipient is replaced by the new one; other recipients, other rules and comments stay. If that rule also governs files outside the environment, those are rotated too and listed as "outside the environment". The environments they belong to then need the new key as well: replace their `age.key`, or they can no longer decrypt those files.
 
 ```bash
 foundry secrets rotate --env dev --generate-new-key
 foundry secrets rotate --env prod --new-key-file /path/to/new_age.key
-foundry secrets rotate --env dev --generate-new-key --files proxmox.yaml --files opnsense.yaml
+foundry secrets rotate --env dev --generate-new-key --files secrets.yaml --files 'packages/*/secrets.yaml'
 foundry secrets rotate --env dev --generate-new-key --dry-run
 ```
 
-**Options:** `-e/--env TEXT` (required), `--new-key-file PATH`, `--generate-new-key`, `--files TEXT` (repeatable), `--no-verify`, `--no-backup`, `--dry-run`
+**How it works:** the command plans first and refuses (creating nothing) if it cannot decide safely: no old key, a file listing neither the old nor the new key, several keys of the old key file in use. It then stages each re-encrypted file in a temporary directory, checks it (the new key decrypts it to the same content, the old key no longer does), backs up the originals, swaps the files and `.sops.yaml` in, and verifies the result. Any failure restores every file and `.sops.yaml` byte for byte. A file that already lists the new key and not the old one is skipped, so a failed or interrupted run can be repeated: the next run also finishes a `.sops.yaml` rule that was left on the old key.
+
+The output, also with `--dry-run`, lists what still depends on the old key: files whose SOPS data could not be read (broken, unreadable or over 8 MiB), and `.sops.yaml` rules that still name it because they govern other files. The old key file is never deleted or overwritten, and nothing is committed.
+
+`--generate-new-key` writes the key to `~/.infrafoundry/age-keys/<env>-<timestamp>.key` (mode 0600, directory 0700), outside the configuration repository; it refuses a location inside the repository. The key is removed again if the run fails and everything was restored.
+
+`--files` globs are relative to the environment directory. Files left behind are listed as still encrypted for the old key, with the command that finishes the job.
+
+**After a rotation:** make the new key the one the environment uses (copy it to `envs/<env>/age.key` after archiving the old one, or point `SOPS_AGE_KEY_FILE` at it), review and commit the changed files, test a decryption, and distribute the new key. The old key still decrypts the old git history, so after a key compromise the secrets themselves must be changed as well.
+
+**Options:** `-e/--env TEXT` (required), `--new-key-file PATH`, `--generate-new-key`, `--files TEXT` (repeatable), `--no-verify` (skips the decrypt checks; the recipient checks always run), `--no-backup` (delete the backup after success), `--dry-run`
 
 ### `secrets host-keys`
 

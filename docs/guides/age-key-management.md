@@ -272,35 +272,26 @@ head -n 3 envs/dev/proxmox.yaml
 
 ## Key Rotation
 
-Rotate keys periodically (quarterly recommended for production):
+Rotate keys periodically (quarterly recommended for production) with one command:
 
 ```bash
-# 1. Generate new key
-age-keygen -o envs/prod/age-new.key
+# Preview: nothing is created or changed
+foundry secrets rotate --env prod --generate-new-key --dry-run
 
-# 2. Update .sops.yaml with new public key
-
-# 3. Re-encrypt all secrets
-export SOPS_AGE_KEY_FILE="envs/prod/age.key"  # Old key to decrypt
-for file in envs/prod/*.yaml; do
-  # Decrypt with old key, encrypt with new key
-  sops --decrypt "$file" | \
-  SOPS_AGE_KEY_FILE="envs/prod/age-new.key" sops --encrypt /dev/stdin > "${file}.new"
-  mv "${file}.new" "$file"
-done
-
-# 4. Replace old key
-mv envs/prod/age.key envs/prod/age-old.key.backup
-mv envs/prod/age-new.key envs/prod/age.key
-
-# 5. Test decryption works
-sops --decrypt envs/prod/proxmox.yaml
-
-# 6. Distribute new key to team via secure channel
-
-# 7. After confirmation, delete old key backup
-rm envs/prod/age-old.key.backup
+# Rotate (the new key is written to ~/.infrafoundry/age-keys/, outside the config repo)
+foundry secrets rotate --env prod --generate-new-key
 ```
+
+`secrets rotate` re-encrypts every SOPS file of the environment (packages included) with `sops rotate`, replaces only the old recipient in the governing `.sops.yaml` rule, checks the result and restores everything on any failure. Details: [CLI reference: secrets rotate](../usage/cli-reference.md#secrets-rotate).
+
+After it succeeds:
+
+1. Archive the old key, then make the new key the environment's key: copy it to `envs/prod/age.key`, or point `SOPS_AGE_KEY_FILE` at it. The command never overwrites the old key.
+2. Review and commit the changed files (nothing is committed for you) and test a decryption: `foundry secrets decrypt envs/prod/secrets.yaml`.
+3. Distribute the new key through a secure channel.
+4. Delete the backup the command printed, and the archived old key once nothing needs it.
+
+The old key still decrypts the old git history. After a key compromise, rotate and also change the secrets themselves.
 
 ## Backup and Recovery
 
