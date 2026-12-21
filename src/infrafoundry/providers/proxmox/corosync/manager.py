@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 CONF_PATH = "/etc/pve/corosync.conf"
 BACKUP_NAME = "corosync.conf.infrafoundry-bak"
 CHANGED_EXIT = 13
+TRUNCATED_EXIT = 14
 _UP = {"connected", "localhost"}
 
 
@@ -49,22 +50,29 @@ class CorosyncApplyResult:
         return not self.refusals and self.error is None
 
 
-def build_remote_script(expected_sha: str) -> str:
-    """Build the remote script that checks the checksum, backs up and swaps the file.
+def build_remote_script(expected_sha: str, new_sha: str) -> str:
+    """Build the remote script that checks both checksums, backs up and swaps the file.
 
-    The new content arrives on stdin. Exit code 13 means the file changed since it was read.
+    The new content arrives on stdin. The old file's checksum must be *expected_sha* (exit code
+    13 means it changed since it was read) and what arrived must have the checksum *new_sha*
+    (exit code 14 means the input was cut short or altered). In both cases ``corosync.conf``
+    is left alone, and the ``.new`` file never outlives the script.
     """
     q = shlex.quote
     return "\n".join(
         [
             "set -eu",
             "cd /etc/pve",
+            "trap 'rm -f corosync.conf.new' EXIT",
             'actual=$(sha256sum corosync.conf | cut -d" " -f1)',
             f'[ "$actual" = {q(expected_sha)} ] || {{ echo "corosync.conf changed" >&2; '
             f"exit {CHANGED_EXIT}; }}",
             f"cp corosync.conf {q(BACKUP_NAME)}",
             "umask 077",
             f"cat > {q('corosync.conf.new')}",
+            f'received=$(sha256sum {q("corosync.conf.new")} | cut -d" " -f1)',
+            f'[ "$received" = {q(new_sha)} ] || {{ echo "the new corosync.conf arrived '
+            f'incomplete or altered; corosync.conf was not changed" >&2; exit {TRUNCATED_EXIT}; }}',
             f"mv {q('corosync.conf.new')} corosync.conf",
         ]
     )
@@ -116,8 +124,12 @@ class CorosyncManager:
             if problem:
                 result.error = f"refusing to write corosync.conf: {problem}"
                 return result
+            new_sha = hashlib.sha256(new_text.encode()).hexdigest()
             self._ssh.run(
-                host, build_remote_script(sha), stdin=new_text, what="writing corosync.conf"
+                host,
+                build_remote_script(sha, new_sha),
+                stdin=new_text,
+                what="writing corosync.conf",
             )
         except conf.CorosyncChangeRefused as exc:
             result.refusals.append(str(exc))
@@ -126,11 +138,15 @@ class CorosyncManager:
             result.error = f"corosync.conf could not be edited: {exc}"
             return result
         except CorosyncSshError as exc:
-            result.error = (
-                "corosync.conf changed concurrently; re-run the plan"
-                if exc.returncode == CHANGED_EXIT
-                else str(exc)
-            )
+            if exc.returncode == CHANGED_EXIT:
+                result.error = "corosync.conf changed concurrently; re-run the plan"
+            elif exc.returncode == TRUNCATED_EXIT:
+                result.error = (
+                    "the new corosync.conf did not arrive intact on the node; corosync.conf "
+                    "was not changed, re-run the apply"
+                )
+            else:
+                result.error = str(exc)
             return result
         result.completed.append("write corosync.conf")
 

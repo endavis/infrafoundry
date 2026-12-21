@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import shlex
 import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -13,6 +16,8 @@ from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.providers.proxmox.corosync import conf
 from infrafoundry.providers.proxmox.corosync.manager import (
     BACKUP_NAME,
+    CHANGED_EXIT,
+    TRUNCATED_EXIT,
     CorosyncManager,
     build_remote_script,
 )
@@ -164,6 +169,7 @@ def test_happy_path_writes_then_verifies() -> None:
     assert host == "pve1"
     assert hashlib.sha256(SAMPLE.encode()).hexdigest() in script
     assert stdin == conf.add_links(SAMPLE, _spec().link_map, _spec().address_map)
+    assert hashlib.sha256(stdin.encode()).hexdigest() in script
     assert sum("corosync-cfgtool" in c[1] for c in ssh.calls) == 3
 
 
@@ -193,6 +199,17 @@ def test_concurrent_change_exit_code() -> None:
     assert result.error is not None and "changed concurrently" in result.error
 
 
+def test_incomplete_arrival_exit_code() -> None:
+    from infrafoundry.providers.proxmox.corosync.ssh import CorosyncSshError
+
+    client = FakeClient()
+    ssh = FakeSsh(client, write_error=CorosyncSshError("x", TRUNCATED_EXIT))
+    result = _manager(client, ssh, Clock()).apply(_spec())
+    assert result.error is not None and "did not arrive intact" in result.error
+    assert "corosync.conf was not changed" in result.error
+    assert not result.completed
+
+
 def test_verify_timeout_names_the_backup() -> None:
     client = FakeClient()
     ssh = FakeSsh(client)
@@ -204,13 +221,63 @@ def test_verify_timeout_names_the_backup() -> None:
 
 
 def test_remote_script_has_guard_backup_and_swap() -> None:
-    script = build_remote_script("abc123")
+    script = build_remote_script("abc123", "def456")
     assert "'abc123'" not in script and "abc123" in script
     assert "exit 13" in script
     assert f"cp corosync.conf {BACKUP_NAME}" in script
     assert "cat > corosync.conf.new" in script
     assert "mv corosync.conf.new corosync.conf" in script
-    assert build_remote_script("a b").count("'a b'") == 1
+    assert build_remote_script("a b", "c d").count("'a b'") == 1
+    assert build_remote_script("a b", "c d").count("'c d'") == 1
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _run_script(
+    tmp_path: Path, old: str, new_sha: str, stdin: str, old_sha: str | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run the real remote script in tmp_path, which stands in for /etc/pve."""
+    (tmp_path / "corosync.conf").write_text(old)
+    script = build_remote_script(old_sha or _sha(old), new_sha)
+    assert script.count("cd /etc/pve") == 1
+    script = script.replace("cd /etc/pve", f"cd {shlex.quote(str(tmp_path))}")
+    return subprocess.run(
+        ["/bin/sh", "-c", script], input=stdin, capture_output=True, text=True, check=False
+    )
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="runs a POSIX shell script with sha256sum")
+class TestRemoteScriptExecution:
+    OLD = "totem {\n  config_version: 1\n}\n"
+    NEW = "totem {\n  config_version: 2\n  link: 1\n}\n"
+
+    def test_complete_input_replaces_the_file(self, tmp_path: Path) -> None:
+        result = _run_script(tmp_path, self.OLD, _sha(self.NEW), self.NEW)
+        assert result.returncode == 0, result.stderr
+        assert (tmp_path / "corosync.conf").read_text() == self.NEW
+        assert (tmp_path / BACKUP_NAME).read_text() == self.OLD
+        assert not (tmp_path / "corosync.conf.new").exists()
+
+    def test_truncated_input_leaves_the_file_alone(self, tmp_path: Path) -> None:
+        result = _run_script(tmp_path, self.OLD, _sha(self.NEW), self.NEW[:20])
+        assert result.returncode == TRUNCATED_EXIT
+        assert "incomplete or altered" in result.stderr
+        assert (tmp_path / "corosync.conf").read_text() == self.OLD
+        assert not (tmp_path / "corosync.conf.new").exists()
+
+    def test_empty_input_leaves_the_file_alone(self, tmp_path: Path) -> None:
+        result = _run_script(tmp_path, self.OLD, _sha(self.NEW), "")
+        assert result.returncode == TRUNCATED_EXIT
+        assert (tmp_path / "corosync.conf").read_text() == self.OLD
+        assert not (tmp_path / "corosync.conf.new").exists()
+
+    def test_changed_old_file_still_exits_13(self, tmp_path: Path) -> None:
+        result = _run_script(tmp_path, self.OLD, _sha(self.NEW), self.NEW, old_sha=_sha("x"))
+        assert result.returncode == CHANGED_EXIT
+        assert (tmp_path / "corosync.conf").read_text() == self.OLD
+        assert not (tmp_path / "corosync.conf.new").exists()
 
 
 def _run_recorder(returncode: int = 0, stderr: str = "") -> tuple[Any, list[Any]]:

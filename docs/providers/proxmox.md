@@ -592,8 +592,10 @@ corosync:
 - **Apply.** It plans again, then reads `corosync.conf` on `edit_node`, adds the interface
   blocks and `ringN_addr` lines, raises `totem.config_version` by one and checks the new text.
   One remote script then verifies the file's sha256 is unchanged (otherwise it stops with
-  "changed concurrently"), copies it to `/etc/pve/corosync.conf.infrafoundry-bak`, and swaps
-  the new file in. A plan with no changes makes no SSH call and does not bump the version.
+  "changed concurrently"), copies it to `/etc/pve/corosync.conf.infrafoundry-bak`, receives
+  the new text into `corosync.conf.new`, checks its sha256 against the one computed before
+  sending (otherwise it removes the `.new` file, leaves `corosync.conf` alone and fails with
+  "did not arrive intact"), and swaps the new file in. A plan with no changes makes no SSH call and does not bump the version.
 - **Verification.** For up to 120 seconds the run polls until the cluster is quorate, the API
   shows every new address, and `corosync-cfgtool -s` on every node reports every declared link
   as `connected` or `localhost` for every peer. On a timeout the run fails and names the
