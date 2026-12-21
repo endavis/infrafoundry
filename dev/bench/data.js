@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797871310961,
+  "lastUpdate": 1797871907173,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -14444,6 +14444,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00000614082236831841",
             "extra": "mean: 115.60814151051466 usec\nrounds: 9017"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cbae9cdc5f29a5c71cbb4066eb6e61738d1efcd2",
+          "message": "chore: require ci-complete in the managed repository settings (merges PR #2085, addresses #2084)\n\nThe live `main` ruleset now requires `ci-complete` next to `require-label`.\nRecord it in `.github/repo-settings.toml`, so `doit repo_settings_sync` does\nnot remove it again, and add a test that keeps both checks and verifies that\neach one is an existing job.\n\nCorrect the documented bypass mode, and list the settings file as a template\ndivergence.\n\nAddresses #2084\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T16:50:29Z",
+          "tree_id": "6e49eac813211740f51c0bc41536763b0e90f423",
+          "url": "https://github.com/endavis/infrafoundry/commit/cbae9cdc5f29a5c71cbb4066eb6e61738d1efcd2"
+        },
+        "date": 1797871905968,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 83.5823628374593,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00010724612382119722",
+            "extra": "mean: 11.964246595237764 msec\nrounds: 84"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 13190.767010757845,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000005519003787936266",
+            "extra": "mean: 75.81060291523922 usec\nrounds: 14201"
           }
         ]
       }
