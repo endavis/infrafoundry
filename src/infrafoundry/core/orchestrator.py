@@ -148,6 +148,7 @@ class Orchestrator:
         self.hook_manager = HookManager(
             config_base_dir=self.config_manager.base_dir,
             secret_manager_factory=self._create_secret_manager,
+            env_config_loader=self.config_manager.load_environment,
         )
 
         # Initialize helper classes for orchestration tasks

@@ -448,14 +448,8 @@ exit 0
         assert "SECRET=secret-value-from-manager" in results[0].stdout
 
     def test_secret_template_not_found(self, temp_config_dir: Path) -> None:
-        """Test that missing secrets result in empty string with warning."""
-        env_dir = temp_config_dir / "envs" / "test-env" / "scripts"
-        script_path = env_dir / "check-secret.sh"
-        script_path.write_text("""#!/bin/bash
-echo "SECRET=$MY_SECRET"
-exit 0
-""")
-        script_path.chmod(script_path.stat().st_mode | stat.S_IXUSR)
+        """A path found nowhere fails the hook, naming the reference and no value (#2047)."""
+        self._write_secret_script(temp_config_dir)
 
         def failing_factory(env_name: str) -> SecretManager:
             mock_manager = MagicMock(spec=SecretManager)
@@ -466,21 +460,172 @@ exit 0
             config_base_dir=temp_config_dir,
             secret_manager_factory=failing_factory,
         )
-        hook = HookConfig(
-            script="scripts/check-secret.sh",
-            env={"MY_SECRET": "{{ secrets.missing.key }}"},
+        hooks_config = HooksConfig(
+            before_plan=[
+                HookConfig(
+                    script="scripts/check-secret.sh",
+                    env={"MY_SECRET": "{{ secrets.missing.key }}"},
+                )
+            ]
         )
-        hooks_config = HooksConfig(before_plan=[hook])
 
-        # Should not raise - missing secrets become empty strings
-        results = manager.execute_environment_hooks(
-            env_name="test-env",
-            stage="before_plan",
-            hooks_config=hooks_config,
+        with pytest.raises(HookExecutionError) as excinfo:
+            manager.execute_environment_hooks("test-env", "before_plan", hooks_config)
+
+        message = str(excinfo.value)
+        assert "{{ secrets.missing.key }}" in message
+        assert "MY_SECRET" in message
+        assert excinfo.value.result.stdout == ""
+
+    @staticmethod
+    def _write_secret_script(config_dir: Path) -> None:
+        script_path = config_dir / "envs" / "test-env" / "scripts" / "check-secret.sh"
+        script_path.write_text("""#!/bin/bash
+echo "SECRET=$MY_SECRET"
+exit 0
+""")
+        script_path.chmod(script_path.stat().st_mode | stat.S_IXUSR)
+
+    @staticmethod
+    def _env_loader(secrets: dict[str, Any]) -> Any:
+        from infrafoundry.core.config.models import EnvironmentConfig
+
+        def load(env_name: str) -> EnvironmentConfig:
+            return EnvironmentConfig(name=env_name, secrets=secrets)
+
+        return load
+
+    def test_secret_template_resolves_from_secrets_yaml(
+        self, temp_config_dir: Path, mock_secret_manager_factory: Any
+    ) -> None:
+        """``{{ secrets.a.b }}`` is a dotted path into the environment's secrets (#2047)."""
+        self._write_secret_script(temp_config_dir)
+        manager = HookManager(
+            config_base_dir=temp_config_dir,
+            secret_manager_factory=mock_secret_manager_factory,
+            env_config_loader=self._env_loader({"slack": {"webhook": "hook-value"}}),
         )
+        hooks_config = HooksConfig(
+            before_plan=[
+                HookConfig(
+                    script="scripts/check-secret.sh",
+                    env={"MY_SECRET": "Bearer {{ secrets.slack.webhook }}"},
+                )
+            ]
+        )
+
+        results = manager.execute_environment_hooks("test-env", "before_plan", hooks_config)
 
         assert results[0].success is True
-        assert "SECRET=" in results[0].stdout
+        assert "SECRET=Bearer hook-value" in results[0].stdout
+
+    def test_secrets_yaml_wins_over_legacy_file(
+        self, temp_config_dir: Path, mock_secret_manager_factory: Any
+    ) -> None:
+        """A path in secrets.yaml is used even when the legacy file also has it (#2047)."""
+        self._write_secret_script(temp_config_dir)
+        manager = HookManager(
+            config_base_dir=temp_config_dir,
+            secret_manager_factory=mock_secret_manager_factory,
+            env_config_loader=self._env_loader({"myfile": {"api_key": "from-secrets-yaml"}}),
+        )
+        hooks_config = HooksConfig(
+            before_plan=[
+                HookConfig(
+                    script="scripts/check-secret.sh",
+                    env={"MY_SECRET": "{{ secrets.myfile.api_key }}"},
+                )
+            ]
+        )
+
+        results = manager.execute_environment_hooks("test-env", "before_plan", hooks_config)
+
+        assert "SECRET=from-secrets-yaml" in results[0].stdout
+
+    def test_legacy_file_lookup_is_a_deprecated_fallback(
+        self,
+        temp_config_dir: Path,
+        mock_secret_manager_factory: Any,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """A path only the old ``<file>.yaml`` has still resolves, with a warning (#2047)."""
+        self._write_secret_script(temp_config_dir)
+        manager = HookManager(
+            config_base_dir=temp_config_dir,
+            secret_manager_factory=mock_secret_manager_factory,
+            env_config_loader=self._env_loader({}),
+        )
+        hooks_config = HooksConfig(
+            before_plan=[
+                HookConfig(
+                    script="scripts/check-secret.sh",
+                    env={"MY_SECRET": "{{ secrets.myfile.api_key }}"},
+                )
+            ]
+        )
+
+        with caplog.at_level("WARNING"):
+            results = manager.execute_environment_hooks("test-env", "before_plan", hooks_config)
+
+        assert "SECRET=secret-value-from-manager" in results[0].stdout
+        assert "deprecated" in caplog.text
+        assert "secret-value-from-manager" not in caplog.text
+
+    def test_missing_secret_follows_continue_on_error(
+        self, temp_config_dir: Path, mock_secret_manager_factory: Any
+    ) -> None:
+        """With ``continue_on_error`` the unresolved hook is a failed result, never run (#2047)."""
+        self._write_secret_script(temp_config_dir)
+        manager = HookManager(
+            config_base_dir=temp_config_dir,
+            secret_manager_factory=lambda env_name: (_ for _ in ()).throw(KeyError("x")),
+            env_config_loader=self._env_loader({"other": {"key": "secret-xyz"}}),
+        )
+        hooks_config = HooksConfig(
+            after_apply=[
+                HookConfig(
+                    script="scripts/check-secret.sh",
+                    env={"MY_SECRET": "{{ secrets.slack.webhook }}"},
+                    continue_on_error=True,
+                )
+            ]
+        )
+
+        results = manager.execute_environment_hooks("test-env", "after_apply", hooks_config)
+
+        assert results[0].success is False
+        assert results[0].stdout == ""
+        assert "{{ secrets.slack.webhook }}" in (results[0].error_message or "")
+        assert "secret-xyz" not in (results[0].error_message or "")
+
+    def test_unloadable_environment_fails_without_values(
+        self, temp_config_dir: Path, mock_secret_manager_factory: Any
+    ) -> None:
+        """A loader error names the reference and the exception type, not its text (#2047)."""
+        self._write_secret_script(temp_config_dir)
+
+        def broken(env_name: str) -> Any:
+            raise RuntimeError("decrypt said: token-abc123")
+
+        manager = HookManager(
+            config_base_dir=temp_config_dir,
+            secret_manager_factory=mock_secret_manager_factory,
+            env_config_loader=broken,
+        )
+        hooks_config = HooksConfig(
+            before_plan=[
+                HookConfig(
+                    script="scripts/check-secret.sh",
+                    env={"MY_SECRET": "{{ secrets.a.b }}"},
+                )
+            ]
+        )
+
+        with pytest.raises(HookExecutionError) as excinfo:
+            manager.execute_environment_hooks("test-env", "before_plan", hooks_config)
+
+        assert "RuntimeError" in str(excinfo.value)
+        assert "token-abc123" not in str(excinfo.value)
 
     def test_multiple_hooks_execution_order(
         self, temp_config_dir: Path, mock_secret_manager_factory: Any
