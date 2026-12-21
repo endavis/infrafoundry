@@ -72,7 +72,7 @@ from infrafoundry.core.provider import ResourceConfig
 
 from .. import endpoints
 from ._nested_emit import emit_nested_list_yaml
-from .base import BaseService
+from .base import BaseService, raise_on_failed_write
 
 # Allowed values for the ``type`` discriminator.
 ForwardType = Literal["forward", "dot"]
@@ -493,11 +493,13 @@ class UnboundForwardService(BaseService):
         Returns:
             API response dict (typically ``{"result": "saved", "uuid": ...}``).
         """
-        return self.client.request(
+        response = self.client.request(
             endpoints.UNBOUND_FORWARD.add.method,
             endpoints.UNBOUND_FORWARD.add.path(),
             data=forward.to_payload(),
         )
+        raise_on_failed_write(response, f"add unbound forward {forward.server!r}")
+        return response
 
     def update(self, uuid: str, forward: UnboundForwardConfig) -> dict[str, Any]:
         """Update an existing forward by UUID.
@@ -509,11 +511,13 @@ class UnboundForwardService(BaseService):
         Returns:
             API response dict.
         """
-        return self.client.request(
+        response = self.client.request(
             endpoints.UNBOUND_FORWARD.update.method,
             endpoints.UNBOUND_FORWARD.update.path(uuid=uuid),
             data=forward.to_payload(),
         )
+        raise_on_failed_write(response, f"update unbound forward {forward.server!r}")
+        return response
 
     def delete(self, uuid: str) -> dict[str, Any]:
         """Delete a forward by UUID.
@@ -524,10 +528,12 @@ class UnboundForwardService(BaseService):
         Returns:
             API response dict (typically ``{"result": "deleted"}``).
         """
-        return self.client.request(
+        response = self.client.request(
             endpoints.UNBOUND_FORWARD.delete.method,
             endpoints.UNBOUND_FORWARD.delete.path(uuid=uuid),
         )
+        raise_on_failed_write(response, f"delete unbound forward {uuid}")
+        return response
 
     def reconfigure(self) -> dict[str, Any]:
         """Apply pending Unbound changes (commit staged config to running system).
@@ -535,9 +541,11 @@ class UnboundForwardService(BaseService):
         Must be called after add/update/delete operations to activate them.
         Response shape per the OpenAPI spec is ``{"status": "ok" | "failed"}``.
         """
-        return self.client.request(
+        response = self.client.request(
             endpoints.UNBOUND_RECONFIGURE.method, endpoints.UNBOUND_RECONFIGURE.path()
         )
+        raise_on_failed_write(response, "reconfigure unbound")
+        return response
 
     # ------------------------------------------------------------------
     # Diff + apply orchestration

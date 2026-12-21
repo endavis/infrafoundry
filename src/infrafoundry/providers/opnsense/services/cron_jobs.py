@@ -58,7 +58,7 @@ from ._identity import encode_identity as encode_identity
 from ._identity import has_identity_marker
 from ._identity import parse_identity as parse_identity
 from ._nested_emit import emit_nested_list_yaml
-from .base import BaseService
+from .base import BaseService, raise_on_failed_write
 
 logger = logging.getLogger(__name__)
 
@@ -456,7 +456,9 @@ class CronJobsService(BaseService):
         Returns:
             API response dict.
         """
-        return self._cron.add_job(job.to_payload())
+        response = self._cron.add_job(job.to_payload())
+        raise_on_failed_write(response, f"add cron job {job.description!r}")
+        return response
 
     def update(self, uuid: str, job: CronJobConfig) -> dict[str, Any]:
         """Update an existing cron job by UUID.
@@ -468,7 +470,9 @@ class CronJobsService(BaseService):
         Returns:
             API response dict.
         """
-        return self._cron.set_job(uuid, job.to_payload())
+        response = self._cron.set_job(uuid, job.to_payload())
+        raise_on_failed_write(response, f"update cron job {job.description!r}")
+        return response
 
     def delete(self, uuid: str) -> dict[str, Any]:
         """Delete a cron job by UUID.
@@ -479,7 +483,9 @@ class CronJobsService(BaseService):
         Returns:
             API response dict.
         """
-        return self._cron.del_job(uuid)
+        response = self._cron.del_job(uuid)
+        raise_on_failed_write(response, f"delete cron job {uuid}")
+        return response
 
     def reconfigure(self) -> dict[str, Any]:
         """Reconfigure the cron service to apply pending changes.
@@ -490,7 +496,9 @@ class CronJobsService(BaseService):
         Returns:
             API response dict.
         """
-        return self._cron.reconfigure()
+        response = self._cron.reconfigure()
+        raise_on_failed_write(response, "reconfigure cron jobs")
+        return response
 
     # ------------------------------------------------------------------
     # Diff + apply orchestration

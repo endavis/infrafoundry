@@ -69,7 +69,7 @@ from infrafoundry.core.provider import ResourceConfig
 
 from .. import endpoints
 from ._nested_emit import emit_nested_list_yaml
-from .base import BaseService
+from .base import BaseService, raise_on_failed_write
 
 # ---------------------------------------------------------------------------
 # Domain model
@@ -473,11 +473,13 @@ class UnboundHostAliasService(BaseService):
         Returns:
             API response dict (typically ``{"result": "saved", "uuid": ...}``).
         """
-        return self.client.request(
+        response = self.client.request(
             endpoints.UNBOUND_HOST_ALIAS.add.method,
             endpoints.UNBOUND_HOST_ALIAS.add.path(),
             data=alias.to_payload(),
         )
+        raise_on_failed_write(response, f"add unbound host alias {alias.hostname!r}")
+        return response
 
     def update(self, uuid: str, alias: UnboundHostAliasConfig) -> dict[str, Any]:
         """Update an existing host alias by UUID.
@@ -490,11 +492,13 @@ class UnboundHostAliasService(BaseService):
         Returns:
             API response dict.
         """
-        return self.client.request(
+        response = self.client.request(
             endpoints.UNBOUND_HOST_ALIAS.update.method,
             endpoints.UNBOUND_HOST_ALIAS.update.path(uuid=uuid),
             data=alias.to_payload(),
         )
+        raise_on_failed_write(response, f"update unbound host alias {alias.hostname!r}")
+        return response
 
     def delete(self, uuid: str) -> dict[str, Any]:
         """Delete a host alias by UUID.
@@ -505,10 +509,12 @@ class UnboundHostAliasService(BaseService):
         Returns:
             API response dict (typically ``{"result": "deleted"}``).
         """
-        return self.client.request(
+        response = self.client.request(
             endpoints.UNBOUND_HOST_ALIAS.delete.method,
             endpoints.UNBOUND_HOST_ALIAS.delete.path(uuid=uuid),
         )
+        raise_on_failed_write(response, f"delete unbound host alias {uuid}")
+        return response
 
     def reconfigure(self) -> dict[str, Any]:
         """Apply pending Unbound changes (commit staged config to running system).
@@ -516,9 +522,11 @@ class UnboundHostAliasService(BaseService):
         Must be called after add/update/delete operations to activate them.
         Response shape per the OpenAPI spec is ``{"status": "ok" | "failed"}``.
         """
-        return self.client.request(
+        response = self.client.request(
             endpoints.UNBOUND_RECONFIGURE.method, endpoints.UNBOUND_RECONFIGURE.path()
         )
+        raise_on_failed_write(response, "reconfigure unbound")
+        return response
 
     def search_host_overrides(self) -> list[dict[str, Any]]:
         """Fetch the live host-override rows for ``host_name`` → UUID resolution.

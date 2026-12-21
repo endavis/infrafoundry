@@ -26,7 +26,7 @@ from infrafoundry.core.provider import ResourceConfig
 
 from .. import endpoints
 from ._nested_emit import emit_nested_list_yaml
-from .base import BaseService
+from .base import BaseService, raise_on_failed_write
 
 # Required fields on every VLAN config. Matches the OPNsense schema:
 #   device       — parent NIC name (e.g. "igb0")
@@ -300,11 +300,13 @@ class VlanService(BaseService):
         Returns:
             API response dict (typically ``{"result": "saved", "uuid": ...}``).
         """
-        return self.client.request(
+        response = self.client.request(
             endpoints.VLAN.add.method,
             endpoints.VLAN.add.path(),
             data=vlan.to_payload(),
         )
+        raise_on_failed_write(response, f"add vlan {vlan.tag!r}")
+        return response
 
     def update(self, uuid: str, vlan: VlanConfig) -> dict[str, Any]:
         """Update an existing VLAN by UUID.
@@ -316,11 +318,13 @@ class VlanService(BaseService):
         Returns:
             API response dict.
         """
-        return self.client.request(
+        response = self.client.request(
             endpoints.VLAN.update.method,
             endpoints.VLAN.update.path(uuid=uuid),
             data=vlan.to_payload(),
         )
+        raise_on_failed_write(response, f"update vlan {vlan.tag!r}")
+        return response
 
     def delete(self, uuid: str) -> dict[str, Any]:
         """Delete a VLAN by UUID.
@@ -331,16 +335,20 @@ class VlanService(BaseService):
         Returns:
             API response dict.
         """
-        return self.client.request(
+        response = self.client.request(
             endpoints.VLAN.delete.method, endpoints.VLAN.delete.path(uuid=uuid)
         )
+        raise_on_failed_write(response, f"delete vlan {uuid}")
+        return response
 
     def reconfigure(self) -> dict[str, Any]:
         """Apply pending VLAN changes (commit staged config to running system).
 
         Must be called after add/update/delete operations to activate them.
         """
-        return self.client.request(endpoints.VLAN.apply.method, endpoints.VLAN.apply.path())
+        response = self.client.request(endpoints.VLAN.apply.method, endpoints.VLAN.apply.path())
+        raise_on_failed_write(response, "reconfigure vlans")
+        return response
 
     # ------------------------------------------------------------------
     # Diff + apply orchestration
