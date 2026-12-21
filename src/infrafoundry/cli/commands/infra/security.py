@@ -5,11 +5,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import click
-from rich.console import Console as RichConsole
 from rich.table import Table
 
 from infrafoundry.cli.decorators import with_orchestrator
-from infrafoundry.cli.utils import InfraFoundryConsole, console
+from infrafoundry.cli.utils import console, stderr_console
 from infrafoundry.core.paths import output_root
 from infrafoundry.core.security import ScanResult, ScanSeverity, SecurityScanner
 
@@ -78,7 +77,7 @@ def security(
     severity_threshold = severity_map[severity.lower()]
 
     # In json mode stdout carries only the JSON document; chatter goes to stderr.
-    log = InfraFoundryConsole(RichConsole(stderr=True)) if output == "json" else console
+    log = stderr_console() if output == "json" else console
 
     # Initialize scanner
     scanner = SecurityScanner(

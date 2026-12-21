@@ -144,7 +144,8 @@ def _install_completion(shell_type: str) -> None:
 
     if not config_path:
         console.error(f"Could not find config file for {shell_type}")
-        console.info(f"Manually add this to your shell config:\n\n{script}")
+        console.info("Manually add this to your shell config:\n")
+        click.echo(script)
         sys.exit(1)
 
     # Check if already installed
@@ -170,7 +171,8 @@ def _install_completion(shell_type: str) -> None:
 
     except PermissionError:
         console.error(f"Permission denied writing to {config_path}")
-        console.info(f"Manually add this to your shell config:\n\n{script}")
+        console.info("Manually add this to your shell config:\n")
+        click.echo(script)
         sys.exit(1)
     except OSError as e:
         console.error(f"Failed to install completion: {e}")

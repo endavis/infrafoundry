@@ -70,6 +70,18 @@ class InfraFoundryConsole:
 console = InfraFoundryConsole()
 
 
+def stderr_console() -> InfraFoundryConsole:
+    """Build a console that writes to stderr.
+
+    Use it for headings, status lines and warnings in a command whose stdout carries
+    machine-readable data (json, yaml, file content) and must stay clean.
+
+    Returns:
+        An InfraFoundryConsole bound to stderr.
+    """
+    return InfraFoundryConsole(RichConsole(stderr=True))
+
+
 def raise_cli_error(action: str, exc: Exception, *, use_error_codes: bool = True) -> None:
     """Raise a Click-friendly error while optionally printing stack traces.
 

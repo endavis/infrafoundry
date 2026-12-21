@@ -7,7 +7,6 @@ from typing import Any
 
 import click
 import yaml
-from rich.console import Console as RichConsole
 from rich.table import Table
 
 from infrafoundry.core.config import ConfigManager
@@ -17,7 +16,7 @@ from infrafoundry.core.exceptions import (
     InfraFoundryError,
 )
 
-from ...utils import InfraFoundryConsole, console, raise_cli_error
+from ...utils import console, raise_cli_error, stderr_console
 
 
 def _resource_to_dict(resource: Any) -> dict[str, Any]:
@@ -155,13 +154,10 @@ def show(
             filtered_resources = [r for r in filtered_resources if r.name == resource]
 
         if not filtered_resources and (provider or resource_type or resource):
-            warn = (
-                InfraFoundryConsole(RichConsole(stderr=True))
-                if output_format in ("yaml", "json")
-                else console
-            )
-            warn.warning("No resources found matching the specified filters.")
-            return
+            if output_format == "table":
+                console.warning("No resources found matching the specified filters.")
+                return
+            stderr_console().warning("No resources found matching the specified filters.")
 
         # Display based on format
         if output_format == "table":

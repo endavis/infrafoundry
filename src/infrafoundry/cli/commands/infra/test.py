@@ -6,11 +6,10 @@ import sys
 from typing import TYPE_CHECKING, Any
 
 import click
-from rich.console import Console as RichConsole
 from rich.table import Table
 
 from infrafoundry.cli.decorators import with_orchestrator
-from infrafoundry.cli.utils import InfraFoundryConsole, console
+from infrafoundry.cli.utils import console, stderr_console
 from infrafoundry.core.testing import (
     InfraTestRunner,
     InfraTestSuite,
@@ -67,7 +66,7 @@ def test(
     import json as json_module
 
     # In json mode stdout carries only the JSON document; chatter goes to stderr.
-    log = InfraFoundryConsole(RichConsole(stderr=True)) if output == "json" else console
+    log = stderr_console() if output == "json" else console
 
     log.header(f"Infrastructure Tests: {env}")
 
@@ -84,6 +83,9 @@ def test(
 
     if not all_resources:
         log.warning("No resources found for environment")
+        if output == "json":
+            # Same shape as a normal run: a runner with no tests yields the empty result.
+            click.echo(json_module.dumps(InfraTestRunner().run([], env_data), indent=2))
         sys.exit(0)
 
     log.status(f"Found {len(all_resources)} resources")

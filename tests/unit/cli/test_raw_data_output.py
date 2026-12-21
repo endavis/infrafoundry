@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, Mock, patch
 
+import click
 import pytest
 import yaml
 from click.testing import CliRunner
@@ -140,14 +141,28 @@ def test_infra_test_json_stdout_is_only_json(runner: CliRunner) -> None:
     assert "Running tests..." in result.stderr
 
 
-def test_infra_test_json_no_resources_keeps_stdout_clean(runner: CliRunner) -> None:
+def test_infra_test_json_no_resources_prints_empty_result(runner: CliRunner) -> None:
     orchestrator = _infra_test_orchestrator([])
     with patch("infrafoundry.cli.main._get_orchestrator", return_value=orchestrator):
         result = runner.invoke(main, ["infra", "test", "--env", "dev", "-o", "json"])
 
     assert result.exit_code == 0
-    assert result.stdout == ""
+    data = json.loads(result.stdout)
+    assert data["passed"] is True
+    assert data["results"] == []
+    assert data["summary"] == {"total": 0, "passed": 0, "failed": 0, "skipped": 0, "errors": 0}
+    assert "duration_seconds" in data
     assert "No resources found" in result.stderr
+    assert "No resources found" not in result.stdout
+
+
+def test_infra_test_table_no_resources_warns_on_stdout(runner: CliRunner) -> None:
+    orchestrator = _infra_test_orchestrator([])
+    with patch("infrafoundry.cli.main._get_orchestrator", return_value=orchestrator):
+        result = runner.invoke(main, ["infra", "test", "--env", "dev"])
+
+    assert result.exit_code == 0
+    assert "No resources found" in result.stdout
 
 
 def _show(runner: CliRunner, config_dir: Path, *extra: str) -> Any:
@@ -183,14 +198,24 @@ def test_config_show_settings_only_is_raw(runner: CliRunner, config_dir: Path, f
 
 
 @pytest.mark.parametrize("fmt", ["yaml", "json"])
-def test_config_show_no_match_warns_on_stderr(
+def test_config_show_no_match_prints_empty_document(
     runner: CliRunner, config_dir: Path, fmt: str
 ) -> None:
     result = _show(runner, config_dir, "--format", fmt, "--provider", "nope")
 
     assert result.exit_code == 0
-    assert result.stdout == ""
+    loaded = yaml.safe_load(result.stdout) if fmt == "yaml" else json.loads(result.stdout)
+    assert loaded["resources"] == []
+    assert loaded["environment"]["name"] == "dev"
     assert "No resources found" in result.stderr
+    assert "No resources found" not in result.stdout
+
+
+def test_config_show_table_no_match_warns_on_stdout(runner: CliRunner, config_dir: Path) -> None:
+    result = _show(runner, config_dir, "--provider", "nope")
+
+    assert result.exit_code == 0
+    assert "No resources found" in result.stdout
 
 
 MERMAID = 'graph TD\n  A["[red]x[/red] ' + "n" * 100 + '"] --> B'
@@ -218,3 +243,64 @@ def test_analyze_dependencies_mermaid_is_raw(runner: CliRunner) -> None:
 
     assert result.exit_code == 0
     assert result.stdout == MERMAID + "\n"
+
+
+def test_stderr_console_writes_to_stderr(capsys: pytest.CaptureFixture[str]) -> None:
+    from infrafoundry.cli.utils import InfraFoundryConsole, stderr_console
+
+    log = stderr_console()
+    log.header("Heading")
+    log.warning("careful")
+
+    captured = capsys.readouterr()
+    assert isinstance(log, InfraFoundryConsole)
+    assert captured.out == ""
+    assert "Heading" in captured.err
+    assert "careful" in captured.err
+
+
+def test_config_edit_dry_run_diff_is_raw() -> None:
+    from types import SimpleNamespace
+
+    from infrafoundry.cli.commands.config_edit_common import run_edit
+
+    diff = f"--- a.yaml\n+++ a.yaml\n@@ -1 +1 @@\n-k: 1\n+k: {LONG}\n"
+    outcome = SimpleNamespace(dry_run=True, diff=diff, rel="a.yaml", key_path="k", committed=False)
+
+    @click.command()
+    def cmd() -> None:
+        run_edit(lambda: outcome, show_diff=True)  # type: ignore[arg-type,return-value]
+
+    result = CliRunner().invoke(cmd, [])
+
+    assert result.exit_code == 0
+    assert result.stdout.startswith(diff)
+    assert "Dry run: nothing was written" in result.stdout
+
+
+def test_completion_manual_fallback_prints_script_raw(runner: CliRunner) -> None:
+    script = "complete [red]x[/red] " + "w" * 120 + "\n"
+    with (
+        patch("infrafoundry.cli.commands.completion._get_completion_script", return_value=script),
+        patch("infrafoundry.cli.commands.completion._find_config_file", return_value=None),
+    ):
+        result = runner.invoke(main, ["completion", "bash"])
+
+    assert result.exit_code == 1
+    assert script in result.stdout
+
+
+def test_credential_load_diagnostic_goes_to_stderr(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from infrafoundry.cli.main import _load_env_credentials
+    from infrafoundry.core.credential_loader.base_loader import CredentialLoaderError
+
+    monkeypatch.setenv("INFRAFOUNDRY_LOG_LEVEL", "DEBUG")
+    with patch("infrafoundry.core.credential_loader.CredentialLoader") as loader_cls:
+        loader_cls.return_value.load_and_apply.side_effect = CredentialLoaderError("boom")
+        _load_env_credentials("dev", None)
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "boom" in captured.err

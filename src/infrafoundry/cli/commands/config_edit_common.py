@@ -63,7 +63,8 @@ def run_edit(edit: Callable[[], EditResult], *, show_diff: bool) -> None:
         raise click.ClickException(str(exc)) from None
     if result.dry_run:
         if show_diff and result.diff:
-            console.print(result.diff, markup=False, highlight=False)
+            # The diff is file content: byte for byte, no wrapping at the terminal width.
+            click.echo(result.diff, nl=not result.diff.endswith("\n"))
         console.print(f"Dry run: nothing was written or committed ({result.rel}).", markup=False)
         return
     state = "committed" if result.committed else "not committed"
