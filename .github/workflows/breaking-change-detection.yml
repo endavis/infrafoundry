@@ -49,6 +49,12 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen --extra dev --no-install-project
 
+      # LOCAL STOPGAP, drop on the next template sync that fixes
+      # endavis/pyproject-template#1513: mkdocstrings-python 2.0.3 depends on
+      # griffelib, which ships no `griffe` command, so install the CLI here.
+      - name: Install griffe
+        run: uv pip install griffe
+
       # Fails the job when uv runs another Python than the one requested
       # above (#1261). Assumes the requested version is in X.Y form.
       - name: Check the Python version
