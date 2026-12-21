@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797846545133,
+  "lastUpdate": 1797847814820,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -13152,6 +13152,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000009896446909224459",
             "extra": "mean: 160.54201312212183 usec\nrounds: 6630"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "23869fbf8f15aeb870ab1bb1c38ff626f502b9c9",
+          "message": "fix: raise on rejected opnsense writes in vlan, alias, cron, unbound and kea (merges PR #2021, addresses #2010)\n\n* fix: raise on rejected opnsense writes in vlan, alias, cron, unbound and kea\n\nOPNsense answers a write that fails model validation with HTTP 200 and\n{\"result\": \"failed\", \"validations\": {...}}. The vlan, alias, cron_jobs,\nunbound_forward, unbound_host_alias and unbound_host_override services\nand the Kea service's update, delete and reconfigure calls did not check\nfor it, so a rejected write was counted as applied. Call\nraise_on_failed_write in each of them so an APIError carries the\nvalidation details.\n\nAddresses #2010\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n* fix: raise on a failed status reply from opnsense reconfigure calls\n\nReconfigure endpoints answer {\"status\": \"failed\"} rather than\n{\"result\": \"failed\"}, so the reconfigure checks added for #2010 never\nfired. Make raise_on_failed_write raise on either form, and drop the\nhand-written status checks in source_nat, hostdiscovery and hasync\nsettings that it now covers.\n\nAddresses #2010\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T10:08:59Z",
+          "tree_id": "578e9a70e93dc71890a81380fdc1e0139a8ee100",
+          "url": "https://github.com/endavis/infrafoundry/commit/23869fbf8f15aeb870ab1bb1c38ff626f502b9c9"
+        },
+        "date": 1797847813599,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 56.988799819285845,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0012859185970766397",
+            "extra": "mean: 17.547307596774225 msec\nrounds: 62"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 9655.592441503302,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000008361881188588059",
+            "extra": "mean: 103.56692311303766 usec\nrounds: 10652"
           }
         ]
       }
