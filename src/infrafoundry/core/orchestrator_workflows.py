@@ -480,9 +480,10 @@ class ValidationOrchestrator:
 
         providers = self._get_providers()
         # Use forward order for validation (same as apply)
-        for batch in self._iter_provider_batches(
+        batches = self._iter_provider_batches(
             resources_by_provider, resource_filter, False, env_name
-        ):
+        )
+        for batch in batches:
             provider_name = batch.name
             resources = batch.resources
             provider = providers.get(provider_name)
@@ -530,6 +531,7 @@ class ValidationOrchestrator:
                 self._print_detailed_report(report, verbose)
             self.console.print()
 
+        self._add_short_secret_warnings(batches, results, verbose)
         self._print_overall_summary(results)
         return results
 
@@ -603,19 +605,28 @@ class ValidationOrchestrator:
     def _validate_package_variable_secrets(
         self, env_config: EnvironmentConfig, batches: list[ProviderResourceBatch]
     ) -> ValidationReport:
-        """Check ``secret://`` package variables of the in-scope resources (#1852).
+        """Check the package variables of the in-scope resources (#1852, #2090).
+
+        ``secret://`` variables are checked, and a short ``secrets.yaml`` value used in a plain
+        field gets a warning.
 
         A crash becomes an error, like a provider's offline validation: a check that did
         not run has not shown the configuration valid.
         """
-        from infrafoundry.core.validation_helpers import report_package_variable_secret_problems
+        from infrafoundry.core.validation_helpers import (
+            report_package_variable_secret_problems,
+            report_short_package_secret_uses,
+        )
 
         report = ValidationReport()
         resources = [r for b in batches for r in b.resources if r.package_variables]
-        if not resources:
+        secret_resources = [r for b in batches for r in b.resources if r.package_secrets]
+        if not resources and not secret_resources:
             return report
         try:
-            report_package_variable_secret_problems(env_config, resources, report)
+            if resources:
+                report_package_variable_secret_problems(env_config, resources, report)
+            report_short_package_secret_uses(secret_resources, report)
         except Exception as exc:
             report.add_check(
                 "packages_offline_validation",
@@ -733,6 +744,34 @@ class ValidationOrchestrator:
                 f"[red]✗ {provider_name}: {summary['errors']} errors, "
                 f"{summary['warnings']} warnings[/red]"
             )
+
+    def _add_short_secret_warnings(
+        self,
+        batches: list[ProviderResourceBatch],
+        results: dict[str, Any],
+        verbose: bool,
+    ) -> None:
+        """Add a ``packages`` entry with the short-secret warnings of the in-scope resources."""
+        from infrafoundry.core.validation_helpers import report_short_package_secret_uses
+
+        report = ValidationReport()
+        report_short_package_secret_uses(
+            [r for b in batches for r in b.resources if r.package_secrets], report
+        )
+        if not report.results:
+            return
+        summary = report.get_summary()
+        results["packages"] = {
+            "passed": True,
+            "report": report,
+            "errors": 0,
+            "warnings": summary["warnings"],
+            "checks": summary["total"],
+        }
+        self.console.print("[bold]Validating packages...[/bold]")
+        self._print_summary("packages", summary, True)
+        self._print_detailed_report(report, verbose)
+        self.console.print()
 
     def _print_detailed_report(self, report: ValidationReport, verbose: bool) -> None:
         """Print detailed report entries when helpful."""

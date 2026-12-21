@@ -395,6 +395,30 @@ sensitive values in `secrets.yaml`, and prefer `package.<key>` references where 
 them. See [What Is Stored](../architecture/state-management.md#what-is-stored) for the rows
 written before this change.
 
+#### Warning for a short secret value
+
+`infra plan` and `infra doctor` warn when a short value from `secrets.yaml` (fewer than 8
+characters) sits in a field that is stored as it is. The warning names the package, the variable,
+the resource and the field path, once for each such field. It never shows the value or its length,
+and it is a warning only: it does not block a plan or an apply. To clear it, use a longer value, or
+a `package.<key>` reference where the field supports one.
+
+What is reported, and what is not:
+
+- Only a string field whose whole content equals the value (whitespace stripped). A short value
+  inside a longer string is not reported, because ordinary text contains short values by chance.
+- Values of 8 or more characters never warn: they are replaced wherever they appear.
+- Secret-named fields never warn: they are replaced whatever the length.
+- Fields in `KEPT_FIELDS` (identity fields such as `name` or `address`) never warn, because short
+  values there are normal.
+- Values under 4 characters (`MIN_WARN_LENGTH` in `core/stored_config.py`) and numbers, in the
+  secret or in the field, are not reported. Empty values, booleans, `secret://` references,
+  addresses, networks, MAC addresses and bare URLs are not reported either.
+
+The check walks the configuration with the same code as the stored row
+(`short_value_uses` in `core/stored_config.py`), so the two cannot disagree. `infra doctor` lists
+it under `packages`, and it counts as a warning there, not as a failure.
+
 ## Script Environment Variables
 
 When package event handlers run scripts, the `ScriptHandler` sets the following
