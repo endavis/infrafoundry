@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797862103370,
+  "lastUpdate": 1797862532867,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -14140,6 +14140,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000005822671497038193",
             "extra": "mean: 101.71584492691758 usec\nrounds: 10595"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "df8be60de021b121f0b93bc9516f4d5474d6e683",
+          "message": "docs: correct the pages the code audit found out of date (merges PR #2074, addresses #2052)\n\nRemove the scored design principles assessment of December 2025. It described\ncode that has changed since, and nothing keeps it current. The runner guide\nlinked to it as a protocols reference; it now links to ADR-0010.\n\nSeveral pages said that infra plan is offline. Only its validation is: the\nrunners then read live state, and Terraform gets the secrets it needs, from a\nvault if that is where they are. The pages now say so.\n\nThe infra rollback examples were checked and already use the right syntax.\n\nAddresses #2052\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T14:14:34Z",
+          "tree_id": "ead913b80e89dbf6f819ea78e613c9f94ec80eb1",
+          "url": "https://github.com/endavis/infrafoundry/commit/df8be60de021b121f0b93bc9516f4d5474d6e683"
+        },
+        "date": 1797862531355,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 45.780136636258455,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0004538970554171282",
+            "extra": "mean: 21.84353463043156 msec\nrounds: 46"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6211.978779493207,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000010436927631552074",
+            "extra": "mean: 160.9793007183426 usec\nrounds: 6541"
           }
         ]
       }
