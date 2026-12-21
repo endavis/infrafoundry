@@ -21,6 +21,7 @@ from infrafoundry.core.guest_address_inputs import (
 from infrafoundry.core.managed_set import ReleasedResource, build_managed_resources
 from infrafoundry.core.protocols import Applyable, StateAware
 from infrafoundry.core.provider import ProviderBase, ResourceConfig, group_by_package_variables
+from infrafoundry.core.reload_ledger import read_owed_reloads, sync_reload_ledger
 from infrafoundry.core.runner_results import raise_on_runner_failure
 from infrafoundry.core.runners import RunnerRegistry
 from infrafoundry.core.runners.base_runner import BaseRunner
@@ -1016,12 +1017,7 @@ class DeploymentExecutor:
 
     def _pending_reloads(self, env_name: str, provider_name: str) -> list[str]:
         """Read the reload keys a failed apply left owed, returning none when the read fails."""
-        try:
-            pending = self.state_manager.get_pending_reloads(env_name, provider_name)
-        except Exception:
-            logger.exception("Could not read pending reloads for '%s'", provider_name)
-            return []
-        return [str(key) for key in pending] if isinstance(pending, list) else []
+        return read_owed_reloads(self.state_manager, env_name, provider_name)
 
     def _sync_reload_ledger(
         self,
@@ -1030,27 +1026,8 @@ class DeploymentExecutor:
         before: list[str],
         after: Any,
     ) -> None:
-        """Make the reload ledger match the runner's ``pending_reloads`` report (#2033).
-
-        A runner that does not report the key leaves the ledger alone. Errors are logged
-        and swallowed so they never mask the runner's own failure.
-
-        Args:
-            deployment_id: Deployment the ledger rows belong to.
-            provider_name: Provider instance name.
-            before: Keys that were owed when the apply started.
-            after: The runner's ``pending_reloads`` report, or ``None``.
-        """
-        if not isinstance(after, list):
-            return
-        owed_now = {str(key) for key in after}
-        try:
-            for key in sorted(owed_now - set(before)):
-                self.state_manager.record_reload_pending(deployment_id, provider_name, key)
-            for key in sorted(set(before) - owed_now):
-                self.state_manager.record_reload_done(deployment_id, provider_name, key)
-        except Exception:
-            logger.exception("Could not record pending reloads for %s", provider_name)
+        """Make the reload ledger match the runner's ``pending_reloads`` report (#2033)."""
+        sync_reload_ledger(self.state_manager, deployment_id, provider_name, before, after)
 
     def _record_pending_creates(
         self,

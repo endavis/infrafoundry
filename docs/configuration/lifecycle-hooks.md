@@ -107,7 +107,7 @@ instance:
 | `before_apply` | Before applying infrastructure changes |
 | `after_apply` | After successful apply operation |
 | `before_destroy` | Before destroying infrastructure |
-| `after_destroy` | After successful destroy operation |
+| `after_destroy` | After successful destroy operation. A resource-level hook also runs for each resource a failed destroy did delete (see [A destroy that fails partway](#a-destroy-that-fails-partway)) |
 
 ### Environment Variables
 
@@ -303,6 +303,40 @@ that emitted the event, and so the command running it. A webhook error names the
 value, and a header value containing a line break is rejected before the request is sent.
 Notifiers in `health.notify` are not event handlers: a failed
 notification is logged and never stops a run.
+
+## A destroy that fails partway
+
+`foundry infra destroy` records and cleans up each resource by what happened to it, so a failure
+on one resource does not drop the cleanup of the others. A second destroy never finds a deleted
+resource again, so its cleanup cannot wait for one.
+
+- **Deleted** means the runner reported a delete outcome for the resource's primary object and
+  no verifier (Terraform's state) finds any of its objects still present. A resource made of
+  several Terraform objects is deleted only when all of them are gone; one "destroyed" outcome of
+  a half-deleted resource does not count.
+- **Recorded and cleaned:** a deleted resource is recorded as deleted and gets its `on_destroy`
+  handlers (once, however many objects it had), its resource-level `after_destroy` hooks, the
+  `known_hosts` removal, the tailnet device removal and the group `on_destroy` handlers, also when
+  a later resource or provider fails.
+- **Not deleted:** every other resource is recorded as failed.
+- **Runners without per-resource outcomes** (the direct-API runners such as OPNsense): after a
+  success all their resources count as deleted and get the cleanup; after a failure all count as
+  failed, since nothing tells which were deleted.
+- **A success whose outcomes do not cover a resource** records that resource as deleted (the
+  runner succeeded, so nothing is left to delete) unless a verifier still finds it, and says so in
+  the output. Such a resource gets no `on_destroy` handlers, `known_hosts` or tailnet cleanup,
+  because it may never have existed.
+- **Errors:** the command still fails with the original error first. A cleanup error is added as
+  a note and does not stop the other cleanups. When only the cleanup fails, the command fails with
+  that error. Either way, the providers that come after are not destroyed.
+- **Environment hooks:** the environment-level `after_destroy` hooks and the `after_destroy`
+  event run only after a destroy that succeeded as a whole, like `after_apply`, which never runs
+  after a failed apply. `destroy_failed` fires instead. The resource-level `after_destroy` hooks
+  differ because they belong to a resource that is gone and cannot be retried.
+- **Handlers that cannot be built:** a `on_destroying`, `on_destroy` or destroy-event handler with
+  a missing `script`, `module` or `url`, or an unknown `type`, stops `infra destroy` before
+  anything is destroyed, naming the handler, unless it sets `continue_on_error: true` (then it is
+  skipped). Handlers of events a destroy never fires do not block it.
 
 ## Validation
 

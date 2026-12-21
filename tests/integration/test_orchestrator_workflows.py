@@ -857,6 +857,7 @@ class TestMultiProviderWorkflow:
         opn_resource.name = "rule-01"
         opn_resource.config = {}
         opn_resource.hooks = None  # No lifecycle hooks configured
+        opn_resource.events = None  # a ResourceConfig holds a dict or None
         mock_config["resources"].append(opn_resource)
 
         with (

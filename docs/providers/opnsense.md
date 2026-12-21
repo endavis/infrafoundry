@@ -337,7 +337,7 @@ A component that fails does not cost the components already written their reload
 
 The reloads stay out of the run when they cannot work: if the firewall stopped answering (a transport error or timeout) or the management address cutover failed, no hook is tried, and a hook that finds the box unreachable ends the run of hooks, so a dead firewall costs one timeout, not one per hook. The HA sync does not run after a failure either, since the failed component may be half written; it stays owed.
 
-Every reload that did not run or failed is recorded in the state database as a `reload_pending` row in `deployment_events` (no schema change), per provider instance, and `reload_done` clears it. The next apply runs the owed reloads and the HA sync (with `changed` true) even though the plan shows no change, and prints which ones it is retrying. An apply with no change and nothing owed runs no reload.
+Every reload that did not run or failed is recorded in the state database as a `reload_pending` row in `deployment_events` (no schema change), per provider instance, and `reload_done` clears it. The next apply runs the owed reloads and the HA sync (with `changed` true) even though the plan shows no change, and prints which ones it is retrying. An apply with no change and nothing owed runs no reload. A `destroy` that fails partway leaves the HA sync owed the same way (#2034): the next apply or destroy runs it with `changed` true. The direct-API runner reports no per-resource outcomes, so a failed destroy records all its resources as failed; re-run it.
 
 ## HA Sync After Apply
 

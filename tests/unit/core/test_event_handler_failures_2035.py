@@ -379,3 +379,42 @@ def test_check_resource_handlers_honours_continue_on_error_and_skips_destroy() -
             _resource({"on_update": [{"type": "script", "script": "x.sh"}]}),
         ]
     )
+
+
+# ---------------------------------------------------------------------------
+# Destroy handlers (#2034)
+# ---------------------------------------------------------------------------
+
+
+def test_check_resource_handlers_leaves_destroy_handlers_alone_by_default() -> None:
+    bus = UnifiedEventBus()
+
+    bus.check_resource_handlers([_resource({"on_destroy": [{"type": "script"}]})])
+
+
+def test_check_resource_handlers_destroy_checks_only_destroy_handlers() -> None:
+    bus = UnifiedEventBus()
+    resources = [_resource({"on_create": [{"type": "script"}]})]
+
+    bus.check_resource_handlers(resources, destroy=True)
+
+    for key in ("on_destroy", "on_destroying"):
+        with pytest.raises(EventAbortedError, match="Cannot build handler"):
+            bus.check_resource_handlers([_resource({key: [{"type": "script"}]})], destroy=True)
+
+
+def test_check_resource_handlers_destroy_follows_continue_on_error() -> None:
+    bus = UnifiedEventBus()
+
+    bus.check_resource_handlers(
+        [_resource({"on_destroy": [{"type": "script", "continue_on_error": True}]})], destroy=True
+    )
+
+
+def test_raise_on_invalid_handlers_can_be_limited_to_event_types() -> None:
+    bus = UnifiedEventBus()
+    bus.load_config({"on_create": [{"type": "bogus"}]})
+
+    bus.raise_on_invalid_handlers([EventType.RESOURCE_DELETED])
+    with pytest.raises(EventAbortedError):
+        bus.raise_on_invalid_handlers([EventType.RESOURCE_CREATED])

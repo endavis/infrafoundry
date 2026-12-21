@@ -5,7 +5,7 @@ Replaces both EventManager and HookManager with a single event system.
 
 import traceback
 from collections import defaultdict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -194,29 +194,37 @@ class UnifiedEventBus(BaseManager):
         self._handlers[event_type].append(handler)
         self._log_debug(f"Registered {handler.name} for {event_type.value}")
 
-    def raise_on_invalid_handlers(self) -> None:
+    def raise_on_invalid_handlers(self, event_types: Collection[EventType] | None = None) -> None:
         """Abort when a handler loaded from config could not be built.
 
         ``load_config`` logs and records a handler it cannot build. Workflows that
         change infrastructure call this before they start, so a skipped handler fails
         the run up front instead of being silently dropped.
 
+        Args:
+            event_types: Only consider handlers declared under these events (a destroy
+                ignores handlers of events it never fires). ``None`` considers all.
+
         Raises:
             EventAbortedError: For the first invalid handler without ``continue_on_error``.
         """
         for event_type, config, error in self._invalid_handlers:
+            if event_types is not None and event_type not in event_types:
+                continue
             abort = handler_build_abort(event_type, config, error)
             if abort is not None:
                 raise abort
 
-    def check_resource_handlers(self, resources: Any) -> None:
-        """Abort when a resource's apply-time handler config cannot be built.
+    def check_resource_handlers(self, resources: Any, *, destroy: bool = False) -> None:
+        """Abort when a resource's handler config cannot be built.
 
-        Covers ``on_create``/``on_update`` style handlers declared on resources;
-        destroy handlers are left alone.
+        Covers ``on_create``/``on_update`` style handlers declared on resources; with
+        ``destroy`` it covers only the destroy handlers (``on_destroying``, ``on_destroy``)
+        and leaves the others alone (#2034).
 
         Args:
             resources: Resources whose ``events`` mapping is checked.
+            destroy: Check the destroy handlers instead of the apply-time ones.
 
         Raises:
             EventAbortedError: For the first invalid handler without ``continue_on_error``.
@@ -227,10 +235,11 @@ class UnifiedEventBus(BaseManager):
                 continue
             for key, handler_configs in events.items():
                 resolved = resolve_event_key(str(key))
-                if resolved in (
+                is_destroy_key = resolved in (
                     EventType.RESOURCE_DELETING.value,
                     EventType.RESOURCE_DELETED.value,
-                ):
+                )
+                if is_destroy_key != destroy:
                     continue
                 try:
                     event_type = EventType(resolved)
