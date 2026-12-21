@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797851758662,
+  "lastUpdate": 1797854446718,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -13494,6 +13494,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000004207861219391149",
             "extra": "mean: 78.83777847767769 usec\nrounds: 13335"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "56fae190dd0b3484c644e4b732005a7dfb5ad697",
+          "message": "fix: make secrets init work with current age-keygen output (merges PR #2057, addresses #2055)\n\nsecrets init looked for a line that age-keygen no longer prints, so it\ncreated the key and then failed without a .sops.yaml. It now reads the\npublic key with age-keygen -y, through the helper that secrets rotate\nuses. A second run writes a missing .sops.yaml for the existing key, an\nexisting .sops.yaml is never overwritten, and a run whose public key\ncannot be read leaves no key behind.\n\nAddresses #2055\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-21T11:59:52Z",
+          "tree_id": "3e0928fb3d73cf3abcb0272f82b6ca87d6c26c3f",
+          "url": "https://github.com/endavis/infrafoundry/commit/56fae190dd0b3484c644e4b732005a7dfb5ad697"
+        },
+        "date": 1797854445723,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 65.46174122554238,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00027115033124398456",
+            "extra": "mean: 15.276098393939636 msec\nrounds: 66"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10454.149474612275,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00000673162059235963",
+            "extra": "mean: 95.65579700467102 usec\nrounds: 11084"
           }
         ]
       }
