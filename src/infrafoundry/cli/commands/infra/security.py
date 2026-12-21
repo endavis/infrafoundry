@@ -5,10 +5,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import click
+from rich.console import Console as RichConsole
 from rich.table import Table
 
 from infrafoundry.cli.decorators import with_orchestrator
-from infrafoundry.cli.utils import console
+from infrafoundry.cli.utils import InfraFoundryConsole, console
 from infrafoundry.core.paths import output_root
 from infrafoundry.core.security import ScanResult, ScanSeverity, SecurityScanner
 
@@ -76,6 +77,9 @@ def security(
     }
     severity_threshold = severity_map[severity.lower()]
 
+    # In json mode stdout carries only the JSON document; chatter goes to stderr.
+    log = InfraFoundryConsole(RichConsole(stderr=True)) if output == "json" else console
+
     # Initialize scanner
     scanner = SecurityScanner(
         severity_threshold=severity_threshold,
@@ -84,36 +88,36 @@ def security(
 
     # Check if checkov is available
     if not scanner.is_available():
-        console.error("Checkov is not installed.")
-        console.info("Install with: pip install checkov")
-        console.info("Or: pipx install checkov")
+        log.error("Checkov is not installed.")
+        log.info("Install with: pip install checkov")
+        log.info("Or: pipx install checkov")
         sys.exit(1)
 
     version = scanner.get_version()
-    console.header(f"Security Scan: {env}")
+    log.header(f"Security Scan: {env}")
     if version:
-        console.status(f"Using Checkov {version}")
+        log.status(f"Using Checkov {version}")
 
     # Determine scan directory (generated configs)
     generated_dir = output_root() / env
     if not generated_dir.exists():
-        console.error(f"Generated directory not found: {generated_dir}")
-        console.info(f"Run 'infra plan --env {env}' first to generate configurations.")
+        log.error(f"Generated directory not found: {generated_dir}")
+        log.info(f"Run 'infra plan --env {env}' first to generate configurations.")
         sys.exit(1)
 
-    console.status(f"Scanning {generated_dir}...")
+    log.status(f"Scanning {generated_dir}...")
 
     # Run scan
     result = scanner.scan(generated_dir, timeout=timeout)
 
     # Handle errors
     if result.error:
-        console.error(f"Scan error: {result.error}")
+        log.error(f"Scan error: {result.error}")
         sys.exit(1)
 
     # Output results
     if output == "json":
-        console.print(json_module.dumps(result.to_dict(), indent=2))
+        click.echo(json_module.dumps(result.to_dict(), indent=2))
     else:
         _display_table_results(result, severity_threshold)
 

@@ -226,6 +226,43 @@ def test_migrate_vlans_via_registry(
         fake_extractor.extract.assert_called_once_with("test")
 
 
+def test_migrate_dry_run_prints_yaml_raw(
+    cli_runner: CliRunner, mock_orchestrator: Mock, mock_opnsense_provider: Mock, tmp_path: Path
+) -> None:
+    """The dry-run YAML is echoed byte for byte: no markup parsing, no wrapping (#2013)."""
+    mock_orchestrator.providers["opnsense"] = mock_opnsense_provider
+    yaml_content = "note: '[red]def[/red] " + "abcdefghij" * 12 + "'\nother: '[x]'\n"
+    fake_extractor = MagicMock()
+    fake_extractor.extract.return_value = yaml_content
+
+    with (
+        patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator),
+        patch(
+            "infrafoundry.cli.commands.config.migrate.get_extractor",
+            return_value=fake_extractor,
+        ),
+    ):
+        result = cli_runner.invoke(
+            main,
+            [
+                "config",
+                "migrate",
+                "--env",
+                "test",
+                "--provider",
+                "opnsense",
+                "--component",
+                "kea_dhcp",
+                "--output",
+                str(tmp_path / "out.yaml"),
+                "--dry-run",
+            ],
+        )
+
+    assert result.exit_code == 0, result.output
+    assert yaml_content in result.stdout
+
+
 def test_migrate_with_dry_run(
     cli_runner: CliRunner, mock_orchestrator: Mock, mock_opnsense_provider: Mock, tmp_path: Path
 ) -> None:

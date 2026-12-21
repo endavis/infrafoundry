@@ -7,8 +7,7 @@ from typing import Any
 
 import click
 import yaml
-from rich.panel import Panel
-from rich.syntax import Syntax
+from rich.console import Console as RichConsole
 from rich.table import Table
 
 from infrafoundry.core.config import ConfigManager
@@ -18,7 +17,7 @@ from infrafoundry.core.exceptions import (
     InfraFoundryError,
 )
 
-from ...utils import console, raise_cli_error
+from ...utils import InfraFoundryConsole, console, raise_cli_error
 
 
 def _resource_to_dict(resource: Any) -> dict[str, Any]:
@@ -156,7 +155,12 @@ def show(
             filtered_resources = [r for r in filtered_resources if r.name == resource]
 
         if not filtered_resources and (provider or resource_type or resource):
-            console.warning("No resources found matching the specified filters.")
+            warn = (
+                InfraFoundryConsole(RichConsole(stderr=True))
+                if output_format in ("yaml", "json")
+                else console
+            )
+            warn.warning("No resources found matching the specified filters.")
             return
 
         # Display based on format
@@ -196,11 +200,9 @@ def _show_settings(env: str, env_config: Any, output_format: str) -> None:
         settings_dict["settings"] = env_config.settings
 
     if output_format == "yaml":
-        syntax = Syntax(_format_yaml(settings_dict), "yaml", theme="monokai")
-        console.print(Panel(syntax, title=f"Environment: {env}", border_style="cyan"))
+        click.echo(_format_yaml(settings_dict), nl=False)
     elif output_format == "json":
-        syntax = Syntax(_format_json(settings_dict), "json", theme="monokai")
-        console.print(Panel(syntax, title=f"Environment: {env}", border_style="cyan"))
+        click.echo(_format_json(settings_dict))
     else:
         console.header(f"Environment: {env}")
         console.info(f"  Description: {env_config.description or 'N/A'}")
@@ -271,8 +273,7 @@ def _show_yaml(env: str, env_config: Any, resources: list[Any]) -> None:
         "resources": [_resource_to_dict(r) for r in resources],
     }
 
-    syntax = Syntax(_format_yaml(output), "yaml", theme="monokai", line_numbers=True)
-    console.print(Panel(syntax, title=f"Configuration: {env}", border_style="cyan"))
+    click.echo(_format_yaml(output), nl=False)
 
 
 def _show_json(env: str, env_config: Any, resources: list[Any]) -> None:
@@ -292,5 +293,4 @@ def _show_json(env: str, env_config: Any, resources: list[Any]) -> None:
         "resources": [_resource_to_dict(r) for r in resources],
     }
 
-    syntax = Syntax(_format_json(output), "json", theme="monokai", line_numbers=True)
-    console.print(Panel(syntax, title=f"Configuration: {env}", border_style="cyan"))
+    click.echo(_format_json(output))

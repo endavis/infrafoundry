@@ -6,10 +6,11 @@ import sys
 from typing import TYPE_CHECKING, Any
 
 import click
+from rich.console import Console as RichConsole
 from rich.table import Table
 
 from infrafoundry.cli.decorators import with_orchestrator
-from infrafoundry.cli.utils import console
+from infrafoundry.cli.utils import InfraFoundryConsole, console
 from infrafoundry.core.testing import (
     InfraTestRunner,
     InfraTestSuite,
@@ -65,7 +66,10 @@ def test(
     """
     import json as json_module
 
-    console.header(f"Infrastructure Tests: {env}")
+    # In json mode stdout carries only the JSON document; chatter goes to stderr.
+    log = InfraFoundryConsole(RichConsole(stderr=True)) if output == "json" else console
+
+    log.header(f"Infrastructure Tests: {env}")
 
     # Load environment config first
     env_config = orchestrator.config_manager.load_environment(env)
@@ -75,14 +79,14 @@ def test(
     try:
         all_resources, _resources_by_provider = orchestrator._load_resources(env)
     except Exception as exc:
-        console.error(f"Failed to load resources: {exc}")
+        log.error(f"Failed to load resources: {exc}")
         sys.exit(1)
 
     if not all_resources:
-        console.warning("No resources found for environment")
+        log.warning("No resources found for environment")
         sys.exit(0)
 
-    console.status(f"Found {len(all_resources)} resources")
+    log.status(f"Found {len(all_resources)} resources")
 
     # Create test runner with built-in tests
     runner = InfraTestRunner()
@@ -105,13 +109,13 @@ def test(
     runner.add_suite(builtin_suite)
 
     # Run tests
-    console.status("Running tests...")
+    log.status("Running tests...")
     filter_list = list(test_filter) if test_filter else None
     results = runner.run(all_resources, env_data, test_filter=filter_list)
 
     # Output results
     if output == "json":
-        console.print(json_module.dumps(results, indent=2))
+        click.echo(json_module.dumps(results, indent=2))
     else:
         _display_table_results(results, verbose)
 

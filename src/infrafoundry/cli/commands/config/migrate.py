@@ -187,7 +187,7 @@ def migrate(
         console.warning("Dry-run mode - configuration would be written to:")
         console.info(f"{output_path}\n")
         console.info("Generated configuration:")
-        console.print(yaml_content)
+        click.echo(yaml_content, nl=False)
     else:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_text(yaml_content)
