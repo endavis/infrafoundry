@@ -353,3 +353,21 @@ def test_apply_records_no_commit_without_a_repository(world: World) -> None:
 
     new_rows = [r for r in world.rows() if r.id != world.deployment_id]
     assert [r.commit_sha for r in new_rows] == [None]
+
+
+def test_rollback_stops_when_the_plan_refuses_an_empty_terraform_state(world: World) -> None:
+    """A provider whose Terraform state is empty stops a rollback before it applies (#2028)."""
+    from infrafoundry.core.exceptions import EmptyTerraformStateError
+
+    world.checkout(world.first_sha)
+    plan_orchestrator: Mock = world.orchestrator.plan_orchestrator  # type: ignore[assignment]
+    plan_orchestrator.plan.side_effect = EmptyTerraformStateError("terraform state is empty")
+
+    with pytest.raises(EmptyTerraformStateError):
+        world.orchestrator.rollback(
+            world.deployment_id, auto_approve=True, confirm_callback=_confirm(world)
+        )
+
+    assert world.calls == []  # neither the question nor the apply ran
+    assert len(world.rows()) == 1  # no rollback row was recorded
+    assert world.state.get_lock("dev") is None

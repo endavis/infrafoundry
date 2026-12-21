@@ -6,6 +6,7 @@ import os
 import re
 import subprocess  # nosec B404  # required for running terraform
 import threading
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import IO, Any, cast, override
 
@@ -14,10 +15,12 @@ from rich.markup import escape
 
 from infrafoundry.core.backend_keys import read_recorded_backend
 from infrafoundry.core.exceptions import (
+    EmptyTerraformStateError,
     FilteredDestroyRefusedError,
     OrphanedResourceConflictError,
     TerraformError,
 )
+from infrafoundry.core.managed_set import ReleasedResource
 from infrafoundry.core.provider import ProviderBase, ResourceConfig
 from infrafoundry.core.result_types import (
     ApplyResult,
@@ -27,7 +30,11 @@ from infrafoundry.core.result_types import (
     PlanResult,
     failed_drift_info,
 )
-from infrafoundry.core.runners import terraform_guest_addresses, terraform_orphans
+from infrafoundry.core.runners import (
+    terraform_empty_state,
+    terraform_guest_addresses,
+    terraform_orphans,
+)
 from infrafoundry.core.runners.base_runner import SKIPPED_PLAN_SUMMARY, BaseRunner
 from infrafoundry.core.ssh_options import host_key_hint
 from infrafoundry.core.terraform_outputs import resolve_output_refs
@@ -293,6 +300,8 @@ class TerraformRunner(BaseRunner):
                 - report_orphans: When true, warn about state no package declares and
                   refuse a new resource whose VM id an orphan still holds (#1459)
                 - env_name: Environment name used in remediation messages
+                - managed_resources: The environment's managed rows by type. An empty
+                  Terraform state while they are recorded refuses the run (#2028)
 
         Returns:
             Plan result
@@ -307,6 +316,7 @@ class TerraformRunner(BaseRunner):
                 target_resources=target_resources,
                 report_orphans=bool(kwargs.get("report_orphans", False)),
                 env_name=kwargs.get("env_name"),
+                managed_resources=kwargs.get("managed_resources"),
             ),
         )
         if result.get("success") and not result.get("skipped"):
@@ -364,14 +374,17 @@ class TerraformRunner(BaseRunner):
             auto_approve: Pass ``-auto-approve`` to terraform (default: False)
             **kwargs: Options including target_resources, parallelism and
                 resource_names (every resource being applied, used to map
-                prefixed terraform addresses back to their names)
+                prefixed terraform addresses back to their names) and
+                managed_resources (the environment's managed rows by type)
 
         Returns:
-            Apply result, with ``resource_outcomes``
+            Apply result, with ``resource_outcomes`` and, for managed rows the apply
+            deleted, ``released_resources``
         """
         target_resources = kwargs.get("target_resources")
         parallelism = kwargs.get("parallelism")
-        return cast(
+        managed_resources = kwargs.get("managed_resources")
+        result = cast(
             ApplyResult,
             self._run_terraform(
                 provider,
@@ -380,8 +393,60 @@ class TerraformRunner(BaseRunner):
                 target_resources=target_resources,
                 parallelism=parallelism,
                 resource_names=kwargs.get("resource_names"),
+                env_name=kwargs.get("env_name"),
+                managed_resources=managed_resources,
             ),
         )
+        if result.get("success") and managed_resources and not target_resources:
+            released = self._released_resources(
+                provider.terraform_dir,
+                provider,
+                managed_resources,
+                cast(list[ResourceOutcome], result.get("resource_outcomes") or []),
+            )
+            if released:
+                result["released_resources"] = released
+        return result
+
+    def _released_resources(
+        self,
+        tf_dir: Path,
+        provider: ProviderBase,
+        managed_resources: Mapping[str, list[ResourceConfig]],
+        outcomes: list[ResourceOutcome],
+    ) -> list[ReleasedResource]:
+        """Return the managed rows an unfiltered apply deleted and no block declares any more.
+
+        The executor records them as ``DELETED``, so a later run with an empty state does not
+        take them for resources it would create again (#2028). A row that is still declared,
+        or whose address was deleted and created in the same apply (a replacement), stays.
+        A filtered apply deletes nothing undeclared, so it never gets here.
+        """
+        type_map: object = provider.get_terraform_resource_types()
+        if not isinstance(type_map, dict):
+            return []
+        created = {o.address for o in outcomes if o.action == "create"}
+        deleted = [o.address for o in outcomes if o.action == "delete" and o.address not in created]
+        released: list[ReleasedResource] = []
+        for resource_type, rows in managed_resources.items():
+            tf_types = type_map.get(resource_type)
+            if not isinstance(tf_types, list | tuple):
+                continue
+            for row in rows:
+                still_declared = terraform_empty_state.matching_addresses(
+                    tf_dir, [(resource_type, row.name)], type_map, self._name_matches_tf_name
+                )
+                if still_declared:
+                    continue
+                if any(self._address_belongs_to(a, row.name, tf_types) for a in deleted):
+                    released.append(ReleasedResource(resource_type=resource_type, name=row.name))
+        return released
+
+    def _address_belongs_to(self, address: str, name: str, tf_types: Sequence[str]) -> bool:
+        """Return whether a terraform address is one of the row ``name``'s resources."""
+        base = re.sub(r"\[[^\]]*\]$", "", address)
+        tf_type, _, label = base.partition(".")
+        return tf_type in tf_types and self._name_matches_tf_name(name, label)
 
     def destroy(
         self, provider: ProviderBase, auto_approve: bool = False, **kwargs: Any
@@ -468,6 +533,7 @@ class TerraformRunner(BaseRunner):
         *,
         report_orphans: bool = False,
         env_name: str | None = None,
+        managed_resources: Mapping[str, list[ResourceConfig]] | None = None,
     ) -> BaseResult:
         """Run Terraform command for a provider.
 
@@ -506,6 +572,14 @@ class TerraformRunner(BaseRunner):
                 :class:`OrphanedResourceConflictError` when a resource this run
                 creates reuses the VM id of one (#1459).
             env_name: Environment name for the remediation messages.
+            managed_resources: Plan and apply only. The environment's managed rows by
+                type. When Terraform's state holds no resources while a managed row's
+                resource block is declared, the run raises
+                :class:`EmptyTerraformStateError` (#2028).
+
+        Raises:
+            EmptyTerraformStateError: Terraform's state is empty but the state database
+                records the provider's resources.
 
         Returns:
             Dict with command results.  For apply/destroy, includes a
@@ -541,7 +615,21 @@ class TerraformRunner(BaseRunner):
         replacements: list[str] = []
         in_state: list[str] = []
         if command in {"plan", "apply"}:
-            in_state = self.state_list(tf_dir)
+            state_known = True
+            try:
+                in_state = self.state_list(tf_dir, strict=True)
+            except TerraformError as e:
+                # Unknown state is not empty state: carry on as before.
+                logger.warning("Cannot tell whether %s is empty: %s", tf_dir, e)
+                state_known = False
+            if (
+                state_known
+                and managed_resources
+                and not terraform_empty_state.holds_managed_resources(in_state)
+            ):
+                self._refuse_empty_state(
+                    provider, tf_dir, managed_resources, target_resources, env_name
+                )
             extra_targets, replacements = self._sdn_change_args(tf_dir, in_state)
 
         # Add -target flags for resource filtering
@@ -1017,6 +1105,34 @@ class TerraformRunner(BaseRunner):
         replacements = [_SDN_APPLY_ADDRESS] if apply_declared else []
         return list(dict.fromkeys(extra_targets)), replacements
 
+    def _refuse_empty_state(
+        self,
+        provider: ProviderBase,
+        tf_dir: Path,
+        managed_resources: Mapping[str, list[ResourceConfig]],
+        target_resources: list[str] | None,
+        env_name: str | None,
+    ) -> None:
+        """Raise when an empty Terraform state hides resources the database records (#2028).
+
+        Raises:
+            EmptyTerraformStateError: A managed row's resource block is declared, so a plan
+                would create it again.
+        """
+        names = terraform_empty_state.recorded_terraform_resources(
+            tf_dir,
+            managed_resources,
+            provider.get_terraform_resource_types(),
+            self._name_matches_tf_name,
+            only_names=target_resources or None,
+        )
+        if not names:
+            return
+        env = env_name or tf_dir.parent.parent.name
+        raise EmptyTerraformStateError(
+            terraform_empty_state.empty_state_message(provider.name, env, names)
+        )
+
     def _check_orphans(
         self,
         provider_name: str,
@@ -1283,19 +1399,25 @@ class TerraformRunner(BaseRunner):
                     break
         return still_present
 
-    def state_list(self, working_dir: Path) -> list[str]:
+    def state_list(self, working_dir: Path, *, strict: bool = False) -> list[str]:
         """List all resource addresses in terraform state.
 
         Runs ``terraform state list`` in the given directory and returns
         the resource addresses. Returns an empty list if there is neither a
-        local state file nor a ``backend.tf`` (remote state), or the command
-        fails.
+        local state file nor a ``backend.tf`` (remote state), if terraform reports that
+        no state file exists, or the command fails.
 
         Args:
             working_dir: Terraform working directory containing state
+            strict: Raise instead of returning an empty list when the command fails for any
+                reason other than a missing state, so the caller can tell an empty state
+                from an unknown one (#2028)
 
         Returns:
             List of terraform resource addresses
+
+        Raises:
+            TerraformError: ``strict`` is set and the command failed
         """
         state_file = working_dir / "terraform.tfstate"
         if not state_file.exists() and not (working_dir / "backend.tf").exists():
@@ -1313,7 +1435,11 @@ class TerraformRunner(BaseRunner):
             addresses = [line.strip() for line in result.stdout.splitlines() if line.strip()]
             return addresses
         except subprocess.CalledProcessError as e:
+            if terraform_empty_state.is_missing_state_error(e.stderr):
+                return []
             logger.warning("terraform state list failed in %s: %s", working_dir, e.stderr)
+            if strict:
+                raise TerraformError(f"terraform state list failed in {working_dir}") from e
             return []
 
     def state_rm(self, working_dir: Path, address: str) -> bool:

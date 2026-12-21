@@ -256,6 +256,19 @@ InfraFoundry uses structured error codes to help you quickly identify and resolv
 
 ---
 
+### IF-STATE-006: Terraform State Empty
+
+**Cause:** `infra plan` or `infra apply` found that Terraform's state for a provider holds no resources, while the state database lists active resources of that provider whose resource blocks the generated `.tf` files declare. A plan would create all of them again. Resources with fixed identities fail halfway through the apply; the others become duplicates. It happens after a lost `generated/` directory, a fresh checkout with local state, or a remote state location that moved.
+
+**Solutions:**
+1. Restore Terraform's state: a backup of `terraform.tfstate`, or the previous remote state location. Check `foundry state backend validate --env <env>`
+2. If the resources are really gone, clear their records with `foundry state prune --env <env> --provider <id> --dry-run`, then `foundry state prune --env <env> --provider <id> --force`, and run again
+3. Do not use `foundry state reconcile`: it appends `ACTIVE` rows, so it makes the refusal worse
+
+See [State Management](../architecture/state-management.md#empty-terraform-state-with-recorded-resources).
+
+---
+
 ## Credential Errors (IF-CREDENTIAL)
 
 ### IF-CREDENTIAL-001: Missing Credentials

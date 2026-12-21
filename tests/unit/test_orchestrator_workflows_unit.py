@@ -269,6 +269,22 @@ def test_plan_orchestrator_orphan_conflict_prints_no_traceback() -> None:
     assert "Traceback" not in buffer.getvalue()
 
 
+def test_plan_orchestrator_empty_terraform_state_prints_no_traceback() -> None:
+    """An empty Terraform state is re-raised without a traceback dump (#2028)."""
+    import io
+
+    from infrafoundry.core.exceptions import EmptyTerraformStateError
+
+    buffer = io.StringIO()
+    with pytest.raises(EmptyTerraformStateError):
+        _plan_with_runner(
+            Console(file=buffer),
+            dry_run=False,
+            plan_error=EmptyTerraformStateError("terraform state is empty"),
+        )
+    assert "Traceback" not in buffer.getvalue()
+
+
 def test_plan_orchestrator_dry_run_queries_managed_set_once(console: Console) -> None:
     """A dry run never reaches the runner but queries the managed set once.
 

@@ -229,6 +229,17 @@ drift-check:
 2. Verify state file exists in `generated/{env}/{runner}/{provider}/`
 3. Check state backend configuration if using remote state
 
+### Issue: "Terraform state is empty"
+
+**Symptoms:**
+- A provider is listed as `not checked` with the [IF-STATE-006](../reference/errors.md#if-state-006-terraform-state-empty) text
+
+**Cause:** Terraform's state holds no resources, but the state database lists active resources of that provider. A plan would show every resource as new, so drift detection does not report it.
+
+**Solutions:**
+1. Restore Terraform's state (a `terraform.tfstate` backup or the previous remote state location)
+2. If the resources are really gone, run `foundry state prune --env <env> --provider <id> --dry-run`, then with `--force`. `state reconcile` does not help
+
 ### Issue: False positive drift detected
 
 **Symptoms:**

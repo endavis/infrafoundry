@@ -247,6 +247,22 @@ ERROR_CATALOG: dict[str, ErrorInfo] = {
             "Run 'foundry infra deployed --env <env>' to check resource tracking",
         ],
     ),
+    "IF-STATE-006": ErrorInfo(
+        code="IF-STATE-006",
+        title="Terraform State Empty",
+        description=(
+            "Terraform's state for a provider holds no resources, but the state database "
+            "lists active resources for it. A plan or apply would create them all again."
+        ),
+        suggestions=[
+            "Restore Terraform's state: a backup of terraform.tfstate, or the previous "
+            "remote state location",
+            "If the resources are really gone, run 'foundry state prune --env <env> "
+            "--provider <id> --dry-run', then the same with '--force'",
+            "'foundry state reconcile' does not help: it records resources as active",
+        ],
+        see_also="docs/reference/errors.md#if-state-006-terraform-state-empty",
+    ),
     # Credential errors (IF-CREDENTIAL-XXX)
     "IF-CREDENTIAL-001": ErrorInfo(
         code="IF-CREDENTIAL-001",
@@ -635,6 +651,7 @@ _EXCEPTION_TO_CODE: dict[str, str] = {
     "ResourceNotFoundError": "IF-STATE-003",
     "StateInconsistencyError": "IF-STATE-004",
     "PackageMoveRollbackError": "IF-STATE-005",
+    "EmptyTerraformStateError": "IF-STATE-006",
     # Credential errors
     "MissingCredentialError": "IF-CREDENTIAL-001",
     "InvalidCredentialError": "IF-CREDENTIAL-002",
