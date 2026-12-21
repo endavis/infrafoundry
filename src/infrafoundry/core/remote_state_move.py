@@ -23,7 +23,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
+import stat
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -118,6 +120,37 @@ class PreparedMove:
     target_original: bytes
     source_new: bytes
     target_new: bytes
+
+
+_NEW_FILE_MODE = 0o600
+
+
+def _write_private(path: Path, data: bytes, mode: int) -> None:
+    """Write bytes to a file; a new file is created with ``mode``, an existing keeps its own.
+
+    The file is created by ``os.open`` with the mode, so it is never briefly wider than
+    ``mode`` (the umask can only narrow it). State can hold secrets.
+    """
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(data)
+
+
+def _snapshot_file(path: Path) -> tuple[bytes, int] | None:
+    """Return a file's bytes and permission bits, or ``None`` when it does not exist."""
+    if not path.exists():
+        return None
+    return path.read_bytes(), stat.S_IMODE(path.stat().st_mode)
+
+
+def _restore_file(path: Path, snapshot: tuple[bytes, int] | None) -> None:
+    """Put a file back as ``_snapshot_file`` saw it: content and mode, or removed."""
+    if snapshot is None:
+        path.unlink(missing_ok=True)
+        return
+    content, mode = snapshot
+    _write_private(path, content, mode)
+    path.chmod(mode)
 
 
 def _document(data: bytes) -> dict[str, Any] | None:
@@ -342,23 +375,21 @@ class RemoteStateMover:
         rollback_stack: list[Callable[[], None]],
     ) -> None:
         endpoint.directory.mkdir(parents=True, exist_ok=True)
-        backup = endpoint.state_file.with_name(STATE_FILENAME + ".backup")
-        previous_backup = backup.read_bytes() if backup.exists() else None
+        state_file = endpoint.state_file
+        backup = state_file.with_name(STATE_FILENAME + ".backup")
+        prior_state = _snapshot_file(state_file)
+        prior_backup = _snapshot_file(backup)
 
         def _undo() -> None:
-            if before:
-                endpoint.state_file.write_bytes(before)
-            else:
-                endpoint.state_file.unlink(missing_ok=True)
-            if previous_backup is None:
-                backup.unlink(missing_ok=True)
-            else:
-                backup.write_bytes(previous_backup)
+            _restore_file(state_file, prior_state)
+            _restore_file(backup, prior_backup)
 
         rollback_stack.append(_undo)
         if before:
-            backup.write_bytes(before)  # what terraform does: keep the state it replaces
-        endpoint.state_file.write_bytes(after)
+            # What terraform does: keep the state it replaces, never more readable than it.
+            backup_mode = _NEW_FILE_MODE & prior_state[1] if prior_state else _NEW_FILE_MODE
+            _write_private(backup, before, backup_mode)
+        _write_private(state_file, after, _NEW_FILE_MODE)
 
     def _push(self, directory: Path, data: bytes) -> None:
         with tempfile.TemporaryDirectory(prefix="infrafoundry-state-push-") as tmp:

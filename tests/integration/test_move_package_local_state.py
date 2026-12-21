@@ -5,8 +5,13 @@ downloaded, no network or credentials are involved and every file lives under ``
 """
 
 import json
+import os
 import shutil
+import stat
 import subprocess
+import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -209,3 +214,120 @@ def test_address_already_in_target_stops_the_move_before_any_change(tmp_path: Pa
     assert _snapshot(paths) == before
     assert paths["package"].exists()
     assert not (paths["config"] / "envs" / "staging" / "web-01").exists()
+
+
+# State can hold secrets: files the move writes must not be wider than the state they replace.
+POSIX_MODES = pytest.mark.skipif(sys.platform == "win32", reason="POSIX file mode bits")
+
+
+def _mode(path: Path) -> int:
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+@contextmanager
+def _umask(mask: int) -> Iterator[None]:
+    previous = os.umask(mask)
+    try:
+        yield
+    finally:
+        os.umask(previous)
+
+
+@POSIX_MODES
+def test_new_target_state_is_private_even_with_a_zero_umask(tmp_path: Path) -> None:
+    paths = _build(tmp_path, None)
+    assert not paths["target_state"].exists()
+
+    with _umask(0):
+        _mover(paths).execute("prod", "web-01", "staging")
+
+    assert _mode(paths["target_state"]) == 0o600
+
+
+@POSIX_MODES
+def test_existing_target_state_keeps_its_mode(tmp_path: Path) -> None:
+    paths = _build(tmp_path, ["other"])
+    paths["target_state"].chmod(0o640)
+
+    with _umask(0):
+        _mover(paths).execute("prod", "web-01", "staging")
+
+    assert _mode(paths["target_state"]) == 0o640
+
+
+@POSIX_MODES
+@pytest.mark.parametrize("state_mode", [0o600, 0o640])
+def test_new_backup_is_no_wider_than_its_state(tmp_path: Path, state_mode: int) -> None:
+    paths = _build(tmp_path, ["other"])
+    backup = paths["target_dir"] / "terraform.tfstate.backup"
+    backup.unlink(missing_ok=True)
+    paths["target_state"].chmod(state_mode)
+
+    with _umask(0):
+        _mover(paths).execute("prod", "web-01", "staging")
+
+    assert backup.exists()
+    assert _mode(backup) & ~state_mode == 0
+    assert _mode(backup) == 0o600  # 0600 masked with the state's mode, which holds 0600
+
+
+@POSIX_MODES
+def test_existing_backup_keeps_its_mode(tmp_path: Path) -> None:
+    paths = _build(tmp_path, ["other"])
+    backup = paths["target_dir"] / "terraform.tfstate.backup"
+    backup.write_bytes(b"older backup")
+    backup.chmod(0o640)
+
+    with _umask(0):
+        _mover(paths).execute("prod", "web-01", "staging")
+
+    assert _mode(backup) == 0o640
+
+
+@POSIX_MODES
+@pytest.mark.parametrize("target_resources", [None, ["other"]])
+def test_rollback_restores_modes_and_bytes_and_removes_new_files(
+    tmp_path: Path, target_resources: list[str] | None
+) -> None:
+    paths = _build(tmp_path, target_resources)
+    existing = [paths["source_state"]]
+    if target_resources is not None:
+        existing.append(paths["target_state"])
+    for path in existing:
+        path.chmod(0o640)
+    before = _snapshot(paths)
+    modes = {str(f): _mode(f) for f in existing}
+    state_manager = MagicMock()
+    state_manager.initialize.side_effect = RuntimeError("db down")
+
+    with _umask(0), pytest.raises(RuntimeError, match="db down"):
+        _mover(paths, state_manager).execute("prod", "web-01", "staging")
+
+    assert _snapshot(paths) == before  # bytes of every file; new ones are gone
+    assert {str(f): _mode(f) for f in existing} == modes
+
+
+@POSIX_MODES
+def test_scratch_directories_are_private(tmp_path: Path) -> None:
+    paths = _build(tmp_path, ["other"])
+    runner = TerraformRunner()
+    real = runner.state_mv_files
+    seen: list[int] = []
+
+    def _spy(source: Path, target: Path, addresses: list[str], scratch_dir: Path) -> None:
+        seen.append(_mode(scratch_dir))
+        real(source, target, addresses, scratch_dir)
+
+    runner.state_mv_files = _spy  # type: ignore[method-assign, assignment]
+    mover = PackageMover(
+        config_dir=paths["config"],
+        generated_dir=paths["generated"],
+        terraform_runner=runner,
+        state_manager=MagicMock(),
+    )
+
+    with _umask(0):
+        mover.execute("prod", "web-01", "staging")
+
+    assert seen
+    assert all(mode == 0o700 for mode in seen)

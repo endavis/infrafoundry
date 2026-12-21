@@ -1,6 +1,9 @@
 """Unit tests for moving Terraform state addresses between state endpoints (#1862)."""
 
 import json
+import os
+import stat
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -218,6 +221,37 @@ class TestOtherCombinations:
                 StateEndpoint("stage", "fw-test", target, True),
                 [ADDRESS],
             )
+
+
+class TestPushScratchDirectory:
+    """The scratch directory a push uses holds state, so only its owner may enter it."""
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file mode bits")
+    def test_push_directory_is_private(self, dirs: tuple[Path, Path]) -> None:
+        source, target = dirs
+        fake = FakeStateRunner(
+            {source: state_doc(["web_01"], lineage="src"), target: state_doc([], lineage="tgt")}
+        )
+        modes: list[int] = []
+        original = fake.runner.state_push.side_effect
+
+        def _spy(directory: Path, state_file: Path) -> None:
+            modes.append(stat.S_IMODE(state_file.parent.stat().st_mode))
+            original(directory, state_file)
+
+        fake.runner.state_push.side_effect = _spy
+        mover = RemoteStateMover(fake.runner)
+        previous = os.umask(0)
+        try:
+            prepared = mover.prepare(
+                StateEndpoint("prod", "fw-test", source, True),
+                StateEndpoint("stage", "fw-test", target, True),
+                [ADDRESS],
+            )
+            mover.commit_target(prepared, [])
+        finally:
+            os.umask(previous)
+        assert modes == [0o700]
 
 
 class TestScaffoldSnapshot:
