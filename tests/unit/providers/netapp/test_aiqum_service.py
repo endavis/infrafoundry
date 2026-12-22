@@ -154,6 +154,18 @@ def test_an_http_error_carries_aiqums_message_and_no_credential(
     assert CLUSTER_PASSWORD not in str(caught.value) and PASSWORD not in str(caught.value)
 
 
+def test_an_http_error_carries_the_status_code_and_the_same_message(
+    spec_file: Path, session: FakeSession
+) -> None:
+    service = connect_aiqum(_params(spec_file), session=session)
+    session.responses = [(404, {"error": {"message": "cluster unreachable"}})]
+    with pytest.raises(AiqumAPIError) as caught:
+        service.list_cluster_sources()
+    assert caught.value.status == 404
+    assert "cluster unreachable" in str(caught.value) and "HTTP 404" in str(caught.value)
+    assert AiqumAPIError("plain").status is None
+
+
 def test_an_error_without_json_falls_back_to_the_status(
     spec_file: Path, session: FakeSession
 ) -> None:

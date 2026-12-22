@@ -180,6 +180,7 @@ class AiqumProvider(
         resources: list[ResourceConfig],
         *,
         target_resources: list[str] | None = None,
+        allow_leftover: bool = False,
     ) -> AiqumApplyResult:
         """Delete the declared data sources that exist and wait for AIQUM to finish.
 
@@ -187,9 +188,13 @@ class AiqumProvider(
             env_name: Environment name.
             resources: This provider's resources.
             target_resources: Restrict to these resource names.
+            allow_leftover: Leave a data source AIQUM cannot finish deleting and go on.
         """
         return AiqumManager(self.config_dir).destroy(
-            env_name, resources, target_resources=target_resources
+            env_name,
+            resources,
+            target_resources=target_resources,
+            allow_leftover=allow_leftover,
         )
 
     def rest_resource_ids(self, env_name: str, resources: list[ResourceConfig]) -> dict[str, str]:

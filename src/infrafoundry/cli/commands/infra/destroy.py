@@ -7,6 +7,7 @@ import click
 
 from infrafoundry.core.config.host_key_scope import host_key_scope
 from infrafoundry.core.orchestrator import Orchestrator
+from infrafoundry.core.result_types import collect_leftovers
 
 from ...decorators import with_orchestrator
 from ...progress import OperationTimer
@@ -88,6 +89,14 @@ logger = logging.getLogger(__name__)
     is_flag=True,
     help="Enforce policy checks (block on error-level violations of the resources to destroy)",
 )
+@click.option(
+    "--allow-aiqum-leftover",
+    is_flag=True,
+    help=(
+        "Leave a data source AIQUM cannot finish deleting (for example, its cluster is down) "
+        "in AIQUM, report it and destroy the rest, instead of stopping"
+    ),
+)
 @with_orchestrator("Destroy failed")
 def destroy(
     _ctx: click.Context,
@@ -103,6 +112,7 @@ def destroy(
     lock_timeout: int,
     lock_ttl: int,
     enforce_policies: bool,
+    allow_aiqum_leftover: bool,
 ) -> None:
     """Destroy infrastructure."""
     if (
@@ -137,6 +147,11 @@ def destroy(
                 f"About to DESTROY infrastructure for environment: {env}{resource_desc}"
             )
             console.warning("This will permanently remove resources from your infrastructure.")
+            if allow_aiqum_leftover:
+                console.warning(
+                    "An AIQUM data source that AIQUM cannot finish deleting will be left in "
+                    "AIQUM, and the destroy will go on."
+                )
             _print_tailnet_preview(orchestrator, env, resource_filter, provider_filter)
 
             if not click.confirm("Are you sure you want to destroy?", default=False):
@@ -147,8 +162,10 @@ def destroy(
             auto_approve = True
 
         extra: dict[str, Any] = {"enforce_policies": True} if enforce_policies else {}
+        if allow_aiqum_leftover:
+            extra["allow_aiqum_leftover"] = True
         with OperationTimer() as timer:
-            orchestrator.destroy(
+            results = orchestrator.destroy(
                 env,
                 auto_approve=auto_approve,
                 resource_filter=resource_filter,
@@ -158,6 +175,14 @@ def destroy(
                 provider_filter=provider_filter,
                 **extra,
             )
+    leftovers = collect_leftovers(results)
+    if leftovers:
+        names = ", ".join(item["name"] for item in leftovers)
+        console.warning(
+            f"Destroy finished, but {len(leftovers)} resource(s) were left behind: {names} "
+            f"(see above) ({timer.elapsed_str})"
+        )
+        return
     console.success(f"Destroy complete! ({timer.elapsed_str})")
 
 

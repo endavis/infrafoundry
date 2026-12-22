@@ -120,6 +120,35 @@ Undeclared data sources are kept and listed in the plan as `unmanaged (kept)`. I
 
 `infra destroy` deletes the declared data sources that exist and waits until AIQUM has finished (AIQUM needs the cluster reachable to complete a deletion). `aiqum` is not in the default provider order, so destroy runs it before `proxmox`, while the cluster is still up.
 
+### Destroying a cluster that is already unhealthy
+
+When the cluster is down or unhealthy, AIQUM cannot finish deleting its data source, and `infra destroy` stops with exit code 1 before it reaches the VMs. Pass `--allow-aiqum-leftover` to leave that data source in AIQUM, report it, and destroy the rest:
+
+```bash
+foundry infra destroy --env <env> --allow-aiqum-leftover
+```
+
+What the flag tolerates (every one of these needs the data source to still be listed after AIQUM's last answer):
+
+- the deletion failed again after the retry;
+- the deletion is still running after the 15-minute wait;
+- AIQUM answered the DELETE with an HTTP error other than 401 or 403.
+
+Without the flag these stop the destroy as before, and the error names the flag. The flag never tolerates a settings, secret, spec or TLS error, a connection error, a failed listing, or HTTP 401 and 403, and it does not apply to `infra apply`: those still stop the run. It does nothing when no AIQUM data source is in scope; `--package`, `--provider` and `--resource` scope it as they scope the destroy.
+
+What happens to the leftover:
+
+- It is reported in yellow with the data source's AIQUM status, and the command ends with `Destroy finished, but N resource(s) were left behind` instead of `Destroy complete!`. The exit code is 0, because you accepted the leftover.
+- Its state row goes from `DELETING` to `ERROR`, never `DELETED`, so it stays managed. It gets no `on_destroy` handlers and no `after_destroy` hooks.
+- AIQUM keeps no state in InfraFoundry: the live AIQUM is the truth, so there is nothing else to clean.
+
+Cleaning up afterwards:
+
+- Delete the leftover in the AIQUM UI, then run `foundry infra destroy --env <env> --resource <name>` once to record it gone. Deleting in the UI may not work while the cluster is still down.
+- Running `infra destroy` again retries the deletion, and needs the flag again while it is still stuck.
+- Rebuilding the cluster at the same address: the leftover matches by address or name. In `error` or while being deleted, the create replaces it once the cluster answers (the create is deferred until then). In any other status it is treated as healthy and kept, so delete the leftover first.
+- Removing the package from the YAML before clearing the leftover: the next full `infra apply` sends a DELETE without waiting, as before. Clear the leftover first.
+
 ## Ordering: a cluster that does not exist yet
 
 Adding a data source needs the cluster to answer. On a cluster's first apply, the cluster is built by a package `on_create` handler, which fires after every provider has applied, so the cluster is not there when the `aiqum` runner first runs. The provider checks with a TCP connection to `address:port` (5 s) before it sends a create:
@@ -191,4 +220,5 @@ Not yet verified live:
 
 - the shape of AIQUM's error JSON (the provider reads `error.message` and falls back to the HTTP status);
 - the replacement of a data source in `error`;
+- `infra destroy --allow-aiqum-leftover` against a real unhealthy cluster (fakes only so far);
 - the first-apply retry on a freshly built cluster.

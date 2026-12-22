@@ -1271,6 +1271,7 @@ class Orchestrator:
         lock_ttl: int = 600,
         provider_filter: list[str] | None = None,
         enforce_policies: bool = False,
+        allow_aiqum_leftover: bool = False,
     ) -> dict[str, Any]:
         """Destroy infrastructure.
 
@@ -1292,6 +1293,8 @@ class Orchestrator:
             enforce_policies: If True, an error-level policy violation by a resource the
                 destroy would remove stops it before any event, hook or deletion (#2041).
                 Default False.
+            allow_aiqum_leftover: If True, a data source AIQUM cannot finish deleting is left
+                in AIQUM, reported, and the destroy goes on (#2097). Default False.
 
         Returns:
             Dict with destroy results per provider
@@ -1322,6 +1325,7 @@ class Orchestrator:
                 package_filter,
                 provider_filter=provider_filter,
                 **({"enforce_policies": True} if enforce_policies else {}),
+                **({"allow_aiqum_leftover": True} if allow_aiqum_leftover else {}),
             )
 
     def preview_destroy_tailnet_cleanup(

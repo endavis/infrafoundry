@@ -112,6 +112,8 @@ class FakeAiqumService:
         fail_delete: bool = False,
         conflict: bool = False,
         fail_add: bool = False,
+        delete_status: int | None = None,
+        delete_error: Exception | None = None,
     ) -> None:
         self.rows: list[dict[str, Any]] = list(rows or [])
         self.calls: list[tuple[str, str]] = []
@@ -120,6 +122,8 @@ class FakeAiqumService:
         self.fail_delete = fail_delete
         self.conflict = conflict
         self.fail_add = fail_add
+        self.delete_status = delete_status
+        self.delete_error = delete_error
         self.countdown: dict[str, int] = {}
         self.reads = 0
 
@@ -146,6 +150,10 @@ class FakeAiqumService:
 
     def delete_cluster_source(self, key: str) -> None:
         self.calls.append(("delete", key))
+        if self.delete_error is not None:
+            raise self.delete_error
+        if self.delete_status is not None:
+            raise AiqumAPIError("AIQUM rejected the request (HTTP error): boom", self.delete_status)
         if self.fail_delete:
             raise AiqumAPIError("AIQUM rejected the request (HTTP 500): boom")
         row = next(r for r in self.rows if r["key"] == key)

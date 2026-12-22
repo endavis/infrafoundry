@@ -976,6 +976,16 @@ class TestOrchestratorLocking:
         destroy_mock = cast(MagicMock, orchestrator.destroy_orchestrator.destroy)
         assert "enforce_policies" not in destroy_mock.call_args.kwargs
 
+    def test_destroy_aiqum_leftover_reaches_the_destroy_only_when_set(self, tmp_path: Path) -> None:
+        orchestrator = self._make_orchestrator(tmp_path)
+        destroy_mock = cast(MagicMock, orchestrator.destroy_orchestrator.destroy)
+
+        orchestrator.destroy("dev", auto_approve=True, allow_aiqum_leftover=True)
+        assert destroy_mock.call_args.kwargs["allow_aiqum_leftover"] is True
+
+        orchestrator.destroy("dev", auto_approve=True)
+        assert "allow_aiqum_leftover" not in destroy_mock.call_args.kwargs
+
     def test_strict_reaches_the_plan(self, tmp_path: Path) -> None:
         orchestrator = self._make_orchestrator(tmp_path)
 

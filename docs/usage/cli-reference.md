@@ -666,11 +666,13 @@ foundry infra destroy --env dev --resource vm-01
 foundry infra destroy --env dev --provider opnsense --auto-approve
 ```
 
-**Options:** `-e/--env TEXT` (required), `--auto-approve`, `-r/--resource TEXT` (repeatable), `-p/--package TEXT`, `-P/--provider TEXT` (repeatable), `--enforce-policies`, `--lock-timeout INTEGER`, `--lock-ttl INTEGER`, `--device TEXT` (repeatable; one OpenWrt device, `openwrt` for the primary and `openwrt@<name>` for the others; mutually exclusive with `-p` and `-r`)
+**Options:** `-e/--env TEXT` (required), `--auto-approve`, `-r/--resource TEXT` (repeatable), `-p/--package TEXT`, `-P/--provider TEXT` (repeatable), `--enforce-policies`, `--allow-aiqum-leftover`, `--lock-timeout INTEGER`, `--lock-ttl INTEGER`, `--device TEXT` (repeatable; one OpenWrt device, `openwrt` for the primary and `openwrt@<name>` for the others; mutually exclusive with `-p` and `-r`)
 
 **`-P/--provider`:** Same semantics as `infra plan --provider` — limit the destroy to one or more providers. Mutually exclusive with `--package` and `--resource`.
 
 **`--enforce-policies`:** Checks the resources the destroy is scoped to against the policies and stops on an error-level violation, before the `BEFORE_DESTROY` event, any hook, the confirmation prompt or any deletion. Policies describe how a declared resource must look (limits, names, tags, providers, regions), so a destroy that names a violating resource is blocked too; leave the flag off to remove such a resource. Without the flag, violations are not checked. See [Policy Configuration](../configuration/policy-configuration.md).
+
+**`--allow-aiqum-leftover`:** When AIQUM cannot finish deleting a cluster data source (its cluster is down or unhealthy), leave that data source in AIQUM, report it and destroy the rest, instead of stopping with exit code 1. The leftover is recorded as failed, not deleted, gets no cleanup, and the command ends with a warning naming it instead of `Destroy complete!`; the exit code is 0. Connection, credential and settings errors still stop the destroy. Without the flag the error names the flag. See [AIQUM Provider](../providers/aiqum.md#destroying-a-cluster-that-is-already-unhealthy).
 
 ### `infra drift`
 
@@ -1446,7 +1448,7 @@ foundry
 |   +-- doctor -e <env> [-r resource] [-v]
 |   +-- plan -e <env> [--dry-run] [-r resource] [-p package] [--enforce-policies]
 |   +-- apply -e <env> [--auto-approve] [-r resource] [-p package] [--enforce-policies] [--parallel] [--max-workers] [--lock-timeout] [--lock-ttl]
-|   +-- destroy -e <env> [--auto-approve] [-r resource] [-p package] [--enforce-policies] [--lock-timeout] [--lock-ttl]
+|   +-- destroy -e <env> [--auto-approve] [-r resource] [-p package] [--enforce-policies] [--allow-aiqum-leftover] [--lock-timeout] [--lock-ttl]
 |   +-- drift
 |   |   +-- detect -e <env>
 |   |   +-- remediate -e <env> [--auto-approve] [--dry-run] [--max-changes] [--max-add] [--max-change] [--max-destroy]

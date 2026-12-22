@@ -25,8 +25,14 @@ from typing import Any
 from infrafoundry.core.connect_address import connect_address_for
 from infrafoundry.core.managed_set import ReleasedResource
 from infrafoundry.core.provider import ResourceConfig
+from infrafoundry.core.result_types import LeftoverResource
 from infrafoundry.core.types import ResourceOutcome
-from infrafoundry.providers._netapp.aiqum import AiqumError, AiqumService, connect_aiqum
+from infrafoundry.providers._netapp.aiqum import (
+    AiqumAPIError,
+    AiqumError,
+    AiqumService,
+    connect_aiqum,
+)
 
 from ..schema import SLUG, TYPE_NAME, DesiredSource, desired_from_resources
 from ..settings import PROVIDER_NAME, AiqumSettings, load_settings
@@ -58,6 +64,19 @@ READBACK_ATTEMPTS = 3
 """Read-backs after a failed DELETE, ``POLL_INTERVAL`` apart."""
 DEFERRED_WAIT = 300.0
 """Seconds the retry pass polls for a deferred cluster to answer."""
+
+
+UNAUTHORIZED_STATUSES = frozenset({401, 403})
+"""HTTP statuses that mean the credentials or rights are wrong, not that AIQUM is stuck."""
+LEFTOVER_FLAG = "--allow-aiqum-leftover"
+
+
+class StuckDeletionError(AiqumError):
+    """AIQUM cannot finish deleting a data source, typically because the cluster is down.
+
+    ``destroy`` can leave such a data source in AIQUM when the user passes the leftover flag
+    (#2097). Every other AIQUM error still stops the run.
+    """
 
 
 def default_service_factory(settings: AiqumSettings) -> AiqumService:
@@ -111,6 +130,8 @@ class AiqumPlan:
     """Managed row names by normalized address, for the outcomes of deletes."""
     wait_for_deletion: bool = False
     """Wait until AIQUM has finished deleting (destroy)."""
+    allow_leftover: bool = False
+    """Leave a data source AIQUM cannot finish deleting in AIQUM and go on (destroy, #2097)."""
 
     @property
     def counts(self) -> dict[str, int]:
@@ -164,6 +185,8 @@ class AiqumApplyResult:
     released: list[ReleasedResource] = field(default_factory=list)
     deferred: list[str] = field(default_factory=list)
     """Resource names whose create waits for the cluster to answer."""
+    leftovers: list[LeftoverResource] = field(default_factory=list)
+    """Data sources a destroy left in AIQUM because the user allowed it (#2097)."""
 
     @property
     def success(self) -> bool:
@@ -421,12 +444,64 @@ class AiqumManager:
                     self._create(env_name, service, step, resources, result)
                 else:
                     self._delete(service, step, wait=plan.wait_for_deletion)
+            except StuckDeletionError as exc:
+                if step.kind == DELETE and plan.wait_for_deletion and plan.allow_leftover:
+                    try:
+                        self._leave_or_finish(env_name, service, step, result)
+                    except AiqumError as listing_exc:
+                        self._fail(steps, step, str(listing_exc), result)
+                        return
+                    continue
+                message = str(exc)
+                if step.kind == DELETE and plan.wait_for_deletion:
+                    message += (
+                        f"; or re-run with {LEFTOVER_FLAG} to destroy the rest and leave "
+                        "this data source in AIQUM"
+                    )
+                self._fail(steps, step, message, result)
+                return
             except AiqumError as exc:
-                result.failed = step
-                result.error = _failure_message(steps, result.completed, step, str(exc))
-                logger.error("aiqum apply failed at %s '%s'", step.kind, step.resource_name)
+                self._fail(steps, step, str(exc), result)
                 return
             result.completed.append(step)
+
+    @staticmethod
+    def _fail(steps: list[Step], step: Step, message: str, result: AiqumApplyResult) -> None:
+        """Record ``step`` as the failed one."""
+        result.failed = step
+        result.error = _failure_message(steps, result.completed, step, message)
+        logger.error("aiqum apply failed at %s '%s'", step.kind, step.resource_name)
+
+    @staticmethod
+    def _leave_or_finish(
+        env_name: str, service: AiqumService, step: Step, result: AiqumApplyResult
+    ) -> None:
+        """After a stuck deletion the user allowed: list again, then finish or leave it.
+
+        A step whose data sources are all gone is completed; otherwise one leftover names
+        every data source that remains and the run goes on.
+
+        Raises:
+            AiqumError: If the listing fails (the step then fails with that error).
+        """
+        keys = {_key_of(r) for r in step.records}
+        remaining = [c for c in service.list_cluster_sources() if c.get("key") in keys]
+        if not remaining:
+            result.completed.append(step)
+            return
+        names = ", ".join(describe(c) for c in remaining)
+        result.leftovers.append(
+            LeftoverResource(
+                name=step.resource_name,
+                message=(
+                    f"{TYPE_NAME} '{step.resource_name}': AIQUM did not finish deleting {names} "
+                    "and it stays in AIQUM. Delete it in the AIQUM UI, then run "
+                    f"`foundry infra destroy --env {env_name} --resource {step.resource_name}` "
+                    "to record it gone."
+                ),
+            )
+        )
+        logger.warning("aiqum destroy left %s in AIQUM", names)
 
     def _create(
         self,
@@ -476,8 +551,10 @@ class AiqumManager:
         A data source that is gone, or shows a deletion in progress, counts as removed.
 
         Raises:
-            AiqumError: If the DELETE failed and the data source is still present with no
-                deletion running.
+            StuckDeletionError: If AIQUM answered the DELETE with an HTTP error other than
+                401/403 and the data source is still present with no deletion running.
+            AiqumError: Any other error of the DELETE while the data source is still present
+                with no deletion running.
         """
         key = _key_of(record)
         try:
@@ -491,6 +568,10 @@ class AiqumManager:
             current = [c for c in service.list_cluster_sources() if c.get("key") == key]
             if not current or is_deleting(current[0]):
                 return
+        if isinstance(error, AiqumAPIError) and (
+            error.status is not None and error.status not in UNAUTHORIZED_STATUSES
+        ):
+            raise StuckDeletionError(str(error)) from error
         raise error
 
     def _wait_gone(self, service: AiqumService, keys: list[str], *, rerun: str) -> None:
@@ -502,8 +583,8 @@ class AiqumManager:
         and is ignored until the source reports a different operation.
 
         Raises:
-            AiqumError: If a deletion fails again after the retry, or a source is still listed
-                after ``delete_wait`` seconds.
+            StuckDeletionError: If a deletion fails again after the retry, or a source is
+                still listed after ``delete_wait`` seconds.
         """
         deadline = self._clock() + self._delete_wait
         retried: set[str] = set()
@@ -523,7 +604,7 @@ class AiqumManager:
                     ignored[key] = start
                     continue
                 if key in retried:
-                    raise AiqumError(
+                    raise StuckDeletionError(
                         f"AIQUM's deletion of {describe(record)} failed again after a retry; "
                         f"remove the data source in AIQUM by hand, then {rerun}"
                     )
@@ -534,7 +615,7 @@ class AiqumManager:
             first = False
             if self._clock() >= deadline:
                 names = ", ".join(describe(c) for c in left)
-                raise AiqumError(
+                raise StuckDeletionError(
                     f"AIQUM is still deleting {names} after {self._delete_wait:g}s; {rerun} "
                     "once it finishes, or delete the data source by hand"
                 )
@@ -563,6 +644,7 @@ class AiqumManager:
         resources: list[ResourceConfig],
         *,
         target_resources: list[str] | None = None,
+        allow_leftover: bool = False,
     ) -> AiqumApplyResult:
         """Delete the declared data sources that exist and wait for AIQUM to finish.
 
@@ -570,10 +652,12 @@ class AiqumManager:
             env_name: Environment name (for the settings).
             resources: The provider's resources.
             target_resources: Restrict to these resource names.
+            allow_leftover: Leave a data source AIQUM cannot finish deleting in AIQUM, report
+                it in ``leftovers`` and go on (#2097).
         """
-        return self.apply(
-            env_name, self.plan_destroy(env_name, resources, target_resources=target_resources)
-        )
+        plan = self.plan_destroy(env_name, resources, target_resources=target_resources)
+        plan.allow_leftover = allow_leftover
+        return self.apply(env_name, plan)
 
     def resource_ids(self, env_name: str, resources: list[ResourceConfig]) -> dict[str, str]:
         """Return ``{resource_name: key}`` for the declared data sources that exist live.
@@ -610,8 +694,9 @@ def _op_start(record: dict[str, Any]) -> object:
 
 def _failure_message(steps: list[Step], completed: list[Step], failed: Step, error: str) -> str:
     """Name the failed step, AIQUM's message and the steps that already ran."""
+    number = next((i for i, s in enumerate(steps, 1) if s is failed), len(completed) + 1)
     lines = [
-        f"aiqum apply failed at step {len(completed) + 1} of {len(steps)} "
+        f"aiqum apply failed at step {number} of {len(steps)} "
         f"({failed.kind} {TYPE_NAME} '{failed.key}'): {error}"
     ]
     if completed:

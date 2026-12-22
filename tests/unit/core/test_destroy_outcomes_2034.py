@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
@@ -64,11 +65,14 @@ class _Rig:
         remaining: Any = None,
         event_manager: Any = None,
         env_events: dict[str, Any] | None = None,
+        state: Any = None,
     ) -> None:
-        self.state = MagicMock()
-        self.state.create_deployment.return_value = 50
+        self.state = state if state is not None else MagicMock()
+        if state is None:
+            self.state.create_deployment.return_value = 50
         self.ids: dict[str, int] = {}
-        self.state.track_resource.side_effect = self._track
+        if state is None:
+            self.state.track_resource.side_effect = self._track
         self.events = event_manager if event_manager is not None else MagicMock()
         if isinstance(self.events, MagicMock):
             self.events.emit_event.return_value = []
@@ -110,9 +114,13 @@ class _Rig:
         row_id = self.ids.setdefault(kwargs["name"], len(self.ids) + 1)
         return MagicMock(id=row_id, terraform_id=None)
 
-    def destroy(self) -> dict[str, Any]:
+    def destroy(self, **options: Any) -> dict[str, Any]:
         return self.orchestrator.destroy(
-            env_name="dev", resource_filter=None, auto_approve=True, confirm_callback=lambda: True
+            env_name="dev",
+            resource_filter=None,
+            auto_approve=True,
+            confirm_callback=lambda: True,
+            **options,
         )
 
     def states(self) -> dict[str, ResourceState]:
@@ -534,3 +542,100 @@ class TestReloadLedger:
             rig.destroy()
 
         assert "pending_reloads" not in rig.runner.destroy.call_args.kwargs
+
+
+def _left(name: str) -> dict[str, Any]:
+    """A successful result that left ``name`` in place on purpose (#2097)."""
+    result = _success([])
+    result["leftover_resources"] = [{"name": name, "message": f"{name} stays in AIQUM"}]
+    return result
+
+
+class TestLeftover:
+    def test_a_leftover_is_recorded_failed_without_cleanup_and_the_destroy_goes_on(self) -> None:
+        rig = _Rig(_two_providers(), [_left("a1"), _success([_deleted("b1"), _deleted("b2")])])
+        stack, forget, _ = _clean()
+        with stack:
+            results = rig.destroy(allow_aiqum_leftover=True)
+
+        assert rig.states() == {
+            "a1": ResourceState.ERROR,
+            "b1": ResourceState.DELETED,
+            "b2": ResourceState.DELETED,
+        }
+        forget.assert_called_once_with("ansible@jump.example", ["b1", "b2"])
+        deleted = [
+            n
+            for c in rig.emitted(EventType.RESOURCE_DELETED)
+            for n in c.args[2].get("resources", [c.args[2].get("name")])
+        ]
+        assert "a1" not in deleted
+        hooked = [
+            c.args[2].name
+            for c in rig.resource_hooks.call_args_list
+            if c.args[1] == "after_destroy"
+        ]
+        assert hooked == ["b1", "b2"]
+        assert rig.state.update_deployment_status.call_args.args[1].name == "COMPLETED"
+        assert results["prov_a"]["terraform"]["leftover_resources"][0]["name"] == "a1"
+        assert rig.emitted(EventType.AFTER_DESTROY) != []
+        assert "a1 stays in AIQUM" in rig.orchestrator.console.export_text()
+
+    def test_the_warning_is_printed_again_when_a_later_provider_fails(self) -> None:
+        rig = _Rig(_two_providers(), [_left("a1"), _failure([_deleted("b1")])])
+        stack, _, _ = _clean()
+        with stack, pytest.raises(TerraformError):
+            rig.destroy(allow_aiqum_leftover=True)
+
+        text = rig.orchestrator.console.export_text()
+        assert text.rindex("a1 stays in AIQUM") > text.index("prevent_destroy")
+        assert rig.states()["a1"] == ResourceState.ERROR
+
+    def test_a_leftover_and_a_later_runner_failure_still_ask_the_verifiers(self) -> None:
+        rig = _Rig(
+            _two_providers(),
+            [_left("a1"), _failure([_deleted("b1")])],
+            remaining=lambda _p, names: [n for n in names if n == "b2"],
+        )
+        stack, _, _ = _clean()
+        with stack, pytest.raises(TerraformError):
+            rig.destroy(allow_aiqum_leftover=True)
+
+        assert rig.runner.verify_destroyed.call_count >= 1
+        assert rig.states() == {
+            "a1": ResourceState.ERROR,
+            "b1": ResourceState.DELETED,
+            "b2": ResourceState.ERROR,
+        }
+
+    def test_the_keyword_reaches_the_runner_only_when_set(self) -> None:
+        rig = _Rig({"prov_a": [_vm("a1", "prov_a")]}, [_success([_deleted("a1")])])
+        stack, _, _ = _clean()
+        with stack:
+            rig.destroy()
+        assert "allow_aiqum_leftover" not in rig.runner.destroy.call_args.kwargs
+
+        rig = _Rig({"prov_a": [_vm("a1", "prov_a")]}, [_success([_deleted("a1")])])
+        stack, _, _ = _clean()
+        with stack:
+            rig.destroy(allow_aiqum_leftover=True)
+        assert rig.runner.destroy.call_args.kwargs["allow_aiqum_leftover"] is True
+
+    def test_a_leftover_row_stays_in_the_managed_set(self, tmp_path: Path) -> None:
+        from infrafoundry.core.state import StateManager
+
+        state = StateManager(connection_string=f"sqlite:///{tmp_path / 'state.db'}")
+        state.initialize()
+        seed = state.create_deployment(environment="dev", command="apply")
+        state.track_resource(
+            seed, "dev", "prov_a", "vm", "a1", ResourceState.ACTIVE, config={"id": "a1"}
+        )
+        assert [r.name for r in state.get_managed_resources("dev", "prov_a")] == ["a1"]
+
+        rig = _Rig({"prov_a": [_vm("a1", "prov_a")]}, [_left("a1")], state=state)
+        stack, _, _ = _clean()
+        with stack:
+            rig.destroy(allow_aiqum_leftover=True)
+
+        managed = state.get_managed_resources("dev", "prov_a")
+        assert [(r.name, r.state) for r in managed] == [("a1", ResourceState.ACTIVE)]

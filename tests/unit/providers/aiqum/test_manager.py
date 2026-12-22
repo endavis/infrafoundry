@@ -11,7 +11,11 @@ import pytest
 
 from infrafoundry.core.connect_address import connect_addresses, reset_for_tests
 from infrafoundry.core.provider import ResourceConfig
-from infrafoundry.providers.aiqum.components.manager import AiqumManager
+from infrafoundry.providers._netapp.aiqum import AiqumAPIError, AiqumConnectionError
+from infrafoundry.providers.aiqum.components.manager import (
+    AiqumManager,
+    StuckDeletionError,
+)
 
 from .conftest import ADDRESS, PASSWORD, FakeAiqumService, FakeClock, manager_for, record, source
 
@@ -363,6 +367,208 @@ def test_destroy_does_not_delete_again_while_a_deletion_runs(tmp_path: Path) -> 
     fake.countdown["key-cluster1"] = 1
     manager = manager_for(fake, tmp_path)
     assert manager.destroy("test", [source()]).success and fake.writes == []
+
+
+# -- destroy past a stuck deletion (#2097) -------------------------------------------
+
+FLAG = "--allow-aiqum-leftover"
+SECOND = {"address": "192.0.2.81", "name": "cluster2"}
+
+
+def _stubborn(fake: FakeAiqumService) -> None:
+    """Make every DELETE start an operation that ends ``failed``, so the retry fails too."""
+    states: list[dict[str, str]] = []
+
+    def stubborn_delete(key: str) -> None:
+        fake.calls.append(("delete", key))
+        n = len(fake.calls)
+        states[:] = [
+            {"type": "deletion", "state": "in_progress", "start_time": f"t{n}a"},
+            {"type": "deletion", "state": "failed", "start_time": f"t{n}b"},
+        ]
+
+    original = fake.list_cluster_sources
+
+    def list_with_progress() -> list[dict[str, Any]]:
+        rows = original()
+        if states and rows:
+            rows[0]["operation"] = states.pop(0)
+        return rows
+
+    fake.delete_cluster_source = stubborn_delete  # type: ignore[method-assign]
+    fake.list_cluster_sources = list_with_progress  # type: ignore[method-assign]
+
+
+def test_failed_twice_stops_without_the_flag_and_names_it(tmp_path: Path) -> None:
+    fake = FakeAiqumService([record(status="error")])
+    _stubborn(fake)
+    result = manager_for(fake, tmp_path).destroy("test", [source()])
+    assert not result.success and result.leftovers == []
+    assert result.error is not None
+    assert "failed again after a retry" in result.error and FLAG in result.error
+
+
+def test_failed_twice_with_the_flag_leaves_the_source_and_reports_it(tmp_path: Path) -> None:
+    fake = FakeAiqumService([record(status="error")])
+    _stubborn(fake)
+    result = manager_for(fake, tmp_path).destroy("test", [source()], allow_leftover=True)
+    assert result.success and result.error is None
+    assert result.outcomes == [] and result.counts["delete"] == 0
+    assert [lo["name"] for lo in result.leftovers] == ["cluster1-aiqum"]
+    message = result.leftovers[0]["message"]
+    assert "'cluster1'" in message and "--env test --resource cluster1-aiqum" in message
+    assert [r["name"] for r in fake.rows] == ["cluster1"]
+
+
+def test_a_deletion_that_outlasts_the_wait_needs_the_flag(tmp_path: Path) -> None:
+    def build() -> AiqumManager:
+        fake = FakeAiqumService([record()], delete_polls=10_000)
+        return manager_for(fake, tmp_path, delete_wait=60)
+
+    refused = build().destroy("test", [source()])
+    assert not refused.success and FLAG in (refused.error or "")
+    allowed = build().destroy("test", [source()], allow_leftover=True)
+    assert allowed.success and [lo["name"] for lo in allowed.leftovers] == ["cluster1-aiqum"]
+    assert allowed.outcomes == []
+
+
+def test_an_http_error_with_the_source_still_listed_is_a_stuck_deletion(tmp_path: Path) -> None:
+    refused = manager_for(FakeAiqumService([record()], delete_status=500), tmp_path).destroy(
+        "test", [source()]
+    )
+    assert not refused.success and FLAG in (refused.error or "")
+    fake = FakeAiqumService([record()], delete_status=500)
+    allowed = manager_for(fake, tmp_path).destroy("test", [source()], allow_leftover=True)
+    assert allowed.success and len(allowed.leftovers) == 1
+    assert fake.writes == ["delete"] and allowed.outcomes == []
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_unauthorized_still_stops_with_the_flag_and_does_not_name_it(
+    tmp_path: Path, status: int
+) -> None:
+    fake = FakeAiqumService([record()], delete_status=status)
+    result = manager_for(fake, tmp_path).destroy("test", [source()], allow_leftover=True)
+    assert not result.success and result.leftovers == []
+    assert FLAG not in (result.error or "")
+
+
+def test_a_connection_error_still_stops_with_the_flag_and_does_not_name_it(
+    tmp_path: Path,
+) -> None:
+    error = AiqumConnectionError("cannot reach 'aiqum.example.com': ConnectionError")
+    fake = FakeAiqumService([record()], delete_error=error)
+    result = manager_for(fake, tmp_path).destroy("test", [source()], allow_leftover=True)
+    assert not result.success and result.leftovers == []
+    assert FLAG not in (result.error or "")
+
+
+def _two_sources(
+    tmp_path: Path, *, second_error: Exception | None = None
+) -> tuple[FakeAiqumService, AiqumManager]:
+    fake = FakeAiqumService([record(), record("cluster2", address="192.0.2.81")])
+    original = fake.delete_cluster_source
+
+    def delete(key: str) -> None:
+        if key == "key-cluster1":
+            fake.calls.append(("delete", key))
+            raise AiqumAPIError("AIQUM rejected the request (HTTP 500): boom", 500)
+        if second_error is not None:
+            fake.calls.append(("delete", key))
+            raise second_error
+        original(key)
+
+    fake.delete_cluster_source = delete  # type: ignore[method-assign]
+    return fake, manager_for(fake, tmp_path)
+
+
+def test_a_stuck_source_does_not_stop_the_next_one(tmp_path: Path) -> None:
+    fake, manager = _two_sources(tmp_path)
+    result = manager.destroy(
+        "test", [source(), source("cluster2-aiqum", **SECOND)], allow_leftover=True
+    )
+    assert result.success
+    assert [lo["name"] for lo in result.leftovers] == ["cluster1-aiqum"]
+    assert [(o.action, o.resource_name) for o in result.outcomes] == [("delete", "cluster2-aiqum")]
+    assert [r["name"] for r in fake.rows] == ["cluster1"]
+
+
+def test_a_later_error_names_its_own_step_and_keeps_the_leftover(tmp_path: Path) -> None:
+    error = AiqumConnectionError("cannot reach 'aiqum.example.com': ConnectionError")
+    _, manager = _two_sources(tmp_path, second_error=error)
+    result = manager.destroy(
+        "test", [source(), source("cluster2-aiqum", **SECOND)], allow_leftover=True
+    )
+    assert not result.success and result.error is not None
+    assert "step 2 of 2" in result.error and FLAG not in result.error
+    assert [lo["name"] for lo in result.leftovers] == ["cluster1-aiqum"]
+
+
+def test_a_source_gone_before_the_final_listing_is_not_a_leftover(tmp_path: Path) -> None:
+    fake = FakeAiqumService([record()])
+    manager = manager_for(fake, tmp_path)
+
+    def stuck(*_args: object, **_kwargs: object) -> None:
+        raise StuckDeletionError("AIQUM is still deleting 'cluster1'")
+
+    manager._wait_gone = stuck  # type: ignore[method-assign]
+    result = manager.destroy("test", [source()], allow_leftover=True)
+    assert result.success and result.leftovers == []
+    assert [(o.action, o.resource_name) for o in result.outcomes] == [("delete", "cluster1-aiqum")]
+
+
+def test_a_failing_final_listing_fails_the_step(tmp_path: Path) -> None:
+    fake = FakeAiqumService([record()], delete_polls=10_000)
+    manager = manager_for(fake, tmp_path)
+
+    def stuck(*_args: object, **_kwargs: object) -> None:
+        raise StuckDeletionError("AIQUM is still deleting 'cluster1'")
+
+    def unreachable() -> list[dict[str, Any]]:
+        raise AiqumConnectionError("cannot reach 'aiqum.example.com': ConnectionError")
+
+    real_list = fake.list_cluster_sources
+    manager._wait_gone = stuck  # type: ignore[method-assign]
+    result_holder: dict[str, Any] = {}
+    plan = manager.plan_destroy("test", [source()])
+    plan.allow_leftover = True
+    fake.list_cluster_sources = unreachable  # type: ignore[method-assign]
+    result_holder["result"] = manager.apply("test", plan)
+    fake.list_cluster_sources = real_list  # type: ignore[method-assign]
+    result = result_holder["result"]
+    assert not result.success and result.leftovers == []
+    assert "cannot reach" in (result.error or "") and FLAG not in (result.error or "")
+
+
+def test_destroy_again_after_the_source_is_gone_writes_nothing(tmp_path: Path) -> None:
+    fake = FakeAiqumService()
+    result = manager_for(fake, tmp_path).destroy("test", [source()], allow_leftover=True)
+    assert result.success and result.leftovers == [] and fake.writes == []
+
+
+def test_a_rebuild_over_an_error_leftover_waits_for_the_cluster_then_replaces_it(
+    tmp_path: Path,
+) -> None:
+    fake = FakeAiqumService([record(status="error")])
+    down = manager_for(fake, tmp_path, reachable=False)
+    plan = down.plan("test", [source()])
+    assert plan.deferred == ["cluster1-aiqum"] and not plan.has_changes
+    assert down.apply("test", plan).success and fake.writes == []
+    up = manager_for(fake, tmp_path)
+    assert up.apply("test", up.plan("test", [source()])).success
+    assert fake.writes == ["delete", "add"]
+
+
+def test_apply_never_names_the_leftover_flag(tmp_path: Path) -> None:
+    fake = FakeAiqumService([record(status="error")])
+    _stubborn(fake)
+    manager = manager_for(fake, tmp_path)
+    result = manager.apply("test", manager.plan("test", [source()]))
+    assert not result.success and FLAG not in (result.error or "")
+    stuck = FakeAiqumService([record()], delete_status=500)
+    manager = manager_for(stuck, tmp_path)
+    result = manager.apply("test", manager.plan("test", [source(absent=True, password=None)]))
+    assert not result.success and FLAG not in (result.error or "")
 
 
 def test_resource_ids_map_declared_sources_to_their_keys(

@@ -187,6 +187,41 @@ def test_destroy_failure_carries_the_error(tmp_path: Path) -> None:
     assert not result["success"] and result["error"] == "still deleting"
 
 
+LEFTOVER = {"name": "cluster1-aiqum", "message": "[cluster1] stays in AIQUM"}
+
+
+def test_the_leftover_flag_reaches_the_provider_and_defaults_to_false(tmp_path: Path) -> None:
+    runner, _ = _runner()
+    with patch.object(AiqumProvider, "rest_destroy", return_value=_applied()) as destroy:
+        _run(runner, "destroy", _provider(tmp_path))
+        _run(runner, "destroy", _provider(tmp_path), allow_aiqum_leftover=True)
+    assert [c.kwargs["allow_leftover"] for c in destroy.call_args_list] == [False, True]
+
+
+def test_destroy_reports_and_prints_a_leftover(tmp_path: Path) -> None:
+    runner, out = _runner()
+    done = _applied(leftovers=[LEFTOVER])
+    with patch.object(AiqumProvider, "rest_destroy", return_value=done):
+        result = _run(runner, "destroy", _provider(tmp_path), allow_aiqum_leftover=True)
+    assert result["success"] and result["leftover_resources"] == [LEFTOVER]
+    assert "[cluster1] stays in AIQUM" in out.getvalue()  # escaped, not read as markup
+
+
+def test_a_leftover_is_reported_when_a_later_step_failed(tmp_path: Path) -> None:
+    runner, _ = _runner()
+    failed = _applied(failed=Step(DELETE, "x", "k"), error="boom", leftovers=[LEFTOVER])
+    with patch.object(AiqumProvider, "rest_destroy", return_value=failed):
+        result = _run(runner, "destroy", _provider(tmp_path), allow_aiqum_leftover=True)
+    assert not result["success"] and result["leftover_resources"] == [LEFTOVER]
+
+
+def test_no_leftover_key_without_a_leftover(tmp_path: Path) -> None:
+    runner, _ = _runner()
+    with patch.object(AiqumProvider, "rest_destroy", return_value=_applied()):
+        result = _run(runner, "destroy", _provider(tmp_path))
+    assert "leftover_resources" not in result
+
+
 def test_managed_dispatch_follows_the_deletable_types(tmp_path: Path) -> None:
     runner, _ = _runner()
     provider = _provider(tmp_path)

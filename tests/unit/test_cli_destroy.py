@@ -375,3 +375,64 @@ def test_destroy_without_enforce_policies_flag_passes_nothing(
         cli_runner.invoke(main, ["infra", "destroy", "--env", "test", "--auto-approve"])
 
     assert "enforce_policies" not in mock_orchestrator.destroy.call_args[1]
+
+
+def test_destroy_aiqum_leftover_flag_reaches_the_orchestrator(
+    cli_runner: CliRunner, mock_orchestrator: Mock
+) -> None:
+    """``--allow-aiqum-leftover`` is passed on (#2097)."""
+    with patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator):
+        result = cli_runner.invoke(
+            main,
+            ["infra", "destroy", "--env", "test", "--auto-approve", "--allow-aiqum-leftover"],
+        )
+
+    assert result.exit_code == 0
+    assert mock_orchestrator.destroy.call_args[1]["allow_aiqum_leftover"] is True
+
+
+def test_destroy_without_the_aiqum_leftover_flag_passes_nothing(
+    cli_runner: CliRunner, mock_orchestrator: Mock
+) -> None:
+    with patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator):
+        cli_runner.invoke(main, ["infra", "destroy", "--env", "test", "--auto-approve"])
+
+    assert "allow_aiqum_leftover" not in mock_orchestrator.destroy.call_args[1]
+
+
+def test_destroy_with_leftovers_exits_zero_names_them_and_does_not_claim_completion(
+    cli_runner: CliRunner, mock_orchestrator: Mock
+) -> None:
+    mock_orchestrator.destroy.return_value = {
+        "aiqum": {
+            "aiqum_rest": {
+                "success": True,
+                "leftover_resources": [{"name": "cluster1-aiqum", "message": "left"}],
+            }
+        }
+    }
+    with patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator):
+        result = cli_runner.invoke(
+            main,
+            ["infra", "destroy", "--env", "test", "--auto-approve", "--allow-aiqum-leftover"],
+        )
+
+    assert result.exit_code == 0
+    assert "Destroy complete!" not in result.output
+    assert "1 resource(s) were left behind" in result.output
+    assert "cluster1-aiqum" in result.output
+
+
+def test_destroy_prompt_warns_about_a_leftover_only_with_the_flag(
+    cli_runner: CliRunner, mock_orchestrator: Mock
+) -> None:
+    with patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator):
+        plain = cli_runner.invoke(main, ["infra", "destroy", "--env", "test"], input="n\n")
+        flagged = cli_runner.invoke(
+            main,
+            ["infra", "destroy", "--env", "test", "--allow-aiqum-leftover"],
+            input="n\n",
+        )
+
+    assert "left in" not in plain.output
+    assert "will be left in AIQUM" in flagged.output

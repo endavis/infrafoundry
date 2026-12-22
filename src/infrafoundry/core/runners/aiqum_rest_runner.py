@@ -29,6 +29,7 @@ from infrafoundry.core.result_types import (
     ApplyResult,
     DestroyResult,
     DriftInfo,
+    LeftoverResource,
     PlanResult,
     drift_info_from_counts_plan,
 )
@@ -76,6 +77,7 @@ class _ApplyOutcome(Protocol):
     released: list[ReleasedResource]
     completed: list[Any]
     deferred: list[str]
+    leftovers: list[LeftoverResource]
 
     @property
     def success(self) -> bool:
@@ -117,6 +119,7 @@ class _AiqumProvider(Protocol):
         resources: list[ResourceConfig],
         *,
         target_resources: list[str] | None = None,
+        allow_leftover: bool = False,
     ) -> _ApplyOutcome:
         """Delete the declared objects that exist on the cluster."""
         ...
@@ -354,7 +357,9 @@ class AiqumRestRunner(BaseRunner):
             provider: The aiqum provider.
             auto_approve: Ignored; the run is always approved.
             **kwargs: ``target_resources`` restricts the run; ``env_name`` overrides the
-                provider's current environment.
+                provider's current environment; ``allow_aiqum_leftover`` leaves a data
+                source AIQUM cannot finish deleting in AIQUM and reports it as
+                ``leftover_resources`` (#2097).
         """
         if not self._supports(provider):
             return DestroyResult(success=True, resources_destroyed=0)
@@ -362,7 +367,10 @@ class AiqumRestRunner(BaseRunner):
             env_name = self._env_name(provider, kwargs)
             resources = self._load_resources(provider, env_name)
             outcome = cast(_AiqumProvider, provider).rest_destroy(
-                env_name, resources, target_resources=kwargs.get("target_resources")
+                env_name,
+                resources,
+                target_resources=kwargs.get("target_resources"),
+                allow_leftover=bool(kwargs.get("allow_aiqum_leftover", False)),
             )
         except Exception as exc:
             logger.exception("aiqum_rest destroy failed")
@@ -378,6 +386,10 @@ class AiqumRestRunner(BaseRunner):
         )
         result["resource_outcomes"] = outcome.outcomes
         result["resource_outcomes_summary"] = [o.to_dict() for o in outcome.outcomes]
+        if outcome.leftovers:
+            for leftover in outcome.leftovers:
+                self.console.print(f"  [yellow]aiqum_rest: {escape(leftover['message'])}[/yellow]")
+            result["leftover_resources"] = list(outcome.leftovers)
         if not outcome.success:
             result["error"] = outcome.error or "aiqum destroy failed"
         return result
