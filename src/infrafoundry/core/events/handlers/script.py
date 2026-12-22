@@ -27,6 +27,7 @@ from infrafoundry.core.config.filters import create_jinja2_env
 from infrafoundry.core.events.context import EventContext, EventResult
 from infrafoundry.core.events.handlers.base import BaseHandler
 from infrafoundry.core.events.handlers.secret_uris import SecretUriError, lookup_secret_uris
+from infrafoundry.core.paths import absolute_path
 from infrafoundry.core.ssh_options import STRICT_HOST_KEY_ARGS, STRICT_HOST_KEY_OPTS, host_key_hint
 from infrafoundry.core.warnings import emit_warning
 from infrafoundry.secrets.resolver import is_secret_uri
@@ -318,7 +319,7 @@ class ScriptHandler(BaseHandler):
                 resolve ``secret://`` values in the ``env`` block
         """
         super().__init__(config)
-        self.config_base_dir = config_base_dir or Path.cwd()
+        self.config_base_dir = absolute_path(config_base_dir or Path.cwd())
         self.secret_resolver = secret_resolver
         self.console = console
         self.env_config_loader = env_config_loader
@@ -386,7 +387,7 @@ class ScriptHandler(BaseHandler):
 
         # Determine working directory: blueprint dir if set, else env_dir
         blueprint_dir_str = self.config.get("_blueprint_dir")
-        working_dir = Path(blueprint_dir_str) if blueprint_dir_str else env_dir
+        working_dir = absolute_path(blueprint_dir_str) if blueprint_dir_str else env_dir
 
         # Validate script exists
         if not script_path.exists():
@@ -457,13 +458,14 @@ class ScriptHandler(BaseHandler):
 
         # Inject blueprint-specific env vars
         if blueprint_dir_str:
-            env["INFRAFOUNDRY_BLUEPRINT_DIR"] = blueprint_dir_str
+            env["INFRAFOUNDRY_BLUEPRINT_DIR"] = str(working_dir)
 
         # Inject package dir so blueprint scripts can locate consumer-side
         # artifacts (e.g., generated inventory) without deriving them from
         # $(dirname "$0"), which resolves to the blueprint dir.
         package_dir = self.config.get("_package_dir")
         if package_dir:
+            package_dir = absolute_path(package_dir)
             env["INFRAFOUNDRY_PACKAGE_DIR"] = str(package_dir)
 
         # Inject inventory path if a generated inventory exists

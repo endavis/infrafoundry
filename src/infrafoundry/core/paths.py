@@ -27,3 +27,22 @@ def output_root() -> Path:
     """
     value = os.environ.get(OUTPUT_DIR_ENV, "").strip()
     return Path(value or DEFAULT_OUTPUT_DIR).expanduser().resolve()
+
+
+def absolute_path(value: str | Path) -> Path:
+    """Return ``value`` as an absolute path without following symlinks (#2098).
+
+    ``~`` is expanded. An already absolute path is returned unchanged (no ``..`` folding, no
+    symlink resolution), so values a user already passes stay byte-identical. A relative path
+    is joined to the current directory and normalised lexically.
+
+    Args:
+        value: A path, absolute or relative.
+
+    Returns:
+        The absolute path.
+    """
+    path = Path(value).expanduser()
+    if path.is_absolute():
+        return path
+    return Path(os.path.abspath(path))
