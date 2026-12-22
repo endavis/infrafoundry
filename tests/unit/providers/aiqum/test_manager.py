@@ -509,6 +509,32 @@ def test_one_failed_create_does_not_stop_the_next_one(tmp_path: Path) -> None:
     assert result.failed is not None and result.failed.resource_name == "cluster1-aiqum"
 
 
+def test_a_stuck_stale_removal_in_a_create_fails_it_without_the_destroy_hint_and_goes_on(
+    tmp_path: Path,
+) -> None:
+    other = source("cluster2-aiqum", address="192.0.2.81", name="cluster2")
+    fake = FakeAiqumService()
+    manager = manager_for(fake, tmp_path, reachable=lambda _a, _p: True)
+    plan = manager.plan("test", [source(), other])
+    # the first create fails with a stuck removal; the second one must still be attempted
+    original = manager._add_with_retry
+    calls: list[str] = []
+
+    def add(service: Any, name: str, obj: Any, password: str) -> None:
+        calls.append(name)
+        if name == "cluster1-aiqum":
+            raise StuckDeletionError("AIQUM is still deleting 'cluster1'")
+        original(service, name, obj, password)
+
+    manager._add_with_retry = add  # type: ignore[method-assign]
+    result = manager.apply("test", plan, retry_deferred=True)
+    assert calls == ["cluster1-aiqum", "cluster2-aiqum"]
+    assert not result.success and result.failed is not None
+    assert result.failed.resource_name == "cluster1-aiqum"
+    assert [s.resource_name for s in result.completed] == ["cluster2-aiqum"]
+    assert "still deleting" in str(result.error) and FLAG not in str(result.error)
+
+
 def test_without_retry_mode_a_5xx_fails_at_once_and_stops(tmp_path: Path) -> None:
     other = source("cluster2-aiqum", address="192.0.2.81", name="cluster2")
     fake = FakeAiqumService(add_errors=[_http(503)])

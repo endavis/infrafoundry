@@ -202,7 +202,7 @@ Only cluster data sources. Other AIQUM objects (users, alerts, notification sett
 
 ## Verification status
 
-The request paths and bodies are checked in unit tests against the real pynetappfoundry `AIQUMAPIClient`, with a small spec and no AIQUM. The unit tests also pin that the add is sent once without retry, with a timeout of at least 180 s that is restored afterwards, that a 409 counts as present, and that no credential reaches the logs.
+The request paths and bodies are checked in unit tests against the real pynetappfoundry `AIQUMAPIClient`, with a small spec and no AIQUM. The unit tests also pin that the service sends each add once without retry (the manager re-sends after a 5xx, see Retry above), with a timeout of at least 180 s that is restored afterwards, that a 409 counts as present, and that no credential reaches the logs.
 
 Verified against a lab AIQUM 9.18 with a two-node ONTAP lab cluster (#1378), with the AIQUM connection in `provider_settings.aiqum` and the data source declared by the `ontap-cluster` blueprint:
 
