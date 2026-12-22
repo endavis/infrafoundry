@@ -112,7 +112,7 @@ def destroy(
     lock_timeout: int,
     lock_ttl: int,
     enforce_policies: bool,
-    allow_aiqum_leftover: bool,
+    allow_aiqum_leftover: bool = False,
 ) -> None:
     """Destroy infrastructure."""
     if (
