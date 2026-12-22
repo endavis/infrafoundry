@@ -395,6 +395,79 @@ def test_a_stale_source_on_read_back_does_not_count_as_created(tmp_path: Path) -
     assert result.success and fake.add_attempts == 2
 
 
+def test_a_stale_leftover_of_a_failed_create_is_removed_before_the_re_send(
+    tmp_path: Path,
+) -> None:
+    fake = FakeAiqumService(
+        add_errors=[_http(500)], land_on_error=True, landed_row=record(status="error")
+    )
+    result, _clock, _lines = _retry_apply(fake, tmp_path)
+    assert result.success and fake.add_attempts == 2
+    assert fake.events[:2] == ["add", "list"]
+    assert fake.events.index("delete") < len(fake.events) - 1
+    assert fake.events[-1] == "add" and fake.events.count("add") == 2
+    assert fake.writes == ["delete", "add"]
+    assert len(fake.rows) == 1 and fake.rows[0]["status"] == "ok"
+
+
+def test_a_stale_leftover_is_never_listed_when_the_create_is_re_sent(tmp_path: Path) -> None:
+    fake = FakeAiqumService(
+        add_errors=[_http(500)], land_on_error=True, landed_row=record(status="error")
+    )
+    seen: list[int] = []
+    original = fake.add_cluster_source
+
+    def add(**kwargs: Any) -> bool:
+        seen.append(len([r for r in fake.rows if r["status"] == "error"]))
+        return original(**kwargs)
+
+    fake.add_cluster_source = add  # type: ignore[method-assign]
+    result, _clock, _lines = _retry_apply(fake, tmp_path)
+    assert result.success and seen == [0, 0]
+
+
+def test_a_leftover_already_being_deleted_is_waited_out_without_a_second_delete(
+    tmp_path: Path,
+) -> None:
+    deleting = record(
+        status="error", operation={"type": "deletion", "state": "in_progress"}, key="key-old"
+    )
+    fake = FakeAiqumService(
+        add_errors=[_http(500)], land_on_error=True, landed_row=deleting, delete_polls=2
+    )
+    result, clock, _lines = _retry_apply(fake, tmp_path)
+    assert result.success and fake.add_attempts == 2
+    assert fake.writes == ["add"]
+    assert len(clock.sleeps) >= 2
+    assert [r["key"] for r in fake.rows] == ["key-added-192.0.2.80"]
+
+
+def test_a_failing_read_back_is_retried_and_the_create_waits_for_a_successful_one(
+    tmp_path: Path,
+) -> None:
+    fake = FakeAiqumService(add_errors=[_http(500)], list_errors=[_http(503), _http(502)])
+    result, clock, lines = _retry_apply(fake, tmp_path)
+    assert result.success
+    assert fake.events == ["add", "list", "list", "list", "add"]
+    assert clock.sleeps == [10.0, 10.0, 10.0]
+    assert any("reading the data sources back" in line for line in lines)
+
+
+def test_a_read_back_that_keeps_failing_raises_and_never_re_sends(tmp_path: Path) -> None:
+    fake = FakeAiqumService(add_errors=[_http(500)], list_errors=[_http(503)] * 100)
+    result, clock, _lines = _retry_apply(fake, tmp_path, create_retry_wait=30.0)
+    assert not result.success and "HTTP 503" in str(result.error)
+    assert fake.add_attempts == 1 and fake.writes == []
+    assert clock.now == 30.0
+
+
+def test_a_4xx_read_back_raises_at_once(tmp_path: Path) -> None:
+    fake = FakeAiqumService(add_errors=[_http(500)], list_errors=[_http(401)])
+    result, clock, _lines = _retry_apply(fake, tmp_path)
+    assert not result.success and "HTTP 401" in str(result.error)
+    assert fake.add_attempts == 1 and clock.sleeps == [10.0]
+
+
 @pytest.mark.parametrize("error", [_http(400), _http(401), AiqumAPIError("no status")])
 def test_a_4xx_or_unclassified_error_is_not_retried(tmp_path: Path, error: Exception) -> None:
     fake = FakeAiqumService(add_errors=[error])

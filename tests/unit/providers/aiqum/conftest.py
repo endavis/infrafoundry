@@ -116,6 +116,8 @@ class FakeAiqumService:
         delete_error: Exception | None = None,
         add_errors: list[Exception] | None = None,
         land_on_error: bool = False,
+        landed_row: dict[str, Any] | None = None,
+        list_errors: list[Exception] | None = None,
     ) -> None:
         self.rows: list[dict[str, Any]] = list(rows or [])
         self.calls: list[tuple[str, str]] = []
@@ -130,11 +132,21 @@ class FakeAiqumService:
         """One error per ``add_cluster_source`` call, first call first, then it succeeds."""
         self.land_on_error = land_on_error
         """The create takes effect although AIQUM answers with an error."""
+        self.landed_row = landed_row
+        """With ``land_on_error``, the row the failed create leaves (default: a healthy one)."""
+        self.list_errors: list[Exception] = list(list_errors or [])
+        """One error per ``list_cluster_sources`` call, first call first, then it succeeds."""
+        self.events: list[str] = []
+        """Every add attempt, and every list and delete after the first one, in order."""
         self.add_attempts = 0
         self.countdown: dict[str, int] = {}
         self.reads = 0
 
     def list_cluster_sources(self) -> list[dict[str, Any]]:
+        if self.add_attempts:  # the events and list errors start at the first create
+            self.events.append("list")
+            if self.list_errors:
+                raise self.list_errors.pop(0)
         self.reads += 1
         for key in list(self.countdown):
             self.countdown[key] -= 1
@@ -147,10 +159,14 @@ class FakeAiqumService:
         if self.fail_add:
             raise AiqumAPIError("AIQUM rejected the request (HTTP 500): boom")
         self.add_attempts += 1
+        self.events.append("add")
         if self.add_errors:
             error = self.add_errors.pop(0)
             if self.land_on_error:
-                self.rows.append(record(f"added-{address}", address=address))
+                landed = self.landed_row or record(f"added-{address}", address=address)
+                self.rows.append(landed)
+                if "operation" in landed:  # a deletion AIQUM finishes after delete_polls reads
+                    self.countdown[landed["key"]] = self.delete_polls
             raise error
         self.calls.append(("add", address))
         self.added.append(
@@ -163,6 +179,7 @@ class FakeAiqumService:
 
     def delete_cluster_source(self, key: str) -> None:
         self.calls.append(("delete", key))
+        self.events.append("delete")
         if self.delete_error is not None:
             raise self.delete_error
         if self.delete_status is not None:

@@ -202,6 +202,14 @@ class AiqumApplyResult:
         return not self.refusals and self.failed is None and self.error is None
 
 
+def _server_status(exc: AiqumAPIError) -> int:
+    """Return the HTTP status of a 5xx error; re-raise any other error."""
+    status = exc.status
+    if status is None or status < SERVER_ERROR:
+        raise exc
+    return status
+
+
 class AiqumManager:
     """Plans, applies and destroys cluster data source changes for one AIQUM."""
 
@@ -574,8 +582,11 @@ class AiqumManager:
         """Send the create; after an HTTP 5xx, retry it for up to ``create_retry_wait`` seconds.
 
         A create that returned 5xx may have taken effect, so before every re-send the data
-        sources are read back, and a healthy one for this cluster ends the retry: a duplicate
-        is never created. Any other error (4xx, connection) is raised at once.
+        sources are read back (a failing read-back is retried too, and a create is never
+        re-sent without a successful one). A healthy source for this cluster ends the retry:
+        a duplicate is never created. A stale one (error status, deletion running) is deleted
+        and waited out first, as before the first create. Any other error (4xx, connection)
+        is raised at once.
 
         Raises:
             AiqumError: The last error, when it is not a 5xx or the wait is used up.
@@ -589,9 +600,7 @@ class AiqumManager:
                 )
                 return
             except AiqumAPIError as exc:
-                status = exc.status
-                if status is None or status < SERVER_ERROR:
-                    raise
+                status = _server_status(exc)
                 left = deadline - self._clock()
                 if left <= 0:
                     raise
@@ -601,9 +610,36 @@ class AiqumManager:
                     f"{self._interval:g} s (attempt {attempt}, up to {left:g} s left)"
                 )
             self._sleep(self._interval)
-            live = service.list_cluster_sources()
-            if any(matches(obj, r) and not is_stale(r) for r in live):
+            live = self._read_back(service, name, deadline)
+            found = [r for r in live if matches(obj, r)]
+            if any(not is_stale(r) for r in found):
                 return
+            keys = [_key_of(r) for r in found]
+            for record in found:
+                if not is_deleting(record):
+                    self._delete_one(service, record)
+            if keys:
+                self._wait_gone(service, keys, rerun="re-run apply")
+
+    def _read_back(self, service: AiqumService, name: str, deadline: float) -> list[dict[str, Any]]:
+        """List the data sources; after an HTTP 5xx, retry the listing until ``deadline``.
+
+        Raises:
+            AiqumAPIError: A non-5xx error at once, or the last 5xx once the deadline passed.
+        """
+        while True:
+            try:
+                return service.list_cluster_sources()
+            except AiqumAPIError as exc:
+                status = _server_status(exc)
+                left = deadline - self._clock()
+                if left <= 0:
+                    raise
+                self._progress(
+                    f"AIQUM answered HTTP {status} reading the data sources back for {name}; "
+                    f"retrying in {self._interval:g} s (up to {left:g} s left)"
+                )
+            self._sleep(self._interval)
 
     def _delete(self, service: AiqumService, step: Step, *, wait: bool) -> None:
         """Delete the step's data sources; with ``wait``, until AIQUM has finished."""
