@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797883534078,
+  "lastUpdate": 1797941320497,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -14710,6 +14710,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000007606633322195128",
             "extra": "mean: 76.69919162904347 usec\nrounds: 14168"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0c6f7f7f305b9f547fd07bcf9c655b3fca3e41ec",
+          "message": "chore(deps): Bump pymdown-extensions from 13.1.2 to 14.0 (merges PR #2020)\n\nBumps [pymdown-extensions](https://github.com/facelessuser/pymdown-extensions) from 13.1.2 to 14.0.\n- [Release notes](https://github.com/facelessuser/pymdown-extensions/releases)\n- [Commits](https://github.com/facelessuser/pymdown-extensions/compare/13.1.2...14.0)\n\n---\nupdated-dependencies:\n- dependency-name: pymdown-extensions\n  dependency-version: '14.0'\n  dependency-type: direct:production\n  update-type: version-update:semver-major\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-22T12:04:27Z",
+          "tree_id": "a45c43427236716d81385c8858381a7c7c344121",
+          "url": "https://github.com/endavis/infrafoundry/commit/0c6f7f7f305b9f547fd07bcf9c655b3fca3e41ec"
+        },
+        "date": 1797941319491,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 57.59255812604353,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00041499472474798625",
+            "extra": "mean: 17.36335444262541 msec\nrounds: 61"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 9683.994953163165,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000007802776722663346",
+            "extra": "mean: 103.26316823134668 usec\nrounds: 10652"
           }
         ]
       }
