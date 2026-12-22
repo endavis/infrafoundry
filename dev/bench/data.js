@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797951441133,
+  "lastUpdate": 1797952155734,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -14824,6 +14824,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000004903233504851444",
             "extra": "mean: 76.00625501895765 usec\nrounds: 14246"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5077be11f13c1e58b859db69025f97e556162598",
+          "message": "fix: retry the deferred aiqum registration when aiqum returns a server error (merges PR #2102, addresses #2099)\n\n* fix: retry the deferred aiqum registration on a server error\n\nThe retry pass now re-sends a create that AIQUM answered with HTTP 5xx, every\n10 s for up to 300 s, after checking that no matching data source exists yet.\n4xx and connection errors still fail at once. A registration that still fails\nis repeated as a warning after \"Apply complete!\", with the command that\nretries it. The apply still exits 0.\n\nAddresses #2099\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n* fix: never re-send an aiqum create over a leftover or without a read-back\n\nAfter a create answered with HTTP 5xx, the retry now removes a stale data\nsource the failed create left behind (and waits until it is gone) before it\nsends the create again, and it retries a read-back that itself fails with\n5xx. A create is never re-sent without a successful read-back. The HTTP\nstatus of AiqumAPIError is now the attribute `status`.\n\nAddresses #2099\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n* test: cover a stuck stale removal in a retried aiqum create\n\nA create that fails on a stuck stale removal in the retry pass must not stop\nthe later creates and must not mention the destroy flag. The docs now say the\nmanager re-sends a create after a 5xx, while the service sends each add once.\n\nAddresses #2099\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n* style: format the aiqum service test after the rebase\n\nAddresses #2099\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T15:08:08Z",
+          "tree_id": "33d8e3443aa825b4782a29b747c095cb648fe929",
+          "url": "https://github.com/endavis/infrafoundry/commit/5077be11f13c1e58b859db69025f97e556162598"
+        },
+        "date": 1797952154826,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 64.09841279203997,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0012985196472091282",
+            "extra": "mean: 15.601010328358466 msec\nrounds: 67"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10111.929716517641,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000019027430358570238",
+            "extra": "mean: 98.8930924199878 usec\nrounds: 11372"
           }
         ]
       }
