@@ -160,6 +160,41 @@ def planned_delete_names(
     return {o.resource_name for o in primary_outcomes(provider, resources, outcomes, "delete")}
 
 
+def unfinished_deferred(results: Any) -> list[tuple[str, list[str]]]:
+    """Return the deferred resources the retry pass left unfinished, per provider (#2099).
+
+    Scans the per-provider results of an apply: a tool whose ``deferred_retry`` holds an
+    ``error`` still owes every name it first reported in ``deferred_resources``; one whose
+    retry result lists ``deferred_resources`` owes those. Anything else (no retry, a retry
+    that finished, a result that is not a dict) owes nothing.
+
+    Args:
+        results: What ``Orchestrator.apply`` returned.
+
+    Returns:
+        ``(provider, names)`` pairs in result order, names unique, providers with none omitted.
+    """
+    unfinished: list[tuple[str, list[str]]] = []
+    if not isinstance(results, dict):
+        return unfinished
+    for provider_name, provider_result in results.items():
+        if not isinstance(provider_result, dict):
+            continue
+        names: list[str] = []
+        for tool_result in provider_result.values():
+            retry = tool_result.get("deferred_retry") if isinstance(tool_result, dict) else None
+            if not isinstance(retry, dict):
+                continue
+            owed = tool_result.get("deferred_resources") if "error" in retry else None
+            if owed is None:
+                owed = retry.get("deferred_resources")
+            if isinstance(owed, list):
+                names.extend(str(n) for n in owed if str(n) not in names)
+        if names:
+            unfinished.append((str(provider_name), names))
+    return unfinished
+
+
 class DeploymentExecutor:
     """Executes infrastructure deployments across providers."""
 

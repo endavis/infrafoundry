@@ -163,7 +163,10 @@ The executor then does this (`DeploymentExecutor._retry_deferred`, ADR-0043):
    package-level `on_create` obligation, so package `on_create` handlers do not run twice.
 4. A name still deferred after the retry stays `CREATING` and is named in a warning; the next
    `infra apply` plans it again. A retry that raises is reported as a warning and stored as
-   `{"error": ...}`; it never fails the deployment.
+   `{"error": ...}`; it never fails the deployment. `infra apply` repeats every name left
+   open this way after "Apply complete!", with `foundry infra apply --env <env> -P <provider>`
+   (`unfinished_deferred` scans the results; a failed retry owes every name the runner first
+   deferred).
 
 **Limit.** A retried create does not trigger package-level group handlers (`requires:`), and they
 will not fire on a later apply either. A resource a runner may defer must therefore not be named in

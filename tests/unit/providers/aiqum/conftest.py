@@ -114,6 +114,8 @@ class FakeAiqumService:
         fail_add: bool = False,
         delete_status: int | None = None,
         delete_error: Exception | None = None,
+        add_errors: list[Exception] | None = None,
+        land_on_error: bool = False,
     ) -> None:
         self.rows: list[dict[str, Any]] = list(rows or [])
         self.calls: list[tuple[str, str]] = []
@@ -124,6 +126,11 @@ class FakeAiqumService:
         self.fail_add = fail_add
         self.delete_status = delete_status
         self.delete_error = delete_error
+        self.add_errors: list[Exception] = list(add_errors or [])
+        """One error per ``add_cluster_source`` call, first call first, then it succeeds."""
+        self.land_on_error = land_on_error
+        """The create takes effect although AIQUM answers with an error."""
+        self.add_attempts = 0
         self.countdown: dict[str, int] = {}
         self.reads = 0
 
@@ -139,6 +146,12 @@ class FakeAiqumService:
     def add_cluster_source(self, *, address: str, username: str, password: str, port: int) -> bool:
         if self.fail_add:
             raise AiqumAPIError("AIQUM rejected the request (HTTP 500): boom")
+        self.add_attempts += 1
+        if self.add_errors:
+            error = self.add_errors.pop(0)
+            if self.land_on_error:
+                self.rows.append(record(f"added-{address}", address=address))
+            raise error
         self.calls.append(("add", address))
         self.added.append(
             {"address": address, "username": username, "password": password, "port": port}

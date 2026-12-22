@@ -8,7 +8,9 @@ has finished (#1646). Create is read-first, because a POST is not idempotent.
 A create whose cluster does not answer on ``address:port`` is *deferred*: it is neither a
 change nor a failure and sends no write. With ``retry_deferred`` set, ``apply`` first polls the
 probe for each deferred create (the executor's retry after package ``on_create``) and turns
-the ones that answer into creates. Credentials are resolved when a create is sent and live
+the ones that answer into creates. In that pass a create AIQUM answers with HTTP 5xx is
+retried for a bounded time, after a read-back shows it did not already take effect (#2099).
+Credentials are resolved when a create is sent and live
 only in that call.
 """
 
@@ -46,12 +48,15 @@ from .datasource import (
     describe,
     failed_deletion,
     is_deleting,
+    is_stale,
+    matches,
 )
 
 logger = logging.getLogger(__name__)
 
 ServiceFactory = Callable[[AiqumSettings], AiqumService]
 Probe = Callable[[str, int], bool]
+Progress = Callable[[str], None]
 PasswordResolver = Callable[[str, ResourceConfig, str], str]
 
 PROBE_TIMEOUT = 5.0
@@ -64,6 +69,9 @@ READBACK_ATTEMPTS = 3
 """Read-backs after a failed DELETE, ``POLL_INTERVAL`` apart."""
 DEFERRED_WAIT = 300.0
 """Seconds the retry pass polls for a deferred cluster to answer."""
+CREATE_RETRY_WAIT = 300.0
+"""Seconds the retry pass keeps re-sending one create that AIQUM answers with HTTP 5xx."""
+SERVER_ERROR = 500
 
 
 UNAUTHORIZED_STATUSES = frozenset({401, 403})
@@ -207,6 +215,8 @@ class AiqumManager:
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
         deferred_wait: float = DEFERRED_WAIT,
+        create_retry_wait: float = CREATE_RETRY_WAIT,
+        progress: Progress | None = None,
         delete_wait: float = DELETE_WAIT,
         interval: float = POLL_INTERVAL,
     ) -> None:
@@ -220,6 +230,9 @@ class AiqumManager:
             sleep: Sleeps between polls; replaced in tests.
             clock: Monotonic clock for the wait bounds; replaced in tests.
             deferred_wait: Seconds the retry pass polls for a deferred cluster.
+            create_retry_wait: Seconds the retry pass keeps re-sending one create that AIQUM
+                answers with HTTP 5xx.
+            progress: Receives one line per wait of such a retry; defaults to the log.
             delete_wait: Seconds to wait for AIQUM to finish a deletion.
             interval: Seconds between polls.
         """
@@ -230,6 +243,8 @@ class AiqumManager:
         self._sleep = sleep
         self._clock = clock
         self._deferred_wait = deferred_wait
+        self._create_retry_wait = create_retry_wait
+        self._progress: Progress = progress or logger.info
         self._delete_wait = delete_wait
         self._interval = interval
         self._services: dict[str, AiqumService] = {}
@@ -348,8 +363,6 @@ class AiqumManager:
             resources: The provider's resources.
             target_resources: Restrict to these resource names.
         """
-        from .datasource import matches
-
         desired = [d for d in desired_from_resources(resources) if not d.absent]
         if target_resources:
             wanted = set(target_resources)
@@ -374,7 +387,9 @@ class AiqumManager:
             plan: A plan built against AIQUM in this run.
             retry_deferred: The executor's retry pass: poll each deferred create's cluster
                 every ``interval`` seconds up to ``deferred_wait`` and create the ones that
-                answer; the rest stay deferred.
+                answer; the rest stay deferred. A create AIQUM answers with HTTP 5xx is
+                retried up to ``create_retry_wait`` seconds, and a failed create does not
+                stop the creates after it.
 
         Returns:
             What ran, what failed, the per-resource outcomes and the released managed rows.
@@ -395,7 +410,7 @@ class AiqumManager:
             )
         if steps:
             service = self._service(env_name)
-            self._run(env_name, service, plan, steps, result)
+            self._run(env_name, service, plan, steps, result, retry=retry_deferred)
         result.outcomes = _outcomes(result.completed, plan.names)
         result.counts = {
             kind: sum(1 for o in result.outcomes if o.action == kind)
@@ -435,13 +450,19 @@ class AiqumManager:
         plan: AiqumPlan,
         steps: list[Step],
         result: AiqumApplyResult,
+        *,
+        retry: bool = False,
     ) -> None:
-        """Send each step; record the first failure and stop."""
+        """Send each step; record the first failure and stop.
+
+        In the retry pass a failed create does not stop the creates after it: each one gets
+        its own attempt, and ``result.error`` names every one that failed.
+        """
         resources = {r.name: r for r in plan.resources}
         for step in steps:
             try:
                 if step.kind == CREATE:
-                    self._create(env_name, service, step, resources, result)
+                    self._create(env_name, service, step, resources, result, retry=retry)
                 else:
                     self._delete(service, step, wait=plan.wait_for_deletion)
             except StuckDeletionError as exc:
@@ -459,17 +480,26 @@ class AiqumManager:
                         "this data source in AIQUM"
                     )
                 self._fail(steps, step, message, result)
+                if retry and step.kind == CREATE:
+                    continue
                 return
             except AiqumError as exc:
                 self._fail(steps, step, str(exc), result)
+                if retry and step.kind == CREATE:
+                    continue
                 return
             result.completed.append(step)
 
     @staticmethod
     def _fail(steps: list[Step], step: Step, message: str, result: AiqumApplyResult) -> None:
-        """Record ``step`` as the failed one."""
-        result.failed = step
-        result.error = _failure_message(steps, result.completed, step, message)
+        """Record ``step`` as the failed one; a later failure (retry pass) is appended."""
+        if result.failed is None:
+            result.failed = step
+            result.error = _failure_message(steps, result.completed, step, message)
+        else:
+            result.error = (
+                f"{result.error}\nalso failed: {step.kind} {TYPE_NAME} '{step.key}': {message}"
+            )
         logger.error("aiqum apply failed at %s '%s'", step.kind, step.resource_name)
 
     @staticmethod
@@ -510,6 +540,8 @@ class AiqumManager:
         step: Step,
         resources: dict[str, ResourceConfig],
         result: AiqumApplyResult,
+        *,
+        retry: bool = False,
     ) -> None:
         """Replace stale data sources (delete, wait), then add the data source."""
         obj = step.desired
@@ -529,9 +561,49 @@ class AiqumManager:
         if resource is None:
             raise AiqumError(f"{TYPE_NAME} '{step.resource_name}' is not declared")
         password = self._password(env_name, resource, obj.password_ref)
-        service.add_cluster_source(
-            address=obj.address, username=obj.username, password=password, port=obj.port
-        )
+        if not retry:
+            service.add_cluster_source(
+                address=obj.address, username=obj.username, password=password, port=obj.port
+            )
+            return
+        self._add_with_retry(service, step.resource_name, obj, password)
+
+    def _add_with_retry(
+        self, service: AiqumService, name: str, obj: DesiredSource, password: str
+    ) -> None:
+        """Send the create; after an HTTP 5xx, retry it for up to ``create_retry_wait`` seconds.
+
+        A create that returned 5xx may have taken effect, so before every re-send the data
+        sources are read back, and a healthy one for this cluster ends the retry: a duplicate
+        is never created. Any other error (4xx, connection) is raised at once.
+
+        Raises:
+            AiqumError: The last error, when it is not a 5xx or the wait is used up.
+        """
+        deadline = self._clock() + self._create_retry_wait
+        attempt = 0
+        while True:
+            try:
+                service.add_cluster_source(
+                    address=obj.address, username=obj.username, password=password, port=obj.port
+                )
+                return
+            except AiqumAPIError as exc:
+                status = exc.status
+                if status is None or status < SERVER_ERROR:
+                    raise
+                left = deadline - self._clock()
+                if left <= 0:
+                    raise
+                attempt += 1
+                self._progress(
+                    f"AIQUM answered HTTP {status} for {name}; retrying in "
+                    f"{self._interval:g} s (attempt {attempt}, up to {left:g} s left)"
+                )
+            self._sleep(self._interval)
+            live = service.list_cluster_sources()
+            if any(matches(obj, r) and not is_stale(r) for r in live):
+                return
 
     def _delete(self, service: AiqumService, step: Step, *, wait: bool) -> None:
         """Delete the step's data sources; with ``wait``, until AIQUM has finished."""
@@ -666,8 +738,6 @@ class AiqumManager:
             env_name: Environment name (for the settings).
             resources: The provider's resources.
         """
-        from .datasource import matches
-
         desired = [d for d in desired_from_resources(resources) if not d.absent]
         if not desired:
             return {}
