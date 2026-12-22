@@ -12,7 +12,7 @@ from infrafoundry.core.config import ConfigManager
 from infrafoundry.core.config_env import apply_age_key_default, load_config_env
 from infrafoundry.core.events import EventManager
 from infrafoundry.core.orchestrator import Orchestrator, OrchestratorStrictConfig
-from infrafoundry.core.paths import output_root
+from infrafoundry.core.paths import absolute_path, output_root
 
 # Load environment variables
 load_dotenv()
@@ -399,10 +399,14 @@ def foundry(
     ctx.obj["debug"] = debug
 
     # Use --config-dir flag if provided, otherwise check environment variable
+    # Made absolute once, so scripts and hooks that change directory still find it (#2098)
     if config_dir:
-        ctx.obj["config_dir"] = config_dir
+        ctx.obj["config_dir"] = absolute_path(config_dir)
     elif config_repo := os.getenv("INFRAFOUNDRY_CONFIG_REPO"):
-        ctx.obj["config_dir"] = Path(config_repo)
+        resolved_repo = absolute_path(config_repo)
+        if str(resolved_repo) != config_repo:
+            os.environ["INFRAFOUNDRY_CONFIG_REPO"] = str(resolved_repo)
+        ctx.obj["config_dir"] = resolved_repo
     else:
         ctx.obj["config_dir"] = None
 
