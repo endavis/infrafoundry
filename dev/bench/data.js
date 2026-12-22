@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797941320497,
+  "lastUpdate": 1797950649181,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -14748,6 +14748,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000007802776722663346",
             "extra": "mean: 103.26316823134668 usec\nrounds: 10652"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1738ad4a4d40f18df96ee9fcb5609b7f1cf4eeba",
+          "message": "fix: resolve a relative config directory before blueprint scripts use it (merges PR #2100, addresses #2098)\n\nA relative -c/--config-dir or INFRAFOUNDRY_CONFIG_REPO reached blueprint\nscripts as a relative INFRAFOUNDRY_PACKAGE_DIR, which broke once a script\nchanged directory. The CLI now makes the config directory absolute once\n(expanding ~, no symlink resolution, absolute input unchanged), and the\nscript handler makes its config base, blueprint and package directories\nabsolute too, covering every blueprint script that uses them.\n\nAddresses #2098\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T14:43:11Z",
+          "tree_id": "ea03beae0ca4ea846d48fcd5a07f4e764cc1d5ad",
+          "url": "https://github.com/endavis/infrafoundry/commit/1738ad4a4d40f18df96ee9fcb5609b7f1cf4eeba"
+        },
+        "date": 1797950647105,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 68.18988638990984,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0013810487811035728",
+            "extra": "mean: 14.664931310810505 msec\nrounds: 74"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 11324.724252619253,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000007763614074063666",
+            "extra": "mean: 88.3023707856475 usec\nrounds: 12487"
           }
         ]
       }
