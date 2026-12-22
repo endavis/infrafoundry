@@ -150,6 +150,16 @@ class ApplyResult(BaseResult):
     """The executor's retry result of the ``deferred_resources``, stored by the executor."""
 
 
+class LeftoverResource(TypedDict):
+    """A resource a destroy left in place on purpose, because the user accepted it (#2097)."""
+
+    name: str
+    """What was left, for the report."""
+
+    message: str
+    """Why it was left and how to clean it up. Rich-escaped by the runner when printed."""
+
+
 class DestroyResult(BaseResult):
     """Result from destroy operation.
 
@@ -165,6 +175,37 @@ class DestroyResult(BaseResult):
     Same contract as ``ApplyResult.pending_reloads``: the orchestrator records it in the
     state ledger and hands it back on the next run.
     """
+
+    leftover_resources: NotRequired[list[LeftoverResource]]
+    """Resources this destroy left in place on purpose (#2097).
+
+    The runner sets it only when the user accepted a leftover and the destroy went on. The
+    orchestrator records each as failed, never deleted, and reports it at the end.
+    """
+
+
+def collect_leftovers(results: object) -> list[LeftoverResource]:
+    """Collect the ``leftover_resources`` of a destroy result tree.
+
+    Args:
+        results: ``{provider: {tool: DestroyResult}}``; anything else yields nothing.
+
+    Returns:
+        Every leftover, in provider and tool order.
+    """
+    found: list[LeftoverResource] = []
+    if not isinstance(results, dict):
+        return found
+    for tools in results.values():
+        if not isinstance(tools, dict):
+            continue
+        for result in tools.values():
+            if not isinstance(result, dict):
+                continue
+            leftovers = result.get("leftover_resources")
+            if isinstance(leftovers, list):
+                found.extend(item for item in leftovers if isinstance(item, dict))  # type: ignore[misc]
+    return found
 
 
 class DriftInfo(TypedDict):

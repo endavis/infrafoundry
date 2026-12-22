@@ -77,7 +77,7 @@ from infrafoundry.core.provider import (
 )
 from infrafoundry.core.provider_instances import split_provider_id
 from infrafoundry.core.reload_ledger import read_owed_reloads, sync_reload_ledger
-from infrafoundry.core.result_types import PlanResult
+from infrafoundry.core.result_types import PlanResult, collect_leftovers
 from infrafoundry.core.runner_results import raise_on_runner_failure
 from infrafoundry.core.runners import RunnerRegistry
 from infrafoundry.core.runners.base_runner import SKIPPED_PLAN_SUMMARY, BaseRunner
@@ -2036,6 +2036,7 @@ class DestroyOrchestrator(HookExecutionMixin):
         *,
         provider_filter: list[str] | None = None,
         enforce_policies: bool = False,
+        allow_aiqum_leftover: bool = False,
     ) -> dict[str, Any]:
         """Destroy all requested resources.
 
@@ -2049,6 +2050,12 @@ class DestroyOrchestrator(HookExecutionMixin):
             enforce_policies: If True, check the resources the destroy would remove against
                 the policies and stop on an error-level violation, before the
                 ``BEFORE_DESTROY`` event, any hook, the prompt or any deletion (#2041).
+            allow_aiqum_leftover: Handed to the runners as ``allow_aiqum_leftover``: the AIQUM
+                runner leaves a data source AIQUM cannot finish deleting in AIQUM and reports it
+                as a ``leftover_resources`` entry, which is recorded failed (#2097).
+
+        Returns:
+            Destroy results per provider and tool.
         """
         # Load environment config for hooks and event handlers
         env_config = self._load_environment(env_name) if self._load_environment else None
@@ -2193,6 +2200,7 @@ class DestroyOrchestrator(HookExecutionMixin):
                 reports_outcomes = False
                 verifiers: list[VerifiesDestroy] = []
                 still_present: set[str] | None = None
+                leftover: set[str] = set()
                 verify_failed = False
                 active_iac = env_config.iac_tool.value if env_config else IaCTool.TERRAFORM.value
                 for tool_name, runner in self.runners.items():
@@ -2237,6 +2245,8 @@ class DestroyOrchestrator(HookExecutionMixin):
                         extra_kwargs: dict[str, Any] = (
                             {"pending_reloads": owed_reloads} if owed_reloads else {}
                         )
+                        if allow_aiqum_leftover:
+                            extra_kwargs["allow_aiqum_leftover"] = True
                         runner_result = runner.destroy(
                             provider,
                             auto_approve=auto_approve,
@@ -2253,6 +2263,12 @@ class DestroyOrchestrator(HookExecutionMixin):
                             **extra_kwargs,
                         )
                         provider_results[tool_name] = runner_result
+                        leftover.update(
+                            item["name"]
+                            for item in collect_leftovers(
+                                {provider_name: {tool_name: runner_result}}
+                            )
+                        )
                         sync_reload_ledger(
                             self.state_manager,
                             deployment_id,
@@ -2354,6 +2370,7 @@ class DestroyOrchestrator(HookExecutionMixin):
                     completed=provider_failure is None or verify_failed,
                     verifiers=verifiers,
                     still_present=still_present,
+                    leftover=leftover,
                     resource_filter=resource_filter,
                     package_filter=package_filter,
                     cleanup_errors=cleanup_errors,
@@ -2408,6 +2425,7 @@ class DestroyOrchestrator(HookExecutionMixin):
                 package_filter=package_filter,
                 provider_filter=provider_filter,
             )
+            self._print_leftovers(results)
         except Exception as exc:
             self.state_manager.update_deployment_status(
                 deployment_id, DeploymentStatus.FAILED, str(exc)
@@ -2422,9 +2440,15 @@ class DestroyOrchestrator(HookExecutionMixin):
             )
             if not isinstance(exc, ProviderFilterError):  # the CLI renders that one cleanly
                 self.console.print(traceback.format_exc(), style="dim red")
+            self._print_leftovers(results)
             raise
 
         return results
+
+    def _print_leftovers(self, results: dict[str, Any]) -> None:
+        """Print what a destroy left in place on purpose, so it is not lost (#2097)."""
+        for item in collect_leftovers(results):
+            self.console.print(f"[yellow]Left in place: {escape(item['message'])}[/yellow]")
 
     def _prepare_provider_destroy(
         self,
@@ -2763,6 +2787,7 @@ class DestroyOrchestrator(HookExecutionMixin):
         completed: bool,
         verifiers: list[VerifiesDestroy],
         still_present: set[str] | None,
+        leftover: set[str] | None = None,
         resource_filter: list[str] | None,
         package_filter: str | None,
         cleanup_errors: list[Exception],
@@ -2797,6 +2822,8 @@ class DestroyOrchestrator(HookExecutionMixin):
             completed: Whether every runner reported success.
             verifiers: Runners able to list resources still present.
             still_present: Names a verifier already reported as present, if any.
+            leftover: Names a runner left in place on purpose (#2097). They are recorded
+                failed with no cleanup, and the destroy goes on.
             resource_filter: Optional resource name filter.
             package_filter: Optional package name to restrict event handlers.
             cleanup_errors: Collects errors of the cleanup.
@@ -2818,6 +2845,7 @@ class DestroyOrchestrator(HookExecutionMixin):
         remaining = set(still_present or ())
         if still_present is None and not completed and verifiers:
             remaining = self._remaining_after_failure(provider, names, verifiers, set(evidence))
+        remaining |= set(leftover or ())
 
         if completed:
             deleted = {n for n in names if n not in remaining}

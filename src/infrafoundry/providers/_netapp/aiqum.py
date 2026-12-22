@@ -43,6 +43,16 @@ class AiqumError(InfraFoundryError):
 class AiqumAPIError(AiqumError):
     """AIQUM rejected a request."""
 
+    def __init__(self, message: str, status: int | None = None) -> None:
+        """Initialize the error.
+
+        Args:
+            message: The message, without credentials.
+            status: The HTTP status code of the response, when there was one.
+        """
+        super().__init__(message)
+        self.status = status
+
 
 class AiqumConnectionError(AiqumError):
     """AIQUM could not be reached, or its certificate did not match the pin."""
@@ -98,7 +108,8 @@ class PynetappAiqumService:
                 "tls_fingerprint (openssl x509 -noout -fingerprint -sha256)"
             )
         if isinstance(exc, requests.HTTPError):
-            return AiqumAPIError(_http_message(exc))
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            return AiqumAPIError(_http_message(exc), status if isinstance(status, int) else None)
         if isinstance(exc, requests.exceptions.SSLError):
             return AiqumConnectionError(
                 f"TLS verification of '{self._host}' failed: check tls_fingerprint, ca_bundle "

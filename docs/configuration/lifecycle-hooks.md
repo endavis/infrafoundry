@@ -327,6 +327,9 @@ resource again, so its cleanup cannot wait for one.
   `known_hosts` removal, the tailnet device removal and the group `on_destroy` handlers, also when
   a later resource or provider fails.
 - **Not deleted:** every other resource is recorded as failed.
+- **Left on purpose:** with `infra destroy --allow-aiqum-leftover`, an AIQUM data source that AIQUM
+  cannot finish deleting is recorded as failed and gets none of the cleanup above (it is not
+  deleted). The destroy then goes on to the other providers and ends with a warning that names it.
 - **Runners without per-resource outcomes** (the direct-API runners such as OPNsense): after a
   success all their resources count as deleted and get the cleanup; after a failure all count as
   failed, since nothing tells which were deleted.

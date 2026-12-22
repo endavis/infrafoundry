@@ -123,6 +123,15 @@ material:
 - A runner without a fingerprint is simply not checked; list it as an exception in the runner's
   documentation.
 
+### Optional destroy result keys
+
+A destroy result may carry `leftover_resources`: a `list` of `{"name", "message"}` for resources the
+runner left in place on purpose because the user allowed it (the AIQUM runner under
+`--allow-aiqum-leftover`, which the orchestrator hands to every runner as the `allow_aiqum_leftover`
+keyword; other runners ignore it through `**kwargs`). The orchestrator records each named resource
+as failed, never deleted, runs none of its cleanup, goes on to the next provider and prints the
+messages at the end. Set the key only when there is a leftover. Print `message` Rich-escaped.
+
 ### Optional apply result keys
 
 An apply result is a dict with the standard keys (`success`, `resource_outcomes`, and the counts).

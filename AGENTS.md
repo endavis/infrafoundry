@@ -169,7 +169,7 @@ Key commands (`foundry` via `uv run foundry ...`):
 - `infra doctor --env <name>` – validate infrastructure against provider APIs. Supports `--provider/-P <name>` (repeatable) to scope to specific provider(s).
 - `infra plan --env <name>` – generate the files and show what an apply would change; validation is offline, the runners read live state (`--dry-run` skips both steps after validation). Supports `--provider/-P <name>` (repeatable) to scope to specific provider(s). Supports `--connect-address <provider-id>=<ip>` (repeatable) to reach a device being renumbered at its current address.
 - `infra apply --env <name>` – generate and execute Terraform/Ansible. Supports `--provider/-P <name>` (repeatable) to scope to specific provider(s). Supports `--connect-address <provider-id>=<ip>` (repeatable) to reach a device being renumbered at its current address. Supports `--enforce-policies` to block on error-level policy violations. With `-p <package>`, `--run-handler <name>` (repeatable) reruns that package's named `on_create`/`on_update` handler after the apply.
-- `infra destroy --env <name>` – tear down infrastructure. Supports `--provider/-P <name>` (repeatable) to scope to specific provider(s). Supports `--enforce-policies`.
+- `infra destroy --env <name>` – tear down infrastructure. Supports `--provider/-P <name>` (repeatable) to scope to specific provider(s). Supports `--enforce-policies`. Supports `--allow-aiqum-leftover` to leave an AIQUM data source that AIQUM cannot finish deleting and destroy the rest.
 - `infra drift <detect|remediate|history>` – detect and remediate drift
 - `infra deployed --env <name>` – show deployment status and resources
 - `infra history [--env <name>]` – inspect past deployments
