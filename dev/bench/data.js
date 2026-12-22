@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797950649181,
+  "lastUpdate": 1797951441133,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -14786,6 +14786,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000007763614074063666",
             "extra": "mean: 88.3023707856475 usec\nrounds: 12487"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3fb369d8c1b4e24e2e221f0ae66911d1653d6b8c",
+          "message": "fix: let destroy continue past an aiqum data source whose deletion is stuck (merges PR #2101, addresses #2097)\n\n* fix: let destroy continue past an aiqum data source whose deletion is stuck\n\nAdd the opt-in `infra destroy --allow-aiqum-leftover`. When AIQUM cannot\nfinish deleting a data source (failed again after the retry, still\nrunning after the wait, or an HTTP error other than 401/403 with the\nsource still listed), the destroy leaves it in AIQUM, warns by name with\ncleanup steps, repeats the warning at the end, and goes on to the VMs.\nThe leftover's state row is recorded as ERROR, never DELETED. Without\nthe flag the destroy still stops with exit 1 and the error names the\nflag. Credential, config and connection errors are not covered.\n\nAddresses #2097\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n* fix: give the new destroy parameter a default\n\nThe API check read `allow_aiqum_leftover` as a new required parameter of\nthe `destroy` command function. It now defaults to False, like the option.\n\nAddresses #2097\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-22T14:56:17Z",
+          "tree_id": "2e6ecb64e23ad585129b4ad67dc1e7a10784546e",
+          "url": "https://github.com/endavis/infrafoundry/commit/3fb369d8c1b4e24e2e221f0ae66911d1653d6b8c"
+        },
+        "date": 1797951439984,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 75.76029491102474,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0004570277303647821",
+            "extra": "mean: 13.199526231707932 msec\nrounds: 82"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 13156.811893318225,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000004903233504851444",
+            "extra": "mean: 76.00625501895765 usec\nrounds: 14246"
           }
         ]
       }
