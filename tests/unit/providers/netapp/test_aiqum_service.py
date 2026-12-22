@@ -164,6 +164,8 @@ def test_an_http_error_carries_the_status_code_and_the_same_message(
     assert caught.value.status == 404
     assert "cluster unreachable" in str(caught.value) and "HTTP 404" in str(caught.value)
     assert AiqumAPIError("plain").status is None
+
+
 def test_an_api_error_carries_the_http_status(spec_file: Path, session: FakeSession) -> None:
     """The status code lets the manager retry a 5xx only (#2099); the message stays as is."""
     service = connect_aiqum(_params(spec_file), session=session)
