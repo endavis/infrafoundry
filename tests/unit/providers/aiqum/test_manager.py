@@ -334,6 +334,217 @@ def test_the_retry_defers_again_when_the_cluster_never_answers(tmp_path: Path) -
     assert any("the next apply adds it" in w for w in result.warnings)
 
 
+# -- retry of a create AIQUM answers with HTTP 5xx (#2099) --------------------------
+
+
+def _http(status: int) -> AiqumAPIError:
+    return AiqumAPIError(f"AIQUM rejected the request (HTTP {status})", status)
+
+
+def _retry_apply(
+    fake: FakeAiqumService,
+    tmp_path: Path,
+    resources: list[ResourceConfig] | None = None,
+    **options: Any,
+) -> tuple[Any, FakeClock, list[str]]:
+    clock = FakeClock()
+    lines: list[str] = []
+    manager = manager_for(
+        fake, tmp_path, reachable=lambda _a, _p: True, clock=clock, progress=lines.append, **options
+    )
+    plan = manager.plan("test", resources or [source()])
+    return manager.apply("test", plan, retry_deferred=True), clock, lines
+
+
+def test_a_5xx_create_is_retried_until_it_succeeds_and_each_wait_is_reported(
+    tmp_path: Path,
+) -> None:
+    fake = FakeAiqumService(add_errors=[_http(503), _http(502)])
+    result, clock, lines = _retry_apply(fake, tmp_path)
+    assert result.success and fake.add_attempts == 3 and fake.writes == ["add"]
+    assert clock.sleeps == [10.0, 10.0]
+    assert len(lines) == 2 and "HTTP 503" in lines[0] and "cluster1-aiqum" in lines[0]
+    assert "attempt 1" in lines[0] and "attempt 2" in lines[1]
+    assert [o.action for o in result.outcomes] == ["create"]
+
+
+def test_a_5xx_create_that_took_effect_is_never_created_twice(tmp_path: Path) -> None:
+    fake = FakeAiqumService(add_errors=[_http(504)], land_on_error=True)
+    result, _clock, _lines = _retry_apply(fake, tmp_path)
+    assert result.success and fake.add_attempts == 1
+    assert len(fake.rows) == 1
+
+
+def test_a_stale_source_on_read_back_does_not_count_as_created(tmp_path: Path) -> None:
+    fake = FakeAiqumService(add_errors=[_http(500)], land_on_error=True)
+    clock = FakeClock()
+    manager = manager_for(fake, tmp_path, clock=clock, progress=lambda _m: None)
+    plan = manager.plan("test", [source()])
+    fake.rows = []  # the create that follows "lands" as an errored source
+    original = fake.add_cluster_source
+
+    def add(**kwargs: Any) -> bool:
+        try:
+            return original(**kwargs)
+        finally:
+            for row in fake.rows:
+                row["status"] = "error"
+
+    fake.add_cluster_source = add  # type: ignore[method-assign]
+    result = manager.apply("test", plan, retry_deferred=True)
+    assert result.success and fake.add_attempts == 2
+
+
+def test_a_stale_leftover_of_a_failed_create_is_removed_before_the_re_send(
+    tmp_path: Path,
+) -> None:
+    fake = FakeAiqumService(
+        add_errors=[_http(500)], land_on_error=True, landed_row=record(status="error")
+    )
+    result, _clock, _lines = _retry_apply(fake, tmp_path)
+    assert result.success and fake.add_attempts == 2
+    assert fake.events[:2] == ["add", "list"]
+    assert fake.events.index("delete") < len(fake.events) - 1
+    assert fake.events[-1] == "add" and fake.events.count("add") == 2
+    assert fake.writes == ["delete", "add"]
+    assert len(fake.rows) == 1 and fake.rows[0]["status"] == "ok"
+
+
+def test_a_stale_leftover_is_never_listed_when_the_create_is_re_sent(tmp_path: Path) -> None:
+    fake = FakeAiqumService(
+        add_errors=[_http(500)], land_on_error=True, landed_row=record(status="error")
+    )
+    seen: list[int] = []
+    original = fake.add_cluster_source
+
+    def add(**kwargs: Any) -> bool:
+        seen.append(len([r for r in fake.rows if r["status"] == "error"]))
+        return original(**kwargs)
+
+    fake.add_cluster_source = add  # type: ignore[method-assign]
+    result, _clock, _lines = _retry_apply(fake, tmp_path)
+    assert result.success and seen == [0, 0]
+
+
+def test_a_leftover_already_being_deleted_is_waited_out_without_a_second_delete(
+    tmp_path: Path,
+) -> None:
+    deleting = record(
+        status="error", operation={"type": "deletion", "state": "in_progress"}, key="key-old"
+    )
+    fake = FakeAiqumService(
+        add_errors=[_http(500)], land_on_error=True, landed_row=deleting, delete_polls=2
+    )
+    result, clock, _lines = _retry_apply(fake, tmp_path)
+    assert result.success and fake.add_attempts == 2
+    assert fake.writes == ["add"]
+    assert len(clock.sleeps) >= 2
+    assert [r["key"] for r in fake.rows] == ["key-added-192.0.2.80"]
+
+
+def test_a_failing_read_back_is_retried_and_the_create_waits_for_a_successful_one(
+    tmp_path: Path,
+) -> None:
+    fake = FakeAiqumService(add_errors=[_http(500)], list_errors=[_http(503), _http(502)])
+    result, clock, lines = _retry_apply(fake, tmp_path)
+    assert result.success
+    assert fake.events == ["add", "list", "list", "list", "add"]
+    assert clock.sleeps == [10.0, 10.0, 10.0]
+    assert any("reading the data sources back" in line for line in lines)
+
+
+def test_a_read_back_that_keeps_failing_raises_and_never_re_sends(tmp_path: Path) -> None:
+    fake = FakeAiqumService(add_errors=[_http(500)], list_errors=[_http(503)] * 100)
+    result, clock, _lines = _retry_apply(fake, tmp_path, create_retry_wait=30.0)
+    assert not result.success and "HTTP 503" in str(result.error)
+    assert fake.add_attempts == 1 and fake.writes == []
+    assert clock.now == 30.0
+
+
+def test_a_4xx_read_back_raises_at_once(tmp_path: Path) -> None:
+    fake = FakeAiqumService(add_errors=[_http(500)], list_errors=[_http(401)])
+    result, clock, _lines = _retry_apply(fake, tmp_path)
+    assert not result.success and "HTTP 401" in str(result.error)
+    assert fake.add_attempts == 1 and clock.sleeps == [10.0]
+
+
+@pytest.mark.parametrize("error", [_http(400), _http(401), AiqumAPIError("no status")])
+def test_a_4xx_or_unclassified_error_is_not_retried(tmp_path: Path, error: Exception) -> None:
+    fake = FakeAiqumService(add_errors=[error])
+    result, clock, lines = _retry_apply(fake, tmp_path)
+    assert not result.success and fake.add_attempts == 1
+    assert clock.sleeps == [] and lines == []
+
+
+def test_a_connection_error_is_not_retried(tmp_path: Path) -> None:
+    fake = FakeAiqumService(add_errors=[AiqumConnectionError("cannot reach")])
+    result, clock, _lines = _retry_apply(fake, tmp_path)
+    assert not result.success and fake.add_attempts == 1 and clock.sleeps == []
+
+
+def test_the_retry_gives_up_when_the_budget_is_used_up(tmp_path: Path) -> None:
+    fake = FakeAiqumService(add_errors=[_http(503)] * 100)
+    result, clock, lines = _retry_apply(fake, tmp_path, create_retry_wait=30.0)
+    assert not result.success and "HTTP 503" in str(result.error)
+    assert clock.now == 30.0 and fake.add_attempts == 4 and len(lines) == 3
+
+
+def test_every_deferred_create_gets_its_own_budget_and_all_failures_are_named(
+    tmp_path: Path,
+) -> None:
+    other = source("cluster2-aiqum", address="192.0.2.81", name="cluster2")
+    fake = FakeAiqumService(add_errors=[_http(503)] * 100)
+    result, _clock, _lines = _retry_apply(fake, tmp_path, [source(), other], create_retry_wait=20.0)
+    assert not result.success
+    assert "192.0.2.80" in str(result.error) and "192.0.2.81" in str(result.error)
+    assert result.completed == []
+
+
+def test_one_failed_create_does_not_stop_the_next_one(tmp_path: Path) -> None:
+    other = source("cluster2-aiqum", address="192.0.2.81", name="cluster2")
+    fake = FakeAiqumService(add_errors=[_http(401)])
+    result, _clock, _lines = _retry_apply(fake, tmp_path, [source(), other])
+    assert not result.success and fake.added[0]["address"] == "192.0.2.81"
+    assert [s.resource_name for s in result.completed] == ["cluster2-aiqum"]
+    assert result.failed is not None and result.failed.resource_name == "cluster1-aiqum"
+
+
+def test_a_stuck_stale_removal_in_a_create_fails_it_without_the_destroy_hint_and_goes_on(
+    tmp_path: Path,
+) -> None:
+    other = source("cluster2-aiqum", address="192.0.2.81", name="cluster2")
+    fake = FakeAiqumService()
+    manager = manager_for(fake, tmp_path, reachable=lambda _a, _p: True)
+    plan = manager.plan("test", [source(), other])
+    # the first create fails with a stuck removal; the second one must still be attempted
+    original = manager._add_with_retry
+    calls: list[str] = []
+
+    def add(service: Any, name: str, obj: Any, password: str) -> None:
+        calls.append(name)
+        if name == "cluster1-aiqum":
+            raise StuckDeletionError("AIQUM is still deleting 'cluster1'")
+        original(service, name, obj, password)
+
+    manager._add_with_retry = add  # type: ignore[method-assign]
+    result = manager.apply("test", plan, retry_deferred=True)
+    assert calls == ["cluster1-aiqum", "cluster2-aiqum"]
+    assert not result.success and result.failed is not None
+    assert result.failed.resource_name == "cluster1-aiqum"
+    assert [s.resource_name for s in result.completed] == ["cluster2-aiqum"]
+    assert "still deleting" in str(result.error) and FLAG not in str(result.error)
+
+
+def test_without_retry_mode_a_5xx_fails_at_once_and_stops(tmp_path: Path) -> None:
+    other = source("cluster2-aiqum", address="192.0.2.81", name="cluster2")
+    fake = FakeAiqumService(add_errors=[_http(503)])
+    clock = FakeClock()
+    manager = manager_for(fake, tmp_path, clock=clock)
+    result = manager.apply("test", manager.plan("test", [source(), other]))
+    assert not result.success and fake.add_attempts == 1 and fake.added == []
+    assert clock.sleeps == []
+
+
 # -- destroy -------------------------------------------------------------------------
 
 

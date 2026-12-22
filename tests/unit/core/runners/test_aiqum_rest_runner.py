@@ -154,6 +154,25 @@ def test_apply_reports_deferred_resources_and_prints_the_note(tmp_path: Path) ->
     assert "deferred until after on_create" in out.getvalue()
 
 
+def test_the_retry_pass_prints_the_create_retry_progress_as_it_happens(tmp_path: Path) -> None:
+    runner, out = _runner()
+
+    def fake_apply(*_args: Any, progress: Any = None, **_kwargs: Any) -> AiqumApplyResult:
+        progress("AIQUM answered HTTP 503 for cluster1-aiqum; retrying in 10 s")
+        return _applied()
+
+    with patch.object(AiqumProvider, "rest_apply", side_effect=fake_apply):
+        _run(runner, "apply", _provider(tmp_path), retry_deferred=True)
+    assert "AIQUM answered HTTP 503 for cluster1-aiqum" in out.getvalue()
+
+
+def test_a_first_pass_apply_passes_no_progress_callback(tmp_path: Path) -> None:
+    runner, _ = _runner()
+    with patch.object(AiqumProvider, "rest_apply", return_value=_applied()) as rest_apply:
+        _run(runner, "apply", _provider(tmp_path))
+    assert "progress" not in rest_apply.call_args.kwargs
+
+
 def test_apply_failure_returns_the_error_and_no_deferral(tmp_path: Path) -> None:
     runner, _ = _runner()
     applied = _applied(

@@ -13,7 +13,7 @@ core-only install fails clearly at plan time.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, override
 
@@ -152,6 +152,7 @@ class AiqumProvider(
         managed_resources: Mapping[str, list[ResourceConfig]] | None = None,
         target_resources: list[str] | None = None,
         retry_deferred: bool = False,
+        progress: Callable[[str], None] | None = None,
     ) -> AiqumApplyResult:
         """Plan against AIQUM, then apply the plan; called by ``AiqumRestRunner``.
 
@@ -162,9 +163,11 @@ class AiqumProvider(
             managed_resources: Managed rows by type (ADR-0018).
             target_resources: Restrict to these resource names.
             retry_deferred: The executor's second pass over creates whose cluster did not
-                answer in the first pass; waits for the cluster for a bounded time.
+                answer in the first pass; waits for the cluster for a bounded time and
+                retries a create AIQUM answers with HTTP 5xx.
+            progress: Receives a line per wait of that retry; defaults to the log.
         """
-        manager = AiqumManager(self.config_dir)
+        manager = AiqumManager(self.config_dir, progress=progress)
         plan = manager.plan(
             env_name,
             resources,

@@ -166,6 +166,20 @@ def test_an_http_error_carries_the_status_code_and_the_same_message(
     assert AiqumAPIError("plain").status is None
 
 
+def test_an_api_error_carries_the_http_status(spec_file: Path, session: FakeSession) -> None:
+    """The status code lets the manager retry a 5xx only (#2099); the message stays as is."""
+    service = connect_aiqum(_params(spec_file), session=session)
+    for status in (503, 400):
+        session.responses = [(status, {"error": {"message": "boom"}})]
+        with pytest.raises(AiqumAPIError) as caught:
+            service.add_cluster_source(
+                address="192.0.2.80", username="a", password=CLUSTER_PASSWORD, port=443
+            )
+        assert caught.value.status == status
+        assert str(caught.value) == f"AIQUM rejected the request (HTTP {status}): boom"
+    assert AiqumAPIError("no status").status is None
+
+
 def test_an_error_without_json_falls_back_to_the_status(
     spec_file: Path, session: FakeSession
 ) -> None:

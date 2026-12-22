@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Protocol, cast, override
 
@@ -109,6 +109,7 @@ class _AiqumProvider(Protocol):
         managed_resources: Mapping[str, list[ResourceConfig]] | None = None,
         target_resources: list[str] | None = None,
         retry_deferred: bool = False,
+        progress: Callable[[str], None] | None = None,
     ) -> _ApplyOutcome:
         """Plan and apply AIQUM's changes."""
         ...
@@ -214,6 +215,10 @@ class AiqumRestRunner(BaseRunner):
             if r.provider == provider.name
         ]
 
+    def _print_progress(self, message: str) -> None:
+        """Print one wait of a create retry as it happens."""
+        self.console.print(f"  [yellow]aiqum_rest: {escape(message)}[/yellow]")
+
     def plan(self, provider: ProviderBase, **kwargs: Any) -> PlanResult:
         """Diff the YAML against AIQUM; writes nothing.
 
@@ -308,13 +313,18 @@ class AiqumRestRunner(BaseRunner):
         try:
             env_name = self._env_name(provider, kwargs)
             resources = self._load_resources(provider, env_name)
+            retry = bool(kwargs.get("retry_deferred", False))
+            extra: dict[str, Any] = {}
+            if retry:
+                extra["progress"] = self._print_progress
             outcome = cast(_AiqumProvider, provider).rest_apply(
                 env_name,
                 resources,
                 add_only=bool(kwargs.get("add_only", False)) or bool(target_resources),
                 managed_resources=kwargs.get("managed_resources"),
                 target_resources=target_resources,
-                retry_deferred=bool(kwargs.get("retry_deferred", False)),
+                retry_deferred=retry,
+                **extra,
             )
         except Exception as exc:
             logger.exception("aiqum_rest apply failed")

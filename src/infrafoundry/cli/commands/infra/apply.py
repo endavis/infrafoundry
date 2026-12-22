@@ -6,7 +6,7 @@ import click
 
 from infrafoundry.core.config.host_key_scope import host_key_scope
 from infrafoundry.core.connect_address import connect_addresses
-from infrafoundry.core.deployment_executor import default_max_workers
+from infrafoundry.core.deployment_executor import default_max_workers, unfinished_deferred
 from infrafoundry.core.events.run_handler import HandlerSelectionError, RunHandler
 from infrafoundry.core.orchestrator import Orchestrator
 
@@ -230,7 +230,7 @@ def apply(
             extra["approve"] = approve
 
         with OperationTimer() as timer, connect_addresses(overrides):
-            orchestrator.apply(
+            results = orchestrator.apply(
                 env,
                 auto_approve=auto_approve,
                 resource_filter=resource_filter,
@@ -248,3 +248,8 @@ def apply(
         console.warning("Apply cancelled.")
         return
     console.success(f"Apply complete! ({timer.elapsed_str})")
+    for provider_name, names in unfinished_deferred(results):
+        console.warning(
+            f"{provider_name}: not applied: {', '.join(names)}. "
+            f"Run: foundry infra apply --env {env} -P {provider_name}"
+        )

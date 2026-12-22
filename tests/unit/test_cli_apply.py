@@ -71,6 +71,59 @@ def test_apply_with_confirmation(cli_runner: CliRunner, mock_orchestrator: Mock)
         }
 
 
+def _unfinished_results() -> dict[str, Any]:
+    return {
+        "aiqum": {
+            "aiqum_rest": {
+                "deferred_resources": ["cluster1-aiqum"],
+                "deferred_retry": {"error": "AIQUM answered HTTP 503"},
+            }
+        }
+    }
+
+
+def test_apply_repeats_the_unfinished_deferred_resources_after_apply_complete(
+    cli_runner: CliRunner, mock_orchestrator: Mock
+) -> None:
+    """The warning is the last thing printed, names the resource and the retry command (#2099)."""
+    mock_orchestrator.apply.return_value = _unfinished_results()
+    with patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator):
+        result = cli_runner.invoke(main, ["infra", "apply", "--env", "test", "--auto-approve"])
+
+    assert result.exit_code == 0
+    text = " ".join(result.output.split())
+    assert text.index("Apply complete!") < text.index("cluster1-aiqum")
+    assert "aiqum: not applied: cluster1-aiqum" in text
+    assert "foundry infra apply --env test -P aiqum" in text
+
+
+def test_apply_prints_no_closing_warning_when_nothing_is_unfinished(
+    cli_runner: CliRunner, mock_orchestrator: Mock
+) -> None:
+    mock_orchestrator.apply.return_value = {
+        "aiqum": {"aiqum_rest": {"deferred_resources": ["x"], "deferred_retry": {"success": True}}}
+    }
+    with patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator):
+        result = cli_runner.invoke(main, ["infra", "apply", "--env", "test", "--auto-approve"])
+
+    assert result.exit_code == 0 and "Apply complete!" in result.output
+    assert "not applied" not in result.output
+
+
+def test_apply_prints_no_closing_warning_when_declined(
+    cli_runner: CliRunner, mock_orchestrator: Mock
+) -> None:
+    def apply(*_args: Any, approve: Any = None, **_kwargs: Any) -> dict[str, Any]:
+        approve()
+        return _unfinished_results()
+
+    mock_orchestrator.apply.side_effect = apply
+    with patch("infrafoundry.cli.main._get_orchestrator", return_value=mock_orchestrator):
+        result = cli_runner.invoke(main, ["infra", "apply", "--env", "test"], input="n\n")
+
+    assert "Apply cancelled." in result.output and "not applied" not in result.output
+
+
 def test_apply_user_cancels(cli_runner: CliRunner, mock_orchestrator: Mock) -> None:
     """Test apply command when user cancels confirmation: nothing is applied."""
     answers: list[bool] = []

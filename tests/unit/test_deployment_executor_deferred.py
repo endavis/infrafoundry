@@ -16,7 +16,7 @@ from unittest.mock import MagicMock
 import pytest
 from rich.console import Console
 
-from infrafoundry.core.deployment_executor import DeploymentExecutor
+from infrafoundry.core.deployment_executor import DeploymentExecutor, unfinished_deferred
 from infrafoundry.core.events import EventAbortedError, EventType
 from infrafoundry.core.events.context import EventResult
 from infrafoundry.core.exceptions import TerraformError
@@ -201,6 +201,42 @@ def test_a_resource_still_deferred_after_the_retry_warns_and_is_never_active(
     assert "ds1" not in rig.scoped_created()
     assert "still deferred" in rig.out.getvalue() and "ds1" in rig.out.getvalue()
     assert results["aiqum"]["aiqum_rest"]["deferred_retry"]["deferred_resources"] == ["ds1"]
+
+
+def test_unfinished_deferred_names_what_the_retry_left_open(rig_factory: Any) -> None:
+    rig = rig_factory({"aiqum_rest": {"proxmox": [_vm_ok()], "aiqum": [_deferred(), _deferred()]}})
+    assert unfinished_deferred(rig.run()) == [("aiqum", ["ds1"])]
+
+
+def test_unfinished_deferred_names_what_a_failed_retry_owes(rig_factory: Any) -> None:
+    rig = rig_factory(
+        {"aiqum_rest": {"proxmox": [_vm_ok()], "aiqum": [_deferred(), RuntimeError("boom")]}}
+    )
+    assert unfinished_deferred(rig.run()) == [("aiqum", ["ds1"])]
+
+
+def test_unfinished_deferred_is_empty_when_the_retry_finished(rig_factory: Any) -> None:
+    rig = rig_factory({"aiqum_rest": {"proxmox": [_vm_ok()], "aiqum": [_deferred(), _created()]}})
+    assert unfinished_deferred(rig.run()) == []
+
+
+@pytest.mark.parametrize("results", [None, {}, [], {"p": "x"}, {"p": {"t": {"success": True}}}])
+def test_unfinished_deferred_ignores_results_without_a_retry(results: Any) -> None:
+    assert unfinished_deferred(results) == []
+
+
+def test_unfinished_deferred_lists_each_name_once_per_provider() -> None:
+    results = {
+        "aiqum": {
+            "aiqum_rest": {
+                "deferred_resources": ["a", "b"],
+                "deferred_retry": {"error": "boom"},
+            },
+            "other": {"deferred_resources": ["b"], "deferred_retry": {"deferred_resources": ["b"]}},
+        },
+        "ontap": {"t": {"deferred_resources": ["c"], "deferred_retry": {"success": True}}},
+    }
+    assert unfinished_deferred(results) == [("aiqum", ["a", "b"])]
 
 
 def test_without_deferred_resources_nothing_is_retried(rig_factory: Any) -> None:
