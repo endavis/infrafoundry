@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797952155734,
+  "lastUpdate": 1798113757178,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -14862,6 +14862,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000019027430358570238",
             "extra": "mean: 98.8930924199878 usec\nrounds: 11372"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "44bdd878904cb5ede3a0582aa313c515b6b5adcb",
+          "message": "fix: correct the subnet id of kea dhcpv4 leases after subnets shift (merges PR #2106, addresses #2105)\n\nOPNsense before 26.7.2 numbers Kea subnets by position, so deleting a\nsubnet shifts the IDs of the later ones. Their leases keep the old ID;\nKea then NAKs the renewal and, because the stale lease still holds the\nreserved address, hands the host a pool address for a lease lifetime.\n\nThe plan now lists every active lease whose subnet ID is not the ID of\nthe subnet holding its address in Kea's running config, and the apply\ncorrects it with lease4-update (or deletes a lease in no subnet) through\nKea's control socket over SSH. It runs whenever Kea DHCPv4 is in scope,\nso it also repairs leases left stale by earlier changes, and it only\nwarns when SSH is unavailable.\n\nAddresses #2105\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T11:58:50Z",
+          "tree_id": "50ab895c8f2add736f1cc41fbe8afa4def36f2ff",
+          "url": "https://github.com/endavis/infrafoundry/commit/44bdd878904cb5ede3a0582aa313c515b6b5adcb"
+        },
+        "date": 1798113755789,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 65.75249400181025,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000262875569739815",
+            "extra": "mean: 15.208548590909247 msec\nrounds: 66"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10365.152965310797,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000006879489573722525",
+            "extra": "mean: 96.47710972975642 usec\nrounds: 11100"
           }
         ]
       }
