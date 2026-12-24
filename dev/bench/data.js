@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798113757178,
+  "lastUpdate": 1798117635073,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -14900,6 +14900,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000006879489573722525",
             "extra": "mean: 96.47710972975642 usec\nrounds: 11100"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "df9e6a3a9e4e7fb2fda0e057be2a2fcd0d5ca935",
+          "message": "feat: upgrade opnsense to a new major release (merges PR #2108, addresses #2107)\n\nAdd `foundry provider opnsense upgrade --env <env> --series X.Y`. It\nchecks every declared firewall read-only and refuses one that is not on\nits latest minor release, whose offered major series is not the target,\nthat needs a reboot, or that cannot take a snapshot. It asks once, then\nfor each firewall in turn (HA backup before primary) takes a boot\nenvironment snapshot, starts core/firmware/upgrade, waits for the new\nseries across reboots and runs the endpoint check. It stops at the\nfirst failure and names the snapshot to roll back to.\n\nwait_for_update is refactored onto a shared wait_for_version. The\nsnapshots/add payload and the isSupported response key are inferred\nfrom the API and checked fail-closed until a live run confirms them.\nThe registry test no longer asserts that core/firmware/upgrade is\nunregistered, since registering it is now intended.\n\nAddresses #2107\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T13:06:08Z",
+          "tree_id": "a4862c2199a1a79218463a498872c71fb9dec0e7",
+          "url": "https://github.com/endavis/infrafoundry/commit/df9e6a3a9e4e7fb2fda0e057be2a2fcd0d5ca935"
+        },
+        "date": 1798117633381,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 45.20519687622876,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000535842862529192",
+            "extra": "mean: 22.121350399999073 msec\nrounds: 45"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6229.406688000016,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000012163942990572073",
+            "extra": "mean: 160.5289315796871 usec\nrounds: 6577"
           }
         ]
       }
