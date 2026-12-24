@@ -402,6 +402,38 @@ def _ensure_ssh_tools_present() -> None:
         )
 
 
+def run_remote_script(
+    target: SshTarget, script: str, *, timeout: float = 60.0
+) -> subprocess.CompletedProcess[str]:
+    """Run ``script`` on the box through ``/bin/sh -s``, reading it from stdin.
+
+    The root login shell is csh, so the script is handed to ``sh`` on stdin instead of
+    being parsed as a remote command line. Host-key checking stays on: the argv is the
+    one the controller install uses (``StrictHostKeyChecking=accept-new``).
+
+    Args:
+        target: Connection details.
+        script: The POSIX shell script.
+        timeout: Seconds to wait before the call is abandoned.
+
+    Returns:
+        The completed process; the caller reads ``returncode``, ``stdout`` and ``stderr``.
+
+    Raises:
+        RuntimeError: If ``ssh`` is not on ``PATH``.
+        subprocess.TimeoutExpired: If the call outlasts ``timeout``.
+    """
+    _ensure_ssh_tools_present()
+    return subprocess.run(  # argv list, shell=False, fixed ssh options
+        [*_ssh_args(target), "/bin/sh -s"],
+        input=script,
+        capture_output=True,
+        check=False,
+        text=True,
+        timeout=timeout,
+    )
+
+
 def ensure_installed(target: SshTarget | None = None) -> bool:
     """Ensure the AssignSettingsController.php fork is installed and current.
 

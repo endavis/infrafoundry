@@ -69,18 +69,20 @@ With a `secret_backends.bitwarden` block in `settings.yaml`, `secret://bitwarden
 | `api_secret` | empty | API secret |
 | `verify_ssl` | `true` | Verify the TLS certificate |
 | `proxy` | unset | Proxy for API calls, for example a SOCKS proxy |
-| `ssh_host` | host of `api_url` | SSH host for the interface-assignments controller install |
-| `ssh_user` | `root` | SSH user for that install |
-| `ssh_port` | `22` | SSH port for that install |
+| `ssh_host` | host of `api_url` | SSH host for the interface-assignments controller install and the Kea lease subnet ID check |
+| `ssh_user` | `root` | SSH user for those |
+| `ssh_port` | `22` | SSH port for those |
 | `ssh_key` | ssh-agent or `~/.ssh/config` | Private key path for that install |
 | `ha_sync_after_apply` | `true` | Sync the config to the HA backup after an apply: `true` (only when the apply changed something), `"always"`, or `false` |
 | `ha_sync_timeout` | `300` | Seconds to wait for each HA sync call, an integer above 0 |
 
 Keep the key and secret in the environment's SOPS-encrypted `secrets.yaml` and reference them with `secret://` URIs.
 
-### SSH is needed for interface assignments only
+### SSH is needed for interface assignments and the Kea lease check
 
 `interfaces.assignments` writes need a one-time controller install on the firewall over SSH. Only a run that has an assignment to write does this. A run with no assignment changes, and every other type, needs the API alone, plan included. Before the controller is installed, plan reads `interfacesInfo` only, so an assignment whose device is absent (for example a stopped tunnel) is not visible until the first assignment write installs it (#1499). The SSH login uses key authentication only (an ssh-agent or `~/.ssh/config`); there is no password support. If no SSH host resolves, the run stops with a message naming `ssh_host` and `api_url`.
+
+A run with Kea DHCPv4 subnets or reservations in scope also makes one SSH connection to read and correct the subnet IDs of the DHCP leases (see [Kea DHCP lease subnet IDs](#kea-dhcp-lease-subnet-ids)). That check never stops the run: with no SSH host, no `ssh`, a failed login or a timeout it warns once and goes on. Host-key checking stays on (`StrictHostKeyChecking=accept-new`: a new host is trusted on first use, a changed key is refused).
 
 ### Environment variable overrides
 
@@ -191,6 +193,18 @@ A subnet whose `subnet` CIDR changes is a delete plus an add on the same `interf
 | `restart_guests_on_renumber` | `false` | On the new subnet entry: reboot the Proxmox guests that held a lease on the old subnet and have a Kea reservation (pool-only clients are not restarted), and wait up to 300 s for their reservations. Not sent to the box. |
 
 After an apply that changed Kea DHCPv4 subnets or reservations, the active leases are compared with the reservations and a mismatch is reported in the warnings panel. See [DHCP hosts on a renumbered subnet](../guides/renumbering.md#dhcp-hosts-on-a-renumbered-subnet).
+
+### Kea DHCP lease subnet IDs
+
+Older OPNsense firmware numbers Kea subnets by their position, so adding or deleting a DHCPv4 subnet shifts the IDs of the others. A lease still carries the old `subnet-id`, so a host on a subnet that did not change can stop matching its reservation (#2105). OPNsense 26.7.2 stores the subnet IDs in the model and no longer shifts them (opnsense/core#10659, PR #10664); 26.1.x and 26.7.0 to 26.7.1 still number by position. On firmware that has the fix the check finds nothing.
+
+With Kea DHCPv4 subnets or reservations in scope, InfraFoundry compares each active lease with the running Kea config. The subnet that holds the lease's address decides the right ID, so leases left by any earlier apply are fixed too:
+
+- **`infra plan`** lists every active lease whose `subnet-id` does not match. It is read-only and changes nothing in the plan result.
+- **`infra apply`** runs it after Kea is reconfigured. A mismatched lease gets a `lease4-update` with the right `subnet-id`, and a lease whose address is in no subnet gets a `lease4-del`. Both are reported.
+- The commands go to Kea's control socket on the firewall over SSH, because the OPNsense API has no endpoint for them. It needs the `lease_cmds` hook library, which OPNsense loads by default.
+- Only active leases are touched. DHCPv4 only. On an HA pair, each firewall in the run is checked on its own.
+- A failure only warns, once per run and firewall.
 
 ### Kea subnet fields left out of YAML
 

@@ -1425,3 +1425,12 @@ class TestPlanDetails:
         diff = _plan_diff(tmp_path, _live4(), resource)
         assert diff.warnings
         assert "\x1b" not in diff.warnings[0]
+
+
+def test_lease_subnet_reconcile_flag_is_declared() -> None:
+    from infrafoundry.providers.opnsense.components.kea_dhcp4_reservation import (
+        KeaDHCPv4ReservationManager,
+    )
+
+    assert KeaDHCPv4SubnetManager.LEASE_SUBNET_RECONCILE is True
+    assert KeaDHCPv4ReservationManager.LEASE_SUBNET_RECONCILE is True

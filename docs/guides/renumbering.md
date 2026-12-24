@@ -86,6 +86,7 @@ Changing the CIDR of a `kea.dhcp4.subnets` entry deletes the old subnet and adds
 
     A client only takes the short lease when it renews its current one, so this cannot be done in a single apply.
 - **The apply checks the leases.** After an apply that changed Kea DHCPv4 subnets or reservations, the active leases are compared with the reservations. A warning in the end-of-run panel names a reserved MAC that holds only other addresses, and a MAC from a renumbered subnet that has no lease at its reservation yet. The check only warns; it never reboots a host on a subnet that did not change.
+- **The apply corrects lease subnet IDs (#2105).** On OPNsense firmware that numbers Kea subnets by position (26.1.x and 26.7.0 to 26.7.1), a subnet delete moves the IDs of the other subnets and their leases stop matching their reservations. After Kea is reconfigured, the apply sets each active lease's `subnet-id` to the ID of the subnet holding its address, and the plan lists the leases it would fix. OPNsense 26.7.2 fixes the cause upstream (opnsense/core#10659, PR #10664). See [Kea DHCP lease subnet IDs](../providers/opnsense.md#kea-dhcp-lease-subnet-ids).
 - **One reconfigure per apply.** Every Kea write only edits the configuration. Kea is reconfigured once, at the end of the apply, so it keeps serving its old configuration until then.
 
 DHCPv6 is not covered.

@@ -3261,3 +3261,142 @@ class TestOwedReloads:
         provider_with_env.get_finalization_hooks.return_value = {"kea_reconfigure": MagicMock()}
         self._apply(provider_with_env, pending_reloads=["kea_reconfigure"])
         assert "left over from an earlier failed apply" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------
+# Lease subnet ID reconcile (#2105)
+# ---------------------------------------------------------------------------
+
+
+class TestLeaseSubnetReconcile:
+    """The runner calls the provider's ``reconcile_dhcp_lease_subnets`` hook, warn-only."""
+
+    def _setup(
+        self, provider: MagicMock, *, flag: bool = True, created: int = 0
+    ) -> tuple[MagicMock, MagicMock]:
+        manager_cls, instance = _hook_manager(hook_key=None, created=created)
+        manager_cls.LEASE_SUBNET_RECONCILE = flag
+        instance.plan.return_value = Diff()
+        provider.get_direct_api_resource_types.return_value = {"interfaces.vlans": manager_cls}
+        provider.reconcile_dhcp_lease_subnets.return_value = {
+            "report": ["lease moved"],
+            "warnings": ["careful"],
+        }
+        return manager_cls, instance
+
+    def _call(self, method: str, provider: MagicMock, **kwargs: Any) -> Any:
+        resources = [_vlan_resource("v1", "igb0", 10)]
+        with patch.object(OPNsenseDirectRunner, "_load_provider_resources", return_value=resources):
+            return getattr(OPNsenseDirectRunner(), method)(provider, **kwargs)
+
+    def test_plan_calls_hook_read_only_and_keeps_result_and_fingerprint(
+        self, provider_with_env: MagicMock
+    ) -> None:
+        self._setup(provider_with_env)
+        with_hook = self._call("plan", provider_with_env, plan_key=b"k")
+        provider_with_env.reconcile_dhcp_lease_subnets.assert_called_once_with("test-env", False)
+        provider_with_env.reconcile_dhcp_lease_subnets.reset_mock()
+        provider_with_env.reconcile_dhcp_lease_subnets.return_value = {
+            "report": ["a", "b", "c"],
+            "warnings": [],
+        }
+        again = self._call("plan", provider_with_env, plan_key=b"k")
+        assert with_hook == again
+        assert with_hook.get("has_changes") is False
+
+    def test_plan_skips_without_the_flag_and_when_read_only(
+        self, provider_with_env: MagicMock
+    ) -> None:
+        self._setup(provider_with_env, flag=False)
+        self._call("plan", provider_with_env)
+        provider_with_env.reconcile_dhcp_lease_subnets.assert_not_called()
+        self._setup(provider_with_env, flag=True)
+        self._call("plan", provider_with_env, read_only=True)
+        provider_with_env.reconcile_dhcp_lease_subnets.assert_not_called()
+
+    def test_no_change_apply_calls_hook_after_finalization_before_post_apply(
+        self, provider_with_env: MagicMock
+    ) -> None:
+        self._setup(provider_with_env, created=0)
+        order: list[str] = []
+
+        def _reconcile(*_a: Any) -> dict[str, Any]:
+            order.append("reconcile")
+            return {}
+
+        def _post(*_a: Any) -> str:
+            order.append("post")
+            return "x"
+
+        provider_with_env.reconcile_dhcp_lease_subnets.side_effect = _reconcile
+        provider_with_env.post_apply_hook.side_effect = _post
+        result = self._call("apply", provider_with_env)
+        provider_with_env.reconcile_dhcp_lease_subnets.assert_called_once_with("test-env", True)
+        assert order == ["reconcile", "post"]
+        assert result["success"] is True
+
+    def test_apply_with_changes_runs_after_the_reload_hooks(
+        self, provider_with_env: MagicMock
+    ) -> None:
+        manager_cls, _ = self._setup(provider_with_env, created=1)
+        manager_cls.FINALIZATION_HOOK = "my_hook"
+        order: list[str] = []
+
+        def _final(_env: str) -> None:
+            order.append("finalization")
+
+        def _reconcile(*_a: Any) -> dict[str, Any]:
+            order.append("reconcile")
+            return {}
+
+        provider_with_env.get_finalization_hooks.return_value = {"my_hook": _final}
+        provider_with_env.reconcile_dhcp_lease_subnets.side_effect = _reconcile
+        self._call("apply", provider_with_env)
+        assert order == ["finalization", "reconcile"]
+
+    def test_apply_does_not_call_after_a_component_failure(
+        self, provider_with_env: MagicMock
+    ) -> None:
+        _, instance = self._setup(provider_with_env, created=1)
+        instance.apply.side_effect = RuntimeError("boom")
+        result = self._call("apply", provider_with_env)
+        assert result["success"] is False
+        provider_with_env.reconcile_dhcp_lease_subnets.assert_not_called()
+
+    def test_apply_skips_without_the_flag(self, provider_with_env: MagicMock) -> None:
+        self._setup(provider_with_env, flag=False)
+        self._call("apply", provider_with_env)
+        provider_with_env.reconcile_dhcp_lease_subnets.assert_not_called()
+
+    @pytest.mark.parametrize("outcome", [RuntimeError("boom"), "text", None, ["x"]])
+    def test_a_failing_or_odd_hook_leaves_success_true(
+        self, provider_with_env: MagicMock, outcome: Any
+    ) -> None:
+        self._setup(provider_with_env)
+        if isinstance(outcome, Exception):
+            provider_with_env.reconcile_dhcp_lease_subnets.side_effect = outcome
+        else:
+            provider_with_env.reconcile_dhcp_lease_subnets.return_value = outcome
+        assert self._call("apply", provider_with_env)["success"] is True
+        assert self._call("plan", provider_with_env)["success"] is True
+
+    def test_a_provider_without_the_hook_is_a_noop(self, provider_with_env: MagicMock) -> None:
+        self._setup(provider_with_env)
+        del provider_with_env.reconcile_dhcp_lease_subnets
+        assert self._call("apply", provider_with_env)["success"] is True
+        assert self._call("plan", provider_with_env)["success"] is True
+
+    def test_report_and_warnings_are_printed_escaped(self, provider_with_env: MagicMock) -> None:
+        self._setup(provider_with_env)
+        provider_with_env.reconcile_dhcp_lease_subnets.return_value = {
+            "report": ["lease [red]x moved"],
+            "warnings": ["careful"],
+        }
+        runner = OPNsenseDirectRunner()
+        runner.console = MagicMock()
+        resources = [_vlan_resource("v1", "igb0", 10)]
+        with patch.object(OPNsenseDirectRunner, "_load_provider_resources", return_value=resources):
+            runner.apply(provider_with_env)
+        printed = " ".join(str(c.args[0]) for c in runner.console.print.call_args_list)
+        assert "lease \\[red]x moved" in printed
+        assert "careful" in printed

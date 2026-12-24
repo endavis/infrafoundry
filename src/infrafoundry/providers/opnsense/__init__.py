@@ -810,6 +810,24 @@ class OPNsenseProvider(
 
         return run_ha_sync_after_apply(env_name, self.name, self.config_dir, changed)
 
+    def reconcile_dhcp_lease_subnets(self, env_name: str, fix: bool) -> dict[str, list[str]]:
+        """List, and with ``fix`` correct, the DHCPv4 leases with a wrong subnet ID (#2105).
+
+        Called by ``OPNsenseDirectRunner`` (duck-typed, not part of ``ProviderBase``): at the
+        end of a plan with ``fix=False`` and after the finalization hooks of an apply with
+        ``fix=True``. Never raises.
+
+        Args:
+            env_name: Active environment name.
+            fix: Send the correcting Kea commands instead of only listing them.
+
+        Returns:
+            ``{"report": [...], "warnings": [...]}``.
+        """
+        from .services.kea_lease_subnets import reconcile
+
+        return reconcile(env_name, self.name, self.config_dir, fix=fix)
+
     def _reconfigure_hasync(self, env_name: str) -> None:
         """Reload the HA sync settings after a change (#1389).
 

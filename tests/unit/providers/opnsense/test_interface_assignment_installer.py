@@ -523,3 +523,38 @@ class TestArgBuilders:
         # subprocess.run defaults to shell=False; verify nothing
         # accidentally enabled it.
         assert sp_run.call_args.kwargs.get("shell", False) is False
+
+
+# ---------------------------------------------------------------------------
+# run_remote_script (#2105)
+# ---------------------------------------------------------------------------
+
+
+class TestRunRemoteScript:
+    def _target(self) -> installer.SshTarget:
+        return installer.build_ssh_target("192.0.2.1", user="root", port="22", key="")
+
+    def test_argv_input_and_timeout(self) -> None:
+        done = subprocess.CompletedProcess([], 0, stdout="ok", stderr="")
+        with (
+            patch.object(installer, "_ensure_ssh_tools_present"),
+            patch.object(installer.subprocess, "run", return_value=done) as run,
+        ):
+            result = installer.run_remote_script(self._target(), "echo hi\n", timeout=7.0)
+        assert result is done
+        argv = run.call_args.args[0]
+        assert argv[-1] == "/bin/sh -s"
+        assert "BatchMode=yes" in argv
+        assert "StrictHostKeyChecking=accept-new" in argv
+        assert "StrictHostKeyChecking=no" not in argv
+        assert not any("UserKnownHostsFile" in part for part in argv)
+        assert run.call_args.kwargs["input"] == "echo hi\n"
+        assert run.call_args.kwargs["timeout"] == 7.0
+        assert run.call_args.kwargs.get("shell", False) is False
+
+    def test_missing_ssh_raises(self) -> None:
+        with (
+            patch.object(installer.shutil, "which", return_value=None),
+            pytest.raises(RuntimeError, match="not on PATH"),
+        ):
+            installer.run_remote_script(self._target(), "true")

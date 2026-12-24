@@ -171,6 +171,9 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
     #: A mutation here makes the runner ask for the post-apply lease check (#2000).
     DHCP_LEASE_CHECK: ClassVar[bool] = True
 
+    #: With this type in scope, the runner reconciles the lease subnet IDs (#2105).
+    LEASE_SUBNET_RECONCILE: ClassVar[bool] = True
+
     #: Resource type threaded in as ``sibling_resources``, to find the interface address an
     #: ``auto_collect`` subnet's routers and DNS servers are filled with (#2001).
     SIBLING_RESOURCE_TYPE: ClassVar[str | None] = "interfaces.assignments"

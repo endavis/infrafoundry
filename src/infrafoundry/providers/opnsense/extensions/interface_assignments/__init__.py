@@ -19,6 +19,7 @@ from .installer import (
     install_controller,
     load_ssh_target,
     local_controller_path,
+    run_remote_script,
     verify_installed_checksum,
 )
 
@@ -31,5 +32,6 @@ __all__ = [
     "install_controller",
     "load_ssh_target",
     "local_controller_path",
+    "run_remote_script",
     "verify_installed_checksum",
 ]
