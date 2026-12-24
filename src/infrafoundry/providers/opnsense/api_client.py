@@ -922,8 +922,8 @@ class SystemClient:
     def add_snapshot(self, name: str) -> dict[str, Any]:
         """Create a snapshot (``POST core/snapshots/add``, #2107).
 
-        The payload ``{"name": name}`` is INFERRED, not verified: the specs do not
-        describe it. Callers confirm the snapshot through :meth:`search_snapshots`.
+        The specs do not describe the payload ``{"name": name}``; it was verified live on
+        26.1.11_10 and 26.7.7. Callers confirm the snapshot through :meth:`search_snapshots`.
 
         Args:
             name: Snapshot name.

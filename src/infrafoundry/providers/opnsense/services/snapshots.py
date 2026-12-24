@@ -2,10 +2,10 @@
 
 A snapshot is the rollback point taken before a major release upgrade. The
 ``core/snapshots/*`` controller is in the bundled 26.1 and 26.7 specs, but the specs do
-do not describe two shapes this module relies on:
+not describe two shapes this module relies on, both verified live:
 
-- ``POST core/snapshots/add`` takes ``{"name": <name>}`` (INFERRED, not verified live);
-- ``POST core/snapshots/isSupported`` answers ``{"supported": <bool>}`` (verified live).
+- ``POST core/snapshots/add`` takes ``{"name": <name>}`` (on 26.1.11_10 and 26.7.7);
+- ``POST core/snapshots/isSupported`` answers ``{"supported": <bool>}``.
 
 Both fail closed. A missing or unknown ``supported`` key means "not supported", and a
 created snapshot is only trusted once ``search`` lists it by name.
@@ -63,7 +63,7 @@ class SnapshotService(BaseService):
     def create(self, name: str) -> str:
         """Create a snapshot and confirm it through ``search``.
 
-        The ``{"name": ...}`` payload is INFERRED, so a reply of success is not trusted
+        The snapshot is the rollback point, so a reply of success is not trusted
         until the snapshot is listed.
 
         Args:
