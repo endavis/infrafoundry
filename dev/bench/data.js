@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798117635073,
+  "lastUpdate": 1798119551233,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -14938,6 +14938,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000012163942990572073",
             "extra": "mean: 160.5289315796871 usec\nrounds: 6577"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "29f4d453f15327bc6b041b85251c9b2b8b92a106",
+          "message": "fix: do not refuse an opnsense major upgrade because the upgrade itself reboots (merges PR #2111, addresses #2109)\n\nmajor_upgrade_refusals treated status_reboot \"1\" as a pending reboot. On\na box offered a major upgrade that flag says the upgrade will reboot, so\nevery such box was refused. Only needs_reboot now counts.\n\nThe status_reboot case of test_pending_reboot_is_refused is dropped, with\napproval, and regression tests use the reply shape a live 26.1 box sends.\nThe isSupported reply's supported key, confirmed by the same probe, is\nnow documented as verified; the snapshots/add payload stays inferred.\n\nAddresses #2109\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T13:37:59Z",
+          "tree_id": "bd9dba750d0716c872c0b89782ea17126b513588",
+          "url": "https://github.com/endavis/infrafoundry/commit/29f4d453f15327bc6b041b85251c9b2b8b92a106"
+        },
+        "date": 1798119550104,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 79.55540462127286,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00139160092567901",
+            "extra": "mean: 12.569856250000182 msec\nrounds: 84"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12753.256062111133,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000008362274878257418",
+            "extra": "mean: 78.41134806121528 usec\nrounds: 14055"
           }
         ]
       }
