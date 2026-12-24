@@ -29,6 +29,7 @@ class FakeBox:
         state: str = "upgrade",
         offered: str = "26.7",
         reboot: str = "0",
+        status_reboot: str = "0",
         supported: Any = True,
         snapshot_listed: bool = True,
         upgrade_works: bool = True,
@@ -41,6 +42,7 @@ class FakeBox:
         self.state = state
         self.offered = offered
         self.reboot = reboot
+        self.status_reboot = status_reboot
         self.supported = supported
         self.snapshot_listed = snapshot_listed
         self.upgrade_works = upgrade_works
@@ -69,6 +71,7 @@ class FakeBox:
             "product_version": self.version,
             "upgrade_major_version": self.offered,
             "needs_reboot": self.reboot,
+            "status_reboot": self.status_reboot,
             "all_packages": {},
         }
 

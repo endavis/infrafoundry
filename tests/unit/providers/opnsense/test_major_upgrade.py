@@ -94,9 +94,22 @@ def test_other_series_is_refused() -> None:
     assert any("26.4, not the requested 26.7" in r for r in reasons)
 
 
-@pytest.mark.parametrize("key", ["needs_reboot", "status_reboot"])
+@pytest.mark.parametrize("key", ["needs_reboot"])
 def test_pending_reboot_is_refused(key: str) -> None:
     assert any("needs a reboot" in r for r in _refusals(_status(**{key: "1"})))
+
+
+def test_the_reboot_the_upgrade_itself_needs_is_not_a_refusal() -> None:
+    """A box offering a major upgrade reports status_reboot "1"; that is not a pending reboot."""
+    status = {
+        "needs_reboot": "0",
+        "status_reboot": "1",
+        "upgrade_needs_reboot": "1",
+        "status": "upgrade",
+        "upgrade_major_version": "26.7",
+        "product_version": "26.1.11_10",
+    }
+    assert _refusals(status) == []
 
 
 def test_missing_snapshot_support_is_refused_unless_waived() -> None:

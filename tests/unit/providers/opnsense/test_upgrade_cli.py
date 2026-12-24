@@ -136,6 +136,13 @@ def test_dry_run_makes_no_write_calls() -> None:
     assert harness.writes == []
 
 
+def test_the_reboot_the_upgrade_needs_is_not_refused() -> None:
+    harness = Harness(boxes={"fw-a": {"reboot": "0", "status_reboot": "1"}})
+    result = harness.run("--dry-run")
+    assert result.exit_code == 0, result.output
+    assert "needs a reboot" not in result.output
+
+
 def test_dry_run_exits_1_when_anything_is_refused() -> None:
     harness = Harness(boxes={"fw-c": {"state": "update"}})
     result = harness.run("--dry-run")

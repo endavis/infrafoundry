@@ -1284,11 +1284,11 @@ Every OPNsense API path the provider calls lives in `src/infrafoundry/providers/
 | Endpoint | In the 26.1 and 26.7 specs | Request and reply |
 | :--- | :--- | :--- |
 | `POST core/firmware/upgrade` | yes | no body; starts the job (verified from the specs only) |
-| `POST core/snapshots/isSupported` | yes | reply shape **inferred**: a truthy `supported` key; a missing or unknown key is treated as unsupported |
+| `POST core/snapshots/isSupported` | yes | reply shape **verified live**: `{"supported": <bool>}`; a missing or unknown key is treated as unsupported |
 | `POST core/snapshots/add` | yes | payload **inferred**: `{"name": <name>}`; the snapshot is confirmed through `search` before the upgrade starts |
 | `POST core/snapshots/search` | yes | rows under `rows`, each with a `name` |
 
-The specs describe the paths and methods, not the `add` payload or the `isSupported` reply. Both inferred shapes fail closed and are settled by the first live run. `SUPPORTED_SERIES` stays `("26.1",)`; adding 26.7 to the conformance set is a follow-up. On a 26.7.x newer than the newest bundled spec, the post-upgrade endpoint check falls back to the nearest older spec and warns.
+The specs describe the paths and methods, not the `add` payload or the `isSupported` reply. The inferred `add` payload and the verified `isSupported` reply both fail closed; a live run settles the `add` payload. `SUPPORTED_SERIES` stays `("26.1",)`; adding 26.7 to the conformance set is a follow-up. On a 26.7.x newer than the newest bundled spec, the post-upgrade endpoint check falls back to the nearest older spec and warns.
 
 ## Closing the gaps
 

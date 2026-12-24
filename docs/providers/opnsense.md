@@ -515,7 +515,7 @@ The command holds the environment lock for the whole run and checks every firewa
 - the firmware check reports an error;
 - it is not on its latest minor release (run the minor update first);
 - it does not offer the requested series, or offers none;
-- it needs a reboot;
+- it needs a reboot now (`needs_reboot`); the reboot the upgrade itself needs does not count;
 - it does not support snapshots and `--no-snapshot` was not given;
 - with `--firewall`, it is an HA primary whose backup is not on the target series yet.
 
@@ -526,7 +526,7 @@ Every reason is listed, and one refusal blocks the whole run. After one confirma
 3. The version is verified, and the endpoints of this firewall's configured resource types are checked against the new release. An endpoint error after a successful upgrade exits non-zero with "the upgrade succeeded, but ...".
 4. The command prints `Next: foundry infra plan --env <env> -P <provider-id>`.
 
-A failure names the step, the version the box reports now, the snapshot and the firewalls that were not touched. To roll back, activate the snapshot (System > Snapshots) and reboot. The snapshot payload and the support probe are inferred from the specs, not verified live; see [Major upgrade (#2107)](../development/opnsense-resource-coverage.md#major-upgrade-2107).
+A failure names the step, the version the box reports now, the snapshot and the firewalls that were not touched. To roll back, activate the snapshot (System > Snapshots) and reboot. The snapshot payload is inferred from the specs, not verified live (the support probe reply is verified); see [Major upgrade (#2107)](../development/opnsense-resource-coverage.md#major-upgrade-2107).
 
 ## Drift Detection
 
