@@ -55,3 +55,17 @@ def test_invalid_config_is_an_error(config: dict[str, Any], check_suffix: str) -
 def test_owned_field_message_points_at_unbound_advanced() -> None:
     report = _run({"advanced": {"privateaddress": []}})
     assert "unbound.advanced" in report.results[0].message
+
+
+def test_safesearch_providers_valid_and_empty_pass() -> None:
+    assert not _run({"general": {"safesearch_providers": ["google", "bing"]}}).results
+    assert not _run({"general": {"safesearch_providers": []}}).results
+
+
+@pytest.mark.parametrize("value", [["yahoo"], "google"])
+def test_safesearch_providers_invalid_is_an_error(value: Any) -> None:
+    report = _run({"general": {"safesearch_providers": value}})
+    assert [r.check_name for r in report.results] == [
+        "unbound_settings_unbound.settings_general_safesearch_providers"
+    ]
+    assert all(r.level == ValidationLevel.ERROR and not r.passed for r in report.results)

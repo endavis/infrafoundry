@@ -615,6 +615,7 @@ SAFE_FIELDS: dict[str, frozenset[str]] = {
                         "port",
                         "local_zone_type",
                         "active_interface",
+                        "safesearch_providers",
                         "outgoing_interface",
                         "dns64prefix",
                         "regdhcpdomain",
