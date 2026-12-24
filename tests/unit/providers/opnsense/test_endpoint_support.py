@@ -88,3 +88,13 @@ def test_plugin_endpoints_are_skipped() -> None:
     result = check_resource_types("26.1.6", types)
     assert result.errors == []
     assert result.warnings == []
+
+
+def test_patch_level_version_has_no_warnings_or_errors_and_keeps_its_version() -> None:
+    """#2113: a ``pN`` patch level on a covered release is matched, not warned about."""
+    clean = check_resource_types("26.7.11p3", ["firewall.rules"])
+    assert clean.errors == []
+    assert clean.warnings == []
+    assert clean.version == "26.7.11p3"
+    # The check ran: a retired type is still rejected on the same version.
+    assert check_resource_types("26.7.11p3", ["system.hostname"]).errors

@@ -1155,7 +1155,7 @@ requires-dist = [
     { name = "mkdocstrings", extras = ["python"], marker = "extra == 'dev'", specifier = ">=1.0.8" },
     { name = "mutmut", marker = "extra == 'dev'", specifier = ">=3.10.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=2.4.1" },
-    { name = "opnsense-openapi", specifier = ">=0.9.0" },
+    { name = "opnsense-openapi", specifier = ">=0.10.0" },
     { name = "packaging", specifier = ">=24.0" },
     { name = "pip", marker = "extra == 'security'", specifier = ">=26.3" },
     { name = "pip-audit", marker = "extra == 'security'", specifier = ">=2.10.1" },
@@ -1938,16 +1938,16 @@ wheels = [
 
 [[package]]
 name = "opnsense-openapi"
-version = "0.9.0"
+version = "0.10.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx" },
     { name = "jsonschema" },
     { name = "typer" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/84/d6/1d0552b37909a66d6fb4d085af797b49622dcd45d3b4ade335abf9b12e65/opnsense_openapi-0.9.0.tar.gz", hash = "sha256:169a3b69aca38953adc11ac42aac5cec01b3fe5ee69820e9640d01c394a8ee5e", size = 5007601, upload-time = "2026-12-16T22:28:56.144Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ad/b2/7eeda905ca97403d878e72585f5189b26c545be5a270c1f16ae8bf88793e/opnsense_openapi-0.10.0.tar.gz", hash = "sha256:89e23f63ca770b982857e7fd6f3c01df8b33f5d7529d2e69621fd4fb99d52d03", size = 4357640, upload-time = "2026-12-24T18:53:49.357Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f3/ab/df05eda8d20677eda812d4c6911c009f001e93be3dfd9fa4bb2d5eca3e8e/opnsense_openapi-0.9.0-py3-none-any.whl", hash = "sha256:5a5a6e5a65ff907f4d1e4edde4bf6150c906898b405bf97be195e300cc71d108", size = 4011213, upload-time = "2026-12-16T22:28:53.808Z" },
+    { url = "https://files.pythonhosted.org/packages/4e/6b/0d3cc9306421b7e7bce871eaa27358eb4dd5728ed5faa2c40f98c6f35e1e/opnsense_openapi-0.10.0-py3-none-any.whl", hash = "sha256:ac32c67a013894f83a2fd3662752056270cec28395ee38e0f3649fbaac339f11", size = 4179013, upload-time = "2026-12-24T18:53:47.412Z" },
 ]
 
 [[package]]

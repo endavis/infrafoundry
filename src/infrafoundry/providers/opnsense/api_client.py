@@ -3,7 +3,7 @@
 import json
 import logging
 from typing import TYPE_CHECKING, Any, cast
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import httpx
 from opnsense_openapi import APIResponseError
@@ -87,6 +87,29 @@ class OPNsenseClient:
         """
         return self._base_url
 
+    @staticmethod
+    def _split_endpoint(endpoint: str) -> list[str]:
+        """Split an endpoint into the path segments handed to ``opnsense-openapi``.
+
+        Callers build endpoints with ``quote(value, safe="")`` so a ``/`` inside a value
+        cannot add a path segment. The library percent-encodes every segment itself, so
+        each segment is decoded here after the split; without that a value would be
+        encoded twice (``%2F`` becoming ``%252F``).
+
+        Args:
+            endpoint: Path relative to ``/api/`` with at least three segments.
+
+        Returns:
+            The decoded, non-empty segments.
+
+        Raises:
+            ValueError: If the endpoint has fewer than three segments.
+        """
+        parts = [unquote(p) for p in endpoint.split("/") if p]
+        if len(parts) < 3:
+            raise ValueError(f"Invalid endpoint format: {endpoint}")
+        return parts
+
     def request(
         self,
         method: str,
@@ -95,11 +118,7 @@ class OPNsenseClient:
         params: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Make an authenticated API request using opnsense-openapi."""
-        parts = [p for p in endpoint.split("/") if p]
-        if len(parts) < 3:
-            raise ValueError(f"Invalid endpoint format: {endpoint}")
-
-        module, controller, command, *extra = parts
+        module, controller, command, *extra = self._split_endpoint(endpoint)
         try:
             if method.upper() == "GET":
                 response = self.client.get(module, controller, command, *extra, **(params or {}))
@@ -153,11 +172,7 @@ class OPNsenseClient:
             APIError: On any other HTTP failure, or when the body was JSON.
             ValueError: If the endpoint path is malformed.
         """
-        parts = [p for p in endpoint.split("/") if p]
-        if len(parts) < 3:
-            raise ValueError(f"Invalid endpoint format: {endpoint}")
-
-        module, controller, command, *extra = parts
+        module, controller, command, *extra = self._split_endpoint(endpoint)
         try:
             self.client.get(module, controller, command, *extra, **(params or {}))
         except APIResponseError as e:
