@@ -846,6 +846,8 @@ class OPNsenseDirectRunner(BaseRunner):
                 plan_key,
                 {"add_only": add_only, "deferred": sorted(deferred), "types": material},
             )
+        if not read_only and self._reconciles_leases(selected):
+            self._reconcile_lease_subnets(provider, env_name, fix=False)
         return result
 
     @staticmethod
@@ -1116,7 +1118,13 @@ class OPNsenseDirectRunner(BaseRunner):
 
         def fail(message: str) -> ApplyResult:
             return self._finish(
-                provider, env_name, totals, pending_in, error=message, any_dispatched=any_dispatched
+                provider,
+                env_name,
+                totals,
+                pending_in,
+                error=message,
+                any_dispatched=any_dispatched,
+                reconcile_leases=False,
             )
 
         # A change to the address this run connects through is checked before any write,
@@ -1288,7 +1296,13 @@ class OPNsenseDirectRunner(BaseRunner):
                     return fail(outcome)
 
         return self._finish(
-            provider, env_name, totals, pending_in, error=None, any_dispatched=any_dispatched
+            provider,
+            env_name,
+            totals,
+            pending_in,
+            error=None,
+            any_dispatched=any_dispatched,
+            reconcile_leases=self._reconciles_leases(selected),
         )
 
     def _finish(
@@ -1300,6 +1314,7 @@ class OPNsenseDirectRunner(BaseRunner):
         *,
         error: str | None,
         any_dispatched: bool,
+        reconcile_leases: bool = False,
     ) -> ApplyResult:
         """End an apply, whether every component applied or one failed (#2033).
 
@@ -1325,6 +1340,8 @@ class OPNsenseDirectRunner(BaseRunner):
             pending_in: Keys an earlier apply left owed (reload keys and the HA sync).
             error: Original error of the failed step, or ``None`` on success.
             any_dispatched: Whether any component type was in scope.
+            reconcile_leases: Whether Kea DHCPv4 was in scope, so the lease subnet IDs are
+                reconciled once the reloads ran (#2105). Only on the success path.
 
         Returns:
             The apply result: success only without ``error`` and without reload errors.
@@ -1363,6 +1380,8 @@ class OPNsenseDirectRunner(BaseRunner):
 
         errors = [error] if error is not None else []
         errors.extend(reloads.errors)
+        if reconcile_leases and not errors:
+            self._reconcile_lease_subnets(provider, env_name, fix=True)
         sync_due = changed or POST_APPLY_PENDING in pending_in
         sync_owed = False
         if errors:
@@ -1700,6 +1719,39 @@ class OPNsenseDirectRunner(BaseRunner):
                     outcome.outstanding.update(ordered[index + 1 :])
                     break
         return outcome
+
+    @staticmethod
+    def _reconciles_leases(selected: list[tuple[str, type[Any], list[ResourceConfig]]]) -> bool:
+        """Whether a component in scope asks for the lease subnet ID reconcile (#2105)."""
+        return any(
+            getattr(manager_cls, "LEASE_SUBNET_RECONCILE", False) is True
+            for _, manager_cls, _ in selected
+        )
+
+    def _reconcile_lease_subnets(self, provider: ProviderBase, env_name: str, *, fix: bool) -> None:
+        """Run the provider's optional ``reconcile_dhcp_lease_subnets(env_name, fix)`` (#2105).
+
+        Warn-only: a provider without the hook is a no-op, an exception or a result that is
+        not a dict is ignored, and nothing here changes the plan or apply outcome.
+
+        Args:
+            provider: Provider whose Kea DHCPv4 components are in scope.
+            env_name: Active environment name.
+            fix: ``False`` in a plan (list only), ``True`` in an apply (correct).
+        """
+        hook = getattr(provider, "reconcile_dhcp_lease_subnets", None)
+        if not callable(hook):
+            return
+        label = self._label(provider)
+        try:
+            outcome = hook(env_name, fix)
+        except Exception:
+            logger.exception("opnsense_direct lease subnet reconcile failed")
+            return
+        if not isinstance(outcome, dict):
+            return
+        self._print_warnings(outcome.get("report"), label)
+        self._print_warnings(outcome.get("warnings"), label)
 
     def _fire_post_apply_hook(self, provider: ProviderBase, env_name: str, changed: bool) -> None:
         """Run the provider's optional ``post_apply_hook(env_name, changed)`` (#1390, #1442).

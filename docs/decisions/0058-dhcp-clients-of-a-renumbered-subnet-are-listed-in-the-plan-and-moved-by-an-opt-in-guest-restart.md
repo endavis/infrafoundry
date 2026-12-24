@@ -20,7 +20,7 @@ Renumbering a Kea DHCPv4 subnet deletes the old subnet and adds a new one on the
 
 1. The plan said nothing about the leases that the delete would orphan.
 2. Hosts with a long lease took the new reservation only after the old lease ran out.
-3. Some reservations were missing from the lease table after the apply, with a cause that is not known. Two causes are unverified: an interface reconfigure on the firewall restarting Kea in the middle of the apply, and subnet IDs being renumbered when subnets are deleted and added again.
+3. Some reservations were missing from the lease table after the apply, with a cause that is not known. Two causes are unverified: an interface reconfigure on the firewall restarting Kea in the middle of the apply, and subnet IDs being renumbered when subnets are deleted and added again. The second is now explained (#2105): OPNsense firmware before 26.7.2 numbers Kea subnets by position, so a delete shifts the IDs of the other subnets and their leases keep the old ID. OPNsense 26.7.2 stores the IDs in the model (opnsense/core#10659, PR #10664); 26.1.x and 26.7.0 to 26.7.1 still number by position.
 4. A guest on the hypervisor could have been rebooted to take its new lease at once, but nothing tied the two providers together.
 
 The Kea reconfigure itself is not the cause of a window: all six Kea apply managers declare `FINALIZATION_HOOK = "kea_reconfigure"`, and `OPNsenseDirectRunner.apply` fires that hook once, after the delete phase, the forward pass and the cutover. Until then Kea keeps serving its old configuration.
@@ -36,6 +36,8 @@ Use three of the four options together, with the restart opt-in for each subnet:
 
 The cross-provider part lives in the orchestrator layer, in `core/dhcp_clients.py`, called from `ApplyOrchestrator.apply` after the providers apply. The OPNsense managers and runner report the moved clients in `ApplyResult` (`moved_dhcp_clients`, `dhcp_lease_check`). Two optional, additive `ProviderBase` hooks connect the providers: `restart_dhcp_guests` (Proxmox) and `dhcp_lease_mismatches` (OPNsense). No provider imports another.
 
+- **Reconcile the lease subnet IDs (#2105).** With Kea DHCPv4 subnets or reservations in scope, `infra plan` lists the active leases whose `subnet-id` is not the ID of the subnet holding their address in Kea's running config, and `infra apply` corrects them after the Kea reconfigure (`lease4-update`, or `lease4-del` for an address in no subnet). The commands go to Kea's control socket over SSH, with the host key checked, because the OPNsense API has none. `OPNsenseDirectRunner` calls the provider's `reconcile_dhcp_lease_subnets(env_name, fix)`, warn-only.
+
 DHCPv4 only; DHCPv6 is out of scope.
 
 ## Rationale
@@ -48,7 +50,8 @@ The listing costs a read and tells the operator what the apply will leave behind
 - With the restart, the configured bound is the reboot time plus at most 300 s, and it is checked. Without it, it is the subnet's `valid_lifetime`.
 - A client with a lease but no reservation is never restarted; it is listed in the plan as not restarted and rebinds by lease expiry. Lease-derived text is control-stripped, length-capped and Rich-escaped before it is printed.
 - Two optional hooks are added to `ProviderBase`, and two optional keys to `ApplyResult`. Both are additive.
-- The cause of the missing reservations stays open; the lease check reports it when it happens.
+- The shifted subnet IDs are corrected in place, so a delete no longer leaves hosts on other subnets off their reservations. On firmware with the upstream fix (26.7.2) the reconcile finds nothing. A plan and an apply with Kea DHCPv4 in scope make one SSH connection; a failure only warns.
+- The other suspected cause, an interface reconfigure restarting Kea mid-apply, stays unverified; the lease check reports a missing reservation when it happens.
 
 ## Related Documentation
 
@@ -57,3 +60,5 @@ The listing costs a read and tells the operator what the apply will leave behind
 - [Proxmox provider](../providers/proxmox.md#restarting-guests-after-a-dhcp-renumber)
 - [ADR-0056](0056-deployed-management-addresses-change-in-place-through-a-connect-address-cutover.md)
 - Issue [#2000](https://github.com/endavis/infrafoundry/issues/2000)
+- Issue [#2105](https://github.com/endavis/infrafoundry/issues/2105), upstream [opnsense/core#10659](https://github.com/opnsense/core/issues/10659)
+- [Kea DHCP lease subnet IDs](../providers/opnsense.md#kea-dhcp-lease-subnet-ids)

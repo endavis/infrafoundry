@@ -9,11 +9,13 @@ from unittest.mock import MagicMock, patch
 from infrafoundry.providers.opnsense.components._kea_leases import (
     Lease,
     active_leases,
+    describe_fix,
     lease_mismatches,
     normalize_mac,
     on_network,
     renumber_warning,
     sanitize,
+    subnet_id_fixes,
 )
 
 NOW = 1_000_000.0
@@ -151,3 +153,109 @@ def test_warning_names_only_reserved_macs_when_restart_is_on() -> None:
     assert "be rebooted: " + MAC_A + ", " + MAC_B not in text
     assert "1 pool-only" in text
     assert "rebind by lease expiry" in text
+
+
+# ---------------------------------------------------------------------------
+# Lease subnet ID reconcile (#2105)
+# ---------------------------------------------------------------------------
+
+_SUBNETS = [
+    {"id": 1, "subnet": "192.0.2.0/24"},
+    {"id": 2, "subnet": "198.51.100.0/24"},
+]
+
+
+def _kea_lease(address: str, subnet_id: int, **extra: Any) -> dict[str, Any]:
+    row: dict[str, Any] = {
+        "ip-address": address,
+        "hw-address": MAC_A,
+        "valid-lft": 4000,
+        "cltt": int(NOW),
+        "subnet-id": subnet_id,
+        "state": 0,
+        "hostname": "host-a",
+        "fqdn-fwd": False,
+        "fqdn-rev": False,
+    }
+    row.update(extra)
+    return row
+
+
+def test_matching_subnet_id_gives_no_fix() -> None:
+    assert subnet_id_fixes(_SUBNETS, [_kea_lease("192.0.2.10", 1)], NOW) == []
+
+
+def test_mismatch_gives_update_with_fields_copied() -> None:
+    lease = _kea_lease("192.0.2.10", 2, **{"client-id": "01:02", "user-context": {"a": 1}})
+    (fix,) = subnet_id_fixes(_SUBNETS, [lease], NOW)
+    assert (fix.old_id, fix.new_id, fix.cidr) == (2, 1, "192.0.2.0/24")
+    assert fix.command == {
+        "command": "lease4-update",
+        "arguments": {
+            "ip-address": "192.0.2.10",
+            "subnet-id": 1,
+            "valid-lft": 4000,
+            "expire": int(NOW) + 4000,
+            "hw-address": MAC_A,
+            "client-id": "01:02",
+            "fqdn-fwd": False,
+            "fqdn-rev": False,
+            "hostname": "host-a",
+            "user-context": {"a": 1},
+            "state": 0,
+        },
+    }
+
+
+def test_missing_optional_fields_are_left_out() -> None:
+    lease = _kea_lease("192.0.2.10", 2)
+    del lease["hostname"]
+    (fix,) = subnet_id_fixes(_SUBNETS, [lease], NOW)
+    args = fix.command["arguments"]
+    assert "hostname" not in args
+    assert "client-id" not in args
+    assert "user-context" not in args
+
+
+def test_lease_in_no_subnet_is_deleted() -> None:
+    (fix,) = subnet_id_fixes(_SUBNETS, [_kea_lease("203.0.113.9", 1)], NOW)
+    assert fix.new_id is None
+    assert fix.command == {"command": "lease4-del", "arguments": {"ip-address": "203.0.113.9"}}
+
+
+def test_longest_prefix_wins_for_overlapping_subnets() -> None:
+    subnets = [*_SUBNETS, {"id": 3, "subnet": "192.0.2.0/25"}]
+    (fix,) = subnet_id_fixes(subnets, [_kea_lease("192.0.2.10", 1)], NOW)
+    assert fix.new_id == 3
+
+
+def test_expired_inactive_and_malformed_leases_are_skipped() -> None:
+    rows: list[Any] = [
+        _kea_lease("192.0.2.10", 2, cltt=int(NOW) - 5000),
+        _kea_lease("192.0.2.11", 2, state=1),
+        _kea_lease("not-an-ip", 2),
+        _kea_lease("192.0.2.12", 2, **{"subnet-id": "2"}),
+        {"ip-address": "192.0.2.13"},
+        "junk",
+    ]
+    assert subnet_id_fixes(_SUBNETS, rows, NOW) == []
+
+
+def test_describe_fix_wording_and_sanitizing() -> None:
+    lease = _kea_lease("192.0.2.10", 2, hostname="[red]h\x1b\n")
+    (fix,) = subnet_id_fixes(_SUBNETS, [lease], NOW)
+    plan = describe_fix(fix, done=False)
+    assert "will move" in plan
+    assert "[red]h" in plan
+    assert "\x1b" not in plan
+    assert "\n" not in plan
+    assert "moved it" in describe_fix(fix, done=True)
+    (gone,) = subnet_id_fixes(_SUBNETS, [_kea_lease("203.0.113.9", 1)], NOW)
+    assert "will remove" in describe_fix(gone, done=False)
+    assert "removed" in describe_fix(gone, done=True)
+
+
+def test_sanitize_escape_markup_flag() -> None:
+    assert sanitize("[red]x\x07", escape_markup=False) == "[red]x"
+    assert sanitize("[red]x") == "\\[red]x"
+    assert len(sanitize("a" * 200, escape_markup=False)) == 63

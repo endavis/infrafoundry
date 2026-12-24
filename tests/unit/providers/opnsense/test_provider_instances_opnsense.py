@@ -269,3 +269,16 @@ class TestKeaReset:
             _provider(tmp_path, firewall).reset_kea_dhcpv6("dev")
         mgr.return_value.reset_dhcpv4.assert_called_once_with("dev", expected)
         mgr.return_value.reset_dhcpv6.assert_called_once_with("dev", expected)
+
+
+def test_reconcile_dhcp_lease_subnets_delegates_for_the_instance(tmp_path: Path) -> None:
+    instance = _provider(tmp_path, "fw-b")
+    with patch(
+        "infrafoundry.providers.opnsense.services.kea_lease_subnets.reconcile",
+        return_value={"report": [], "warnings": []},
+    ) as reconcile:
+        assert instance.reconcile_dhcp_lease_subnets("prod", True) == {
+            "report": [],
+            "warnings": [],
+        }
+    reconcile.assert_called_once_with("prod", "opnsense@fw-b", tmp_path, fix=True)

@@ -40,7 +40,7 @@ _MAC = re.compile(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
 _MAX_TEXT = 63
 
 
-def sanitize(value: object, limit: int = _MAX_TEXT) -> str:
+def sanitize(value: object, limit: int = _MAX_TEXT, *, escape_markup: bool = True) -> str:
     """Make a lease or reservation field safe to print through a Rich console.
 
     A DHCP client chooses its own hostname (and can claim any MAC), so the text is
@@ -50,12 +50,15 @@ def sanitize(value: object, limit: int = _MAX_TEXT) -> str:
     Args:
         value: The raw field.
         limit: Maximum characters kept before escaping.
+        escape_markup: ``False`` for text a later step escapes itself (the runner's
+            warning printer does), so it is not escaped twice.
 
     Returns:
-        The printable, markup-escaped text.
+        The printable text, markup-escaped unless ``escape_markup`` is ``False``.
     """
     text = "".join(ch for ch in str(value or "") if not unicodedata.category(ch).startswith("C"))
-    return escape(text[:limit])
+    text = text[:limit]
+    return escape(text) if escape_markup else text
 
 
 def normalize_mac(value: object) -> str:
@@ -248,3 +251,163 @@ def lease_mismatches(
                 f"{sanitize(mac)} has no lease at its reserved address {sanitize(address)} yet"
             )
     return found
+
+
+@dataclass(frozen=True)
+class LeaseSubnetFix:
+    """One active lease whose ``subnet-id`` is not the ID of the subnet holding its address.
+
+    Attributes:
+        address: The lease's IPv4 address.
+        mac: The lease's hardware address.
+        hostname: The client-chosen hostname (untrusted text).
+        old_id: The ``subnet-id`` the lease carries.
+        new_id: The ID of the subnet that holds the address, ``None`` when no subnet does.
+        cidr: That subnet's CIDR, ``None`` when no subnet holds the address.
+        command: The Kea command that fixes it: ``lease4-update``, or ``lease4-del`` when
+            ``new_id`` is ``None``.
+    """
+
+    address: str
+    mac: str
+    hostname: str
+    old_id: int
+    new_id: int | None
+    cidr: str | None
+    command: dict[str, Any]
+
+
+def _as_int(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def _subnet_networks(
+    subnets: list[Any],
+) -> list[tuple[int, str, ipaddress.IPv4Network]]:
+    found: list[tuple[int, str, ipaddress.IPv4Network]] = []
+    for row in subnets:
+        if not isinstance(row, dict):
+            continue
+        subnet_id = _as_int(row.get("id"))
+        cidr = str(row.get("subnet", "") or "")
+        try:
+            network = ipaddress.IPv4Network(cidr, strict=False)
+        except ValueError:
+            continue
+        if subnet_id is not None:
+            found.append((subnet_id, cidr, network))
+    return found
+
+
+#: Lease fields copied unchanged into a ``lease4-update`` when the row has them.
+_COPIED_FIELDS = ("hw-address", "client-id", "fqdn-fwd", "fqdn-rev", "hostname", "user-context")
+
+
+def subnet_id_fixes(subnets: list[Any], leases: list[Any], now: float) -> list[LeaseSubnetFix]:
+    """Find the active leases whose ``subnet-id`` differs from the subnet holding the address.
+
+    The subnet in Kea's running config that holds the address decides the right ID, so no
+    old-to-new mapping is needed (#2105). When subnets overlap, the longest prefix wins.
+    Only active leases are considered: ``state`` 0 and ``cltt + valid-lft`` after ``now``.
+    A malformed row is skipped.
+
+    The ``expire`` of a ``lease4-update`` is ``cltt + valid-lft``. That parameter comes
+    from Kea's command reference, not from a measurement on the installed Kea.
+
+    Args:
+        subnets: ``{"id", "subnet"}`` rows from the running config.
+        leases: Rows of ``lease4-get-all`` (hyphenated Kea keys).
+        now: Current epoch seconds.
+
+    Returns:
+        One fix per mismatched lease, in lease order.
+    """
+    networks = _subnet_networks(subnets)
+    fixes: list[LeaseSubnetFix] = []
+    for row in leases:
+        if not isinstance(row, dict):
+            continue
+        address = str(row.get("ip-address", "") or "")
+        cltt = _as_int(row.get("cltt"))
+        valid = _as_int(row.get("valid-lft"))
+        old_id = _as_int(row.get("subnet-id"))
+        if (
+            _as_int(row.get("state")) != 0
+            or cltt is None
+            or valid is None
+            or old_id is None
+            or cltt + valid <= now
+        ):
+            continue
+        try:
+            ip = ipaddress.IPv4Address(address)
+        except ValueError:
+            continue
+        holders = [item for item in networks if ip in item[2]]
+        best = max(holders, key=lambda item: item[2].prefixlen, default=None)
+        if best is not None and best[0] == old_id:
+            continue
+        command: dict[str, Any]
+        if best is None:
+            command = {"command": "lease4-del", "arguments": {"ip-address": address}}
+        else:
+            arguments: dict[str, Any] = {
+                "ip-address": address,
+                "subnet-id": best[0],
+                "valid-lft": valid,
+                "expire": cltt + valid,
+            }
+            for name in _COPIED_FIELDS:
+                if name in row:
+                    arguments[name] = row[name]
+            state = _as_int(row.get("state"))
+            if state is not None:
+                arguments["state"] = state
+            command = {"command": "lease4-update", "arguments": arguments}
+        fixes.append(
+            LeaseSubnetFix(
+                address=address,
+                mac=str(row.get("hw-address", "") or ""),
+                hostname=str(row.get("hostname", "") or ""),
+                old_id=old_id,
+                new_id=None if best is None else best[0],
+                cidr=None if best is None else best[1],
+                command=command,
+            )
+        )
+    return fixes
+
+
+def describe_fix(fix: LeaseSubnetFix, *, done: bool) -> str:
+    """Word one lease fix for the plan or apply output.
+
+    The text is sanitized but not markup-escaped: the runner escapes it when it prints.
+
+    Args:
+        fix: The fix.
+        done: ``True`` after the apply corrected it, ``False`` in a plan.
+
+    Returns:
+        A one-line description.
+    """
+    who = " ".join(
+        part
+        for part in (
+            sanitize(fix.mac, escape_markup=False),
+            sanitize(fix.address, escape_markup=False),
+            sanitize(fix.hostname, escape_markup=False),
+        )
+        if part
+    )
+    if fix.new_id is None:
+        verb = "removed" if done else "will remove"
+        return (
+            f"dhcp lease {who} carries subnet id {fix.old_id} and is in no subnet: {verb} the lease"
+        )
+    verb = "moved" if done else "will move"
+    return (
+        f"dhcp lease {who} carries subnet id {fix.old_id} but is in "
+        f"{sanitize(fix.cidr, escape_markup=False)} (id {fix.new_id}): {verb} it to id {fix.new_id}"
+    )
