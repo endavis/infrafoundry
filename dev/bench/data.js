@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798154787659,
+  "lastUpdate": 1798155443567,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -15090,6 +15090,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000006655160007095657",
             "extra": "mean: 93.36820600668786 usec\nrounds: 11354"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "adc6681d8b2837d277a655d2821a04c3ca20127e",
+          "message": "fix: support safesearch_providers in opnsense unbound.settings (merges PR #2120, addresses #2118)\n\nOPNsense 26.7.11 replaced the boolean unbound.general.safesearch with a\nlist, safesearch_providers. The new field can now be declared, and\nsafesearch keeps working on earlier releases. Declaring the one the\nfirewall lacks still stops the plan, but the error now names the one to\ndeclare instead.\n\nThe write format is inferred from OPNsense's model source and not tested\nlive.\n\nAddresses #2118\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T23:36:26Z",
+          "tree_id": "412dffcc199f7433f8357d68313a63309a72db6e",
+          "url": "https://github.com/endavis/infrafoundry/commit/adc6681d8b2837d277a655d2821a04c3ca20127e"
+        },
+        "date": 1798155441883,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 65.09375119969395,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0007249057151131783",
+            "extra": "mean: 15.362457710145021 msec\nrounds: 69"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10169.972126125924,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000007504418482696931",
+            "extra": "mean: 98.32868641115272 usec\nrounds: 12054"
           }
         ]
       }
