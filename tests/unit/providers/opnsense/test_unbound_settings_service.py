@@ -278,3 +278,141 @@ def test_docs_example_parses_through_the_real_loader(tmp_path: Path) -> None:
     assert resource.type == "unbound.settings"
     assert check_config(resource.config) == []
     assert _service().build_desired(resource)["general"]["local_zone_type"] == "transparent"
+
+
+# --- safesearch_providers (#2118) ---------------------------------------------------------
+
+_PROVIDERS_MAP: dict[str, Any] = {
+    "bing": {"value": "Bing", "selected": 1},
+    "duckduckgo": {"value": "DuckDuckGo", "selected": 0},
+    "google": {"value": "Google", "selected": 1},
+    "youtube": {"value": "YouTube", "selected": 0},
+}
+
+
+def _live_with(**general: Any) -> dict[str, Any]:
+    return {"general": dict(general), "advanced": {}}
+
+
+@pytest.mark.parametrize(
+    "value", [[], ["google"], ["bing", "duckduckgo", "ecosia", "google", "pixabay", "youtube"]]
+)
+def test_safesearch_providers_valid(value: list[str]) -> None:
+    assert check_config({"general": {"safesearch_providers": value}}) == []
+
+
+@pytest.mark.parametrize("value", [["yahoo"], ["google", "Bing"], "google", True, [1]])
+def test_safesearch_providers_invalid(value: Any) -> None:
+    config = {"general": {"safesearch_providers": value}}
+    assert check_config(config)
+    with pytest.raises(InvalidConfigurationError):
+        _service().build_desired(_resource(config))
+
+
+def test_safesearch_providers_unknown_name_lists_accepted_names() -> None:
+    ((suffix, message),) = check_config({"general": {"safesearch_providers": ["yahoo"]}})
+    assert suffix == "general_safesearch_providers"
+    assert "bing, duckduckgo, ecosia, google, pixabay, youtube" in message
+
+
+def test_safesearch_providers_extracted_from_option_map() -> None:
+    service = _service()
+    desired = service.build_desired(_resource({"general": {"safesearch_providers": ["bing"]}}))
+    live = service.extract_live(_live_with(safesearch_providers=_PROVIDERS_MAP), desired)
+    assert live == {"general": {"safesearch_providers": frozenset({"bing", "google"})}}
+
+
+def test_safesearch_providers_in_sync_regardless_of_order() -> None:
+    service = _service()
+    desired = service.build_desired(
+        _resource({"general": {"safesearch_providers": ["google", "bing"]}})
+    )
+    live = service.extract_live(_live_with(safesearch_providers=_PROVIDERS_MAP), desired)
+    assert service.drift(live, desired) is None
+
+
+def test_safesearch_providers_drift() -> None:
+    service = _service()
+    desired = service.build_desired(_resource({"general": {"safesearch_providers": ["google"]}}))
+    live = service.extract_live(_live_with(safesearch_providers=_PROVIDERS_MAP), desired)
+    assert service.drift(live, desired) == desired
+
+
+def test_safesearch_providers_payload_is_sorted_csv() -> None:
+    service = _service()
+    live = _live_with(safesearch_providers=_PROVIDERS_MAP, port="53")
+    desired = service.build_desired(
+        _resource({"general": {"safesearch_providers": ["youtube", "google", "bing"]}})
+    )
+    flat = service.build_set_payload(live, desired)["unbound"]["general"]
+    assert flat["safesearch_providers"] == "bing,google,youtube"
+    assert flat["port"] == "53"
+
+
+def test_safesearch_providers_empty_list_writes_empty_string() -> None:
+    service = _service()
+    desired = service.build_desired(_resource({"general": {"safesearch_providers": []}}))
+    assert desired == {"general": {"safesearch_providers": frozenset()}}
+    live = _live_with(safesearch_providers=_PROVIDERS_MAP)
+    flat = service.build_set_payload(live, desired)["unbound"]["general"]
+    assert flat["safesearch_providers"] == ""
+
+
+def test_safesearch_providers_export_sorted_and_round_trips(tmp_path: Path) -> None:
+    document = {"unbound": _live_with(safesearch_providers=_PROVIDERS_MAP)}
+    text = _service(document).export_to_yaml()
+    config = yaml.safe_load(text)["opnsense"]["unbound"]["settings"]
+    assert config == {"general": {"safesearch_providers": ["bing", "google"]}}
+    resources = PackageLoader(tmp_path)._parse_resources_from_data(
+        yaml.safe_load(text), "x.yaml", "opnsense"
+    )
+    assert check_config(resources[0].config) == []
+
+
+def test_safesearch_providers_export_omitted_when_none_selected() -> None:
+    empty = {"bing": {"value": "Bing", "selected": 0}}
+    document = {"unbound": _live_with(safesearch_providers=empty)}
+    config = yaml.safe_load(_service(document).export_to_yaml())["opnsense"]["unbound"]
+    assert config["settings"] == {}
+
+
+def test_missing_safesearch_hints_safesearch_providers() -> None:
+    desired = _service().build_desired(_resource({"general": {"safesearch": True}}))
+    live = _live_with(safesearch_providers=_PROVIDERS_MAP)
+    with pytest.raises(APIError) as caught:
+        _service().extract_live(live, desired)
+    message = str(caught.value)
+    assert "returned no 'safesearch' field in unbound.general" in message
+    assert "declare 'safesearch_providers' (a list of providers; OPNsense 26.7.11 and later)" in (
+        message
+    )
+
+
+def test_missing_safesearch_providers_hints_safesearch() -> None:
+    desired = _service().build_desired(_resource({"general": {"safesearch_providers": []}}))
+    with pytest.raises(APIError) as caught:
+        _service().extract_live(_live_with(safesearch="0"), desired)
+    message = str(caught.value)
+    assert "returned no 'safesearch_providers' field in unbound.general" in message
+    assert "declare 'safesearch' (a boolean; releases before 26.7.11)" in message
+
+
+@pytest.mark.parametrize("declared", [{"safesearch": True}, {"safesearch_providers": []}])
+def test_missing_safesearch_field_without_replacement_has_no_hint(
+    declared: dict[str, Any],
+) -> None:
+    desired = _service().build_desired(_resource({"general": declared}))
+    with pytest.raises(APIError) as caught:
+        _service().extract_live(_live_with(port="53"), desired)
+    assert "declare" not in str(caught.value)
+    assert "returned no '" in str(caught.value)
+
+
+def test_safesearch_boolean_still_works_on_live_section_that_has_it() -> None:
+    service = _service()
+    desired = service.build_desired(_resource({"general": {"safesearch": True}}))
+    live = service.extract_live(_live_with(safesearch="0"), desired)
+    assert live == {"general": {"safesearch": "0"}}
+    assert service.drift(live, desired) == desired
+    flat = service.build_set_payload(_live_with(safesearch="0"), desired)["unbound"]["general"]
+    assert flat["safesearch"] == "1"

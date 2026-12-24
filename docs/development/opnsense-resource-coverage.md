@@ -817,12 +817,15 @@ opnsense:
 | `port` | `port` | integer 1-65535 |
 | `local_zone_type` | `local_zone_type` | one of `transparent`, `always_nxdomain`, `always_refuse`, `always_transparent`, `deny`, `inform`, `inform_deny`, `nodefault`, `refuse`, `static`, `typetransparent` |
 | interface lists | `active_interface`, `outgoing_interface` | list of interface keys, compared as sets |
+| `safesearch_providers` | `safesearch_providers` | list of `bing`, `duckduckgo`, `ecosia`, `google`, `pixabay`, `youtube`, compared as a set; an empty list means none |
 | text | `dns64prefix` (empty or a network prefix), `regdhcpdomain` (no whitespace) | string |
 | advanced booleans | `hideidentity`, `hideversion`, `prefetch`, `prefetchkey`, `dnssecstripped`, `belownxdomain`, `aggressivensec`, `serveexpired`, `serveexpiredttlreset`, `qnameminstrict`, `extendedstatistics`, `logqueries`, `logreplies`, `logtagqueryreply`, `logservfail`, `loglocalactions`, `infrakeepprobing` | `true` / `false` |
 | levels | `logverbosity` (0-5), `valloglevel` (0-2) | integer |
 | tuning | `serveexpiredreplyttl`, `serveexpiredttl`, `serveexpiredclienttimeout`, `msgcachesize`, `rrsetcachesize`, `outgoingnumtcp`, `incomingnumtcp`, `numqueriesperthread`, `outgoingrange`, `jostletimeout`, `discardtimeout`, `cachemaxttl`, `cachemaxnegativettl`, `cacheminttl`, `infrahostttl`, `infracachenumhosts`, `unwantedreplythreshold` | non-negative integer, or a string without whitespace or commas |
 
 Unknown keys are validation errors. `privatedomain`, `insecuredomain` and `privateaddress` stay owned by `unbound.advanced`: declaring one here (by wire name or by its `unbound.advanced` key) is an error that names the `unbound.advanced` key to use. Both resources can be declared together, in either order. A declared field that the live section does not carry fails at plan time.
+
+OPNsense 26.7.11 replaced the boolean `safesearch` with the list `safesearch_providers`; releases from 26.1.x to 26.7.10 have `safesearch`. Declare the one your firewall carries. When the declared one is missing and the other is present, the plan-time error names the one to declare instead (`declare 'safesearch_providers' (a list of providers; OPNsense 26.7.11 and later)` or `declare 'safesearch' (a boolean; releases before 26.7.11)`). `safesearch_providers` is written as a sorted comma-separated string of keys, like `active_interface`; that write format is inferred from OPNsense's model source and has not been tested live (#2118).
 
 **Verified live** on a test firewall: an `advanced` field changed through `unbound/settings/set`, `unbound/service/reconfigure` ran with the service still running, a re-plan after apply showed no update, and restoring the value worked the same way.
 

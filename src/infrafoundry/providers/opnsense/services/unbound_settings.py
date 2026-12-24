@@ -14,6 +14,11 @@ Write envelope: ``{"unbound": {<section>: <whole flattened live section, declare
 overwritten>}}`` for declared sections only, the same envelope ``unbound.advanced`` uses.
 Sending the whole section keeps undeclared settings unchanged.
 
+``general.safesearch_providers`` (a list of provider names, OPNsense 26.7.11 and later)
+replaced the boolean ``general.safesearch`` of earlier releases; both are supported. It is
+read as an option map and, like ``active_interface``, written as a comma-separated string of
+keys. That write format is inferred from OPNsense's model source and not tested live (#2118).
+
 ``SECTIONS`` is the one allowed-key source. :func:`check_config` is shared by
 ``build_desired`` (which raises) and the validator (which reports each result as an ERROR).
 """
@@ -66,6 +71,7 @@ SECTIONS: dict[str, dict[str, str]] = {
         "port": _PORT,
         "local_zone_type": _ENUM,
         "active_interface": _MULTI,
+        "safesearch_providers": _MULTI,
         "outgoing_interface": _MULTI,
         "dns64prefix": _PREFIX,
         "regdhcpdomain": _TEXT,
@@ -135,6 +141,32 @@ LOCAL_ZONE_TYPES: tuple[str, ...] = (
     "typetransparent",
 )
 
+#: Accepted ``safesearch_providers`` values (the option keys of OPNsense 26.7.11 and later).
+SAFESEARCH_PROVIDERS: tuple[str, ...] = (
+    "bing",
+    "duckduckgo",
+    "ecosia",
+    "google",
+    "pixabay",
+    "youtube",
+)
+
+#: Multi-select fields limited to a fixed set of keys.
+MULTI_CHOICES: dict[str, tuple[str, ...]] = {"safesearch_providers": SAFESEARCH_PROVIDERS}
+
+#: Declared field -> the field that replaced it on the other side of OPNsense 26.7.11, with
+#: the hint naming it. ``safesearch`` (a boolean) was replaced by ``safesearch_providers``.
+FIELD_REPLACEMENT: dict[str, tuple[str, str]] = {
+    "safesearch": (
+        "safesearch_providers",
+        "declare 'safesearch_providers' (a list of providers; OPNsense 26.7.11 and later)",
+    ),
+    "safesearch_providers": (
+        "safesearch",
+        "declare 'safesearch' (a boolean; releases before 26.7.11)",
+    ),
+}
+
 #: Highest valid index of the option-list fields.
 INDEX_MAX: dict[str, int] = {"logverbosity": 5, "valloglevel": 2}
 
@@ -170,13 +202,16 @@ def _check_field(label: str, kind: str, wire: str, value: Any) -> str | None:
             return None
         return f"{label} must be one of: {', '.join(LOCAL_ZONE_TYPES)}"
     if kind == _MULTI:
-        if (
+        if not (
             isinstance(value, list)
             and all(isinstance(v, str) for v in value)
             and not any(not v.strip() or _bad_token(v.strip()) for v in value)
         ):
-            return None
-        return f"{label} must be a list of non-empty strings without commas or whitespace"
+            return f"{label} must be a list of non-empty strings without commas or whitespace"
+        choices = MULTI_CHOICES.get(wire)
+        if choices and any(v.strip() not in choices for v in value):
+            return f"{label} must be a list of: {', '.join(choices)}"
+        return None
     if kind == _PREFIX:
         if not isinstance(value, str):
             return f"{label} must be a string"
@@ -354,9 +389,15 @@ class UnboundSettingsService(BaseService):
             out[section] = {}
             for wire in values:
                 if wire not in live[section]:
-                    raise APIError(
+                    message = (
                         f"OPNsense unbound/settings/get returned no '{wire}' field "
-                        f"in unbound.{section}",
+                        f"in unbound.{section}"
+                    )
+                    replacement = FIELD_REPLACEMENT.get(wire) if section == "general" else None
+                    if replacement and replacement[0] in live[section]:
+                        message += f"; {replacement[1]}"
+                    raise APIError(
+                        message,
                         response=str(sorted(live[section]))[:200],
                         provider="opnsense",
                     )
