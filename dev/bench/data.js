@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798119551233,
+  "lastUpdate": 1798122066047,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -14976,6 +14976,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000008362274878257418",
             "extra": "mean: 78.41134806121528 usec\nrounds: 14055"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e510f0afb39d9741bcb8da9df530f92b36a939ee",
+          "message": "chore: bump opnsense-openapi to 0.9.0 for 26.7.8-26.7.11 specs (merges PR #2114, addresses #2112)\n\n0.8.1 bundles OPNsense API specs only up to 26.7.7, so the endpoint\ncheck is skipped on later 26.7 firewalls. 0.9.0 bundles 26.7.7 through\n26.7.11.\n\nAddresses #2112\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T14:19:55Z",
+          "tree_id": "50e7c2bef08d50a202d6b8662f7d71975a730077",
+          "url": "https://github.com/endavis/infrafoundry/commit/e510f0afb39d9741bcb8da9df530f92b36a939ee"
+        },
+        "date": 1798122064658,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 71.90875108541857,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0008845532789745475",
+            "extra": "mean: 13.90651325333304 msec\nrounds: 75"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 11446.118588433119,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000008802738768156951",
+            "extra": "mean: 87.36586051192502 usec\nrounds: 12424"
           }
         ]
       }
