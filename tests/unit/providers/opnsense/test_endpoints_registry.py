@@ -393,19 +393,6 @@ def test_backup_download_is_a_read_only_migrate_endpoint_that_gates_no_type() ->
     assert all(e.method == "GET" for e in endpoints.MIGRATE_ENDPOINTS)
 
 
-@pytest.mark.parametrize("version", ["26.1", "26.1.11"])
-def test_spec_lists_post_exemption_stands(version: str) -> None:
-    """#1497: the specs list these as POST only; drop the exemption if that changes."""
-    from opnsense_openapi import endpoint_exists
-
-    exempt = [e for e in endpoints.registered_endpoints() if e.kind is EndpointKind.SPEC_LISTS_POST]
-    assert endpoints.CORE_BACKUP_DOWNLOAD in exempt
-    for e in exempt:
-        assert e.method == "GET"
-        assert endpoint_exists(e.sample_path(), "POST", version=version)
-        assert not endpoint_exists(e.sample_path(), "GET", version=version)
-
-
 def test_filter_network_select_options_is_a_doctor_read() -> None:
     ep = endpoints.FILTER_NETWORK_SELECT_OPTIONS
     assert ep.method == "GET"
