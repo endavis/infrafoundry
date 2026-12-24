@@ -894,7 +894,8 @@ class SystemClient:
     def snapshots_supported(self) -> dict[str, Any]:
         """Ask whether the box supports snapshots (``POST core/snapshots/isSupported``, #2107).
 
-        The endpoint is in the bundled specs; the reply shape is INFERRED, not verified.
+        The endpoint is in the bundled specs; the reply shape ``{"supported": <bool>}`` is
+        verified live.
 
         Returns:
             Raw API response.

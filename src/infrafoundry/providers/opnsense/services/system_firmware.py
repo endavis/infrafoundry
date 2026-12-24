@@ -522,10 +522,9 @@ class SystemFirmwareService(BaseService):
             refusals.append(
                 f"the box offers {offered or 'no major release'}, not the requested {series}"
             )
-        if isinstance(status, dict) and "1" in (
-            _str(status.get("needs_reboot")),
-            _str(status.get("status_reboot")),
-        ):
+        # Only ``needs_reboot`` counts: ``status_reboot`` and ``upgrade_needs_reboot`` are
+        # "1" on a box that merely offers a major upgrade, because the upgrade reboots (#2109).
+        if isinstance(status, dict) and _str(status.get("needs_reboot")) == "1":
             refusals.append("the box needs a reboot before it can upgrade")
         if not snapshots_supported and not no_snapshot:
             refusals.append(

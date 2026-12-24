@@ -2,10 +2,10 @@
 
 A snapshot is the rollback point taken before a major release upgrade. The
 ``core/snapshots/*`` controller is in the bundled 26.1 and 26.7 specs, but the specs do
-not describe two shapes this module relies on; both are INFERRED, not verified live:
+do not describe two shapes this module relies on:
 
-- ``POST core/snapshots/add`` takes ``{"name": <name>}``;
-- ``POST core/snapshots/isSupported`` answers with a truthy ``supported`` key.
+- ``POST core/snapshots/add`` takes ``{"name": <name>}`` (INFERRED, not verified live);
+- ``POST core/snapshots/isSupported`` answers ``{"supported": <bool>}`` (verified live).
 
 Both fail closed. A missing or unknown ``supported`` key means "not supported", and a
 created snapshot is only trusted once ``search`` lists it by name.
@@ -41,8 +41,8 @@ class SnapshotService(BaseService):
     def supported(self) -> bool:
         """Return whether the box supports snapshots.
 
-        The ``supported`` key is INFERRED. A missing key, a non-object reply or any
-        value other than a true-like one counts as unsupported.
+        The ``supported`` key is verified live (``{"supported": <bool>}``). A missing key,
+        a non-object reply or any value other than a true-like one counts as unsupported.
         """
         response: Any = self.system_client.snapshots_supported()
         if not isinstance(response, dict):
