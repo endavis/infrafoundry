@@ -88,7 +88,7 @@ def test_major_upgrade_methods_post_to_their_paths(
     path: str,
     data: Any,
 ) -> None:
-    """#2107: the major upgrade and snapshot calls; the ``add`` payload is inferred."""
+    """#2107: the major upgrade and snapshot calls; the specs omit the ``add`` payload."""
     client, raw = parts
     getattr(client, method)(*args)
     if data is None:

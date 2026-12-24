@@ -569,7 +569,7 @@ FIRMWARE_REMOVE = Endpoint("POST", "core/firmware/remove/{name}")
 FIRMWARE_LOCK = Endpoint("POST", "core/firmware/lock/{name}")
 #: Major release upgrade (#2107, ADR-0059). ``core/firmware/upgrade`` takes no body. The
 #: snapshot (boot environment) controller exists in the 26.1 and 26.7 specs, but the specs do
-#: not describe the ``add`` payload or the ``isSupported`` reply (both inferred, see
+#: not describe the ``add`` payload or the ``isSupported`` reply (both verified live, see
 #: ``services/snapshots.py``). None of these gate a resource type.
 FIRMWARE_UPGRADE = Endpoint("POST", "core/firmware/upgrade")
 SNAPSHOTS_IS_SUPPORTED = Endpoint("POST", "core/snapshots/isSupported")

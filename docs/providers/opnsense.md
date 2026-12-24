@@ -526,7 +526,7 @@ Every reason is listed, and one refusal blocks the whole run. After one confirma
 3. The version is verified, and the endpoints of this firewall's configured resource types are checked against the new release. An endpoint error after a successful upgrade exits non-zero with "the upgrade succeeded, but ...".
 4. The command prints `Next: foundry infra plan --env <env> -P <provider-id>`.
 
-A failure names the step, the version the box reports now, the snapshot and the firewalls that were not touched. To roll back, activate the snapshot (System > Snapshots) and reboot. The snapshot payload is inferred from the specs, not verified live (the support probe reply is verified); see [Major upgrade (#2107)](../development/opnsense-resource-coverage.md#major-upgrade-2107).
+A failure names the step, the version the box reports now, the snapshot and the firewalls that were not touched. To roll back, activate the snapshot (System > Snapshots) and reboot. Taking a snapshot is verified live; activating one and rolling back are not tested. See [Major upgrade (#2107)](../development/opnsense-resource-coverage.md#major-upgrade-2107).
 
 ## Drift Detection
 

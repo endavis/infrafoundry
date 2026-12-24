@@ -22,17 +22,17 @@ OPNsense releases a new major series about twice a year, and a firewall on the p
 
 1. **The upgrade is an operator command, never part of apply.** `foundry provider opnsense upgrade --env <env> --series <X.Y> [--firewall <name>] [--dry-run] [--no-snapshot] [--timeout <s>] [--lock-timeout <s>] [--yes]`. `infra apply` never starts a major upgrade.
 2. **It holds the environment lock for the whole run and checks read-only first.** Every firewall is checked and every reason to refuse is collected, so `--dry-run` reports them all and exits 1 when anything is refused. Nothing is written before the single confirmation.
-3. **A snapshot is required first.** The command creates a snapshot named `infrafoundry-pre-<X_Y>-<timestamp>` and confirms it through `search` before starting the upgrade. A box without snapshot support is refused unless `--no-snapshot` is given. Rolling back means activating the snapshot and rebooting; the error message of a failed upgrade names the snapshot and says so.
+3. **A snapshot is required first.** The command creates a snapshot named `infrafoundry-pre-<X_Y>-<timestamp>` and confirms it through `search` before starting the upgrade. A box without snapshot support is refused unless `--no-snapshot` is given. Rolling back means activating the snapshot and rebooting, which is not tested live; the error message of a failed upgrade names the snapshot and says so.
 4. **The box must already be on its latest minor release.** A pending minor update is refused with advice to run it first, so the major upgrade starts from a known state. A pending reboot, a check error and an offer of a different series are refused too.
 5. **HA pairs are upgraded in a fixed order.** The backup is upgraded completely, then the primary. Unpaired firewalls follow. A failure stops the run and names the firewalls that were not touched. With `--firewall`, a primary is refused while its backup is not on the target series.
 6. **Success is a reached series, then an endpoint check.** The wait loop of the minor update is reused with a series predicate and a larger idle limit, because the final version is not known beforehand and the box can reboot more than once. After the version is verified, the endpoints of the firewall's own resource types are checked against the new release; an error there exits non-zero with "the upgrade succeeded, but ...".
-7. **One payload shape is inferred.** The bundled `opnsense-openapi` specs of 26.1 and 26.7 list `core/firmware/upgrade` and the `core/snapshots/*` controller but not the `snapshots/add` payload or the `isSupported` reply. The command assumes `{"name": ...}` for `add`, which a live run settles. The `isSupported` reply was verified live as `{"supported": <bool>}`. It fails closed: a snapshot only counts once `search` lists it, and a missing `supported` key means unsupported.
+7. **Two shapes come from live runs, not the specs.** The bundled `opnsense-openapi` specs of 26.1 and 26.7 list `core/firmware/upgrade` and the `core/snapshots/*` controller but not the `snapshots/add` payload or the `isSupported` reply. Both were verified live: `add` takes `{"name": ...}` (on 26.1.11_10 and 26.7.7) and `isSupported` answers `{"supported": <bool>}`. The command fails closed: a snapshot only counts once `search` lists it, and a missing `supported` key means unsupported.
 8. **The provider is registered as an `infrafoundry.providers` entry point.** Only the `foundry provider` command group is fed by entry points, so `register()` and `register_cli()` are added (as for QNAP); the orchestrator keeps registering `OPNsenseProvider` in `cli/main.py`.
 
 ## Rationale
 
 - **Upgrade during apply:** rejected. A reboot cuts traffic and the operator must choose the moment, as for the other devices.
-- **Trusting the snapshot reply:** rejected while the payload is inferred; `search` is the proof.
+- **Trusting the snapshot reply:** rejected. The snapshot is the only rollback point, and `search` proves that it exists before the upgrade starts.
 - **Upgrading the primary first:** rejected. A failed backup is recoverable without touching the active node.
 
 ## Related Issues
