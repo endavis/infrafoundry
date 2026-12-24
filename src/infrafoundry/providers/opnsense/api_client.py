@@ -878,6 +878,59 @@ class SystemClient:
             endpoints.FIRMWARE_UPDATE.method, endpoints.FIRMWARE_UPDATE.path()
         )
 
+    def upgrade_firmware(self) -> dict[str, Any]:
+        """Start the major release upgrade (``POST core/firmware/upgrade``, #2107).
+
+        Takes no body. It starts a background job that reinstalls the base system and
+        reboots the box, possibly more than once. Poll :meth:`get_upgrade_status`.
+
+        Returns:
+            Raw API response (a job acknowledgement).
+        """
+        return self.client.request(
+            endpoints.FIRMWARE_UPGRADE.method, endpoints.FIRMWARE_UPGRADE.path()
+        )
+
+    def snapshots_supported(self) -> dict[str, Any]:
+        """Ask whether the box supports snapshots (``POST core/snapshots/isSupported``, #2107).
+
+        The endpoint is in the bundled specs; the reply shape is INFERRED, not verified.
+
+        Returns:
+            Raw API response.
+        """
+        return self.client.request(
+            endpoints.SNAPSHOTS_IS_SUPPORTED.method, endpoints.SNAPSHOTS_IS_SUPPORTED.path()
+        )
+
+    def add_snapshot(self, name: str) -> dict[str, Any]:
+        """Create a snapshot (``POST core/snapshots/add``, #2107).
+
+        The payload ``{"name": name}`` is INFERRED, not verified: the specs do not
+        describe it. Callers confirm the snapshot through :meth:`search_snapshots`.
+
+        Args:
+            name: Snapshot name.
+
+        Returns:
+            Raw API response.
+        """
+        return self.client.request(
+            endpoints.SNAPSHOTS_ADD.method,
+            endpoints.SNAPSHOTS_ADD.path(),
+            data={"name": name},
+        )
+
+    def search_snapshots(self) -> dict[str, Any]:
+        """List snapshots (``POST core/snapshots/search``, #2107).
+
+        Returns:
+            Raw API response; the rows are under ``rows``.
+        """
+        return self.client.request(
+            endpoints.SNAPSHOTS_SEARCH.method, endpoints.SNAPSHOTS_SEARCH.path()
+        )
+
     def remove_plugin(self, name: str) -> dict[str, Any]:
         """Remove an OPNsense plugin (unverified; apply never calls this).
 

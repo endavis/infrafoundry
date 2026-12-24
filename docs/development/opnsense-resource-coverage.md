@@ -1277,6 +1277,19 @@ Every OPNsense API path the provider calls lives in `src/infrafoundry/providers/
 - **Plugin exemption.** `acmeclient/*` (`os-acme-client`) and `tailscale/*` (`os-tailscale`) are served by contrib plugins, so the check skips them; tests assert they stay absent from the specs and that only the expected `tailscale/*` endpoints are registered.
 - **Strict mode stays off.** `opnsense-openapi`'s `validate_endpoints=True` needs a known box version, but the wrapper sets `auto_detect_version=False`, and strict mode cannot exempt the extension.
 
+## Major upgrade (#2107)
+
+`foundry provider opnsense upgrade` ([ADR-0059](../decisions/0059-opnsense-major-release-upgrades-are-an-operator-command-that-snapshots-first.md)) is the only caller of these endpoints. They are registered in `endpoints.MAJOR_UPGRADE_ENDPOINTS` for the conformance test and gate no resource type.
+
+| Endpoint | In the 26.1 and 26.7 specs | Request and reply |
+| :--- | :--- | :--- |
+| `POST core/firmware/upgrade` | yes | no body; starts the job (verified from the specs only) |
+| `POST core/snapshots/isSupported` | yes | reply shape **inferred**: a truthy `supported` key; a missing or unknown key is treated as unsupported |
+| `POST core/snapshots/add` | yes | payload **inferred**: `{"name": <name>}`; the snapshot is confirmed through `search` before the upgrade starts |
+| `POST core/snapshots/search` | yes | rows under `rows`, each with a `name` |
+
+The specs describe the paths and methods, not the `add` payload or the `isSupported` reply. Both inferred shapes fail closed and are settled by the first live run. `SUPPORTED_SERIES` stays `("26.1",)`; adding 26.7 to the conformance set is a follow-up. On a 26.7.x newer than the newest bundled spec, the post-upgrade endpoint check falls back to the nearest older spec and warns.
+
 ## Closing the gaps
 
 Each gap row in the matrix above corresponds to a planned feature issue. The implementation order in [ADR-0013](../decisions/0013-opnsense-full-iac-migration.md) is:

@@ -877,3 +877,16 @@ class TestFirmwareUpdateConfigNeverWritten:
         service = _make_service_mock(installed=["os-tailscale"])
         out = service.export_to_yaml()
         assert "update" not in out
+
+
+class TestWaitForUpdateIsAWrapperOverWaitForVersion:
+    """#2107: ``wait_for_update`` delegates to ``wait_for_version`` with an exact match."""
+
+    def test_delegates_with_an_exact_version_predicate(self) -> None:
+        service = _make_service_mock()
+        with patch.object(service, "wait_for_version") as wait:
+            service.wait_for_update("26.1.7", timeout=100, interval=2)
+        (matches, description), kwargs = wait.call_args
+        assert description == "26.1.7"
+        assert matches("26.1.7") and not matches("26.1.7_1")
+        assert kwargs == {"timeout": 100, "interval": 2}

@@ -495,9 +495,38 @@ opnsense:
         - os-acme-client
 ```
 
-`infra plan` runs a firmware check and lists a pending update as a change. **An update can reboot the firewall**; the plan warns when OPNsense expects one. `infra apply` starts the update, waits for the job and the reboot, confirms the new version, then installs plugins and writes settings. Major upgrades are not supported. Settings such as `mirror`, `type` and `reboot` written in the same apply take effect from the next update. Details: [System firmware update (#1452)](../development/opnsense-resource-coverage.md#system-firmware-update-1452).
+`infra plan` runs a firmware check and lists a pending update as a change. **An update can reboot the firewall**; the plan warns when OPNsense expects one. `infra apply` starts the update, waits for the job and the reboot, confirms the new version, then installs plugins and writes settings. A major release upgrade is never part of apply; see [Major release upgrade](#major-release-upgrade). Settings such as `mirror`, `type` and `reboot` written in the same apply take effect from the next update. Details: [System firmware update (#1452)](../development/opnsense-resource-coverage.md#system-firmware-update-1452).
 
 **Fresh box in one apply (#1458).** A box built from a base-release image can lack the endpoints a type needs, such as `firewall.source_nat` before OPNsense 26.1. Without `update: true`, such a type fails the plan with its usual error and nothing is applied. With `update: true` in the same run, the type is deferred instead: the plan lists it as "deferred until the firmware update". `infra apply` then runs the gateway step first (`interfaces.vlans`, `interfaces.assignments`, `routing.gateways`, whichever are in the run), so the box has a route to fetch the update. Next it applies `system.firmware`, then every other type in table order. It then re-checks the deferred types against the updated box and applies them. A type that the updated box still cannot serve fails with the normal error. `system.firmware` itself is never deferred. Without `update: true` the apply order and behavior are unchanged. The delete pass keeps its order (reverse table order).
+
+
+### Major release upgrade
+
+`foundry provider opnsense upgrade --env <env> --series <X.Y>` upgrades the environment's firewalls to a new major release (for example from 26.1 to 26.7). It is an operator command, not part of `infra apply`: it reinstalls the base system and reboots each firewall, possibly more than once, and traffic through the firewall is interrupted. Run it from a path that does not cross the firewall. Decision: [ADR-0059](../decisions/0059-opnsense-major-release-upgrades-are-an-operator-command-that-snapshots-first.md).
+
+```bash
+foundry provider opnsense upgrade --env lab --series 26.7 --dry-run
+foundry provider opnsense upgrade --env lab --series 26.7
+foundry provider opnsense upgrade --env lab --series 26.7 --firewall fw-b --yes
+```
+
+The command holds the environment lock for the whole run and checks every firewall read-only first. `--dry-run` stops there and exits 1 when anything is refused. A firewall is refused when:
+
+- the firmware check reports an error;
+- it is not on its latest minor release (run the minor update first);
+- it does not offer the requested series, or offers none;
+- it needs a reboot;
+- it does not support snapshots and `--no-snapshot` was not given;
+- with `--firewall`, it is an HA primary whose backup is not on the target series yet.
+
+Every reason is listed, and one refusal blocks the whole run. After one confirmation (skipped with `--yes`) it upgrades one firewall at a time and stops at the first failure. An HA backup is upgraded completely before its primary; unpaired firewalls follow. For each firewall:
+
+1. A snapshot named `infrafoundry-pre-<X_Y>-<UTC timestamp>` is created and confirmed through the snapshot list. `--no-snapshot` skips it.
+2. The upgrade starts and the command waits, within `--timeout` (default 3600 seconds), until the box reports the target series.
+3. The version is verified, and the endpoints of this firewall's configured resource types are checked against the new release. An endpoint error after a successful upgrade exits non-zero with "the upgrade succeeded, but ...".
+4. The command prints `Next: foundry infra plan --env <env> -P <provider-id>`.
+
+A failure names the step, the version the box reports now, the snapshot and the firewalls that were not touched. To roll back, activate the snapshot (System > Snapshots) and reboot. The snapshot payload and the support probe are inferred from the specs, not verified live; see [Major upgrade (#2107)](../development/opnsense-resource-coverage.md#major-upgrade-2107).
 
 ## Drift Detection
 
