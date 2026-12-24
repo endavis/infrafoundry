@@ -19,6 +19,7 @@ from infrafoundry.core.provider_mixins import (
 from infrafoundry.core.validation import ValidationReport
 from infrafoundry.core.validation_helpers import resolved_env_or_report
 
+from . import endpoints
 from .firewalls import allows_env_override, firewall_label, firewall_settings
 from .validator import OPNsenseValidator
 
@@ -1440,3 +1441,40 @@ class OPNsenseProvider(
         if interfaces is not None:
             kwargs["interfaces"] = interfaces
         return get_extractor("opnsense", "isc_to_kea").extract(env_name, **kwargs)
+
+
+def register_cli(provider_group: Any) -> None:
+    """Attach the OPNsense subcommands to the ``foundry provider opnsense`` group.
+
+    Args:
+        provider_group: The Click group created for this provider.
+    """
+    # Imported here so that importing the provider does not pull in the CLI code.
+    from .cli import opnsense as opnsense_cli_group
+
+    for name, command in opnsense_cli_group.commands.items():
+        provider_group.add_command(command, name=name)
+
+
+def register() -> Any:
+    """Return provider metadata for plugin discovery (the ``infrafoundry.providers`` entry point).
+
+    The orchestrator still registers :class:`OPNsenseProvider` itself in ``cli/main.py``;
+    plugin discovery only feeds the ``foundry provider`` command group.
+
+    Returns:
+        A ``ProviderMetadata`` describing the OPNsense provider.
+    """
+    from infrafoundry.providers.plugin_type import ProviderMetadata
+
+    return ProviderMetadata(
+        name="opnsense",
+        version="0.1.0",
+        description="OPNsense firewall provider",
+        provider_class=OPNsenseProvider,
+        resource_types=sorted(
+            set(endpoints.RESOURCE_TYPE_ENDPOINTS)
+            - set(OPNsenseProvider.UNSUPPORTED_RESOURCE_TYPES)
+        ),
+        cli_registration=register_cli,
+    )

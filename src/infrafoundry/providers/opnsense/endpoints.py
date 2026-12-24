@@ -570,6 +570,20 @@ FIRMWARE_STATUS = Endpoint("GET", "core/firmware/status")
 FIRMWARE_UPDATE = Endpoint("POST", "core/firmware/update")
 FIRMWARE_REMOVE = Endpoint("POST", "core/firmware/remove/{name}")
 FIRMWARE_LOCK = Endpoint("POST", "core/firmware/lock/{name}")
+#: Major release upgrade (#2107, ADR-0059). ``core/firmware/upgrade`` takes no body. The
+#: snapshot (boot environment) controller exists in the 26.1 and 26.7 specs, but the specs do
+#: not describe the ``add`` payload or the ``isSupported`` reply (both inferred, see
+#: ``services/snapshots.py``). None of these gate a resource type.
+FIRMWARE_UPGRADE = Endpoint("POST", "core/firmware/upgrade")
+SNAPSHOTS_IS_SUPPORTED = Endpoint("POST", "core/snapshots/isSupported")
+SNAPSHOTS_ADD = Endpoint("POST", "core/snapshots/add")
+SNAPSHOTS_SEARCH = Endpoint("POST", "core/snapshots/search")
+MAJOR_UPGRADE_ENDPOINTS: tuple[Endpoint, ...] = (
+    FIRMWARE_UPGRADE,
+    SNAPSHOTS_IS_SUPPORTED,
+    SNAPSHOTS_ADD,
+    SNAPSHOTS_SEARCH,
+)
 TUNABLES_GET = Endpoint("GET", "core/tunables/get")
 TUNABLES_ADD = Endpoint("POST", "core/tunables/addItem")
 TUNABLES_SET = Endpoint("POST", "core/tunables/setItem/{uuid}")

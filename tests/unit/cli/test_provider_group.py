@@ -163,3 +163,12 @@ def test_config_no_longer_has_export_command() -> None:
     # A stronger check: invoking it fails.
     result = runner.invoke(foundry, ["config", "export", "--env", "x", "--output", "/tmp/x"])
     assert result.exit_code != 0
+
+
+def test_provider_discovers_opnsense() -> None:
+    """OPNsense's ``register()`` is invoked and its ``upgrade`` command is attached (#2107)."""
+    from infrafoundry.cli.main import foundry
+
+    result = CliRunner().invoke(foundry, ["provider", "opnsense", "--help"])
+    assert result.exit_code == 0, result.output
+    assert "upgrade" in result.output

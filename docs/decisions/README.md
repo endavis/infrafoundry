@@ -197,3 +197,4 @@ The Issue contains the full discussion; the ADR summarizes the outcome.
 | [0056](0056-deployed-management-addresses-change-in-place-through-a-connect-address-cutover.md) | Deployed management addresses change in place through a connect-address cutover | Accepted |
 | [0057](0057-ova-vm-power-state-is-reconciled-by-a-direct-rest-runner-before-terraform.md) | OVA VM power state is reconciled by a direct REST runner before Terraform | Accepted |
 | [0058](0058-dhcp-clients-of-a-renumbered-subnet-are-listed-in-the-plan-and-moved-by-an-opt-in-guest-restart.md) | DHCP clients of a renumbered subnet are listed in the plan and moved by an opt-in guest restart | Accepted |
+| [0059](0059-opnsense-major-release-upgrades-are-an-operator-command-that-snapshots-first.md) | OPNsense major release upgrades are an operator command that snapshots first | Accepted |

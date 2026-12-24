@@ -60,6 +60,7 @@ InfraFoundry commands are organized into six domain groups plus two top-level ut
 | Dump raw Proxmox API state | `foundry provider proxmox dump --env <env> --output <file>.json` |
 | Install the vendor's latest GL.iNet firmware | `foundry provider openwrt upgrade --env <env> [--device <name>] [--yes] [--strict]` |
 | Install the latest MikroTik RouterOS of the declared channel | `foundry provider mikrotik upgrade --env <env> [--yes]` |
+| Upgrade OPNsense firewalls to a new major release | `foundry provider opnsense upgrade --env <env> --series <X.Y> [--firewall <name>] [--dry-run] [--no-snapshot] [--yes]` |
 | Install the vendor's latest QNAP switch firmware | `foundry provider qnap upgrade --env <env> [--yes]` |
 | Restore a restic backup into a Kubernetes workload's volume | `foundry provider kubernetes restore --env <env> --backup <name> [--snapshot <id>] [--dry-run] [--yes]` |
 | Run a Kubernetes workload's restic backup once | `foundry provider kubernetes backup --env <env> --backup <name> [--cluster <c>] [--dry-run] [--yes]` |
@@ -445,6 +446,27 @@ foundry provider qnap upgrade --env lab --yes
 
 **Options:** `-e/--env TEXT` (required), `-y/--yes` (do not ask before
 upgrading), `--lock-timeout INTEGER` (default: 0, fail fast).
+
+### `provider opnsense upgrade`
+
+Upgrade the environment's OPNsense firewalls to a new major release. Holds the
+environment lock, checks every firewall read-only and lists every reason to refuse.
+After one confirmation it upgrades the firewalls one at a time, an HA backup before its
+primary, taking a snapshot first. Each firewall reboots and its traffic is interrupted.
+It stops at the first failure and names the snapshot to roll back to. See
+[Major release upgrade](../providers/opnsense.md#major-release-upgrade).
+
+```bash
+foundry provider opnsense upgrade --env lab --series 26.7 --dry-run
+foundry provider opnsense upgrade --env lab --series 26.7 --yes
+```
+
+**Options:** `-e/--env TEXT` (required), `--series TEXT` (required, for example
+`26.7`), `--firewall TEXT` (only this firewall), `--dry-run` (check and report; exits 1
+when anything is refused), `--no-snapshot` (upgrade without a snapshot),
+`--timeout INTEGER` (default: 3600, seconds per firewall, reboots included),
+`-y/--yes` (do not ask before upgrading), `--lock-timeout INTEGER` (default: 0, fail
+fast).
 
 ### `provider kubernetes restore`
 

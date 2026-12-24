@@ -47,8 +47,9 @@ Endpoint surface (26.1; #1149):
   no version argument and reboots the box by itself when needed; apply
   waits on ``upgradestatus`` and re-reads ``firmware/info``. Only with
   ``update: true``. Not yet verified live.
-- ``core/firmware/upgrade`` (major) and ``core/firmware/reboot`` are never
-  registered or called.
+- ``POST core/firmware/upgrade`` — start the major release upgrade (#2107, ADR-0059). It
+  takes no body. Only ``foundry provider opnsense upgrade`` calls it, never apply.
+  ``core/firmware/reboot`` is never registered or called.
 - ``POST core/firmware/remove|lock/<plugin_name>`` — not tested; the apply
   path NEVER calls them.
 
@@ -69,6 +70,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
@@ -98,6 +100,8 @@ _CHECK_POLL_INTERVAL_SECONDS = 3.0
 _UPDATE_TIMEOUT_SECONDS = 1800
 _UPDATE_POLL_INTERVAL_SECONDS = 10.0
 _IN_PROGRESS_STATES = ("running", "reboot")
+_SERIES_RE = re.compile(r"^(\d+)\.(\d+)")
+_MAJOR_POLL_IDLE_LIMIT = 30
 
 _SETTINGS_FIELDS = ("mirror", "flavour", "type", "subscription", "reboot")
 
@@ -382,12 +386,7 @@ class SystemFirmwareService(BaseService):
     ) -> None:
         """Wait until the box runs ``expected``, through any reboot it starts.
 
-        Each round reads ``upgradestatus``. ``running`` and ``reboot`` mean the
-        update is in progress, and so do transient transport or API errors
-        (the web GUI restarts, the box reboots). Any other status triggers a
-        read of ``firmware/info``: the expected ``product_version`` is
-        success; otherwise it counts as an idle poll and two in a row are a
-        failure (the second guards against a stale "done").
+        A thin wrapper around :meth:`wait_for_version` with an exact-version predicate.
 
         Args:
             expected: The version the update should reach.
@@ -398,6 +397,46 @@ class SystemFirmwareService(BaseService):
             AuthenticationError: If the box rejects the credentials.
             APIError: On timeout, or when the job ended without reaching
                 ``expected``. The message carries the sanitised log tail.
+        """
+        self.wait_for_version(
+            lambda version: version == expected,
+            expected,
+            timeout=timeout,
+            interval=interval,
+        )
+
+    def wait_for_version(
+        self,
+        matches: Callable[[str], bool],
+        description: str,
+        *,
+        timeout: float = _UPDATE_TIMEOUT_SECONDS,
+        interval: float = _UPDATE_POLL_INTERVAL_SECONDS,
+        idle_limit: int = 2,
+    ) -> str:
+        """Wait until the box reports a version ``matches`` accepts, through any reboot.
+
+        Each round reads ``upgradestatus``. ``running`` and ``reboot`` mean the
+        job is in progress, and so do transient transport or API errors
+        (the web GUI restarts, the box reboots). Any other status triggers a
+        read of ``firmware/info``: an accepted ``product_version`` is
+        success; otherwise it counts as an idle poll and ``idle_limit`` in a row
+        are a failure (the second guards against a stale "done").
+
+        Args:
+            matches: Accepts the version the box must reach.
+            description: What the wait is for, used in error messages.
+            timeout: Seconds for the job and the reboot wait together.
+            interval: Seconds between polls.
+            idle_limit: Consecutive idle polls that end the wait as a failure.
+
+        Returns:
+            The version the box reports.
+
+        Raises:
+            AuthenticationError: If the box rejects the credentials.
+            APIError: On timeout, or when the job ended without reaching the
+                version. The message carries the sanitised log tail.
         """
         deadline = time.monotonic() + timeout
         idle_polls = 0
@@ -412,14 +451,16 @@ class SystemFirmwareService(BaseService):
                     last_log = log
                 if state in _IN_PROGRESS_STATES:
                     in_progress = True
-                elif self.current_version() == expected:
-                    if "Partial update failure" in last_log:
-                        logger.warning(
-                            "system.firmware: the update reached %s but the firmware log "
-                            "reports a partial update failure",
-                            expected,
-                        )
-                    return
+                else:
+                    version = self.current_version()
+                    if matches(version):
+                        if "Partial update failure" in last_log:
+                            logger.warning(
+                                "system.firmware: the update reached %s but the firmware log "
+                                "reports a partial update failure",
+                                version,
+                            )
+                        return version
             except AuthenticationError:
                 raise
             except (httpx.TransportError, APIResponseError, APIError) as exc:
@@ -429,15 +470,101 @@ class SystemFirmwareService(BaseService):
                 idle_polls = 0
             else:
                 idle_polls += 1
-                if idle_polls >= 2:
+                if idle_polls >= idle_limit:
                     raise self._update_error(
-                        f"the update ended but the box does not run {expected}", last_log
+                        f"the update ended but the box does not run {description}", last_log
                     )
             if time.monotonic() >= deadline:
                 raise self._update_error(
-                    f"timed out after {timeout:g}s waiting for {expected}", last_log
+                    f"timed out after {timeout:g}s waiting for {description}", last_log
                 )
             time.sleep(interval)
+
+    # ------------------------------------------------------------------
+    # Major release upgrade (#2107)
+    # ------------------------------------------------------------------
+
+    def major_upgrade_refusals(
+        self,
+        status: Any,
+        series: str,
+        *,
+        snapshots_supported: bool,
+        no_snapshot: bool,
+    ) -> list[str]:
+        """Return every reason a major upgrade to ``series`` must not start (empty when none).
+
+        All reasons are collected so a dry run reports them together.
+
+        Args:
+            status: Output of ``core/firmware/status`` after a check.
+            series: Target series, e.g. ``"26.7"``.
+            snapshots_supported: Whether the box supports snapshots.
+            no_snapshot: Whether the operator waived the snapshot.
+
+        Returns:
+            A list of human-readable reasons.
+        """
+        problem = self.status_problem(status)
+        if problem is not None:
+            return [problem]
+        refusals: list[str] = []
+        state = status.get("status") if isinstance(status, dict) else None
+        if state == "update":
+            refusals.append(
+                "the box is not on its latest minor release; run the minor update first "
+                "(system.firmware update: true)"
+            )
+        elif state != "upgrade":
+            refusals.append(f"the box offers no major upgrade (firmware status '{state}')")
+        offered = _str(status.get("upgrade_major_version")) if isinstance(status, dict) else ""
+        if state in ("upgrade", "update") and offered != series:
+            refusals.append(
+                f"the box offers {offered or 'no major release'}, not the requested {series}"
+            )
+        if isinstance(status, dict) and "1" in (
+            _str(status.get("needs_reboot")),
+            _str(status.get("status_reboot")),
+        ):
+            refusals.append("the box needs a reboot before it can upgrade")
+        if not snapshots_supported and not no_snapshot:
+            refusals.append(
+                "the box does not support snapshots; pass --no-snapshot to upgrade without one"
+            )
+        return refusals
+
+    def start_major_upgrade(self) -> dict[str, Any]:
+        """Start the major release upgrade job.
+
+        Returns:
+            API response of the upgrade request.
+
+        Raises:
+            APIError: If the request is rejected.
+        """
+        response = self.system_client.upgrade_firmware()
+        raise_on_failed_write(response, "start the major firmware upgrade")
+        return response
+
+    def wait_for_series(self, series: str, *, timeout: float) -> str:
+        """Wait until the box runs a release of ``series`` after a major upgrade.
+
+        The final version is not known beforehand and the box can reboot more than once,
+        so the idle limit is larger than for a minor update.
+
+        Args:
+            series: Target series, e.g. ``"26.7"``.
+            timeout: Seconds for the job and every reboot together.
+
+        Returns:
+            The version the box reports.
+        """
+        return self.wait_for_version(
+            lambda version: version_series(version) == series,
+            f"a {series} release",
+            timeout=timeout,
+            idle_limit=_MAJOR_POLL_IDLE_LIMIT,
+        )
 
     def _update_error(self, reason: str, log: str) -> APIError:
         """Build the ``APIError`` for a firmware update that did not complete."""
@@ -601,6 +728,16 @@ class SystemFirmwareService(BaseService):
             if isinstance(value, str) and value:
                 clean[key] = value
         return emit_nested_singleton_yaml("system.firmware", clean)
+
+
+def version_series(version: str) -> str:
+    """Return the ``major.minor`` series of a version (``"26.1.11_10"`` gives ``"26.1"``).
+
+    Returns:
+        The series, or ``""`` when the version does not start with two numbers.
+    """
+    match = _SERIES_RE.match(version.strip())
+    return f"{match.group(1)}.{match.group(2)}" if match else ""
 
 
 def _mask_url(match: re.Match[str]) -> str:

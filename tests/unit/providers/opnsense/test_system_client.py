@@ -70,3 +70,28 @@ def test_tunable_uuid_is_percent_encoded(parts: tuple[SystemClient, MagicMock]) 
     client, raw = parts
     client.set_tunable("a/b", {})
     assert raw.request.call_args.args[1] == "core/tunables/setItem/a%2Fb"
+
+
+@pytest.mark.parametrize(
+    ("method", "args", "path", "data"),
+    [
+        ("upgrade_firmware", (), "core/firmware/upgrade", None),
+        ("snapshots_supported", (), "core/snapshots/isSupported", None),
+        ("add_snapshot", ("snap-a",), "core/snapshots/add", {"name": "snap-a"}),
+        ("search_snapshots", (), "core/snapshots/search", None),
+    ],
+)
+def test_major_upgrade_methods_post_to_their_paths(
+    parts: tuple[SystemClient, MagicMock],
+    method: str,
+    args: tuple[Any, ...],
+    path: str,
+    data: Any,
+) -> None:
+    """#2107: the major upgrade and snapshot calls; the ``add`` payload is inferred."""
+    client, raw = parts
+    getattr(client, method)(*args)
+    if data is None:
+        raw.request.assert_called_once_with("POST", path)
+    else:
+        raw.request.assert_called_once_with("POST", path, data=data)

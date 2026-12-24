@@ -378,7 +378,6 @@ def test_firmware_update_endpoints_are_registered_and_major_ones_are_not() -> No
         assert endpoint in types
         assert endpoint in endpoints.registered_endpoints()
     paths = {e.template for e in endpoints.registered_endpoints()}
-    assert "core/firmware/upgrade" not in paths
     assert "core/firmware/reboot" not in paths
     assert "core/firmware/poweroff" not in paths
 
@@ -420,3 +419,26 @@ def test_assign_set_address_is_an_extension_under_assign_settings() -> None:
     assert ep.template.startswith("interfaces/assign_settings/")
     assert ep.path(uuid="lan") == "interfaces/assign_settings/setAddress/lan"
     assert ep in endpoints.RESOURCE_TYPE_ENDPOINTS["interfaces.assignments"]
+
+
+def test_major_upgrade_endpoints_are_registered_but_gate_no_resource_type() -> None:
+    """#2107: registered for conformance; no resource type depends on them."""
+    assert {e.template for e in endpoints.MAJOR_UPGRADE_ENDPOINTS} == {
+        "core/firmware/upgrade",
+        "core/snapshots/isSupported",
+        "core/snapshots/add",
+        "core/snapshots/search",
+    }
+    for endpoint in endpoints.MAJOR_UPGRADE_ENDPOINTS:
+        assert endpoint.method == "POST" and endpoint.kind is EndpointKind.STOCK
+        assert endpoint in endpoints.registered_endpoints()
+        assert all(endpoint not in eps for eps in endpoints.RESOURCE_TYPE_ENDPOINTS.values())
+    assert "core/firmware/reboot" not in {e.template for e in endpoints.registered_endpoints()}
+
+
+@pytest.mark.parametrize("version", ["26.1.11", "26.7.2"])
+def test_major_upgrade_endpoints_exist_in_both_series_specs(version: str) -> None:
+    from opnsense_openapi import endpoint_exists
+
+    for endpoint in endpoints.MAJOR_UPGRADE_ENDPOINTS:
+        assert endpoint_exists(endpoint.sample_path(), endpoint.method, version=version)
