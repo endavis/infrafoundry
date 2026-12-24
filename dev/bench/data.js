@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798140532737,
+  "lastUpdate": 1798154787659,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -15052,6 +15052,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000008200262316286076",
             "extra": "mean: 101.11391803896036 usec\nrounds: 10627"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cd05db89a714c80757c5a097404080991d03e3f1",
+          "message": "docs: mark the opnsense snapshot request as verified live (merges PR #2119, addresses #2107)\n\nA live major upgrade on a ZFS firewall settled the snapshots/add payload,\nso the docs, docstrings and ADR-0059 no longer call it inferred. They now\nsay that activating a snapshot and rolling back are untested. Behavior is\nunchanged: each snapshot is still confirmed through search.\n\nAddresses #2107\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T23:25:35Z",
+          "tree_id": "dfda0645a57c733f775742520d8f833c6f13753d",
+          "url": "https://github.com/endavis/infrafoundry/commit/cd05db89a714c80757c5a097404080991d03e3f1"
+        },
+        "date": 1798154786430,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 66.87342058517513,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0003685998433770548",
+            "extra": "mean: 14.953624194029722 msec\nrounds: 67"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10710.283968917334,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000006655160007095657",
+            "extra": "mean: 93.36820600668786 usec\nrounds: 11354"
           }
         ]
       }
