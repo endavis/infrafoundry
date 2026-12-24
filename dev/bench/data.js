@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798122066047,
+  "lastUpdate": 1798140532737,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -15014,6 +15014,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000008802738768156951",
             "extra": "mean: 87.36586051192502 usec\nrounds: 12424"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4afe5ad56367ec250428a3989139438b01c07a9c",
+          "message": "chore: update opnsense-openapi to 0.10.0 (merges PR #2116, addresses #2115, #2113)\n\n0.10.0 percent-encodes path parameters itself. The client now decodes\neach segment after splitting the endpoint, so a value is encoded once on\nthe wire. Callers keep quote(), which stops a \"/\" in a value from adding\na path segment.\n\nIts specs list core/backup/download/{host} as GET, so the\nSPEC_LISTS_POST exemption and the test that pinned it are removed.\n\nIt also resolves pN hotfix versions, so the endpoint check runs on a\nfirewall that reports 26.7.11p3 instead of being skipped.\n\nBREAKING CHANGE: EndpointKind.SPEC_LISTS_POST is removed from\ninfrafoundry.providers.opnsense.endpoints. Code that used it should use\nEndpointKind.STOCK. Commands and configuration files are unchanged.\n\nAddresses #2115\nAddresses #2113\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdSA5a8SqXKAx9XPZV\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T19:27:52Z",
+          "tree_id": "aeb41f09501eeff1ae508505f40776a41f5e9c28",
+          "url": "https://github.com/endavis/infrafoundry/commit/4afe5ad56367ec250428a3989139438b01c07a9c"
+        },
+        "date": 1798140531553,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 58.90695089453732,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0012119028557867955",
+            "extra": "mean: 16.975925333333354 msec\nrounds: 63"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 9889.835340122892,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000008200262316286076",
+            "extra": "mean: 101.11391803896036 usec\nrounds: 10627"
           }
         ]
       }
