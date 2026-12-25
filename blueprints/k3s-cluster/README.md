@@ -310,6 +310,11 @@ See the original blueprint READMEs for the full variable reference:
 - OCI variables are documented in the `providers.oci.defaults` section of
   `blueprint.yaml`
 
+The Proxmox variant takes one `backup` input (default `null`) that applies to the server and every
+agent. `null` leaves the VMs to hand-made backup jobs, `false` keeps them out of jobs that cover
+all guests, and a mapping with `storage` and `schedule` gives each VM a job of its own; see
+[Guest backups](../../docs/providers/proxmox.md#guest-backups).
+
 The OCI variant takes an optional `compartment` input (a compartment resource name or an
 OCID; default empty). When set, the VCN, subnets and instances use it; when empty they use
 `compartment_ocid` from the provider settings.

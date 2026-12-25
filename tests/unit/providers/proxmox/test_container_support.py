@@ -5,7 +5,7 @@ and dependency resolution for LXC containers.
 """
 
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -619,3 +619,38 @@ class TestFullContainerRendering:
         # Console
         assert "console {" in content
         assert "tty_count = 2" in content
+
+
+class TestGuestBackupKeyDoesNotReachTerraform:
+    """The guest-level ``backup`` key is managed through the API, not Terraform (#2103)."""
+
+    BLOCK: ClassVar[dict[str, str]] = {"storage": "backup-store", "schedule": "02:00"}
+
+    @pytest.mark.parametrize("backup", [False, BLOCK])
+    def test_render_is_identical_with_and_without_backup(
+        self, provider: ProxmoxProvider, backup: Any
+    ) -> None:
+        plain = _render_containers(provider, [_make_ct(ctid=201, ostemplate="s:vztmpl/t.tar.xz")])
+        with_key = _render_containers(
+            provider, [_make_ct(ctid=201, ostemplate="s:vztmpl/t.tar.xz", backup=backup)]
+        )
+
+        assert with_key == plain
+
+    def test_mount_point_backup_flag_still_renders_next_to_a_guest_block(
+        self, provider: ProxmoxProvider
+    ) -> None:
+        content = _render_containers(
+            provider,
+            [
+                _make_ct(
+                    ctid=201,
+                    ostemplate="s:vztmpl/t.tar.xz",
+                    backup=self.BLOCK,
+                    mount_point=[{"volume": "nas:data", "path": "/mnt/data", "backup": False}],
+                )
+            ],
+        )
+
+        assert "backup = false" in content
+        assert "backup-store" not in content

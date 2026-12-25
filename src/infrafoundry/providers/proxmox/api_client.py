@@ -138,13 +138,14 @@ class ProxmoxClient:
                 provider="proxmox",
             ) from e
 
-    def post_json(self, endpoint: str, data: dict[str, Any]) -> dict[str, Any]:
-        """Make an authenticated POST with a form-encoded body and return parsed JSON.
+    def _write(self, method: str, endpoint: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Send an authenticated write request with a form-encoded body.
 
         The body can hold secrets (a private key), so no error carries the response text or the
         request data.
 
         Args:
+            method: HTTP method (POST, PUT or DELETE)
             endpoint: API endpoint path (appended to base URL)
             data: Form fields to send
 
@@ -157,7 +158,8 @@ class ProxmoxClient:
         """
         url = f"{self.api_url}/{endpoint}"
         try:
-            response = requests.post(
+            send = getattr(requests, method.lower())  # POST, PUT or DELETE
+            response = send(
                 url,
                 headers=self.headers,
                 data=data,
@@ -186,6 +188,54 @@ class ProxmoxClient:
             return dict(response.json())
         except (json.JSONDecodeError, ValueError):
             raise APIError("Invalid JSON response from Proxmox", provider="proxmox") from None
+
+    def post_json(self, endpoint: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Make an authenticated POST with a form-encoded body and return parsed JSON.
+
+        Args:
+            endpoint: API endpoint path (appended to base URL)
+            data: Form fields to send
+
+        Returns:
+            Parsed JSON response as a dictionary
+
+        Raises:
+            AuthenticationError: On 401/403 responses
+            APIError: On other HTTP errors, connection errors, or JSON parse failures
+        """
+        return self._write("POST", endpoint, data)
+
+    def put_json(self, endpoint: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Make an authenticated PUT with a form-encoded body and return parsed JSON.
+
+        Args:
+            endpoint: API endpoint path (appended to base URL)
+            data: Form fields to send
+
+        Returns:
+            Parsed JSON response as a dictionary
+
+        Raises:
+            AuthenticationError: On 401/403 responses
+            APIError: On other HTTP errors, connection errors, or JSON parse failures
+        """
+        return self._write("PUT", endpoint, data)
+
+    def delete_json(self, endpoint: str) -> dict[str, Any]:
+        """Make an authenticated DELETE and return parsed JSON.
+
+        Args:
+            endpoint: API endpoint path (appended to base URL)
+
+        Returns:
+            Parsed JSON response as a dictionary
+
+        Raises:
+            AuthenticationError: On 401/403 responses
+            APIError: On other HTTP errors (the status code is on the error), connection
+                errors, or JSON parse failures
+        """
+        return self._write("DELETE", endpoint, {})
 
     @property
     def base_url(self) -> str:

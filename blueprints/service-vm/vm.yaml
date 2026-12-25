@@ -35,3 +35,4 @@ vms:
     ip_addresses: ["{{ ip_address }}"]
     tags: {{ tags | tojson }}
     onboot: {{ onboot }}
+    backup: {{ backup | tojson }}

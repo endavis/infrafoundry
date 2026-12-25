@@ -109,8 +109,8 @@ class TestProviderRegistryService:
         # We expect register to be called for OPNsenseDirectRunner, TerraformRunner,
         # OpenTofuRunner, AnsibleRunner, PyInfraRunner, HostRunner, MikroTikRestRunner,
         # OpenWrtAnsibleRunner, QnapRestRunner, OntapRestRunner, AiqumRestRunner,
-        # ProxmoxCorosyncRunner, ProxmoxOvaPowerRunner
-        assert mock_registry.register.call_count == 13
+        # ProxmoxCorosyncRunner, ProxmoxOvaPowerRunner, ProxmoxBackupRunner
+        assert mock_registry.register.call_count == 14
 
     def test_register_experimental_runners(self, tmp_path: Path) -> None:
         """Test that experimental runners are registered when enabled."""
@@ -128,8 +128,8 @@ class TestProviderRegistryService:
         # We expect register to be called for OPNsenseDirectRunner, TerraformRunner,
         # OpenTofuRunner, AnsibleRunner, PyInfraRunner, HostRunner, MikroTikRestRunner,
         # OpenWrtAnsibleRunner, QnapRestRunner, OntapRestRunner, AiqumRestRunner,
-        # ProxmoxCorosyncRunner, ProxmoxOvaPowerRunner, PulumiRunner
-        assert mock_registry.register.call_count == 14
+        # ProxmoxCorosyncRunner, ProxmoxOvaPowerRunner, ProxmoxBackupRunner, PulumiRunner
+        assert mock_registry.register.call_count == 15
 
     def test_both_iac_runners_registered(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -152,3 +152,35 @@ class TestProviderRegistryService:
         register_calls = [call[0][0] for call in mock_registry.register.call_args_list]
         assert TerraformRunner in register_calls
         assert OpenTofuRunner in register_calls
+
+
+class TestProxmoxBackupRunnerRegistration:
+    """The backup runner runs after the guests exist and is destroyed after them (#2103)."""
+
+    def test_registered_after_terraform_and_opentofu(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Destroy walks the registry in registration order, so order matters."""
+        from infrafoundry.core.runners import (
+            OpenTofuRunner,
+            ProxmoxBackupRunner,
+            TerraformRunner,
+        )
+
+        mock_registry = Mock(spec=RunnerRegistry)
+        monkeypatch.delenv("INFRA_ENABLE_EXPERIMENTAL", raising=False)
+        ProviderRegistryService(
+            base_output_dir=tmp_path,
+            config_manager=Mock(spec=ConfigManager),
+            runner_registry_factory=Mock(return_value=mock_registry),
+        )
+
+        registered = [call[0][0] for call in mock_registry.register.call_args_list]
+        backup = registered.index(ProxmoxBackupRunner)
+        assert backup > registered.index(TerraformRunner)
+        assert backup > registered.index(OpenTofuRunner)
+
+    def test_priority_is_after_terraform(self) -> None:
+        from infrafoundry.core.runners import ProxmoxBackupRunner, TerraformRunner
+
+        assert ProxmoxBackupRunner().priority > TerraformRunner().priority

@@ -44,6 +44,10 @@ A token has two forms:
 
 Either is supported by the provider settings.
 
+For [guest backups](#guest-backups) the token also needs permission to create, change and
+delete backup jobs, expected to be `Sys.Modify` on `/`. This has not been verified on a real
+cluster.
+
 ## Configuration
 
 ### Provider settings
@@ -610,6 +614,103 @@ corosync:
 - **Destroy.** `infra destroy` prints that corosync links are never removed and changes nothing.
 
 See [ADR-0049](../decisions/0049-proxmox-corosync-links-are-managed-additively-by-a-direct-runner-that-edits-corosyncconf-over-ssh.md) for the decision.
+
+### Guest backups
+
+A `vm` or `container` can declare what happens to its backups. Terraform is not involved: a
+direct runner (`proxmox_backup`) works through the Proxmox API after Terraform has applied, so
+the guests exist. It adds no `.tf` and never rebuilds or restarts a guest.
+
+```yaml
+vm:
+  - name: app-server
+    vmid: 101
+    backup:                    # a job of its own for this guest
+      storage: backup-store
+      schedule: "sat 02:30"
+      mode: snapshot           # snapshot (default), suspend or stop
+      retention:               # optional; without it the storage's own retention applies
+        keep_last: 3
+        keep_weekly: 4
+  - name: scratch
+    vmid: 102
+    backup: false              # keep this guest out of hand-made "all guests" jobs
+  - name: other
+    vmid: 103                  # no backup key: nothing is touched
+```
+
+- **Three forms.** `backup` absent or `null` leaves the guest alone. `false` keeps it out of
+  hand-made jobs that cover all guests. A mapping gives it a job of its own. `true` is an error.
+- **Block keys.** `storage` and `schedule` are required. `mode` is `snapshot`, `suspend` or
+  `stop`. `retention` takes `keep_last`, `keep_hourly`, `keep_daily`, `keep_weekly`,
+  `keep_monthly` and `keep_yearly`, each a non-negative integer with at least one above zero.
+  Unknown keys are errors. There is no default schedule: a hidden default would be a policy
+  choice.
+- **The guest ID is required.** `vmid` (`ctid` for a container) must be set whenever `backup`
+  is set, because the job and the exclusion name the guest by ID. A guest without the key needs
+  neither.
+- **Schedule.** The offline check accepts the calendar-event form Proxmox uses:
+  `[weekdays] [[year-]month-day] [hour:minute[:second]]`, with lists, `..` ranges, `*` and `/`
+  steps, a lone minute such as `*/15`, and the names `minutely`, `hourly`, `daily`, `weekly`,
+  `monthly` and `yearly`. Proxmox has the last word. Jobs that start at the same time may run
+  one after the other on a node, so spread the start times of many guests.
+- **Storage.** An unknown storage, one without `backup` content, or one that is not available on
+  the guest's node is refused by the live read of `infra plan` before anything is written, and
+  reported by `infra doctor`. A storage declared in the same configuration with `backup` in its
+  `content_types` is accepted at plan time. This check is not part of the offline validation,
+  which `infra plan` runs without the API.
+- **Own jobs.** The job ID is `infrafoundry-<vmid>` and its comment is
+  `managed-by=infrafoundry env=<env> guest=<type>/<name>`. VMIDs are unique in a cluster, so
+  environments cannot collide; the environment in the comment stops one environment from deleting
+  another's jobs. The prefix is reserved: a damaged comment on the job of a declared guest is
+  repaired, a prefixed job that is not recognised is left alone with a warning. The job has no
+  `node`, so it follows a guest that migrates, covers only its guest, uses `compress=zstd` and
+  is enabled. A hand edit of any of these is put back by the next apply.
+- **Hand-made jobs.** For `backup: false`, the runner edits the jobs that cover all guests
+  (`all=1`), disabled ones included, whose node is unset or is the guest's node. It sends only
+  `exclude` (or `delete=exclude` when the list becomes empty), reads the job again just before
+  each write and keeps the entries that others added. Nothing else of the job is changed.
+- **Jobs that cannot be edited.** A job that names the guest in its `vmid` list, or covers it
+  through a pool, is not edited: the plan and apply print a warning that names the job, and
+  `backup: false` is not enforced for it.
+- **Covered twice.** A guest with its own job that another enabled job also covers gets a
+  warning, and is backed up twice.
+- **Rebuild.** When Proxmox destroys a guest it removes the guest's ID from jobs. The apply
+  works from the live state after Terraform, so a rebuilt guest gets its exclusion or job back in
+  the same apply. `infra plan` cannot show this, because the entry still exists when it runs.
+- **Removing the key.** The guest's own job is deleted. An exclusion is removed only when the last
+  applied state row had `backup: false`; without a state row nothing is removed. The guest then
+  returns to the hand-made jobs.
+- **Destroy.** `infra destroy` runs after the guest is gone. It deletes the guest's own job if it
+  still exists and removes leftover exclusions of IDs that are no longer in the cluster, so a
+  later guest that reuses the ID is backed up. It never lists or deletes backups.
+- **Scope.** A filtered run (`-p`, `--resource`) touches only the named guests and does not sweep
+  own jobs of removed guests. `add_only` (drift and remediation) suppresses job deletes and
+  exclusion removals. The runner makes no API call, for any provider or environment, unless a
+  guest in scope or a recorded guest has a `backup` key. When one has, missing credentials or a
+  failed read is an error: otherwise an unprotected guest would look protected.
+- **Mount points.** The `backup` flag of a container `mount_point` is unchanged and unrelated:
+  it decides whether that volume is part of the container's backup.
+- **Blueprints.** `ontap-cluster` sets `backup` to `false` by default, so its simulator VMs stay
+  out of hand-made jobs. After an upgrade, the next apply edits those jobs, which needs the token
+  permission above; set the input to `null` to opt out. The other blueprints that create Proxmox
+  VMs take a `backup` input with default `null`.
+- **Drift.** `infra drift detect` reports a hand-edited own job and a missing exclusion next to
+  corosync drift ([Drift detection](../guides/drift-detection.md#proxmox-guest-backups)).
+
+Reading was checked against the live jobs of a Proxmox VE 9.2 cluster: the job list,
+`prune-backups` and `included_volumes`. An `included_volumes` answer in another shape is a
+warning, not an error.
+
+Not verified on a real cluster, and so left for a live check: creating, changing and deleting a
+job with the API token and the privilege that needs; that the API accepts the job ID format and
+`compress=zstd` on a Proxmox Backup Server storage; a
+destroy and rebuild of an excluded VM and of an excluded container in one apply, whose purge
+behaviour is unchecked; what Proxmox does with an own job when its only guest is destroyed;
+whether jobs with the same start time queue; and what Proxmox does with a running container on
+a storage without snapshots in `snapshot` mode.
+
+See [ADR-0060](../decisions/0060-proxmox-guest-backups-are-managed-by-a-direct-rest-runner-after-terraform.md) for the decision.
 
 ## Restarting guests after a DHCP renumber
 

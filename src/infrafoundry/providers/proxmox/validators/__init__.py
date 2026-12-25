@@ -1,5 +1,8 @@
 """Specialized validators for Proxmox resources."""
 
+from infrafoundry.providers.proxmox.validators.backup_config_validator import (
+    BackupConfigValidator,
+)
 from infrafoundry.providers.proxmox.validators.container_config_validator import (
     ContainerConfigValidator,
 )
@@ -21,6 +24,7 @@ from infrafoundry.providers.proxmox.validators.vm_config_validator import VMConf
 from infrafoundry.providers.proxmox.validators.vmid_validator import VMIDValidator
 
 __all__ = [
+    "BackupConfigValidator",
     "ContainerConfigValidator",
     "CorosyncConfigValidator",
     "NetworkValidator",

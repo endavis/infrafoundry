@@ -660,7 +660,7 @@ See [Running a package handler on demand](../development/event-system.md#running
 When you answered the question, the apply is held to the plan that was shown.
 
 - **Terraform and OpenTofu** apply the plan file that was saved with the plan (`plan -out`). Terraform refuses it when its state changed since, and the run stops with a hint. The file holds secret values, so it lives in `<output dir>/<env>/.approved-plan/` with private modes, is never committed, and is removed after success, failure, a refusal and Ctrl-C.
-- **Direct runners** (OPNsense, MikroTik, QNAP, ONTAP, AIQUM, Proxmox corosync and OVA power, OpenWrt) are planned again, read-only, just before their provider is applied and compared with the approved plan.
+- **Direct runners** (OPNsense, MikroTik, QNAP, ONTAP, AIQUM, Proxmox corosync, OVA power and backup, OpenWrt) are planned again, read-only, just before their provider is applied and compared with the approved plan.
 - **Configuration files** (`envs/<env>`, the top-level files of `envs/` and the blueprints) edited after the plan stop the run; saving a file without changing it, and editor swap files, do not.
 - **A difference before anything was applied** stops the run before that provider's first write, shows the new plan and exits non-zero ([IF-RUNNER-005](../reference/errors.md#if-runner-005-plan-changed-since-approval)). Run the command again to review it.
 - **A difference after an earlier provider was applied** may come from that apply, so the new plan is shown and the question is asked again. Answering no (or Ctrl-C) stops there: the providers already applied stay applied, the message names the applied and the not applied providers, the deployment is recorded as failed and the command exits 0.

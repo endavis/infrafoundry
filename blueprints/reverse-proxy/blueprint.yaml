@@ -100,6 +100,9 @@ inputs:
     default: ""
   - name: extra_tags
     default: []
+  - name: backup
+    description: "Backup of the VM: null leaves it to hand-made backup jobs, false keeps it out of jobs that cover all guests, a mapping with storage and schedule (and optionally mode and retention) gives it a job of its own"
+    default: null
 
 resources:
   - vm.yaml

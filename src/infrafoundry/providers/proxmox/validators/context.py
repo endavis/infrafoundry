@@ -53,6 +53,8 @@ class ProxmoxLiveContext(ValidationContext):
         nodes: Node names to validate.
         storage_pools: ``(node, storage)`` tuples to validate.
         bridges: ``(node, bridge)`` tuples to validate.
+        backup_storages: ``(node, storage)`` tuples a guest's ``backup`` block names; each
+            must also allow ``backup`` content.
         declared_vnets: IDs of ``sdn_vnet`` resources in the validated set. A bridge
             that is one of these but not applied yet is a warning, not an error,
             since the same apply creates it.
@@ -62,6 +64,7 @@ class ProxmoxLiveContext(ValidationContext):
     nodes: set[str] = field(default_factory=set)
     storage_pools: set[tuple[str, str]] = field(default_factory=set)
     bridges: set[tuple[str, str]] = field(default_factory=set)
+    backup_storages: set[tuple[str, str]] = field(default_factory=set)
     declared_vnets: frozenset[str] = frozenset()
 
 

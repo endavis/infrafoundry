@@ -34,6 +34,7 @@ from infrafoundry.core.runners.ontap_rest_runner import OntapRestRunner
 from infrafoundry.core.runners.opentofu_runner import OpenTofuRunner
 from infrafoundry.core.runners.openwrt_ansible_runner import OpenWrtAnsibleRunner
 from infrafoundry.core.runners.opnsense_direct_runner import OPNsenseDirectRunner
+from infrafoundry.core.runners.proxmox_backup_runner import ProxmoxBackupRunner
 from infrafoundry.core.runners.proxmox_corosync_runner import ProxmoxCorosyncRunner
 from infrafoundry.core.runners.proxmox_ova_power_runner import ProxmoxOvaPowerRunner
 from infrafoundry.core.runners.pulumi_runner import PulumiRunner
@@ -54,6 +55,7 @@ PlanCapable = (
     | QnapRestRunner
     | OntapRestRunner
     | AiqumRestRunner
+    | ProxmoxBackupRunner
     | ProxmoxCorosyncRunner
     | ProxmoxOvaPowerRunner
 )
@@ -67,6 +69,7 @@ DestroyCapable = (
     | QnapRestRunner
     | OntapRestRunner
     | AiqumRestRunner
+    | ProxmoxBackupRunner
     | ProxmoxCorosyncRunner
     | ProxmoxOvaPowerRunner
 )
@@ -105,6 +108,7 @@ def _as_drift_detectable(
     | QnapRestRunner
     | OntapRestRunner
     | AiqumRestRunner
+    | ProxmoxBackupRunner
     | ProxmoxCorosyncRunner,
 ) -> DriftDetectable:
     """Return the runner typed as ``DriftDetectable``; mypy rejects this if one drifts."""
@@ -124,6 +128,7 @@ ALL_RUNNERS = [
     QnapRestRunner,
     OntapRestRunner,
     AiqumRestRunner,
+    ProxmoxBackupRunner,
     ProxmoxCorosyncRunner,
     ProxmoxOvaPowerRunner,
 ]
@@ -137,6 +142,7 @@ DESTROY_RUNNERS = [
     QnapRestRunner,
     OntapRestRunner,
     AiqumRestRunner,
+    ProxmoxBackupRunner,
     ProxmoxCorosyncRunner,
     ProxmoxOvaPowerRunner,
 ]
@@ -271,3 +277,10 @@ def test_proxmox_ova_power_runner_is_not_drift_detectable() -> None:
     runner = ProxmoxOvaPowerRunner()
     assert not isinstance(runner, DriftDetectable)
     assert isinstance(_as_destroyable(runner), Destroyable)
+
+
+def test_proxmox_backup_runner_is_drift_detectable_and_not_managed_set() -> None:
+    runner = ProxmoxBackupRunner()
+    assert isinstance(_as_drift_detectable(runner), DriftDetectable)
+    assert isinstance(_as_destroyable(runner), Destroyable)
+    assert not isinstance(runner, DispatchesManagedSet)

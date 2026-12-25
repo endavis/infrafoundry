@@ -139,11 +139,13 @@ With this configuration:
 
 Remediation applies with `add_only`, as a drift run plans
 ([ADR-0026](../decisions/0026-mikrotik-routeros-is-managed-natively-over-the-rest-api-by-a-direct-runner.md)).
-For the direct-API providers (MikroTik, OpenWrt, QNAP, ONTAP, AIQUM, Proxmox corosync) it creates
+For the direct-API providers (MikroTik, OpenWrt, QNAP, ONTAP, AIQUM, Proxmox corosync and backups) it creates
 and updates objects but does **not** delete an object that was removed from the YAML, so the
 threshold never counts one and the apply never runs one. Run `foundry infra apply` to delete
 those. Terraform-based providers ignore `add_only`, so the destroys counted against
 `max_to_destroy` are the destroys that run.
+
+For Proxmox backups, remediation recreates a missing own job, repairs one that was edited by hand and puts a guest with `backup: false` back into the exclude list of a hand-made job. It never deletes a job and never removes an exclusion; `foundry infra apply` does.
 
 ### History Tracking
 

@@ -17,6 +17,7 @@ from infrafoundry.core.runners import (
     OpenTofuRunner,
     OpenWrtAnsibleRunner,
     OPNsenseDirectRunner,
+    ProxmoxBackupRunner,
     ProxmoxCorosyncRunner,
     ProxmoxOvaPowerRunner,
     PulumiRunner,
@@ -85,6 +86,9 @@ class ProviderRegistryService:
         self.runner_registry.register(ProxmoxOvaPowerRunner)
         self.runner_registry.register(TerraformRunner)
         self.runner_registry.register(OpenTofuRunner)
+        # After Terraform and OpenTofu: plan and apply sort by priority, but destroy walks the
+        # registry in registration order, and a guest's backup job must go after the guest (#2103).
+        self.runner_registry.register(ProxmoxBackupRunner)
         self.runner_registry.register(AnsibleRunner)
         self.runner_registry.register(PyInfraRunner)
         # Register experimental runners if enabled

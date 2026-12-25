@@ -103,6 +103,10 @@ never prints "No drift detected" for it and exits with code 1, also when drift w
 elsewhere. An offline transient instance (`skipped`) is listed as `offline, not checked` and does
 not change the exit code.
 
+### Proxmox guest backups
+
+Proxmox is not planned through Terraform in a drift check: its direct runners are. A provider can have several of them, and the check merges their results: the counts are added and the summaries of the runners that found changes are joined. If one runner's check fails, the result is `not checked` and the changes the other runners found are still reported. Besides corosync links, the backup runner (#2103) reports a job of a guest that a hand edit changed (schedule, storage, mode, retention, enabled, guests or comment) and a guest that is missing from a hand-made job's exclude list. The check is add-only: it never counts a job to delete or an exclusion to remove. It reads the jobs and writes nothing. See [Guest backups](../providers/proxmox.md#guest-backups).
+
 ### OPNsense and the other direct-API providers
 
 A provider managed by a direct runner (OPNsense, MikroTik and others) is not planned through Terraform. `infra drift detect` runs the runner's plan add-only and counts its changes ([ADR-0014](../decisions/0014-opnsense-direct-api-apply-mechanism.md), [ADR-0026](../decisions/0026-mikrotik-routeros-is-managed-natively-over-the-rest-api-by-a-direct-runner.md)). For OPNsense (#2029):
