@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798158586621,
+  "lastUpdate": 1798196195897,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -15166,6 +15166,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000007365930338072653",
             "extra": "mean: 83.16569112226219 usec\nrounds: 15184"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "66dd67a50290cdab5abf64c746792368e0a92fae",
+          "message": "feat: manage proxmox backups per vm and lxc container (merges PR #2124, addresses #2103)\n\n* feat: manage proxmox backups per vm and lxc container\n\nA vm or container resource can now declare its backups. A `backup:` block\ngives the guest a job of its own, `backup: false` keeps it out of hand-made\njobs that cover all guests, and a guest without the key is left alone.\n\nA new direct runner, proxmox_backup, works through the Proxmox API after\nTerraform. Proxmox removes the ID of a destroyed guest from the exclude lists,\nso the runner reads the live jobs on every apply and restores the entry of a\nrebuilt guest. Drift detection now merges all direct runners of a provider.\n\nThe ontap-cluster blueprint defaults to no backup; the other Proxmox\nblueprints take a `backup` input that changes nothing by default.\n\nAddresses #2103\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n* fix: keep the proxmox resource references constructor compatible\n\nAddresses #2103\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T10:55:43Z",
+          "tree_id": "b6c6d7e813865eda26f91fb23a1e343241c927bf",
+          "url": "https://github.com/endavis/infrafoundry/commit/66dd67a50290cdab5abf64c746792368e0a92fae"
+        },
+        "date": 1798196194477,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 76.47137016527881,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000222820384104275",
+            "extra": "mean: 13.076789363636138 msec\nrounds: 77"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12015.032349361456,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000065352216717129325",
+            "extra": "mean: 83.22907262527225 usec\nrounds: 13191"
           }
         ]
       }
