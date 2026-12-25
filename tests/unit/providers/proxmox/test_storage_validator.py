@@ -144,3 +144,44 @@ def test_validate_empty_storage_pools(
 
     client.get_json.assert_not_called()
     report.add_check.assert_not_called()
+
+
+def test_backup_storage_without_backup_content_is_an_error(
+    validator: StorageValidator, client: MagicMock, report: MagicMock
+) -> None:
+    """A guest's backup block must name a storage that allows backup content (#2103)."""
+    client.get_json.return_value = {
+        "data": [{"storage": "local", "active": 1, "type": "dir", "content": "iso,images"}]
+    }
+    pair = {("node1", "local")}
+
+    validator.validate(ProxmoxLiveContext(client=client, storage_pools=pair, backup_storages=pair))
+
+    failed = [c[1] for c in report.add_check.call_args_list if not c[1]["passed"]]
+    assert len(failed) == 1
+    assert "does not allow backup content" in failed[0]["message"]
+
+
+def test_backup_storage_with_backup_content_passes(
+    validator: StorageValidator, client: MagicMock, report: MagicMock
+) -> None:
+    client.get_json.return_value = {
+        "data": [{"storage": "local", "active": 1, "type": "dir", "content": "backup,iso"}]
+    }
+    pair = {("node1", "local")}
+
+    validator.validate(ProxmoxLiveContext(client=client, storage_pools=pair, backup_storages=pair))
+
+    assert all(c[1]["passed"] for c in report.add_check.call_args_list)
+
+
+def test_storage_not_named_by_a_backup_block_is_not_checked_for_content(
+    validator: StorageValidator, client: MagicMock, report: MagicMock
+) -> None:
+    client.get_json.return_value = {
+        "data": [{"storage": "local", "active": 1, "type": "dir", "content": "iso"}]
+    }
+
+    validator.validate(ProxmoxLiveContext(client=client, storage_pools={("node1", "local")}))
+
+    report.add_check.assert_called_once()

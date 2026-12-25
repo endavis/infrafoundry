@@ -86,6 +86,7 @@ infra apply --env <env> --package aiqum
 | `dns_domain` | `""` | Domain for the override; required when `publish_dns` is true |
 | `cloud_init_snippets_storage` | `""` | Proxmox storage for the cloud-init snippet file; empty: provider default |
 | `extra_tags` | `[]` | Additional Proxmox tags to append |
+| `backup` | `null` | Backup of the VM: `null` leaves it to hand-made backup jobs, `false` keeps it out of jobs that cover all guests, a mapping with `storage` and `schedule` gives it a job of its own. See [Guest backups](../../docs/providers/proxmox.md#guest-backups) |
 
 ## Verified downloads
 

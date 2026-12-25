@@ -12,6 +12,7 @@ vms:
     serial: true
     boot_order: [ide0]
     onboot: {{ onboot }}
+    backup: {{ backup | tojson }}
     tags: {{ base_tags + extra_tags }}
     network:
       - bridge: {{ cluster_bridge or bridge }}
@@ -47,6 +48,7 @@ vms:
     serial: true
     boot_order: [ide0]
     onboot: {{ onboot }}
+    backup: {{ backup | tojson }}
     tags: {{ base_tags + extra_tags }}
     network:
       - bridge: {{ cluster_bridge or bridge }}

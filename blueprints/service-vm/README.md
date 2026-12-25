@@ -75,6 +75,7 @@ foundry infra apply --env <env> --package my-service
 | `vlan_tag`               | `10`                           | VLAN tag for the VM NIC                                |
 | `agent`                  | `true`                         | Enable the qemu-guest-agent integration                |
 | `onboot`                 | `true`                         | Start the VM automatically when the host boots         |
+| `backup`                 | `null`                         | Backup of the VM: `null` leaves it to hand-made backup jobs, `false` keeps it out of jobs that cover all guests, a mapping with `storage` and `schedule` gives it a job of its own. See [Guest backups](../../docs/providers/proxmox.md#guest-backups) |
 | `cloud_init_snippets`    | `[]`                           | List of cloud-init snippet names to attach             |
 | `extra_cloud_init_vars`  | `{}`                           | Extra cloud-init vars merged with the `HOSTNAME` entry |
 | `cloud_init_snippets_storage` | `""` | Proxmox storage for the cloud-init snippet file; empty: provider default |

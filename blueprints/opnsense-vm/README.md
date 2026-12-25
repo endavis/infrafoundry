@@ -146,6 +146,7 @@ which stops and purges the VM. The cached image stays on the Proxmox host.
 | `base_tags` | `[opnsense, fw-test]` | Base Proxmox tags; changing it on an existing VM changes its tags and replaces the VM |
 | `extra_tags` | `[]` | Extra Proxmox tags, appended to `base_tags` |
 | `onboot` | `false` | Start the VM when the Proxmox host boots; changing it updates the VM in place |
+| `backup` | `null` | Backup of the VM: `null` leaves it to hand-made backup jobs, `false` keeps it out of jobs that cover all guests, a mapping with `storage` and `schedule` gives it a job of its own. See [Guest backups](../../docs/providers/proxmox.md#guest-backups) |
 
 ## Prerequisites
 

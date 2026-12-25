@@ -5,7 +5,7 @@ ISO boot, SATA disk, and backward compatibility.
 """
 
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -451,3 +451,18 @@ class TestImportBlock:
     def test_malformed_raises(self, provider: ProxmoxProvider) -> None:
         with pytest.raises(SchemaValidationError, match="import_id"):
             self._generate(provider, "100")
+
+
+class TestGuestBackupKeyDoesNotReachTerraform:
+    """The guest-level ``backup`` key is managed through the API, not Terraform (#2103)."""
+
+    BLOCK: ClassVar[dict[str, str]] = {"storage": "backup-store", "schedule": "02:00"}
+
+    @pytest.mark.parametrize("backup", [None, False, BLOCK])
+    def test_render_is_identical_with_and_without_backup(
+        self, provider: ProxmoxProvider, backup: Any
+    ) -> None:
+        plain = _render_vms(provider, [_make_vm(vmid=101, clone=100)])
+        with_key = _render_vms(provider, [_make_vm(vmid=101, clone=100, backup=backup)])
+
+        assert with_key == plain

@@ -301,6 +301,41 @@ class TestCollectResourceReferences:
 
         assert ("node1", "ceph") in refs.storage_pools
 
+    @pytest.mark.parametrize("kind", ["vm", "container"])
+    def test_collects_backup_storage(self, validator: ProxmoxValidator, kind: str) -> None:
+        """A guest's backup block names a storage that must allow backup content (#2103)."""
+        resources = [
+            ResourceConfig(
+                name="guest1",
+                type=kind,
+                provider="proxmox",
+                config={
+                    "target_node": "node1",
+                    "backup": {"storage": "backup-store", "schedule": "02:00"},
+                },
+            ),
+        ]
+
+        refs = validator._collect_resource_references(resources, None)
+
+        assert refs.backup_storages == {("node1", "backup-store")}
+        assert ("node1", "backup-store") in refs.storage_pools
+
+    @pytest.mark.parametrize("backup", [None, False])
+    def test_no_backup_storage_without_a_block(
+        self, validator: ProxmoxValidator, backup: Any
+    ) -> None:
+        resources = [
+            ResourceConfig(
+                name="vm1",
+                type="vm",
+                provider="proxmox",
+                config={"target_node": "node1", "backup": backup},
+            ),
+        ]
+
+        assert validator._collect_resource_references(resources, None).backup_storages == set()
+
     def test_collects_network_dict_bridge(self, validator: ProxmoxValidator) -> None:
         """Collects bridge from network dict config."""
         resources = [

@@ -5,7 +5,7 @@ import ipaddress
 import logging
 import os
 import shlex
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, ClassVar, cast, override
 
@@ -13,7 +13,7 @@ from infrafoundry.core.certs.install import CertificateTarget
 from infrafoundry.core.certs.ssh_installer import SshCertificateInstaller
 from infrafoundry.core.cloud_init_secrets import bind_extra_secret_uris, restore_secret_exprs
 from infrafoundry.core.config.models import EnvironmentConfig
-from infrafoundry.core.exceptions import SchemaValidationError
+from infrafoundry.core.exceptions import ConfigurationError, SchemaValidationError
 from infrafoundry.core.provider import ProviderBase, ResourceConfig
 from infrafoundry.core.provider_mixins import (
     CloudInitMixin,
@@ -34,6 +34,7 @@ from infrafoundry.core.validation_helpers import resolved_env_or_report
 from .cloud_init_network import build_network_data
 from .validator import ProxmoxValidator
 from .validators import (
+    BackupConfigValidator,
     ContainerConfigValidator,
     CorosyncConfigValidator,
     SDNConfigValidator,
@@ -49,6 +50,9 @@ if TYPE_CHECKING:
     from infrafoundry.providers.plugin_type import ProviderMetadata
 
     from .api_client import ProxmoxClient
+    from .backup.manager import BackupApplyResult
+    from .backup.plan import BackupPlan
+    from .backup.spec import GuestBackup
     from .corosync.manager import CorosyncApplyResult, CorosyncManager
     from .corosync.plan import CorosyncPlan
     from .corosync.spec import CorosyncSpec
@@ -403,6 +407,7 @@ class ProxmoxProvider(
                 TemplateConfigValidator(report),
                 SDNConfigValidator(report),
                 CorosyncConfigValidator(report),
+                BackupConfigValidator(report),
             ),
             context,
         )
@@ -989,6 +994,146 @@ class ProxmoxProvider(
 
     def generate_proxmox_ova_power(self, resources: list[ResourceConfig]) -> None:
         """Dispatch hook for ``ProxmoxOvaPowerRunner``; the runner works from the API (#1946)."""
+
+    def generate_proxmox_backup(self, resources: list[ResourceConfig]) -> None:
+        """Dispatch hook for ``ProxmoxBackupRunner``; the runner works from the API (#2103)."""
+
+    @staticmethod
+    def _backup_inputs(
+        resources: list[ResourceConfig],
+        target_resources: list[str] | None,
+        managed_resources: Mapping[str, list[ResourceConfig]] | None = None,
+    ) -> tuple[list["GuestBackup"], list["GuestBackup"], set[str]]:
+        """Return the guests in scope, the guests of the last apply, and the declared storages.
+
+        Raises:
+            ValueError: If a guest in scope has a malformed ``backup`` key.
+        """
+        from .backup.spec import guest_from_resource
+
+        def in_scope(resource: ResourceConfig) -> bool:
+            return not target_resources or resource.name in target_resources
+
+        kinds = ("vm", "container")
+        guests = [guest_from_resource(r) for r in resources if r.type in kinds and in_scope(r)]
+        managed: list[GuestBackup] = []
+        for kind in kinds:
+            for row in (managed_resources or {}).get(kind, []):
+                if not in_scope(row):
+                    continue
+                try:
+                    managed.append(guest_from_resource(row))
+                except ValueError:
+                    logger.debug("skipping a recorded %s with a malformed backup key", kind)
+        storages = {
+            str((r.config or {}).get("name") or r.name)
+            for r in resources
+            if r.type == "storage" and "backup" in ((r.config or {}).get("content_types") or [])
+        }
+        return guests, managed, storages
+
+    def _backup_client(self) -> "ProxmoxClient":
+        """Return the API client for backups.
+
+        Raises:
+            ConfigurationError: Without credentials: a guest that declares ``backup`` would
+                otherwise look protected when it is not.
+        """
+        client = self._api_client()
+        if client is None:
+            raise ConfigurationError(
+                "no Proxmox API credentials in the environment config; cannot manage guest backups"
+            )
+        return client
+
+    def backup_plan(
+        self,
+        env_name: str,
+        resources: list[ResourceConfig],
+        *,
+        target_resources: list[str] | None = None,
+        managed_resources: Mapping[str, list[ResourceConfig]] | None = None,
+        add_only: bool = False,
+    ) -> "BackupPlan":
+        """Plan the guest backup changes; called by ``ProxmoxBackupRunner``.
+
+        The API is called only when a guest in scope, or a recorded guest, has a ``backup`` key.
+
+        Args:
+            env_name: Environment name.
+            resources: This provider's resources.
+            target_resources: Restrict to these resource names.
+            managed_resources: The resources of the last apply, by type.
+            add_only: Suppress deletes and exclusion removals.
+        """
+        from .backup.manager import BackupManager
+        from .backup.plan import BackupPlan
+
+        guests, managed, storages = self._backup_inputs(
+            resources, target_resources, managed_resources
+        )
+        if not any(g.backup is not None for g in (*guests, *managed)):
+            return BackupPlan()
+        logger.debug("backup plan for %d guest(s) in %s", len(guests), env_name)
+        return BackupManager(self._backup_client()).plan(
+            env_name,
+            guests,
+            managed,
+            scoped=bool(target_resources),
+            add_only=add_only,
+            accepted_storages=storages,
+        )
+
+    def backup_apply(
+        self,
+        env_name: str,
+        resources: list[ResourceConfig],
+        *,
+        target_resources: list[str] | None = None,
+        managed_resources: Mapping[str, list[ResourceConfig]] | None = None,
+        add_only: bool = False,
+    ) -> "BackupApplyResult":
+        """Apply the guest backup changes; called by ``ProxmoxBackupRunner``.
+
+        Args:
+            env_name: Environment name.
+            resources: This provider's resources.
+            target_resources: Restrict to these resource names.
+            managed_resources: The resources of the last apply, by type.
+            add_only: Suppress deletes and exclusion removals.
+        """
+        from .backup.manager import BackupApplyResult, BackupManager
+
+        guests, managed, _storages = self._backup_inputs(
+            resources, target_resources, managed_resources
+        )
+        if not any(g.backup is not None for g in (*guests, *managed)):
+            return BackupApplyResult()
+        logger.debug("backup apply for %d guest(s) in %s", len(guests), env_name)
+        return BackupManager(self._backup_client()).apply(
+            env_name, guests, managed, scoped=bool(target_resources), add_only=add_only
+        )
+
+    def backup_destroy(
+        self,
+        env_name: str,
+        resources: list[ResourceConfig],
+        *,
+        target_resources: list[str] | None = None,
+    ) -> "BackupApplyResult":
+        """Delete the destroyed guests' own jobs and leftover exclusions; keeps the backups.
+
+        Args:
+            env_name: Environment name.
+            resources: This provider's resources.
+            target_resources: Restrict to these resource names.
+        """
+        from .backup.manager import BackupApplyResult, BackupManager
+
+        guests, _managed, _storages = self._backup_inputs(resources, target_resources)
+        if not any(g.backup is not None for g in guests):
+            return BackupApplyResult()
+        return BackupManager(self._backup_client()).destroy(env_name, guests)
 
     @staticmethod
     def _ova_power_vms(

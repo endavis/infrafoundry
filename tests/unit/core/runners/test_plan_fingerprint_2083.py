@@ -22,6 +22,7 @@ from infrafoundry.core.runners.aiqum_rest_runner import AiqumRestRunner
 from infrafoundry.core.runners.mikrotik_rest_runner import MikroTikRestRunner
 from infrafoundry.core.runners.ontap_rest_runner import OntapRestRunner
 from infrafoundry.core.runners.openwrt_ansible_runner import OpenWrtAnsibleRunner
+from infrafoundry.core.runners.proxmox_backup_runner import ProxmoxBackupRunner
 from infrafoundry.core.runners.proxmox_corosync_runner import ProxmoxCorosyncRunner
 from infrafoundry.core.runners.proxmox_ova_power_runner import ProxmoxOvaPowerRunner
 from infrafoundry.core.runners.qnap_rest_runner import QnapRestRunner
@@ -39,6 +40,8 @@ from infrafoundry.providers.ontap.components.manager import Step as OntapStep
 from infrafoundry.providers.openwrt import OpenWrtProvider
 from infrafoundry.providers.openwrt.components.results import OpenWrtRunResult
 from infrafoundry.providers.proxmox import ProxmoxProvider
+from infrafoundry.providers.proxmox.backup.plan import BackupPlan, ExcludeChange, JobCreate
+from infrafoundry.providers.proxmox.backup.spec import BackupSpec
 from infrafoundry.providers.proxmox.corosync.plan import CorosyncPlan
 from infrafoundry.providers.proxmox.ova_power import OvaPowerAction, OvaPowerPlan
 from infrafoundry.providers.qnap import QnapProvider
@@ -136,6 +139,22 @@ def _ova_power(tmp_path: Path, variant: int, key: bytes | None) -> dict[str, Any
         return dict(ProxmoxOvaPowerRunner(_console()).plan(provider, **_options(key)))
 
 
+def _backup(tmp_path: Path, variant: int, key: bytes | None) -> dict[str, Any]:
+    spec = BackupSpec(storage="backup-store", schedule="02:00")
+    plan = BackupPlan(
+        creates=[JobCreate("infrafoundry-101", "vm/app-server", 101 + variant, spec, "c")],
+        excludes=[ExcludeChange("job-a", add=(102,))],
+    )
+    provider = ProxmoxProvider(tmp_path, tmp_path / "generated")
+    provider.set_environment("test")
+    resource = ResourceConfig(name="app-server", type="vm", provider="proxmox", config={})
+    with (
+        patch.object(ProxmoxBackupRunner, "_load_resources", return_value=[resource]),
+        patch.object(ProxmoxProvider, "backup_plan", return_value=plan),
+    ):
+        return dict(ProxmoxBackupRunner(_console()).plan(provider, **_options(key)))
+
+
 def _openwrt(tmp_path: Path, variant: int, key: bytes | None) -> dict[str, Any]:
     ansible = tmp_path / "ansible"
     ansible.mkdir(exist_ok=True)
@@ -163,6 +182,7 @@ PLANNERS: dict[str, Planner] = {
     "aiqum": _aiqum,
     "corosync": _corosync,
     "ova_power": _ova_power,
+    "backup": _backup,
     "openwrt": _openwrt,
 }
 # the live-only differences of the aiqum records must not count

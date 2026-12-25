@@ -1106,3 +1106,137 @@ class TestPlanFailureIsEnforcedCentrally:
         results = detector.detect("lab")
 
         assert not drift_check_failed(results["edge"])
+
+
+def _info(**fields: Any) -> Any:
+    base: dict[str, Any] = {"has_changes": False, "summary": "No changes"}
+    return {**base, **fields}
+
+
+@pytest.mark.unit
+class TestMergeDrift:
+    """Several direct runners of one provider are merged into one result (#2103)."""
+
+    def test_one_result_is_returned_unchanged(self) -> None:
+        from infrafoundry.core.drift_detector import _merge_drift
+
+        info = _info(has_changes=True, summary="1 to add", to_add=1)
+        assert _merge_drift([info]) is info
+
+    def test_counts_are_added_and_summaries_of_changed_runners_joined(self) -> None:
+        from infrafoundry.core.drift_detector import _merge_drift
+
+        merged = _merge_drift(
+            [
+                _info(has_changes=True, summary="add link 1", to_add=1),
+                _info(),
+                _info(has_changes=True, summary="update job a", to_change=2, to_destroy=1),
+            ]
+        )
+
+        assert merged["has_changes"] is True
+        assert merged["summary"] == "add link 1 | update job a"
+        assert (merged["to_add"], merged["to_change"], merged["to_destroy"]) == (1, 2, 1)
+        assert "parsed" not in merged
+
+    def test_no_changes_anywhere(self) -> None:
+        from infrafoundry.core.drift_detector import _merge_drift
+
+        merged = _merge_drift([_info(), _info()])
+
+        assert merged["has_changes"] is False
+        assert merged["summary"] == "No changes"
+
+    def test_a_failed_runner_marks_the_result_unparsed_and_keeps_the_others_changes(self) -> None:
+        from infrafoundry.core.drift_detector import _merge_drift
+
+        merged = _merge_drift(
+            [
+                _info(has_changes=True, summary="update job a", to_change=1),
+                _info(summary="plan failed", parsed=False),
+            ]
+        )
+
+        assert merged["has_changes"] is True
+        assert merged["parsed"] is False
+        assert merged["to_change"] == 1
+
+    def test_only_failures_stay_a_failed_check(self) -> None:
+        from infrafoundry.core.drift_detector import _merge_drift
+        from infrafoundry.core.result_types import drift_check_failed
+
+        merged = _merge_drift([_info(), _info(summary="plan failed", parsed=False)])
+
+        assert drift_check_failed(merged)
+        assert merged["summary"] == "plan failed"
+
+
+@pytest.mark.unit
+class TestProxmoxBackupDrift:
+    """Backup drift is reported although the corosync runner comes first."""
+
+    def _detector(self, tmp_path: Any) -> tuple[DriftDetector, Any]:
+        from infrafoundry.core.runners import (
+            ProxmoxBackupRunner,
+            ProxmoxCorosyncRunner,
+            RunnerRegistry,
+        )
+        from infrafoundry.providers.proxmox import ProxmoxProvider
+
+        provider = ProxmoxProvider(tmp_path, tmp_path / "generated")
+        registry = RunnerRegistry()
+        registry.register(ProxmoxCorosyncRunner)
+        registry.register(_StubTerraformRunner, "terraform")
+        registry.register(ProxmoxBackupRunner)
+        config_manager = MagicMock()
+        config_manager.load_environment.side_effect = FileNotFoundError
+        config_manager.get_all_resources_all_providers.return_value = [
+            SimpleNamespace(provider="proxmox")
+        ]
+        detector = DriftDetector(
+            config_manager, registry, MagicMock(spec=EventManager), {"proxmox": provider}
+        )
+        _StubTerraformRunner.calls = []
+        return detector, provider
+
+    def _plan(self) -> Any:
+        from infrafoundry.providers.proxmox.backup.plan import BackupPlan, ExcludeChange
+
+        return BackupPlan(excludes=[ExcludeChange("job-a", add=(101,))])
+
+    def test_hand_edited_job_is_drift_and_terraform_is_skipped(self, tmp_path: Any) -> None:
+        from infrafoundry.core.provider import ResourceConfig
+        from infrafoundry.core.runners import ProxmoxBackupRunner, ProxmoxCorosyncRunner
+        from infrafoundry.providers.proxmox import ProxmoxProvider
+
+        detector, _provider = self._detector(tmp_path)
+        guest = ResourceConfig(name="app-server", type="vm", provider="proxmox", config={})
+        with (
+            patch.object(ProxmoxCorosyncRunner, "_load_resources", return_value=[]),
+            patch.object(ProxmoxBackupRunner, "_load_resources", return_value=[guest]),
+            patch.object(ProxmoxProvider, "backup_plan", return_value=self._plan()) as plan,
+        ):
+            results = detector.detect("lab")
+
+        assert results["proxmox"]["has_changes"] is True
+        assert results["proxmox"]["to_change"] == 1
+        assert "job-a" in results["proxmox"]["summary"]
+        assert plan.call_args.kwargs["add_only"] is True
+        assert _StubTerraformRunner.calls == []
+
+    def test_a_failed_runner_marks_the_check_unparsed(self, tmp_path: Any) -> None:
+        from infrafoundry.core.provider import ResourceConfig
+        from infrafoundry.core.runners import ProxmoxBackupRunner, ProxmoxCorosyncRunner
+        from infrafoundry.providers.proxmox import ProxmoxProvider
+
+        detector, _provider = self._detector(tmp_path)
+        guest = ResourceConfig(name="app-server", type="vm", provider="proxmox", config={})
+        with (
+            patch.object(ProxmoxCorosyncRunner, "_load_resources", side_effect=RuntimeError("x")),
+            patch.object(ProxmoxBackupRunner, "_load_resources", return_value=[guest]),
+            patch.object(ProxmoxProvider, "backup_plan", return_value=self._plan()),
+        ):
+            results = detector.detect("lab")
+
+        assert results["proxmox"]["has_changes"] is True
+        assert results["proxmox"]["parsed"] is False

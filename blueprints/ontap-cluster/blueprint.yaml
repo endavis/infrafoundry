@@ -257,6 +257,9 @@ inputs:
     description: "Start the VM automatically when the host boots; changing it updates the VM in place"
     type: boolean
     default: false
+  - name: backup
+    description: "Backup of both simulator VMs. false (the default) keeps them out of hand-made backup jobs that cover all guests; null leaves them to those jobs and edits none; a mapping with storage and schedule (and optionally mode and retention) gives each its own job"
+    default: false
 
 resources:
   - vm.yaml

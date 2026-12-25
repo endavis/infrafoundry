@@ -257,3 +257,64 @@ class TestPostJson:
         mock_post.return_value = response
         with pytest.raises(APIError, match="Invalid JSON"):
             client.post_json("x", {})
+
+
+class TestPutAndDeleteJson:
+    """Tests for ProxmoxClient.put_json and delete_json."""
+
+    @patch("infrafoundry.providers.proxmox.api_client.requests.put")
+    def test_put_sends_a_form_body(self, mock_put: MagicMock, client: ProxmoxClient) -> None:
+        mock_put.return_value = MagicMock(ok=True, status_code=200, json=lambda: {"data": None})
+
+        result = client.put_json("cluster/backup/job1", {"exclude": "101"})
+
+        assert result == {"data": None}
+        mock_put.assert_called_once_with(
+            "https://proxmox.example.com:8006/api2/json/cluster/backup/job1",
+            headers={"Authorization": "PVEAPIToken=user@pam!token=secret-value"},
+            data={"exclude": "101"},
+            verify=False,
+            timeout=10,
+        )
+
+    @patch("infrafoundry.providers.proxmox.api_client.requests.delete")
+    def test_delete_sends_an_empty_body(
+        self, mock_delete: MagicMock, client: ProxmoxClient
+    ) -> None:
+        mock_delete.return_value = MagicMock(ok=True, status_code=200, json=lambda: {"data": None})
+
+        result = client.delete_json("cluster/backup/job1")
+
+        assert result == {"data": None}
+        assert mock_delete.call_args.kwargs["data"] == {}
+
+    @pytest.mark.parametrize("method", ["put", "delete"])
+    @pytest.mark.parametrize("status", [401, 403])
+    def test_auth_failures(self, client: ProxmoxClient, method: str, status: int) -> None:
+        target = f"infrafoundry.providers.proxmox.api_client.requests.{method}"
+        with (
+            patch(target, return_value=MagicMock(ok=False, status_code=status, text="SECRET-BODY")),
+            pytest.raises(AuthenticationError) as exc_info,
+        ):
+            if method == "put":
+                client.put_json("x", {})
+            else:
+                client.delete_json("x")
+        assert "SECRET-BODY" not in str(exc_info.value)
+
+    @patch("infrafoundry.providers.proxmox.api_client.requests.delete")
+    def test_other_errors_keep_the_status_without_the_body(
+        self, mock_delete: MagicMock, client: ProxmoxClient
+    ) -> None:
+        mock_delete.return_value = MagicMock(ok=False, status_code=404, text="SECRET-BODY")
+        with pytest.raises(APIError) as exc_info:
+            client.delete_json("x")
+        assert exc_info.value.context["status_code"] == 404
+        assert "SECRET-BODY" not in str(exc_info.value)
+
+    @patch("infrafoundry.providers.proxmox.api_client.requests.put")
+    def test_connection_error(self, mock_put: MagicMock, client: ProxmoxClient) -> None:
+        mock_put.side_effect = requests.exceptions.ConnectionError("SECRET-URL")
+        with pytest.raises(APIError, match="request failed") as exc_info:
+            client.put_json("x", {})
+        assert "SECRET-URL" not in str(exc_info.value)

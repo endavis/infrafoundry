@@ -26,6 +26,7 @@ vms:
       format: dropbear
     boot_order: [ide0]
     onboot: {{ onboot }}
+    backup: {{ backup | tojson }}
     tags:
 # {% for tag in base_tags + extra_tags %}
       - "{{ tag }}"

@@ -24,6 +24,7 @@ Add a direct runner, ProxmoxOvaPowerRunner (tool proxmox_ova_power, priority -10
 
 - It runs before Terraform, so a VM created or rebuilt in the same apply stays stopped for its blueprint bootstrap. A bootstrap-less VM is started by the next apply.
 - It is not DriftDetectable: drift detection takes the first direct runner that is, and this must not displace ProxmoxCorosyncRunner ([ADR-0049](0049-proxmox-corosync-links-are-managed-additively-by-a-direct-runner-that-edits-corosyncconf-over-ssh.md)).
+  Since issue #2103, drift detection merges the results of all direct runners of a provider instead of taking the first one ([ADR-0060](0060-proxmox-guest-backups-are-managed-by-a-direct-rest-runner-after-terraform.md)). The runner stays not DriftDetectable: it has no plan of its own to report.
 - started is not a replace trigger, so changing it never rebuilds.
 
 ## Rationale

@@ -139,6 +139,7 @@ and mirror it.
 | `console_site` | `""` | Agent name shown in the Console (sent as the registration site); empty: `vm_name` |
 | `cloud_init_snippets_storage` | `""` | Proxmox storage for the cloud-init snippet file; empty: provider default |
 | `extra_tags` | `[]` | Additional Proxmox tags |
+| `backup` | `null` | Backup of the VM: `null` leaves it to hand-made backup jobs, `false` keeps it out of jobs that cover all guests, a mapping with `storage` and `schedule` gives it a job of its own. See [Guest backups](../../docs/providers/proxmox.md#guest-backups) |
 
 `docker_version` is the upstream version only (`27.5.1`). The install script
 looks up the matching `5:<version>-...` string in `apt-cache madison docker-ce`

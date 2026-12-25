@@ -47,6 +47,7 @@ variables:
 | `jumphost`, `ssh_user` | empty, `ansible` | SSH access |
 | `automation_ssh_key`, `automation_ssh_public_key` | empty | Optional dedicated key for the apply script, see [SSH access](#ssh-agent); the private key is a `secret://` URI and the public key is a line or a `secret://` URI; both are set together |
 | `extra_tags`, `cloud_init_snippets_storage`, `balloon` | | Optional VM settings |
+| `backup` | `null` | Backup of the VM: `null` leaves it to hand-made backup jobs, `false` keeps it out of jobs that cover all guests, a mapping with `storage` and `schedule` gives it a job of its own. See [Guest backups](../../docs/providers/proxmox.md#guest-backups) |
 
 ### Route schema
 

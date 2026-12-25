@@ -46,6 +46,40 @@ def _enforce_plan_success(plan_result: PlanResult, drift_info: DriftInfo) -> Dri
     return failed_drift_info(str(summary), str(plan_result.get("output") or ""))
 
 
+def _merge_drift(infos: list[DriftInfo]) -> DriftInfo:
+    """Combine the drift results of several direct runners of one provider (#2103).
+
+    The counts are added and the summaries of the runners that found changes are joined. When
+    a runner's check failed, ``parsed`` is ``False`` and the other runners' changes are kept.
+
+    Args:
+        infos: One result per runner; one entry is returned unchanged.
+
+    Returns:
+        The combined drift information.
+    """
+    if len(infos) == 1:
+        return infos[0]
+    changed = [i for i in infos if i["has_changes"]]
+    failed = [i for i in infos if i.get("parsed") is False]
+    summaries = [i["summary"] for i in changed]
+    if not changed:
+        summaries = [i["summary"] for i in (failed or infos[:1])]
+    merged = DriftInfo(
+        has_changes=bool(changed),
+        summary=" | ".join(summaries),
+        to_add=sum(i.get("to_add", 0) for i in infos),
+        to_change=sum(i.get("to_change", 0) for i in infos),
+        to_destroy=sum(i.get("to_destroy", 0) for i in infos),
+        raw_output="\n".join(r for i in infos if (r := i.get("raw_output"))),
+    )
+    if any("to_import" in i for i in infos):
+        merged["to_import"] = sum(i.get("to_import", 0) for i in infos)
+    if failed:
+        merged["parsed"] = False
+    return merged
+
+
 class DriftDetector(BaseManager):
     """Detects infrastructure drift from declared configuration."""
 
@@ -285,9 +319,16 @@ class DriftDetector(BaseManager):
             Exception: Any failure of the plan or its parsing; ``detect`` records it
                 as this provider's result and carries on with the others.
         """
-        direct_runner = self._direct_drift_runner(provider)
-        if direct_runner is not None:
-            return self._detect_direct(direct_runner, provider, provider_name, env_name)
+        direct_runners = self._direct_drift_runners(provider)
+        if len(direct_runners) == 1:
+            return self._detect_direct(direct_runners[0], provider, provider_name, env_name)
+        if direct_runners:
+            return _merge_drift(
+                [
+                    self._detect_direct_or_failed(runner, provider, provider_name, env_name)
+                    for runner in direct_runners
+                ]
+            )
 
         if not isinstance(terraform_runner, Plannable):
             self._log_warning(
@@ -316,13 +357,15 @@ class DriftDetector(BaseManager):
             plan_result, terraform_runner.parse_plan_for_drift(plan_result)
         )
 
-    def _direct_drift_runner(self, provider: ProviderBase) -> BaseRunner | None:
-        """Return a direct-API runner that can detect drift for ``provider``.
+    def _direct_drift_runners(self, provider: ProviderBase) -> list[BaseRunner]:
+        """Return every direct-API runner that can detect drift for ``provider``.
 
         A direct runner is an IaC runner other than Terraform and OpenTofu that is
         ``Plannable`` and ``DriftDetectable`` and whose provider offers a
-        ``generate_<tool_name>`` method, for example MikroTik and OPNsense (#2029).
+        ``generate_<tool_name>`` method, for example MikroTik and OPNsense (#2029). A
+        provider can have several, such as Proxmox's corosync and backup runners (#2103).
         """
+        runners: list[BaseRunner] = []
         for tool_name in self.runner_registry.list_runners():
             if tool_name in ("terraform", "opentofu"):
                 continue
@@ -334,8 +377,21 @@ class DriftDetector(BaseManager):
                 and isinstance(runner, DriftDetectable)
                 and callable(getattr(type(provider), f"generate_{runner.tool_name}", None))
             ):
-                return runner
-        return None
+                runners.append(runner)
+        return runners
+
+    def _detect_direct_or_failed(
+        self, runner: BaseRunner, provider: ProviderBase, provider_name: str, env_name: str
+    ) -> DriftInfo:
+        """Like :meth:`_detect_direct`, but one runner's failure is that runner's result.
+
+        Used when several runners are merged, so one failure keeps the others' findings.
+        """
+        try:
+            return self._detect_direct(runner, provider, provider_name, env_name)
+        except Exception as e:  # one runner must not hide the others' drift
+            self._log_warning(f"Could not check drift with {runner.tool_name}: {e}")
+            return failed_drift_info(f"Drift check failed ({runner.tool_name}): {e}")
 
     def _detect_direct(
         self, runner: BaseRunner, provider: ProviderBase, provider_name: str, env_name: str

@@ -45,6 +45,7 @@ class ProxmoxResourceReferences:
     nodes: set[str]
     storage_pools: set[tuple[str, str]]
     bridges: set[tuple[str, str]]
+    backup_storages: set[tuple[str, str]]
     template_refs: dict[str, list[str]]
     vmids: dict[int, str]
     mac_addresses: dict[str, str]
@@ -235,6 +236,7 @@ class ProxmoxValidator:
                     nodes=resource_refs.nodes,
                     storage_pools=resource_refs.storage_pools,
                     bridges=resource_refs.bridges,
+                    backup_storages=resource_refs.backup_storages,
                     declared_vnets=declared_vnets,
                 ),
             )
@@ -261,6 +263,7 @@ class ProxmoxValidator:
         nodes: set[str] = set()
         storage_pools: set[tuple[str, str]] = set()
         bridges: set[tuple[str, str]] = set()
+        backup_storages: set[tuple[str, str]] = set()
         template_refs: dict[str, list[str]] = {}
         vmids: dict[int, str] = {}
         mac_addresses: dict[str, str] = {}
@@ -291,6 +294,17 @@ class ProxmoxValidator:
                 storage_pools.add((target_node, storage))
             if (storage := config.get("storage")) and target_node:
                 storage_pools.add((target_node, storage))
+
+            # A guest's backup block names a storage that must allow backup content (#2103)
+            backup = config.get("backup")
+            if (
+                resource.type in ("vm", "container")
+                and isinstance(backup, dict)
+                and isinstance(backup.get("storage"), str)
+                and target_node
+            ):
+                backup_storages.add((target_node, backup["storage"]))
+                storage_pools.add((target_node, backup["storage"]))
 
             # Collect network bridges (network can be a dict or list of dicts)
             network_config = config.get("network")
@@ -349,6 +363,7 @@ class ProxmoxValidator:
             nodes=nodes,
             storage_pools=storage_pools,
             bridges=bridges,
+            backup_storages=backup_storages,
             template_refs=template_refs,
             vmids=vmids,
             mac_addresses=mac_addresses,
