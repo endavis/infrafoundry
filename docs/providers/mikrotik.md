@@ -312,7 +312,9 @@ Verified read-only against a RouterOS 7.25 device: `GET system/package/update` (
 
 **Verified live on a RouterOS 7.25.1 CHR (#1665):** `foundry provider mikrotik upgrade` took the CHR from 7.25.1 to 7.25.2 in one run of about 15 seconds. `POST system/package/update/install` installed the release and rebooted the device once (the log shows `installed system-7.25.2` and `router rebooted by api`). The command saw it go down and come back, verified the version and re-planned "up to date (7.25.2)". The "up to date" status string is `System is already up to date`. `POST system/package/update/set {"channel": ...}` returns `[]` and the channel reads back changed. On a CHR, `GET system/routerboard` returns API 400 (`no such command or directory`), which the command treats as "no RouterBOARD firmware" and skips stage 2.
 
-**Not yet verified:** `POST system/routerboard/upgrade` and `POST system/reboot`, which need RouterBOARD hardware; a CHR has neither. The first run on a hardware switch exercises them. The command ignores the replies of the write calls apart from their HTTP status and proves each stage by polling and re-reading the versions, so a different reply shape cannot report a failed stage as a success.
+**Verified live on a CRS305 hardware switch (#2121):** `foundry provider mikrotik upgrade` ran both stages in one run. RouterOS went from 7.25.2 to 7.25.3, about 4 minutes from the device going down to running the new release. `POST system/routerboard/upgrade` and `POST system/reboot` then took the RouterBOARD firmware from 7.25.2 to 7.25.3, about 70 seconds from the device going down to coming back up. The re-plan reported "up to date (7.25.3)". The table shown before the confirmation listed no pending firmware, because the switch offers the new firmware only once the new RouterOS is running: expect two reboots for a RouterOS release on RouterBOARD hardware.
+
+The command ignores the replies of the write calls apart from their HTTP status and proves each stage by polling and re-reading the versions, so a different reply shape cannot report a failed stage as a success.
 
 ## Install target for certificates
 

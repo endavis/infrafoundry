@@ -28,12 +28,12 @@ A `system.package.update` resource marks the device whose RouterOS follows the l
 - **Failures name the step** (`check`, `install`, `reboot-wait`, `verify-routeros`, `routerboard-upgrade`, `reboot`, `verify-routerboard`) and the versions the device reports, read best effort. `serial-number` is never stored, logged or included in an error.
 - **Entry-point registration.** The provider had no `infrafoundry.providers` entry point or `register()`; both are added, with `register_cli`, so the command exists.
 
-### Unverified against a real device
+### Verified against real devices
 
-The read-only probe verified `GET system/package/update`, `POST system/package/update/check-for-updates` (a list of progress sections) and `GET system/routerboard`. A live run on a RouterOS 7.25.1 CHR then verified `POST system/package/update/install` (installs and reboots once; the command upgraded the CHR to 7.25.2 and verified it), `POST system/package/update/set` (returns `[]`), the status string `System is already up to date`, and that a CHR answers `GET system/routerboard` with API 400. Still unverified: `POST system/routerboard/upgrade` and `POST system/reboot`, which need RouterBOARD hardware.
+The read-only probe verified `GET system/package/update`, `POST system/package/update/check-for-updates` (a list of progress sections) and `GET system/routerboard`. A live run on a RouterOS 7.25.1 CHR then verified `POST system/package/update/install` (installs and reboots once; the command upgraded the CHR to 7.25.2 and verified it), `POST system/package/update/set` (returns `[]`), the status string `System is already up to date`, and that a CHR answers `GET system/routerboard` with API 400. A later live run on a CRS305 hardware switch (#2121) verified `POST system/routerboard/upgrade` and `POST system/reboot`: the command took RouterOS and then the RouterBOARD firmware from 7.25.2 to 7.25.3, with one reboot each.
 
 ## Rationale
-A provider command keeps two reboots, which cut traffic and cannot be undone, out of `apply`, where a routine run could trigger them. Polling for down and up and re-reading versions does not depend on the unverified replies, so a different reply shape cannot turn a failed upgrade into a reported success.
+A provider command keeps two reboots, which cut traffic and cannot be undone, out of `apply`, where a routine run could trigger them. Polling for down and up and re-reading versions does not depend on the replies of the write calls, so a different reply shape cannot turn a failed upgrade into a reported success.
 
 Alternatives rejected:
 
@@ -44,6 +44,7 @@ Alternatives rejected:
 ## Related Issues
 
 - Issue #1665: keep MikroTik RouterOS at the latest release of a channel
+- Issue #2121: record the live run of the RouterBOARD firmware stage
 - Issue #1655: keep GL.iNet firmware at the vendor's latest release (ADR-0036)
 
 ## Related Documentation
