@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, cast
 
 import urllib3
@@ -45,10 +45,10 @@ class ProxmoxResourceReferences:
     nodes: set[str]
     storage_pools: set[tuple[str, str]]
     bridges: set[tuple[str, str]]
-    backup_storages: set[tuple[str, str]]
     template_refs: dict[str, list[str]]
     vmids: dict[int, str]
     mac_addresses: dict[str, str]
+    backup_storages: set[tuple[str, str]] = field(default_factory=set)
 
 
 class ProxmoxValidator:
