@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798155443567,
+  "lastUpdate": 1798158586621,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -15128,6 +15128,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000007504418482696931",
             "extra": "mean: 98.32868641115272 usec\nrounds: 12054"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "dca119be7048d44b82fed0d38c9d8fab1a1cc0e6",
+          "message": "docs: mark the mikrotik routerboard firmware stage as verified live (merges PR #2122, addresses #2121)\n\nThe upgrade command completed both stages on a hardware CRS305 switch.\nRecord the versions and outage times in the provider page and ADR-0037.\n\nAddresses #2121\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1scd4eRDZprcEwGguAg\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T00:28:54Z",
+          "tree_id": "19c424d8521346755ce856b4ab10954e11b32517",
+          "url": "https://github.com/endavis/infrafoundry/commit/dca119be7048d44b82fed0d38c9d8fab1a1cc0e6"
+        },
+        "date": 1798158585356,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 88.23031913865069,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00023043343954246595",
+            "extra": "mean: 11.333972377777949 msec\nrounds: 90"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12024.189139844897,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000007365930338072653",
+            "extra": "mean: 83.16569112226219 usec\nrounds: 15184"
           }
         ]
       }
