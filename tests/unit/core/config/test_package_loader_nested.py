@@ -647,6 +647,22 @@ class TestParseNestedShapeMismatch:
         with pytest.raises(InvalidConfigurationError, match="declared as a dict"):
             loader._parse_resources_from_data(data, "bad.yaml", "opnsense")
 
+    def test_system_watchdog_is_a_singleton_dict(self, temp_dir: Path) -> None:
+        """``system.watchdog`` loads as one singleton named and typed ``system.watchdog``."""
+        loader = PackageLoader(temp_dir)
+        data = {"opnsense": {"system": {"watchdog": {"timeout": 120}}}}
+        resources = loader._parse_resources_from_data(data, "t.yaml", "opnsense")
+        found = [r for r in resources if r.type == "system.watchdog"]
+        assert len(found) == 1
+        assert found[0].name == "system.watchdog"
+        assert found[0].config == {"timeout": 120}
+
+    def test_system_watchdog_list_rejected(self, temp_dir: Path) -> None:
+        loader = PackageLoader(temp_dir)
+        data: dict[str, Any] = {"opnsense": {"system": {"watchdog": [{"timeout": 120}]}}}
+        with pytest.raises(InvalidConfigurationError, match="declared as a dict"):
+            loader._parse_resources_from_data(data, "bad.yaml", "opnsense")
+
     def test_known_dict_path_with_list_leaf_rejected(self, temp_dir: Path) -> None:
         """``firewall.log: [...]`` (list where dict expected) errors."""
         loader = PackageLoader(temp_dir)

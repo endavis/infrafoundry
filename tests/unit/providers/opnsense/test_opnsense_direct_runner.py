@@ -3400,3 +3400,70 @@ class TestLeaseSubnetReconcile:
         printed = " ".join(str(c.args[0]) for c in runner.console.print.call_args_list)
         assert "lease \\[red]x moved" in printed
         assert "careful" in printed
+
+
+class TestSystemWatchdogDispatch:
+    """The watchdog manager is dispatched for a managed row without YAML (#2123)."""
+
+    def test_a_manager_that_raises_gives_a_failed_plan(self, provider_with_env: MagicMock) -> None:
+        from infrafoundry.providers.opnsense.components.system_watchdog import (
+            SystemWatchdogManager,
+        )
+
+        resource = ResourceConfig(
+            name="system.watchdog", type="system.watchdog", provider="opnsense", config={}
+        )
+        provider_with_env.get_direct_api_resource_types.return_value = {
+            "system.watchdog": SystemWatchdogManager
+        }
+        with (
+            patch.object(OPNsenseDirectRunner, "_load_provider_resources", return_value=[resource]),
+            patch(
+                "infrafoundry.providers.opnsense.components.system_watchdog.svc.resolve_target",
+                side_effect=RuntimeError("system.watchdog needs SSH to the firewall"),
+            ),
+        ):
+            result = OPNsenseDirectRunner().plan(provider_with_env)
+
+        assert result["success"] is False
+        assert "needs SSH" in str(result["error"])
+
+    def test_a_managed_row_without_yaml_dispatches_the_removal(
+        self, provider_with_env: MagicMock
+    ) -> None:
+        from infrafoundry.providers.opnsense.components.system_watchdog import (
+            SystemWatchdogManager,
+        )
+
+        provider_with_env.get_direct_api_resource_types.return_value = {
+            "system.watchdog": SystemWatchdogManager
+        }
+        managed = _managed(("system.watchdog", "system.watchdog"))
+        with (
+            patch.object(OPNsenseDirectRunner, "_load_provider_resources", return_value=[]),
+            patch(
+                "infrafoundry.providers.opnsense.components.system_watchdog.svc.resolve_target",
+                return_value="target",
+            ),
+            patch(
+                "infrafoundry.providers.opnsense.components.system_watchdog.svc.read_state",
+                return_value=_installed_watchdog_state(),
+            ),
+        ):
+            result = OPNsenseDirectRunner().plan(provider_with_env, managed_resources=managed)
+
+        assert result["has_changes"] is True
+        assert "system.watchdog: 0 to add, 0 to update, 1 to delete" in result["changes_summary"]
+
+
+def _installed_watchdog_state() -> Any:
+    from infrafoundry.providers.opnsense.services import system_watchdog as svc
+
+    config = svc.WatchdogConfig()
+    return svc.WatchdogState(
+        0,
+        svc.FileState("file", 0o755, 0, 0, svc.render_check_script()),
+        svc.FileState("file", 0o644, 0, 0, svc.render_rc_conf(config)),
+        svc.FileState(),
+        (svc.watchdog_flags(config),),
+    )

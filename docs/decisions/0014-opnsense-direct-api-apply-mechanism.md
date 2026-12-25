@@ -10,6 +10,7 @@ tags:
 # ADR-0014: OPNsense Direct-API Apply Mechanism
 
 **Date:** 2026-04-30
+**Amended:** 2026-12-25 (#2123) — `system.watchdog` is the first direct-API type with no API endpoint: two files over SSH, removed with its YAML through `DELETE_SCOPE = "managed_set"`. See ADR-0061.
 **Amended:** 2026-12-21 (#2080) — plan details: below its count line the runner lists every resource a type adds, updates or deletes and the changed fields of an update, from a per-type literal allow-list; secrets never print (see "Plan details (#2080)").
 **Amended:** 2026-12-11 (#1903) — interface_assignments: `setAddress` changes only `ipaddr`/`subnet`; the runner applies a change to the management address last (`CUTOVER` / `AFTER_ADDRESS_CUTOVER`). See ADR-0056.
 **Amended:** 2026-12-11 (#1902) — interface_assignments: addresses read from the interfacesInfo row's config node; an absent/empty ipv4/ipv6 block is unmanaged and sent as `keep`; `setItem` updates the node in place, keeping children it does not model. See ADR-0056.

@@ -373,6 +373,16 @@ class TestOPNsenseResourceTypes:
             provider.get_finalization_hooks()["source_nat_apply"]("env")
         factory.return_value.apply.assert_called_once_with()
 
+    def test_system_watchdog_is_supported_last_with_a_delete_scope(
+        self, provider: OPNsenseProvider
+    ) -> None:
+        types = provider.get_direct_api_resource_types()
+        assert "system.watchdog" in provider.get_resource_types()
+        assert provider.get_dependencies()["system.watchdog"] == []
+        assert list(types)[-1] == "system.watchdog"
+        assert types["system.watchdog"].DELETE_SCOPE == "managed_set"
+        assert not getattr(types["system.watchdog"], "FINALIZATION_HOOK", None)
+
     def test_hostdiscovery_is_supported_with_its_own_hook(self, provider: OPNsenseProvider) -> None:
         types = provider.get_direct_api_resource_types()
         assert "hostdiscovery" in provider.get_resource_types()

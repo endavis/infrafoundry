@@ -208,6 +208,7 @@ nav:
     - ADR-0058 DHCP clients of a renumbered subnet are listed in the plan and moved by an opt-in guest restart: decisions/0058-dhcp-clients-of-a-renumbered-subnet-are-listed-in-the-plan-and-moved-by-an-opt-in-guest-restart.md
     - ADR-0059 OPNsense major release upgrades are an operator command that snapshots first: decisions/0059-opnsense-major-release-upgrades-are-an-operator-command-that-snapshots-first.md
     - ADR-0060 Proxmox guest backups are managed by a direct REST runner after Terraform: decisions/0060-proxmox-guest-backups-are-managed-by-a-direct-rest-runner-after-terraform.md
+    - "ADR-0061 OPNsense runs the FreeBSD software watchdog, installed over SSH": decisions/0061-opnsense-runs-the-freebsd-software-watchdog-installed-over-ssh.md
     - ADR-9001 uv: decisions/9001-use-uv-for-package-management.md
     - ADR-9002 doit: decisions/9002-use-doit-for-task-automation.md
     - ADR-9003 ruff: decisions/9003-use-ruff-for-linting-and-formatting.md

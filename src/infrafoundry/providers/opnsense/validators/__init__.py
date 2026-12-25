@@ -70,6 +70,9 @@ from infrafoundry.providers.opnsense.validators.system_firmware_validator import
 from infrafoundry.providers.opnsense.validators.system_tuning_validator import (
     SystemTuningValidator,
 )
+from infrafoundry.providers.opnsense.validators.system_watchdog_validator import (
+    SystemWatchdogValidator,
+)
 from infrafoundry.providers.opnsense.validators.tailscale_validator import TailscaleValidator
 from infrafoundry.providers.opnsense.validators.trust_validator import TrustValidator
 from infrafoundry.providers.opnsense.validators.unbound_advanced_validator import (
@@ -124,6 +127,7 @@ __all__ = [
     "SystemGroupValidator",
     "SystemTuningValidator",
     "SystemUserValidator",
+    "SystemWatchdogValidator",
     "TailscaleValidator",
     "TrustValidator",
     "UnboundAdvancedValidator",
