@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798310487878,
+  "lastUpdate": 1798320828972,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -15318,6 +15318,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000004608800459498783",
             "extra": "mean: 97.14279689625931 usec\nrounds: 11019"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "647d834921d54280f7584b02c500ca4db3ecada1",
+          "message": "fix: send match_client_id of kea dhcpv4 subnets as match-client-id (merges PR #2135, addresses #2132)\n\nOPNsense's model field is hyphenated. The underscore key was ignored on\nwrite and always read back as empty, so client-id matching could not be\nturned off from the config and the plan never settled. The YAML key and\nthe name shown in plans stay match_client_id.\n\nAddresses #2132\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1scd4eRDZprcEwGguAg\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T21:32:49Z",
+          "tree_id": "654c688e96a7df70b628d63dd6763ba364b2383a",
+          "url": "https://github.com/endavis/infrafoundry/commit/647d834921d54280f7584b02c500ca4db3ecada1"
+        },
+        "date": 1798320827950,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 59.511238134992475,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0003164603337326147",
+            "extra": "mean: 16.803548898304676 msec\nrounds: 59"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 9751.358346420982,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000007599642780092011",
+            "extra": "mean: 102.54981557179956 usec\nrounds: 10519"
           }
         ]
       }
