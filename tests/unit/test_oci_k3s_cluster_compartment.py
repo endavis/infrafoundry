@@ -22,6 +22,7 @@ def _load(tmp_path: Path, extra: str) -> list[tuple[str, dict[str, object]]]:
         variables:
           image: "ocid1.image.oc1.iad.example"
           ssh_public_key: "ssh-rsa AAAA"
+          ts_ephemeral: true
         """
     )
     (pkg / "infrafoundry.yml").write_text(body + extra)

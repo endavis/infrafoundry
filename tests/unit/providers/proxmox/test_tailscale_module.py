@@ -218,6 +218,7 @@ class TestProxmoxTailscaleOAuth:
             "ts-control",
             tailscale={
                 "advertise_tags": ["tag:example"],
+                "ephemeral": True,
                 "auth": {
                     "oauth": {
                         "client_id_secret": "tailscale.oauth_client_id",
@@ -257,6 +258,7 @@ class TestProxmoxTailscaleOAuth:
             "ts-control",
             tailscale={
                 "advertise_tags": ["tag:example"],
+                "ephemeral": True,
                 "auth": {"oauth": {"client_secret_secret": "tailscale.oauth_client_secret"}},
             },
         )

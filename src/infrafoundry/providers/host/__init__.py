@@ -225,7 +225,9 @@ class HostProvider(
                     entry["ansible_user"] = config["ssh_user"]
                 if config.get("ssh_private_key_file"):
                     entry["ansible_ssh_private_key_file"] = config["ssh_private_key_file"]
-            module = process_tailscale_config(copy.deepcopy(host), base64_encode=False)
+            module = process_tailscale_config(
+                copy.deepcopy(host), base64_encode=False, require_ephemeral=False
+            )
             if module is not None:
                 entry["infrafoundry_tailscale"] = {
                     key: module[key]

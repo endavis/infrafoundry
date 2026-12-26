@@ -214,11 +214,18 @@ variables:
   ssh_public_key: "ssh-rsa AAAA... user@host"
   tailnet: "tail-abcde.ts.net"
   ts_tags: ["tag:example"]
+  ts_ephemeral: false  # true for a cluster that already exists
 ```
 
 The OAuth client secret (`secrets.tailscale.oauth_client_secret`) is passed to the
 Tailscale cloud-init module as the node auth key. `ts_tags` must be non-empty, because
 Tailscale requires tags for OAuth-generated keys. The OAuth client ID is optional and unused.
+
+`ts_ephemeral` is required and has no default. `true` keeps the nodes' startup data exactly as
+before, so use it for a cluster that already exists; `false` registers permanent (non-ephemeral)
+nodes, for a new cluster or a rebuild. Changing an existing cluster to `false` changes the user
+data and replaces the instances. See
+[Migrating existing instances](../../docs/providers/tailscale.md#migrating-existing-instances).
 
 The secret keys are read from `secrets.tailscale.*` by default. To use other keys, set
 `ts_oauth_client_id_secret` (default `tailscale.oauth_client_id`) and

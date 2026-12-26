@@ -25,6 +25,7 @@ TF_VAR = "package_oci_demo_ssh_host_keys_ts_control_ed25519_private"
 FULL = {"ed25519_private": SENTINEL_PRIVATE, "ed25519_public": PUBLIC}
 TAILSCALE = {
     "advertise_tags": ["tag:example"],
+    "ephemeral": True,
     "auth": {
         "oauth": {
             "client_id_secret": "tailscale.oauth_client_id",

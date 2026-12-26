@@ -327,6 +327,7 @@ resources:
           client_secret_secret: tailscale.oauth_client_secret
       hostname: node-a
       advertise_tags: [tag:example]
+      ephemeral: false
       remove_on_destroy: true
       cleanup_devices:
         - hostname: app
@@ -338,6 +339,7 @@ resources:
 | `auth.auth_key_secret` | Secret path, or a `secret://sops/...` or `secret://bitwarden/...` URI, of a static auth key. Exactly one of this or `auth.oauth` is required. |
 | `auth.oauth.client_secret_secret` | Secret path or `secret://` URI of an OAuth client secret, passed to the module as its auth key. Requires `advertise_tags`. |
 | `auth.oauth.client_id_secret` | Secret path or `secret://` URI of the OAuth client id. Optional for joining; required for removal on destroy. |
+| `ephemeral` | **Required with `auth.oauth`** on AWS, OCI and Proxmox instances; rejected with `auth.auth_key_secret`, whose key already fixes the property. It describes **what a build registers, not the node's current state**. `true` keeps the instance's startup data exactly as before, so use it for a machine that already exists. `false` registers a permanent node: the key becomes `<secret>?ephemeral=false&preauthorized=true` (a secret that already contains `?` is passed unchanged), and `preauthorized=true` means the node skips device approval. Not needed on [host resources](host.md), where `true` is an error. See [Migrating existing instances](#migrating-existing-instances). |
 | `hostname` | Tailnet hostname. Defaults to the resource name. |
 | `advertise_tags`, `advertise_routes` | Tags and subnet routes the node advertises. On cloud-init instances a non-empty `advertise_routes` makes InfraFoundry persist IP forwarding in `/etc/sysctl.d/99-tailscale.conf` (IPv4 and IPv6), so it survives a reboot. Existing nodes need a rebuild to pick this up. |
 | `accept_dns`, `accept_routes`, `enable_ssh` | Client settings passed to the module. |
@@ -366,6 +368,7 @@ An instance can create tailnet devices it does not own, such as the Kubernetes o
 ```yaml
 tailscale:
   advertise_tags: [tag:example]
+  ephemeral: false
   auth: {oauth: {client_id_secret: tailscale.oauth_client_id, client_secret_secret: tailscale.oauth_client_secret}}
   cleanup_devices:
     - hostname: app
@@ -379,6 +382,37 @@ tailscale:
 - **Preview.** The interactive `infra destroy` confirmation lists the devices from the configuration, with no API call, so it cannot say whether they exist or are online. `--auto-approve` skips it.
 
 The decision is recorded in [ADR-0047](../decisions/0047-a-hosting-instance-lists-the-extra-tailnet-devices-removed-when-it-is-destroyed.md).
+
+### Why `ephemeral` is required
+
+Tailscale registers a node that joins with an OAuth client secret as **ephemeral**, and deletes an ephemeral node 30 to 60 minutes after its last activity. A normal outage, such as a router down or a stopped instance, then removes the machine from the tailnet for good, and it needs a new login. A static auth key fixes the property when the key is created, which is why `ephemeral` is rejected there. Hosts always join as non-ephemeral nodes.
+
+Without the field, plan and apply stop at offline validation, before anything is generated. `infra destroy` stops when it regenerates the provider's files, so add the field first; `ephemeral: true` unblocks it. The tailnet cleanup after a destroy does not need the field.
+
+### Migrating existing instances
+
+Before the next `infra plan`, `infra apply` or `infra destroy`, add `ephemeral: true` to each existing instance that uses `auth.oauth` (`ts_ephemeral: true` for the `k3s-cluster` blueprint on OCI). The output is then identical to what was generated before, so the upgrade changes nothing by itself. Use `false` for new machines.
+
+Changing an existing machine to `false` changes its user data (the cloud-init):
+
+| Provider | Effect |
+| :--- | :--- |
+| Proxmox | Replaces the VM. |
+| OCI | Replaces the instance. |
+| AWS | Updates the instance in place, which can stop and start it; with `user_data_replace_on_change: true` it replaces it. |
+
+The change does not touch a node that is already registered: it stays ephemeral until it is re-registered or rebuilt.
+
+### Re-registering an existing node as non-ephemeral
+
+To keep a running node without rebuilding it:
+
+1. Connect by a path that is not the tailnet: the console, or OpenSSH on a LAN or public address. Tailscale SSH drops at logout.
+2. Write `<client secret>?ephemeral=false&preauthorized=true` to a root-only (`0600`) file.
+3. Run `tailscale logout`, then `tailscale up --auth-key=file:<path>` with the hostname, tags, routes, SSH, DNS and exit-node settings from the block.
+4. Delete the file and check that the Tailscale API shows `isEphemeral: false` for the device.
+5. The tailnet IP changes. Update anything that pins it, and re-apply the `tailscale` provider if it manages the node's routes or tags.
+6. **Leave the config at `ephemeral: true`** until the machine is rebuilt. Set `false` as part of the rebuild; otherwise the rebuilt machine joins as ephemeral again.
 
 ## Running It
 

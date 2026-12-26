@@ -135,12 +135,19 @@ provider_settings:
 
 secrets:
   tailscale:
-    auth_key: "tskey-auth-XXXX-XXXXXXXXXXXX"
+    oauth_client_id: "your-oauth-client-id"
+    oauth_client_secret: "your-oauth-client-secret"
 ```
+
+The blueprint reads the OAuth client secret (`tailscale.oauth_client_secret`) and passes it to the
+Tailscale cloud-init module; the client ID is used to remove the device on destroy. Create the
+OAuth client in the Tailscale admin console with tags that match `ts_tags`.
 
 Edit `envs/oci-k3s/k3s-cluster/infrafoundry.yml`:
 - Replace image OCIDs
 - Add your SSH public key
+- Set `ts_ephemeral`: `false` for a new cluster (permanent tailnet nodes), `true` for a cluster
+  that already exists so its startup data stays unchanged
 
 ### 3. Encrypt Settings
 
@@ -316,6 +323,8 @@ ssh ansible@<node> 'sudo iptables -L INPUT -n | grep 10250'
 ```
 
 ### Tailscale Not Connecting
+
+If a node was removed from the tailnet after an outage and `tailscale status` says `Logged out.`, it joined as an ephemeral node. See [Re-registering an existing node as non-ephemeral](../providers/tailscale.md#re-registering-an-existing-node-as-non-ephemeral).
 
 ```bash
 # Check cloud-init logs (ubuntu: the ansible user may not exist yet, since

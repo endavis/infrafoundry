@@ -23,6 +23,10 @@ Exactly one of these auth modes must be set on every ``tailscale:`` block:
   valid with ``id_token`` or ``audience``), so the OAuth client secret is
   passed as the module's ``auth_key``. Tailscale requires ``advertise_tags``
   for OAuth-generated keys. ``oauth.client_id_secret`` is optional and unused.
+  Tailscale registers a node created from the secret as ephemeral, so
+  ``ephemeral`` is required with OAuth (issue #2126): ``true`` passes the
+  secret unchanged, ``false`` appends ``?ephemeral=false&preauthorized=true``.
+  ``ephemeral`` is rejected with a static key.
 
 After ``foundry infra destroy`` deletes an instance, :func:`plan_tailnet_cleanup`
 and :func:`remove_tailnet_devices` remove its tailnet device through the
@@ -302,10 +306,45 @@ def _validate_bool(resource_name: str, field: str, value: Any, default: bool) ->
     return value
 
 
+def _validate_ephemeral(
+    resource_name: str, value: Any, mode: str, require_ephemeral: bool
+) -> bool | None:
+    """Validate ``tailscale.ephemeral``: required with OAuth, rejected with a static key."""
+    if mode != "oauth":
+        if value is not None:
+            raise TailscaleSchemaError(
+                f"Resource '{resource_name}' tailscale.ephemeral is only valid with "
+                f"auth.oauth; an auth_key_secret fixes the property when the key is created."
+            )
+        return None
+    if value is None:
+        if require_ephemeral:
+            raise TailscaleSchemaError(
+                f"Resource '{resource_name}' tailscale.ephemeral is required with auth.oauth. "
+                f"Set `true` for a machine that already exists: its startup data stays "
+                f"unchanged (also use this to destroy it). Set `false` to register a "
+                f"permanent node, for a new machine or when rebuilding one. Setting `false` "
+                f"on an existing machine changes its user data and can replace or restart it."
+            )
+        return None
+    return _validate_bool(resource_name, "ephemeral", value, True)
+
+
+def _auth_key_expr(auth_key_var: str, ephemeral: bool | None) -> str:
+    """Return the Terraform expression for the module's ``auth_key``."""
+    var = f"var.{auth_key_var}"
+    if ephemeral is not False:
+        return var
+    return (
+        f'length(split("?", {var})) > 1 ? {var} : "${{{var}}}?ephemeral=false&preauthorized=true"'
+    )
+
+
 def process_tailscale_config(
     resource: ResourceConfig,
     *,
     base64_encode: bool,
+    require_ephemeral: bool = True,
 ) -> dict[str, Any] | None:
     """Validate and normalize a resource's ``tailscale:`` config block.
 
@@ -332,6 +371,9 @@ def process_tailscale_config(
             ``base64_encode`` input. OCI wants ``True`` (user_data takes
             base64); Proxmox wants ``False`` (the cloud-init file is
             stored raw on Proxmox storage).
+        require_ephemeral: Require ``tailscale.ephemeral`` with ``auth.oauth``
+            (issue #2126). Tailnet cleanup and the ``host`` provider pass
+            ``False``.
 
     Returns:
         A ``tailscale_module_config`` dict, or ``None`` if no tailscale
@@ -401,6 +443,9 @@ def process_tailscale_config(
             f"non-empty list when auth.oauth is used (Tailscale requires tags "
             f"for OAuth-generated auth keys)."
         )
+    ephemeral = _validate_ephemeral(
+        resource.name, tailscale.get("ephemeral"), auth_info["mode"], require_ephemeral
+    )
     advertise_routes = _validate_routes(resource.name, tailscale.get("advertise_routes"))
     additional_parts = _validate_additional_parts(resource.name, tailscale.get("additional_parts"))
     cleanup_devices = _validate_cleanup_devices(resource.name, tailscale.get("cleanup_devices"))
@@ -427,6 +472,7 @@ def process_tailscale_config(
         "source": TAILSCALE_MODULE_SOURCE,
         "version": TAILSCALE_MODULE_VERSION,
         "auth_mode": auth_info["mode"],
+        "ephemeral": ephemeral,
     }
 
     # OAuth mode passes the client secret as the module's ``auth_key``.
@@ -436,6 +482,7 @@ def process_tailscale_config(
         if is_secret_uri(auth_ref)
         else sanitize_secret_ref_to_tf_var(auth_ref)
     )
+    module_config["auth_key_expr"] = _auth_key_expr(module_config["auth_key_var"], ephemeral)
 
     # Auto-populate terraform_secrets so Phase 1's bridge declares the
     # sensitive variables and injects values at apply time. Dedup while
@@ -516,7 +563,9 @@ def plan_tailnet_cleanup(
         if raw is None:
             continue
         try:
-            module_config = process_tailscale_config(copy.deepcopy(resource), base64_encode=False)
+            module_config = process_tailscale_config(
+                copy.deepcopy(resource), base64_encode=False, require_ephemeral=False
+            )
             if module_config is None or not isinstance(raw, dict):
                 continue
             auth_info = _validate_auth_block(resource.name, raw["auth"])

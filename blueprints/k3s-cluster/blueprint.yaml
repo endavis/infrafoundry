@@ -239,6 +239,10 @@ providers:
         default: ""
       - name: ts_tags
         default: []
+      - name: ts_ephemeral
+        description: "Tailnet registration of every node (required, no default). true: keeps the startup data of a machine that already exists unchanged. false: registers a permanent node, for a new cluster or a rebuild; on an existing machine it changes the user data and can replace it."
+        type: boolean
+        required: true
       - name: ts_oauth_client_id_secret
         default: "tailscale.oauth_client_id"
       - name: ts_oauth_client_secret_secret
