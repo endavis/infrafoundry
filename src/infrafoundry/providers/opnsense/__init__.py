@@ -416,6 +416,7 @@ class OPNsenseProvider(
         from .components.system_groups import GroupManager
         from .components.system_tuning import SystemTuningManager
         from .components.system_users import UserManager
+        from .components.system_watchdog import SystemWatchdogManager
         from .components.tailscale_auth import TailscaleAuthManager  # #787
         from .components.tailscale_settings import TailscaleSettingsManager  # #787
         from .components.tailscale_subnets import TailscaleSubnetManager  # #787
@@ -530,6 +531,8 @@ class OPNsenseProvider(
             "monit.alerts": MonitAlertsManager,
             "monit.tests": MonitTestsManager,
             "monit.services": MonitServicesManager,
+            # #2123: last, so the timer is armed after every other change of the run.
+            "system.watchdog": SystemWatchdogManager,
         }
 
     def get_finalization_hooks(self) -> dict[str, Callable[[str], None]]:
@@ -1051,6 +1054,7 @@ class OPNsenseProvider(
             "monit.alerts": [],
             "monit.tests": [],
             "monit.services": ["monit.tests"],
+            "system.watchdog": [],  # #2123
         }
 
     def _run_labelled(

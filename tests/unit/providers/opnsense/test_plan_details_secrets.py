@@ -510,6 +510,7 @@ def _unbound_settings_keys() -> list[str]:
 _CASES: dict[str, Builder] = {
     "system.firmware": _firmware,
     "system.tuning": _tuning,
+    "system.watchdog": _value_less(["not_listed"]),
     "system.users": _users,
     "system.groups": _groups,
     "interfaces.settings": _singleton(

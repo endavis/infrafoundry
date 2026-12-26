@@ -144,6 +144,7 @@ DOTTED_RESOURCE_SHAPES: dict[str, str] = {
     "system.firmware": "dict",
     "system.remotebackup": "dict",
     "system.tuning": "dict",
+    "system.watchdog": "dict",  # #2123
     # #805 system users and groups (list shape, natural key ``name``).
     "system.users": "list",
     "system.groups": "list",

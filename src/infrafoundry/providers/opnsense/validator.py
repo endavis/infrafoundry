@@ -72,6 +72,7 @@ from infrafoundry.providers.opnsense.validators import (
     SystemGroupValidator,
     SystemTuningValidator,
     SystemUserValidator,
+    SystemWatchdogValidator,
     TailscaleValidator,  # #787
     TrustValidator,
     UnboundAdvancedValidator,
@@ -181,6 +182,7 @@ class OPNsenseValidator:
         self.monit_validator = MonitValidator(report)  # #791
         self.system_firmware_validator = SystemFirmwareValidator(report)
         self.system_tuning_validator = SystemTuningValidator(report)
+        self.system_watchdog_validator = SystemWatchdogValidator(report)
         self.system_user_validator = SystemUserValidator(report)
         self.system_group_validator = SystemGroupValidator(report)
         self.unbound_advanced_validator = UnboundAdvancedValidator(report)
@@ -681,6 +683,9 @@ class OPNsenseValidator:
         self.system_tuning_validator.validate(
             replace(context, resources=resource_refs["system_tuning"])
         )
+        self.system_watchdog_validator.validate(
+            replace(context, resources=resource_refs["system_watchdog"])
+        )
         self.system_user_validator.validate(
             replace(context, resources=resource_refs["system_users"])
         )
@@ -770,6 +775,7 @@ class OPNsenseValidator:
         monit = [r for r in resources if r.type.startswith("monit.")]
         system_firmware = [r for r in resources if r.type == "system.firmware"]
         system_tuning = [r for r in resources if r.type == "system.tuning"]
+        system_watchdog = [r for r in resources if r.type == "system.watchdog"]
         system_users = [r for r in resources if r.type == "system.users"]
         system_groups = [r for r in resources if r.type == "system.groups"]
 
@@ -833,6 +839,7 @@ class OPNsenseValidator:
             "system_firmware": system_firmware,
             "system_tuning": system_tuning,
             "system_users": system_users,
+            "system_watchdog": system_watchdog,
             "system_groups": system_groups,
         }
 

@@ -624,6 +624,8 @@ RESOURCE_TYPE_ENDPOINTS: dict[str, tuple[Endpoint, ...]] = {
         FIRMWARE_UPDATE,
     ),
     "system.remotebackup": (GDRIVEBACKUP_GET, GDRIVEBACKUP_SET),
+    # SSH only (#2123): the files and the service are not behind an API endpoint.
+    "system.watchdog": (),
     "system.tuning": (TUNABLES_GET, TUNABLES_ADD, TUNABLES_SET, TUNABLES_RECONFIGURE),
     "interfaces.settings": (
         INTERFACES_SETTINGS_GET,

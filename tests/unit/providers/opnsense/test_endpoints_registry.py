@@ -429,3 +429,8 @@ def test_major_upgrade_endpoints_exist_in_both_series_specs(version: str) -> Non
 
     for endpoint in endpoints.MAJOR_UPGRADE_ENDPOINTS:
         assert endpoint_exists(endpoint.sample_path(), endpoint.method, version=version)
+
+
+def test_system_watchdog_registers_no_endpoints() -> None:
+    """The watchdog is files over SSH, so it calls no API endpoint (#2123)."""
+    assert endpoints.RESOURCE_TYPE_ENDPOINTS["system.watchdog"] == ()

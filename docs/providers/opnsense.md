@@ -69,18 +69,18 @@ With a `secret_backends.bitwarden` block in `settings.yaml`, `secret://bitwarden
 | `api_secret` | empty | API secret |
 | `verify_ssl` | `true` | Verify the TLS certificate |
 | `proxy` | unset | Proxy for API calls, for example a SOCKS proxy |
-| `ssh_host` | host of `api_url` | SSH host for the interface-assignments controller install and the Kea lease subnet ID check |
-| `ssh_user` | `root` | SSH user for those |
+| `ssh_host` | host of `api_url` | SSH host for the interface-assignments controller install, the Kea lease subnet ID check and the software watchdog |
+| `ssh_user` | `root` | SSH user for those (the watchdog needs `root`) |
 | `ssh_port` | `22` | SSH port for those |
-| `ssh_key` | ssh-agent or `~/.ssh/config` | Private key path for that install |
+| `ssh_key` | ssh-agent or `~/.ssh/config` | Private key path for those |
 | `ha_sync_after_apply` | `true` | Sync the config to the HA backup after an apply: `true` (only when the apply changed something), `"always"`, or `false` |
 | `ha_sync_timeout` | `300` | Seconds to wait for each HA sync call, an integer above 0 |
 
 Keep the key and secret in the environment's SOPS-encrypted `secrets.yaml` and reference them with `secret://` URIs.
 
-### SSH is needed for interface assignments and the Kea lease check
+### SSH is needed for interface assignments, the Kea lease check and the watchdog
 
-`interfaces.assignments` writes need a one-time controller install on the firewall over SSH. Only a run that has an assignment to write does this. A run with no assignment changes, and every other type, needs the API alone, plan included. Before the controller is installed, plan reads `interfacesInfo` only, so an assignment whose device is absent (for example a stopped tunnel) is not visible until the first assignment write installs it (#1499). The SSH login uses key authentication only (an ssh-agent or `~/.ssh/config`); there is no password support. If no SSH host resolves, the run stops with a message naming `ssh_host` and `api_url`.
+`interfaces.assignments` writes need a one-time controller install on the firewall over SSH. Only a run that has an assignment to write does this. A run with no assignment changes needs the API alone, plan included, and so does every other type except `system.watchdog`, which needs SSH for plan too (see [Software watchdog](#software-watchdog)). Before the controller is installed, plan reads `interfacesInfo` only, so an assignment whose device is absent (for example a stopped tunnel) is not visible until the first assignment write installs it (#1499). The SSH login uses key authentication only (an ssh-agent or `~/.ssh/config`); there is no password support. If no SSH host resolves, the run stops with a message naming `ssh_host` and `api_url`.
 
 A run with Kea DHCPv4 subnets or reservations in scope also makes one SSH connection to read and correct the subnet IDs of the DHCP leases (see [Kea DHCP lease subnet IDs](#kea-dhcp-lease-subnet-ids)). That check never stops the run: with no SSH host, no `ssh`, a failed login or a timeout it warns once and goes on. Host-key checking stays on (`StrictHostKeyChecking=accept-new`: a new host is trusted on first use, a changed key is refused).
 
@@ -282,7 +282,7 @@ These are the types the provider accepts, in the dotted form you use under `opns
 
 | Group | Types | Detail |
 |-------|-------|--------|
-| System | `system.firmware`, `system.tuning`, `system.users`, `system.groups` | [Coverage matrix](../development/opnsense-resource-coverage.md#coverage-matrix) |
+| System | `system.firmware`, `system.tuning`, `system.users`, `system.groups`, `system.watchdog` | [Coverage matrix](../development/opnsense-resource-coverage.md#coverage-matrix) |
 | Interfaces | `interfaces.settings`, `interfaces.vlans`, `interfaces.assignments`, `interfaces.virtual_ips` | [Interface settings](../development/opnsense-resource-coverage.md#interface-settings-1092) |
 | High availability | `hasync.settings` | [HA sync settings](../development/opnsense-resource-coverage.md#ha-sync-settings-1389) |
 | Syslog | `syslog.settings` | [Syslog settings](../development/opnsense-resource-coverage.md#syslog-settings-804) |
@@ -314,6 +314,53 @@ These types are accepted by the YAML loader, but `infra plan` and `infra apply` 
 | `system.remotebackup` | System > Configuration > Backups in the GUI |
 
 `firewall.log` is also accepted by the loader but is not a supported type. Do not use it.
+
+## Software watchdog
+
+`system.watchdog` restarts a firewall that has hung so that its kernel keeps running while every program that touches the disk is stuck. Such a firewall still answers ping and forwards traffic, but DHCP, DNS, SSH, the web GUI and the VPN daemons stop. OPNsense has no GUI or API setting for FreeBSD's `watchdogd`, so InfraFoundry installs it over SSH. It is opt-in: a firewall without the block is not touched. See [ADR-0061](../decisions/0061-opnsense-runs-the-freebsd-software-watchdog-installed-over-ssh.md).
+
+```yaml
+opnsense:
+  system:
+    watchdog:
+      enabled: true    # default true
+      timeout: 120     # seconds without a successful check before the reboot, default 120
+      interval: 10     # seconds between two checks, default 10
+```
+
+Unknown keys are errors. `enabled` must be a boolean, `timeout` and `interval` integers (a boolean is rejected). `timeout` must be 60 to 900, `interval` 1 to 60, and `timeout` at least 4 times `interval`. The kernel rounds the timeout up to a power of two nanoseconds, so 120 behaves as about 137 seconds and 60 as about 69 seconds.
+
+**What is installed.** Two files owned by `root:wheel`, each starting with a "Managed by InfraFoundry (system.watchdog)" line:
+
+- `/usr/local/sbin/infrafoundry-watchdog-check` (0755). It overwrites a probe file, `/var/db/infrafoundry-watchdog.probe`, in place and then runs `fsync` on it, so a stalled disk makes it hang and a failing drive makes it exit 1. A full disk, an exceeded quota and a read-only filesystem count as healthy, because a reboot does not fix them.
+- `/etc/rc.conf.d/watchdogd` (0644). It enables the service and sets `watchdogd_flags` to `--softtimeout --softtimeout-action log,printf,panic --pretimeout-action log,printf,panic -s <interval> -t <timeout> -e <check script>`. Both actions are set because FreeBSD ignores `--softtimeout-action` and runs the pre-timeout action when the soft timer expires. If the check script is missing, a guard in the file turns the service off, so a firewall does not reboot in a loop after an update removed the script.
+
+If no check succeeds within the timeout the kernel panics with `watchdog soft-timeout, WD_SOFT_PANIC set` and the firewall reboots.
+
+**SSH is required.** Plan, apply, drift and destroy of this type all use SSH as `root` (`ssh_host`, `ssh_user`, `ssh_key`; see [Provider Settings](#provider-settings-and-credentials)). There is no API fallback. If SSH is not configured, unreachable, times out, logs in as another user or returns unreadable output, the plan fails; it never reports "no changes". During a renumbering run the connect address is used.
+
+**Plan and drift.** One read-only SSH call reads the two files and the arguments of the running `watchdogd`. The plan lists `enabled`, `timeout` and `interval` with old and new values, and `check_script`, `rc_config` and `service` as words such as `missing` or `differs`, never file content. A wrong mode or owner, an edited file, a symlink, a stopped service and a service running with other flags are each a change. Extra arguments that the rc script adds, such as a pid file, are not. Installing over an existing `/etc/rc.conf.d/watchdogd` without the marker shows a warning that it will be replaced.
+
+**Apply.** It writes the check script, runs it once and requires exit 0, and only then writes the rc file, stops and starts the service and reads the state again, failing if it does not match. A check that fails stops the apply before the rc file is written or the service is touched. A firewall that is in sync is not written to and the service is not restarted. The type is applied last, so the timer is armed after the other changes of the run.
+
+**Disabling and removing.** `enabled: false`, removing the block and `infra destroy` all stop the service, confirm that no `watchdogd` is running, then delete the rc file, the check script and the probe file. Only files that carry the marker are deleted; an unmarked file is kept with a warning, and if neither file is ours a running `watchdogd` is left alone. Removing the block in a filtered or `--add-only` run deletes nothing; `enabled: false` is an update and still works there.
+
+**HA pairs.** HA sync carries `config.xml`, not these files. Declare one block per node through the `firewall:` selector (see [Several firewalls per environment](#several-firewalls-per-environment)); each `opnsense@<name>` uses its own SSH settings.
+
+**Limits.**
+
+- It does not help when the kernel itself hangs, because the timer is serviced by the kernel.
+- The panic path depends on the crash dump not blocking the reboot. In the feasibility test, with the dump device frozen too, the dump gave up after 30 seconds and the reboot went on.
+- A disk that stalls for longer than the timeout reboots a firewall that would have recovered. On an HA pair that shares storage, both nodes can reboot together.
+- Full disk: the check treats "no space left", an exceeded quota and a read-only filesystem as healthy. It overwrites the probe in place and then syncs it, so a stalled disk still makes the sync hang. Where the write itself fails for lack of space (a copy-on-write filesystem such as ZFS can do this), that failure is reported as healthy and a stall at the same time is not detected. This combination has not been tested.
+- A UFS root over an ATA disk panics by itself after about 150 seconds of a frozen disk (`UFS: root fs would be forcibly unmounted`). That is not this watchdog; the message `WD_SOFT_PANIC` identifies it.
+- Pausing a virtual machine for longer than the timeout did not fire the timer in the live test. A snapshot was not tested.
+
+**Recovery from a reboot loop.** At the console, in single-user mode, delete `/etc/rc.conf.d/watchdogd`.
+
+**Verified live (#2123)** on a test firewall VM with a UFS root (OPNsense 26.7, FreeBSD 15.1), with `timeout: 60` and `interval: 5`: an apply changed only this type and the next plan was empty; 30 minutes of normal running, a normal reboot, a full root filesystem and a 100-second pause of the VM did not fire the timer; with the disk frozen from the hypervisor the console showed `WD_SOFT_PANIC` after 59 seconds, the firewall rebooted and the watchdog was running again afterwards; `enabled: false` and removing the block each stopped the service and deleted the files, and the timer did not fire later.
+
+**Not yet verified:** whether both files survive an OPNsense update (if they are removed, the next plan shows it), a ZFS root, real NVMe hardware, and an apply of this type on an HA backup.
 
 ## Apply Order and Deletes
 
@@ -466,7 +513,7 @@ opnsense:
       synchronize_to_ip: 192.0.2.1
 ```
 
-Settings that exist once per node (`hasync.settings`, `interfaces.assignments`, interface addresses) go in a file or package with `firewall: fw-b` and, for the primary, in a default one. Resources that OPNsense carries to the backup through HA sync default to the primary. To switch HA sync off on a node, declare `reset: true` in its `hasync.settings`; removing the block does not reset it. See [HA sync settings](../development/opnsense-resource-coverage.md#ha-sync-settings-1389).
+Settings that exist once per node (`hasync.settings`, `system.watchdog`, `interfaces.assignments`, interface addresses) go in a file or package with `firewall: fw-b` and, for the primary, in a default one. Resources that OPNsense carries to the backup through HA sync default to the primary. To switch HA sync off on a node, declare `reset: true` in its `hasync.settings`; removing the block does not reset it. See [HA sync settings](../development/opnsense-resource-coverage.md#ha-sync-settings-1389).
 
 **Each firewall is its own provider.** The primary keeps the provider id `opnsense`; every other firewall is `opnsense@<name>`. So a resource name can repeat on two firewalls (`lan` on both), but twice on one firewall is still a duplicate. The managed set and deletes are per firewall, the HA sync runs once per firewall, and checks such as CARP `vhid` reuse see only that firewall's resources. Firewalls apply one after another: the primary first, then the others (the reverse on destroy). Turning a flat configuration into a `firewalls:` map keeps its state: the primary's rows stay under `opnsense`. The rows of another firewall are under `opnsense@<name>`, so `state list --provider opnsense` lists the primary only. Each firewall also gets its own generated directory (`generated/<env>/terraform/opnsense@<name>/`; the primary keeps `opnsense/`) and its own local Terraform state, and all firewalls render from the same OPNsense templates.
 

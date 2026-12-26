@@ -315,6 +315,15 @@ OPNSENSE: dict[str, list[Case]] = {
             _diff_keys(system_users.user_configs_from_resources),
         )
     ],
+    # A singleton removed with its YAML: only the row's existence is read, never its config.
+    "SystemWatchdogManager": [
+        (
+            "watchdog",
+            "system.watchdog",
+            {"enabled": True, "timeout": 120, "interval": 10},
+            lambda row: row.type,
+        )
+    ],
     "TailscaleSubnetManager": [
         (
             "ts_subnet",

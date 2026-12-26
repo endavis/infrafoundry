@@ -393,6 +393,10 @@ def singleton_changes(
 SAFE_FIELDS: dict[str, frozenset[str]] = {
     "system.firmware": frozenset({"version", "flavour", "type", "reboot"}),
     "system.tuning": frozenset({"descr"}),
+    # Words only for the files and the service, never file content (#2123).
+    "system.watchdog": frozenset(
+        {"enabled", "timeout", "interval", "check_script", "rc_config", "service"}
+    ),
     "system.users": frozenset(
         {"priv", "scope", "disabled", "expires", "shell", "language", "email"}
     ),
