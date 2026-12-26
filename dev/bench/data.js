@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798299473617,
+  "lastUpdate": 1798310487878,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -15280,6 +15280,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000005872009958396359",
             "extra": "mean: 114.76771469489118 usec\nrounds: 9078"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "222f767e527e7238762ae06da01abe4c5a6a99f2",
+          "message": "feat: set the device name of opnsense vlans (merges PR #2131, addresses #2129)\n\nAdd an optional device_name to interfaces.vlans. It is sent as vlanif on\ncreate, so both nodes of an HA pair can use the same VLAN device names and\ninterface assignments no longer depend on creation order. Without it the\npayloads and plans are unchanged.\n\nA name OPNsense would refuse (an assigned VLAN, a name already in use, a\nQinQ parent) fails the plan with a clear message; nothing is deleted or\nrecreated to change a name. Bad and duplicate names fail offline\nvalidation, and config migrate exports the live name.\n\nAddresses #2129\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1scd4eRDZprcEwGguAg\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T18:40:26Z",
+          "tree_id": "4f258da462477a935b2cbcf149283fe095b80213",
+          "url": "https://github.com/endavis/infrafoundry/commit/222f767e527e7238762ae06da01abe4c5a6a99f2"
+        },
+        "date": 1798310486365,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 74.92865278695997,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00018479193176450465",
+            "extra": "mean: 13.346029359999818 msec\nrounds: 75"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10294.124031325962,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000004608800459498783",
+            "extra": "mean: 97.14279689625931 usec\nrounds: 11019"
           }
         ]
       }
