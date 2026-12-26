@@ -217,6 +217,8 @@ A write to an existing subnet changes only the fields it sends, so what an entry
 | DHCPv4 `routers`, `dns_servers`, `ntp_servers`, `dns_search_list`, `domain_name` | Unmanaged, because auto-collect fills them and the GUI may own them (#1165). Cleared when the entry sets `auto_collect: false`. |
 | DHCPv4 `match_client_id`, `auto_collect`, `interface` | Unmanaged: the live value is kept and never compared. |
 
+Set `match_client_id` to `false` to match clients on the MAC only, or to `true` to match on the client ID too. When the entry sets it, the plan compares it with the live value (shown as `1` or `0`) and the apply sends it to OPNsense as `match-client-id` (#2132). A new subnet gets OPNsense's default, which is on. Verified live on a 26.7 test firewall: an apply changed it from `1` to `0`, Kea's configuration followed, and the next plan was empty.
+
 A new subnet is added without the empty values. The first plan after upgrading shows an update for a subnet whose live pools, lifetime or description are no longer in YAML.
 
 ### Changing the management address

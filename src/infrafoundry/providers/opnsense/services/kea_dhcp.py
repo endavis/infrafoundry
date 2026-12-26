@@ -258,6 +258,12 @@ _EMPTY_IS_VALUE_WHEN_RETURNED: Final[frozenset[str]] = frozenset({"valid_lifetim
 _CLEARED_SUBNET_FIELDS: Final[tuple[str, ...]] = ("pools", "valid_lifetime", "description")
 _CLEARED_SUBNET6_OPTIONS: Final[tuple[str, ...]] = ("dns_servers", "domain_search")
 
+# DHCPv4 subnet flags: (name in comparisons and plan output, key in the OPNsense API).
+_SUBNET4_FLAG_WIRE_KEYS: Final[tuple[tuple[str, str], ...]] = (
+    ("match_client_id", "match-client-id"),
+    ("option_data_autocollect", "option_data_autocollect"),
+)
+
 
 def subnet6_update_payload(subnet_data: dict[str, Any]) -> dict[str, Any]:
     """Return the DHCPv6 subnet payload for an update, clearing what YAML left out.
@@ -288,7 +294,7 @@ def subnet4_update_payload(subnet_data: dict[str, Any]) -> dict[str, Any]:
     ``""``. The ``option_data`` entries it left out are sent as ``""`` only when the
     payload sets ``option_data_autocollect`` to ``"0"``: with auto-collect on, or not
     managed, OPNsense fills the options (or the GUI owns them), so an empty option is
-    left to it and not touched (#2048, #1165). ``match_client_id`` and
+    left to it and not touched (#2048, #1165). ``match-client-id`` (YAML ``match_client_id``) and
     ``option_data_autocollect`` are never sent unless YAML sets them.
 
     Args:
@@ -433,10 +439,11 @@ def _extract_subnet4_fields(api_response: dict[str, Any]) -> dict[str, str]:
     # Interface may be a dict with selected keys or a plain string
     result["interface"] = _select_option_dict_value(data.get("interface", ""))
 
-    # Boolean-like fields. ``match_client_id`` and ``option_data_autocollect``
-    # are returned as ``"0"`` / ``"1"`` strings on the live API; preserve as-is.
-    for field in ("match_client_id", "option_data_autocollect"):
-        result[field] = _normalize_field_value(str(data.get(field, "") or ""))
+    # Boolean-like fields, returned as ``"0"`` / ``"1"`` strings on the live API;
+    # preserve as-is. The model names the first one ``match-client-id`` (hyphens);
+    # it is kept as ``match_client_id`` here, the YAML key and the displayed name (#2132).
+    for field, wire in _SUBNET4_FLAG_WIRE_KEYS:
+        result[field] = _normalize_field_value(str(data.get(wire, "") or ""))
 
     # Nested option_data entries — option-dicts (the list options) or plain
     # strings (domain_name). Keyed "option_data.<name>" in the result.
@@ -466,8 +473,8 @@ def _build_desired_subnet4_fields(subnet_data: dict[str, Any]) -> dict[str, str]
         result[field] = _normalize_field_value(str(subnet_data.get(field, "") or ""))
     result["interface"] = _normalize_field_value(str(subnet_data.get("interface", "") or ""))
 
-    for field in ("match_client_id", "option_data_autocollect"):
-        result[field] = _normalize_field_value(str(subnet_data.get(field, "") or ""))
+    for field, wire in _SUBNET4_FLAG_WIRE_KEYS:
+        result[field] = _normalize_field_value(str(subnet_data.get(wire, "") or ""))
 
     option_data = subnet_data.get("option_data") or {}
     for field in _SUBNET4_OPTION_DATA_FIELDS:

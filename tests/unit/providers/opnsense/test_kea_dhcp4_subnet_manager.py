@@ -1434,3 +1434,79 @@ def test_lease_subnet_reconcile_flag_is_declared() -> None:
 
     assert KeaDHCPv4SubnetManager.LEASE_SUBNET_RECONCILE is True
     assert KeaDHCPv4ReservationManager.LEASE_SUBNET_RECONCILE is True
+
+
+def _matching_subnet(**overrides: Any) -> ResourceConfig:
+    """A subnet entry that equals ``_live4()`` apart from ``overrides``."""
+    config: dict[str, Any] = {
+        "description": "lan desc",
+        "pools": ["192.0.2.10-192.0.2.99"],
+        "valid_lifetime": 7200,
+    }
+    config.update(overrides)
+    return _subnet("lan", **config)
+
+
+class TestMatchClientIdWireKey:
+    """The model field is ``match-client-id``; the YAML key stays underscored (#2132)."""
+
+    @pytest.mark.parametrize(("yaml_value", "wire"), [(True, "1"), (False, "0")])
+    def test_payload_uses_the_hyphenated_key(self, yaml_value: bool, wire: str) -> None:
+        payload = _build_subnet_payload(_subnet("lan", match_client_id=yaml_value))
+        assert payload["match-client-id"] == wire
+        assert "match_client_id" not in payload
+
+    def test_payload_without_the_key_sends_nothing(self) -> None:
+        payload = _build_subnet_payload(_subnet("lan"))
+        assert "match-client-id" not in payload
+        assert "match_client_id" not in payload
+
+    def test_live_on_and_yaml_off_updates_and_settles(self, tmp_path: Path) -> None:
+        box = _FakeBox(_live4(**{"match-client-id": "1"}))
+        resource = _matching_subnet(match_client_id=False)
+        diff = _plan_diff(tmp_path, _live4(**{"match-client-id": "1"}), resource)
+        assert _lines(diff) == ["    ~ lan", "        match_client_id: 1 -> 0"]
+        first, second = _plan_apply_plan(tmp_path, box, [resource])
+        assert len(first.updates) == 1
+        assert box.updates[0]["match-client-id"] == "0"
+        assert "match_client_id" not in box.updates[0]
+        assert box.record["match-client-id"] == "0"
+        assert second.is_empty
+
+    @pytest.mark.parametrize(("live", "yaml_value"), [("1", True), ("0", False)])
+    def test_live_equal_is_no_change(self, tmp_path: Path, live: str, yaml_value: bool) -> None:
+        box = _FakeBox(_live4(**{"match-client-id": live}))
+        first, second = _plan_apply_plan(
+            tmp_path, box, [_matching_subnet(match_client_id=yaml_value)]
+        )
+        assert first.is_empty
+        assert box.updates == []
+        assert second.is_empty
+
+    def test_key_left_out_keeps_a_live_zero(self, tmp_path: Path) -> None:
+        box = _FakeBox(_live4(**{"match-client-id": "0"}))
+        first, second = _plan_apply_plan(tmp_path, box, [_matching_subnet()])
+        assert first.is_empty
+        assert box.updates == []
+        assert second.is_empty
+
+    def test_key_left_out_is_not_sent_when_another_field_changes(self, tmp_path: Path) -> None:
+        box = _FakeBox(_live4(**{"match-client-id": "0"}))
+        resource = _matching_subnet(valid_lifetime=3600)
+        first, second = _plan_apply_plan(tmp_path, box, [resource])
+        assert len(first.updates) == 1
+        assert box.updates[0]["valid_lifetime"] == "3600"
+        assert "match-client-id" not in box.updates[0]
+        assert "match_client_id" not in box.updates[0]
+        assert box.record["match-client-id"] == "0"
+        assert second.is_empty
+
+    def test_a_new_subnet_sends_zero_for_false(self, tmp_path: Path) -> None:
+        service = _make_service_mock(existing=[])
+        resource = _subnet("lan", match_client_id=False)
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = service
+            KeaDHCPv4SubnetManager(tmp_path).apply("test-env", [resource])
+        sent = service.add_dhcpv4_subnet.call_args.args[0]
+        assert sent["match-client-id"] == "0"
+        assert "match_client_id" not in sent
