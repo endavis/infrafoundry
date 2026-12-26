@@ -812,7 +812,8 @@ def _build_subnet_payload(resource: ResourceConfig) -> dict[str, Any]:
         subnet_data["description"] = config["description"]
 
     if "match_client_id" in config:
-        subnet_data["match_client_id"] = "1" if config["match_client_id"] else "0"
+        # The OPNsense model field is hyphenated; the YAML key is not (#2132).
+        subnet_data["match-client-id"] = "1" if config["match_client_id"] else "0"
     if "auto_collect" in config:
         subnet_data["option_data_autocollect"] = "1" if config["auto_collect"] else "0"
 
