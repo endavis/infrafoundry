@@ -442,3 +442,31 @@ class TestEdgeCases:
         device_checks = [c for c in report.results if c.check_name.endswith("_device")]
         assert len(device_checks) == 3
         assert all(c.passed for c in device_checks)
+
+
+class TestDeclaredVlanDeviceName:
+    def _vlan(self, device_name: str) -> ResourceConfig:
+        return ResourceConfig(
+            name="v10",
+            type="interfaces.vlans",
+            provider="opnsense",
+            config={
+                "device": "igb1",
+                "tag": 10,
+                "description": "x",
+                "priority": 0,
+                "device_name": device_name,
+            },
+        )
+
+    def test_declared_device_name_passes_and_undeclared_fails(self) -> None:
+        for device, passes in (("vlan01.10", True), ("vlan01.11", False)):
+            report = ValidationReport()
+            InterfaceAssignmentValidator(report).validate(
+                OPNsenseValidationContext(
+                    assignments=[_resource("infra", device=device)],
+                    vlans=[self._vlan("vlan01.10")],
+                    existing_interfaces={"igb1": {}},
+                )
+            )
+            assert all(c.passed for c in report.results) is passes

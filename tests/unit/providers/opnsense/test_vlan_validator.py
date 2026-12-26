@@ -17,7 +17,10 @@ import pytest
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.validation import ValidationLevel, ValidationReport
 from infrafoundry.providers.opnsense.validators.context import OPNsenseValidationContext
-from infrafoundry.providers.opnsense.validators.vlan_validator import VLANValidator
+from infrafoundry.providers.opnsense.validators.vlan_validator import (
+    VLANDeviceNameValidator,
+    VLANValidator,
+)
 
 
 @pytest.fixture
@@ -276,3 +279,55 @@ def test_validate_lock_absent_skipped(validator: VLANValidator, report: MagicMoc
         c for c in report.add_check.call_args_list if c[1]["check_name"] == "vlan_v1_lock"
     ]
     assert lock_calls == []
+
+
+# ---------------------------------------------------------------------------
+# device_name (#2129)
+# ---------------------------------------------------------------------------
+
+
+def _name_report(*vlans: ResourceConfig, every: list[ResourceConfig] | None = None) -> Any:
+    real = ValidationReport()
+    VLANDeviceNameValidator(real).validate(
+        OPNsenseValidationContext(vlans=list(vlans), managed_vlans=every or [])
+    )
+    return real
+
+
+def _failed(real: Any) -> list[str]:
+    return [r.message for r in real.results if not r.passed]
+
+
+def test_device_name_valid_passes() -> None:
+    assert _failed(_name_report(_vlan("a", device="igb1", tag=10, device_name="vlan01.10"))) == []
+
+
+def test_device_name_absent_is_skipped() -> None:
+    assert _name_report(_vlan("a")).results == []
+
+
+@pytest.mark.parametrize("bad", ["vlan10", "", None, 5])
+def test_device_name_bad_format_fails(bad: Any) -> None:
+    failed = _failed(_name_report(_vlan("a", device="igb1", tag=10, device_name=bad)))
+    assert len(failed) == 1
+    assert "device_name" in failed[0]
+
+
+def test_device_name_format_is_skipped_for_a_bad_tag() -> None:
+    assert _failed(_name_report(_vlan("a", tag="x", device_name="vlan10"))) == []
+
+
+def test_device_name_duplicate_fails_and_names_the_other_entry() -> None:
+    a = _vlan("a", device="igb1", tag=10, device_name="vlan01.10")
+    b = _vlan("b", device="igb1", tag=11, device_name="vlan01.10")
+    failed = _failed(_name_report(a, b))
+    assert len(failed) == 2
+    assert "'b'" in failed[0]
+
+
+def test_device_name_duplicate_outside_the_filtered_scope_is_reported() -> None:
+    a = _vlan("a", device="igb1", tag=10, device_name="vlan01.10")
+    b = _vlan("b", device="igb1", tag=11, device_name="vlan01.10")
+    failed = _failed(_name_report(a, every=[a, b]))
+    assert len(failed) == 1
+    assert "'b'" in failed[0]

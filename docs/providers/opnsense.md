@@ -283,7 +283,7 @@ These are the types the provider accepts, in the dotted form you use under `opns
 | Group | Types | Detail |
 |-------|-------|--------|
 | System | `system.firmware`, `system.tuning`, `system.users`, `system.groups`, `system.watchdog` | [Coverage matrix](../development/opnsense-resource-coverage.md#coverage-matrix) |
-| Interfaces | `interfaces.settings`, `interfaces.vlans`, `interfaces.assignments`, `interfaces.virtual_ips` | [Interface settings](../development/opnsense-resource-coverage.md#interface-settings-1092) |
+| Interfaces | `interfaces.settings`, `interfaces.vlans`, `interfaces.assignments`, `interfaces.virtual_ips` | [Interface settings](../development/opnsense-resource-coverage.md#interface-settings-1092), [VLANs](../development/opnsense-resource-coverage.md#vlans-2129) |
 | High availability | `hasync.settings` | [HA sync settings](../development/opnsense-resource-coverage.md#ha-sync-settings-1389) |
 | Syslog | `syslog.settings` | [Syslog settings](../development/opnsense-resource-coverage.md#syslog-settings-804) |
 | Firewall | `firewall.aliases`, `firewall.source_nat`, `firewall.nat`, `firewall.rules`, `firewall.categories` | [Outbound NAT mode](../development/opnsense-resource-coverage.md#outbound-nat-mode-1333), [Firewall categories](../development/opnsense-resource-coverage.md#firewall-categories-1286) |

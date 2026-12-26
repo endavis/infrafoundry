@@ -5,6 +5,7 @@ from typing import Any, override
 from infrafoundry.core.protocols import SpecializedValidator
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.validation import ValidationLevel, ValidationReport
+from infrafoundry.providers.opnsense.services.vlan import device_name_error
 from infrafoundry.providers.opnsense.validators.context import OPNsenseValidationContext
 
 
@@ -133,3 +134,75 @@ class VLANValidator(SpecializedValidator[OPNsenseValidationContext]):
                 ),
                 level=ValidationLevel.ERROR,
             )
+
+
+class VLANDeviceNameValidator(SpecializedValidator[OPNsenseValidationContext]):
+    """Validates ``device_name`` of OPNsense VLANs offline (#2129).
+
+    Checks:
+        - the name is an allowed VLAN device name for its parent and tag.
+        - the name is unique among all VLANs of the firewall, including those a
+          package filter leaves out of this run.
+    """
+
+    def __init__(self, report: ValidationReport) -> None:
+        """Initialize the validator.
+
+        Args:
+            report: ValidationReport to add results to.
+        """
+        self.report = report
+
+    @override
+    def validate(self, context: OPNsenseValidationContext) -> None:
+        """Check the device names of the VLANs in scope.
+
+        Args:
+            context: Validation context carrying the VLAN resources.
+        """
+        every = context.managed_vlans or context.vlans
+        for vlan in context.vlans:
+            if "device_name" not in vlan.config:
+                continue
+            self._validate_format(vlan)
+            self._validate_unique(vlan, every)
+
+    def _validate_format(self, vlan: ResourceConfig) -> None:
+        """Check the name against the allowed forms."""
+        device = vlan.config.get("device")
+        tag = vlan.config.get("tag")
+        if not isinstance(device, str) or isinstance(tag, bool) or not isinstance(tag, int):
+            return  # the required-field checks report these
+        problem = device_name_error(vlan.config["device_name"], device, tag)
+        if problem is None:
+            return
+        self.report.add_check(
+            check_name=f"vlan_{vlan.name}_device_name",
+            passed=False,
+            message=f"VLAN '{vlan.name}' {problem}",
+            level=ValidationLevel.ERROR,
+        )
+
+    def _validate_unique(self, vlan: ResourceConfig, every: list[ResourceConfig]) -> None:
+        """Report a name another VLAN of the firewall also declares."""
+        name = vlan.config["device_name"]
+        if not isinstance(name, str) or not name:
+            return
+        others = [
+            other.name
+            for other in every
+            if other is not vlan
+            and other.name != vlan.name
+            and other.config.get("device_name") == name
+        ]
+        if not others:
+            return
+        self.report.add_check(
+            check_name=f"vlan_{vlan.name}_device_name_unique",
+            passed=False,
+            message=(
+                f"VLAN '{vlan.name}' device_name '{name}' is also used by VLAN "
+                f"'{others[0]}'; device names are unique per firewall"
+            ),
+            level=ValidationLevel.ERROR,
+        )

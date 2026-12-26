@@ -19,6 +19,7 @@ over it.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any, override
 
@@ -35,6 +36,33 @@ from .base import BaseService, raise_on_failed_write
 #   description  — free-form label
 #   priority     — 802.1p priority code point (0-7)
 VLAN_REQUIRED_FIELDS: tuple[str, ...] = ("device", "tag", "description", "priority")
+
+# Device names OPNsense accepts for a VLAN besides ``<device>_vlan<tag>``: the prefix is
+# ``vlan``, or ``qinq`` when the parent is itself a VLAN device, then a ``0`` and up to
+# ten digits or dots (``vlan01.10``).
+_AUTO_NAME_TAIL = r"0[0-9.]{1,10}"
+
+
+def device_name_error(value: Any, device: str, tag: int) -> str | None:
+    """Return why ``value`` is not an allowed VLAN device name, or ``None`` when it is.
+
+    Args:
+        value: The configured ``device_name``.
+        device: Parent device of the VLAN.
+        tag: 802.1Q tag of the VLAN.
+
+    Returns:
+        The problem text, listing the allowed forms, or ``None`` for an allowed name.
+    """
+    prefix = "qinq" if "vlan" in device else "vlan"
+    allowed = f"'{device}_vlan{tag}' or '{prefix}0' followed by 1-10 digits or dots"
+    if not isinstance(value, str) or not value:
+        return f"device_name must be a non-empty string; allowed: {allowed}"
+    if value == f"{device}_vlan{tag}":
+        return None
+    if re.fullmatch(prefix + _AUTO_NAME_TAIL, value):
+        return None
+    return f"device_name {value!r} is not allowed; allowed: {allowed}"
 
 
 # ---------------------------------------------------------------------------
@@ -61,6 +89,7 @@ class VlanConfig:
     description: str
     priority: int
     lock: bool = False
+    device_name: str | None = None
 
     @property
     def diff_key(self) -> tuple[str, int]:
@@ -74,25 +103,32 @@ class VlanConfig:
         a consistent ``{<resource_key>: {<fields>}}`` envelope across modules.
         Numeric fields are stringified — the API rejects raw integers.
         """
-        return {
-            "vlan": {
-                "if": self.device,
-                "tag": str(self.tag),
-                "descr": self.description,
-                "pcp": str(self.priority),
-            }
+        fields: dict[str, str] = {
+            "if": self.device,
+            "tag": str(self.tag),
+            "descr": self.description,
+            "pcp": str(self.priority),
         }
+        if self.device_name is not None:
+            fields["vlanif"] = self.device_name
+        return {"vlan": fields}
 
 
 @dataclass(frozen=True)
 class LiveVlan:
-    """A VLAN as currently configured on the OPNsense box."""
+    """A VLAN as currently configured on the OPNsense box.
+
+    ``device_name`` is the VLAN device name (``vlan01.10``); ``assigned`` is True when
+    an interface uses the device, which makes OPNsense refuse to rename it.
+    """
 
     uuid: str
     device: str
     tag: int
     description: str
     priority: int
+    device_name: str = ""
+    assigned: bool = False
 
     @property
     def diff_key(self) -> tuple[str, int]:
@@ -139,7 +175,66 @@ def field_deltas(have: LiveVlan, want: VlanConfig) -> list[Delta]:
     deltas: list[Delta] = []
     compare(deltas, "description", have.description, want.description)
     compare(deltas, "priority", have.priority, want.priority)
+    if want.device_name is not None:
+        compare(deltas, "device_name", have.device_name, want.device_name)
     return deltas
+
+
+def find_device_name_conflicts(diff: Diff, live: list[LiveVlan]) -> list[str]:
+    """Return messages for VLAN device names OPNsense would refuse to set.
+
+    Checks ``adds`` and ``updates`` only; locked entries never reach either.
+
+    - Renaming a VLAN that an interface is assigned to.
+    - A wanted name that another live VLAN holds, including one this run deletes
+      or renames (OPNsense keeps device names unique).
+    - Renaming the parent of another live VLAN (QinQ).
+
+    Args:
+        diff: Pending diff from ``compute_diff``.
+        live: Live VLANs the diff was computed against.
+
+    Returns:
+        Human-readable conflict messages; empty when there are none.
+    """
+    msgs: list[str] = []
+    holder_by_name: dict[str, LiveVlan] = {v.device_name: v for v in live if v.device_name}
+    free_hint = "free the name in an earlier apply"
+
+    for want in diff.adds:
+        if want.device_name is None:
+            continue
+        holder = holder_by_name.get(want.device_name)
+        if holder is not None:
+            msgs.append(
+                f"add {want.name!r}: device name '{want.device_name}' is held by the live "
+                f"VLAN {holder.device}.{holder.tag}; {free_hint}"
+            )
+
+    for have, want in diff.updates:
+        if want.device_name is None or want.device_name == have.device_name:
+            continue
+        label = f"update {want.name!r}"
+        if have.assigned:
+            msgs.append(
+                f"{label}: the VLAN device is '{have.device_name}' and the YAML wants "
+                f"'{want.device_name}', but an interface is assigned to it and OPNsense "
+                f"refuses to rename an assigned VLAN device; set device_name to "
+                f"'{have.device_name}' or unassign the interface first"
+            )
+            continue
+        holder = holder_by_name.get(want.device_name)
+        if holder is not None and holder.uuid != have.uuid:
+            msgs.append(
+                f"{label}: device name '{want.device_name}' is held by the live VLAN "
+                f"{holder.device}.{holder.tag}; {free_hint}"
+            )
+        if have.device_name and any(v.device == have.device_name for v in live):
+            msgs.append(
+                f"{label}: '{have.device_name}' is the parent of another live VLAN; "
+                f"renaming it is refused"
+            )
+    return msgs
 
 
 def compute_diff(
@@ -262,6 +357,13 @@ def vlan_configs_from_resources(resources: list[ResourceConfig]) -> list[VlanCon
         if not isinstance(lock_raw, bool):
             raise ValueError(f"VLAN '{resource.name}' lock must be a boolean (true/false)")
 
+        device_name: str | None = None
+        if "device_name" in config:
+            problem = device_name_error(config["device_name"], device, tag)
+            if problem is not None:
+                raise ValueError(f"VLAN '{resource.name}' {problem}")
+            device_name = config["device_name"]
+
         vlans.append(
             VlanConfig(
                 name=resource.name,
@@ -270,6 +372,7 @@ def vlan_configs_from_resources(resources: list[ResourceConfig]) -> list[VlanCon
                 description=description,
                 priority=priority,
                 lock=lock_raw,
+                device_name=device_name,
             )
         )
 
@@ -400,7 +503,8 @@ class VlanService(BaseService):
         updated = 0
         deleted = 0
 
-        for vlan in diff.adds:
+        # Named VLANs first, so OPNsense's own numbering cannot take a declared name.
+        for vlan in sorted(diff.adds, key=lambda v: v.device_name is None):
             self.add(vlan)
             created += 1
 
@@ -433,18 +537,17 @@ class VlanService(BaseService):
             ``interfaces.vlans`` list leaf.
         """
         live = self.search()
-        entries = [
-            {
-                "name": f"vlan-{v.device}-{v.tag}",
-                "config": {
-                    "device": v.device,
-                    "tag": v.tag,
-                    "description": v.description,
-                    "priority": v.priority,
-                },
+        entries: list[dict[str, Any]] = []
+        for v in live:
+            config: dict[str, Any] = {
+                "device": v.device,
+                "tag": v.tag,
+                "description": v.description,
+                "priority": v.priority,
             }
-            for v in live
-        ]
+            if v.device_name:
+                config["device_name"] = v.device_name
+            entries.append({"name": f"vlan-{v.device}-{v.tag}", "config": config})
         return emit_nested_list_yaml("interfaces.vlans", entries)
 
 
@@ -470,10 +573,16 @@ def _row_to_live_vlan(row: dict[str, Any]) -> LiveVlan:
     except (TypeError, ValueError):
         priority = 0
     description = str(row.get("descr", ""))
+    # The search result appends the interface description to an assigned device
+    # (``vlan01.10 [STAFF]``); strip it, and remember that the device is assigned.
+    raw_name = str(row.get("vlanif", ""))
+    device_name, separator, _ = raw_name.partition(" [")
     return LiveVlan(
         uuid=uuid,
         device=device,
         tag=tag,
         description=description,
         priority=priority,
+        device_name=device_name,
+        assigned=bool(separator),
     )

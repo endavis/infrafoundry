@@ -419,6 +419,34 @@ class TestValidateReferences:
         ]
         assert bool(failed) is expect_error
 
+    def test_offline_checks_vlan_device_names_without_credentials(self, report: MagicMock) -> None:
+        """A bad and a duplicate ``device_name`` fail ``validate_offline`` with no API call."""
+        real_report = ValidationReport()
+        offline = OPNsenseValidator(make_env_config(), real_report)
+        offline.api_validator.fetch_json = MagicMock()  # type: ignore[method-assign]
+
+        def vlan(name: str, tag: int, device_name: str) -> ResourceConfig:
+            return ResourceConfig(
+                name=name,
+                type="interfaces.vlans",
+                provider="opnsense",
+                config={
+                    "device": "igb1",
+                    "tag": tag,
+                    "description": name,
+                    "priority": 0,
+                    "device_name": device_name,
+                },
+            )
+
+        offline.validate_offline(
+            [vlan("a", 10, "vlan01.10"), vlan("b", 11, "vlan01.10"), vlan("c", 12, "vlan12")]
+        )
+
+        failed = {r.check_name for r in real_report.results if not r.passed}
+        assert {"vlan_c_device_name", "vlan_a_device_name_unique"} <= failed
+        offline.api_validator.fetch_json.assert_not_called()
+
     def test_offline_runs_topology_without_credentials(self, report: MagicMock) -> None:
         """``validate_offline`` runs the topology validator with no API access (#1391)."""
         offline = OPNsenseValidator(make_env_config(), report)

@@ -95,7 +95,10 @@ from infrafoundry.providers.opnsense.validators.virtual_ip_topology_validator im
     VirtualIPTopologyValidator,  # #1391
 )
 from infrafoundry.providers.opnsense.validators.virtual_ip_validator import VirtualIPValidator
-from infrafoundry.providers.opnsense.validators.vlan_validator import VLANValidator
+from infrafoundry.providers.opnsense.validators.vlan_validator import (
+    VLANDeviceNameValidator,
+    VLANValidator,
+)
 
 __all__ = [
     "AcmeClientValidator",
@@ -136,6 +139,7 @@ __all__ = [
     "UnboundHostOverrideValidator",
     "UnboundSettingsValidator",
     "UnboundValidator",
+    "VLANDeviceNameValidator",
     "VLANValidator",
     "VirtualIPTopologyValidator",  # #1391
     "VirtualIPValidator",

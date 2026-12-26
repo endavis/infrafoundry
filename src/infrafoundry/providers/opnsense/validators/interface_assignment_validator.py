@@ -7,9 +7,9 @@ operator hits the (no-op) apply path.
 
 Schema fields validated:
 
-- ``device``: must resolve to a physical NIC, a managed VLAN by name, or
-  a VLAN child notation ``<nic>_vlan<tag>`` (split on ``_vlan``; both
-  parts validated separately).
+- ``device``: must resolve to a physical NIC, a managed VLAN by name, the
+  ``device_name`` of a managed VLAN, or a VLAN child notation
+  ``<nic>_vlan<tag>`` (split on ``_vlan``; both parts validated separately).
 - ``description``: string if present.
 - ``enabled``: bool if present.
 - ``lock``: bool if present.
@@ -54,6 +54,11 @@ class InterfaceAssignmentValidator(SpecializedValidator[OPNsenseValidationContex
         assignments = context.assignments
         vlan_names = context.vlan_names
         existing_interfaces = context.existing_interfaces
+        vlan_names = vlan_names | {
+            name
+            for vlan in context.managed_vlans or context.vlans
+            if isinstance(name := vlan.config.get("device_name"), str) and name
+        }
         for assignment in assignments:
             self._validate_one(assignment, vlan_names, existing_interfaces)
 
@@ -112,7 +117,8 @@ class InterfaceAssignmentValidator(SpecializedValidator[OPNsenseValidationContex
             passed=False,
             message=(
                 f"interface_assignment '{assignment.name}' references unknown device '{device}'; "
-                f"expected a physical NIC, a managed VLAN name, or '<nic>_vlan<tag>' notation"
+                f"expected a physical NIC, a managed VLAN name or device_name, "
+                f"or '<nic>_vlan<tag>' notation"
             ),
             level=ValidationLevel.ERROR,
         )

@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.types import ResourceOutcome
 from infrafoundry.providers.opnsense.components.vlan import VlanManager
@@ -265,3 +267,38 @@ class TestVlanManagerListAndMigrate:
             result = manager.migrate("test-env")
         assert result == "resources: []\n"
         service_mock.export_to_yaml.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# device_name conflicts (#2129)
+# ---------------------------------------------------------------------------
+
+
+def _assigned_rename() -> tuple[list[LiveVlan], Diff]:
+    live = [
+        LiveVlan(
+            uuid="u1",
+            device="igb1",
+            tag=10,
+            description="test",
+            priority=0,
+            device_name="vlan01.10",
+            assigned=True,
+        )
+    ]
+    want = VlanConfig("v1", "igb1", 10, "test", 0, device_name="vlan01.99")
+    return live, Diff(updates=[(live[0], want)])
+
+
+class TestVlanManagerDeviceNameConflicts:
+    @pytest.mark.parametrize("method", ["plan", "apply"])
+    def test_raises_with_both_names_and_writes_nothing(self, tmp_path: Path, method: str) -> None:
+        live, diff = _assigned_rename()
+        service_mock = _make_service_mock(live=live, diff=diff)
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = service_mock
+            with pytest.raises(RuntimeError) as excinfo:
+                getattr(VlanManager(tmp_path), method)("test-env", [_resource("v1", "igb1", 10)])
+        assert "vlan01.10" in str(excinfo.value)
+        assert "vlan01.99" in str(excinfo.value)
+        service_mock.apply_diff.assert_not_called()

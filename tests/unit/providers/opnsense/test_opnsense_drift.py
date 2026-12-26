@@ -716,3 +716,50 @@ def test_remediation_fails_a_type_the_box_cannot_serve_instead_of_waiting(
     assert plan["success"] is False
     assert "interfaces.vlans" in plan["error"]
     assert spies.calls == []
+
+
+def _assigned_vlan_rows() -> dict[str, list[dict[str, Any]]]:
+    row = {
+        "uuid": "u-1",
+        "tag": "10",
+        "if": "igc0",
+        "pcp": "0",
+        "descr": "v10",
+        "vlanif": "vlan01.10 [STAFF]",
+    }
+    return {"interfaces/vlan_settings/searchItem": [row]}
+
+
+def test_assigned_vlan_with_another_device_name_fails_the_check_and_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The plan fails with a clear message instead of reporting a change (#2129)."""
+    fw = FakeFirewall(_assigned_vlan_rows())
+    _install(monkeypatch, {"opnsense": fw})
+    runner = OPNsenseDirectRunner()
+    vlan = _vlan()
+    vlan.config["device_name"] = "vlan01.99"
+
+    plan = _plan(runner, _provider(tmp_path), [vlan])
+    info = runner.parse_plan_for_drift(plan)
+
+    assert plan["success"] is False
+    assert "vlan01.10" in str(plan) and "vlan01.99" in str(plan)
+    assert info["has_changes"] is False
+    assert fw.writes == []
+
+
+def test_unassigned_vlan_with_another_device_name_is_one_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rows = _assigned_vlan_rows()
+    rows["interfaces/vlan_settings/searchItem"][0]["vlanif"] = "vlan03"
+    fw = FakeFirewall(rows)
+    _install(monkeypatch, {"opnsense": fw})
+    runner = OPNsenseDirectRunner()
+    vlan = _vlan()
+    vlan.config["device_name"] = "vlan01.10"
+
+    info = runner.parse_plan_for_drift(_plan(runner, _provider(tmp_path), [vlan]))
+
+    assert (info["to_add"], info["to_change"], info["to_destroy"]) == (0, 1, 0)

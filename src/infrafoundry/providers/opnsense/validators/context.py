@@ -42,6 +42,7 @@ class OPNsenseValidationContext(ValidationContext):
         aliases: ``alias`` resources.
         firewall_rules: ``firewall_rule`` resources.
         vlans: ``vlan`` resources.
+        managed_vlans: Every ``vlan`` resource of the firewall, before any package filter.
         assignments: ``interface_assignment`` resources.
         nat_rules: ``nat_rule`` resources.
         gateways: ``gateway`` resources.
@@ -83,6 +84,7 @@ class OPNsenseValidationContext(ValidationContext):
     aliases: list[ResourceConfig] = field(default_factory=list)
     firewall_rules: list[ResourceConfig] = field(default_factory=list)
     vlans: list[ResourceConfig] = field(default_factory=list)
+    managed_vlans: list[ResourceConfig] = field(default_factory=list)
     assignments: list[ResourceConfig] = field(default_factory=list)
     nat_rules: list[ResourceConfig] = field(default_factory=list)
     gateways: list[ResourceConfig] = field(default_factory=list)
