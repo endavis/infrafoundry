@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798196195897,
+  "lastUpdate": 1798281142347,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -15204,6 +15204,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.0000065352216717129325",
             "extra": "mean: 83.22907262527225 usec\nrounds: 13191"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8efeea5cbcf96ebbb15290fe4ae9dd937398028d",
+          "message": "feat: restart a hung opnsense firewall with the freebsd software watchdog (merges PR #2125, addresses #2123)\n\nAdd the opt-in system.watchdog singleton. It installs a check script that\nwrites and syncs a file, and runs FreeBSD's watchdogd with the kernel soft\ntimer, so a firewall whose disk hangs panics and reboots.\n\nBoth timer actions are set, because FreeBSD ignores --softtimeout-action.\nThe files are written over SSH, as OPNsense has no API for them, and are\nremoved when the resource is disabled or leaves the YAML.\n\nAddresses #2123\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1scd4eRDZprcEwGguAg\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T10:31:24Z",
+          "tree_id": "acc6319ee23e6c25009005332af38ea6089e7ede",
+          "url": "https://github.com/endavis/infrafoundry/commit/8efeea5cbcf96ebbb15290fe4ae9dd937398028d"
+        },
+        "date": 1798281140887,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 62.0994494333801,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0005405277983212149",
+            "extra": "mean: 16.103202349205908 msec\nrounds: 63"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 9962.567642625298,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000006534933031798987",
+            "extra": "mean: 100.37573001978474 usec\nrounds: 10623"
           }
         ]
       }
