@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798281142347,
+  "lastUpdate": 1798299473617,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -15242,6 +15242,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000006534933031798987",
             "extra": "mean: 100.37573001978474 usec\nrounds: 10623"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8951ffc9824fced1d75d42d5495dca5c2814c6cc",
+          "message": "fix: register cloud-init tailscale nodes as non-ephemeral in oauth mode (merges PR #2127, addresses #2126)\n\nAn instance that joined the tailnet with an OAuth client secret was registered\nas ephemeral, because that is Tailscale's default for such a key. Tailscale then\ndeleted it 30 to 60 minutes into an outage, and it needed a new login.\n\n`tailscale.ephemeral` is now required with auth.oauth on aws, oci and proxmox.\n`false` appends `?ephemeral=false&preauthorized=true` to the key. `true` renders\nthe same output as before, because changing the key of an existing machine\nchanges its user data and can replace or restart it.\n\nBREAKING CHANGE: a tailscale block with auth.oauth on aws, oci and proxmox\nmust set `ephemeral`. Set `true` on existing machines to keep their user data\nunchanged and `false` on new ones. k3s-cluster on OCI needs `ts_ephemeral`.\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1scd4eRDZprcEwGguAg\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T15:36:36Z",
+          "tree_id": "0c2655012b723e102b4d13728f2f5745ca004d3b",
+          "url": "https://github.com/endavis/infrafoundry/commit/8951ffc9824fced1d75d42d5495dca5c2814c6cc"
+        },
+        "date": 1798299472713,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 55.54389387258202,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00015046011705578777",
+            "extra": "mean: 18.003779178571907 msec\nrounds: 56"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 8713.251829214252,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000005872009958396359",
+            "extra": "mean: 114.76771469489118 usec\nrounds: 9078"
           }
         ]
       }
