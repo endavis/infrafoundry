@@ -82,6 +82,7 @@ from infrafoundry.providers.opnsense.validators import (
     UnboundValidator,
     VirtualIPTopologyValidator,  # #1391
     VirtualIPValidator,
+    VLANDeviceNameValidator,
     VLANValidator,
     build_xref_index,
 )
@@ -158,6 +159,7 @@ class OPNsenseValidator:
         # Initialize specialized validators
         self.firewall_rule_validator = FirewallRuleValidator(report)
         self.vlan_validator = VLANValidator(report)
+        self.vlan_device_name_validator = VLANDeviceNameValidator(report)
         self.unbound_validator = UnboundValidator(report)
         self.resource_name_validator = ResourceNameValidator(report)
         self.interface_assignment_validator = InterfaceAssignmentValidator(report)
@@ -578,6 +580,7 @@ class OPNsenseValidator:
             existing_hasync_sync_items=existing_hasync_sync_items or set(),
             existing_net_keywords=existing_net_keywords or set(),
             managed_gateways=reference_refs["gateways"],
+            managed_vlans=reference_refs["vlans"],
             index=xref_index,
         )
 
@@ -635,6 +638,7 @@ class OPNsenseValidator:
         self, context: OPNsenseValidationContext, resource_refs: dict[str, Any]
     ) -> None:
         """Run the validators that need no live state; also used on ``infra plan``."""
+        self.vlan_device_name_validator.validate(context)
         self.unbound_validator.validate(
             replace(context, resources=resource_refs["unbound_host_overrides"])
         )

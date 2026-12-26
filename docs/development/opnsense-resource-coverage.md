@@ -21,7 +21,7 @@ Source of truth for "supported": `OPNsenseProvider.get_resource_types()` in `src
 
 | Section in `config.xml` | InfraFoundry resource type | Status |
 | --- | --- | --- |
-| `<vlans>` | `vlans` | Supported (direct-API via `OPNsenseDirectRunner`; ADR-0014, #709) |
+| `<vlans>` | `vlans` | Supported (direct-API via `OPNsenseDirectRunner`; ADR-0014, #709). Optional `device_name` sets the VLAN device name; see [VLANs](#vlans-2129). |
 | `<OPNsense>/Firewall/Alias` | `aliases` | Supported (direct-API; #775; config-migrate extractor added in #747). Identity is the natural-key alias `name` (OPNsense-enforced unique server-side); the operator-facing top-level YAML `name` and `config.name` agree on extraction (the migrate output writes both identically) and operators may rename the top-level name freely after import — the diff engine uses `config.name` as the wire identity. YAML schema covers the base fields (`name`, `type`, `description`, `content`, `enabled`) plus type-specific `proto` (geoip), `updatefreq` (urltable / urltable_ports — preserved as a string to retain decimal precision), `categories`, `counters`, and `interface` (dynipv6host); these optional fields are emitted only when the live record carries a non-default value, so existing operator YAML round-trips unchanged. The legacy terraform write path (`browningluke/opnsense_firewall_alias` + `aliases.tf.j2`) was retired in #775 — no `kind: legacy` shim. System-internal aliases (`type: internal` per-interface auto-generated entries like `__lan_network`, and `type: external` system-managed tables like `bogons` / `sshlockout`) are silently filtered from extractor output and from the diff engine's view of live state — OPNsense regenerates them server-side and they're not operator-writable via the alias controller; including them in either place would produce spurious deletes and break idempotency. |
 | `<filter>/rule` (MVC `firewall/filter/*`) | `firewall_rules` | Supported (direct-API; #742). Identity is encoded as a **suffix** in the rule description — `<operator description> [infrafoundry:<name>]`, where the rule name must match `[a-z0-9-]+` (offline validation refuses any other name, #2044) — and every managed rule also carries the OPNsense `infrafoundry` category UUID in its multi-valued `categories` list as a fleet-wide marker (the MVC multi-value field empirically coexists with operator-set categories without collision; the marker is **appended** to the operator list, not overwriting it). Live rules without the suffix tag are unmanaged and ignored by the diff (do not edit a managed rule's description in the GUI — that breaks identity parsing). `categories` are compared without the marker and regardless of order; a rule that declares none is compared with none, so a category set by hand is reported (#2043). A rule cloned in the web interface keeps the tag: the plan compares one copy, warns naming the other copies by UUID and sequence, and deletes nothing. Targets the **MVC stateful filter controller**, not the legacy `<filter>` block; OPNsense 26.x ships both systems and they do not auto-cross-populate. Migrating an existing legacy ruleset to MVC is either the GUI migration page (no REST surface) or `foundry config migrate --component firewall.rules --include-legacy`, a read-only export of the legacy rules to YAML (#1497, [guide](../guides/legacy-firewall-rule-migration.md)). The terraform path (`firewall_rules.tf.j2` + `browningluke/opnsense_firewall_rule`) was retired in the same PR — no `kind: legacy` shim. Field coverage spans the full MVC `getRule` template (~50 fields) per [ADR-0015 §"Field coverage"](../decisions/0015-opnsense-firewall-rules-direct-api-via-mvc-controller.md#field-coverage); `sched`, `shaper1`, `shaper2` punted to follow-up issues. |
 | `<OPNsense>/Kea` (DHCPv4 subnets) | `kea_subnet` | Supported (direct-API; #777). Identity is the natural-key `subnet` CIDR (operator YAML `subnet:` field; e.g., `198.51.100.0/24`). Wire envelope key is `subnet4` (parallel to DHCPv6's `subnet6`). DHCP options are nested under `option_data` (`routers`, `domain_name_servers`, `ntp_servers`, `domain_search`, `domain_name`); only `option_data_autocollect` is flat. An option not set in YAML is left to OPNsense and not diffed (#1165). `interface` is sent on write, but OPNsense 26.1 does not return it from `getSubnet`, so it is not drift-compared when the box returns none (#1253); Kea's listening interfaces are the global setting. DHCPv6 subnets (`kea_dhcp6_subnet`) get the same comparison rule, but the DHCPv6 behavior on 26.1 is unconfirmed. Honors `--add-only` (a behavioral gain over the legacy terraform path). The legacy terraform write path (`browningluke/opnsense_kea_subnet` + `kea_subnet.tf.j2`) was retired in #777 — no `kind: legacy` shim. |
@@ -845,6 +845,57 @@ opnsense:
         hideidentity: true
         prefetch: true
 ```
+
+## VLANs (#2129)
+
+`opnsense.interfaces.vlans` creates VLANs by identity `(device, tag)`. By default OPNsense numbers the VLAN devices itself (`vlan01`, `vlan02`, ...), so on an HA pair the same VLAN can get a different device name on each node, and an `interfaces.assignments` entry has to guess the number. `device_name` fixes the name.
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `device` | yes | Parent device, for example `igb1` |
+| `tag` | yes | 802.1Q tag, 1-4094 |
+| `description` | yes | Free-form label |
+| `priority` | yes | 802.1p priority, 0-7 |
+| `device_name` | no | Name of the VLAN device, sent as `vlanif` on create |
+| `lock` | no | Observe the VLAN, never change it |
+
+```yaml
+opnsense:
+  interfaces:
+    vlans:
+      - name: vlan-igb1-10
+        config:
+          device: igb1
+          tag: 10
+          description: STAFF
+          priority: 0
+          device_name: vlan01.10
+    assignments:
+      - name: infra
+        config:
+          device: vlan01.10
+          description: STAFF
+```
+
+The VLAN and its assignment are created in one apply: VLANs run before assignments.
+
+**Allowed names.** Exactly `<device>_vlan<tag>` (`igb1_vlan10`), or `vlan0` followed by 1 to 10 digits or dots (`vlan01.10`). When the parent device is itself a VLAN device (its name contains `vlan`), the prefix is `qinq` instead. Names must be unique per firewall; two firewalls of an HA pair may share a name. A bad or duplicate name fails offline validation, on `infra plan` too.
+
+**Not set.** Payloads, diffs and plans are unchanged, and OPNsense keeps choosing the name.
+
+**Rename rules.** Nothing is ever deleted or recreated to change a name.
+
+- An unassigned VLAN with another name is an ordinary update showing `device_name: old -> new`.
+- An assigned VLAN cannot be renamed by OPNsense. The plan fails, naming the live and the wanted name. Set `device_name` to the live name, or unassign the interface first.
+- A name held by another live VLAN, including one this run deletes or renames, is refused, because device names are unique. Free the name in an earlier apply.
+- Renaming a VLAN that is the parent of another live VLAN (QinQ) is refused.
+- Named VLANs are created before unnamed ones, so OPNsense's numbering cannot take a declared name.
+
+**Drift.** While a rename of an assigned VLAN is refused, `infra drift detect` reports a failed check with that message for the firewall until the YAML is corrected. Remediation could not fix it either.
+
+**Export.** `config migrate` writes `device_name` whenever the live VLAN has one, including names OPNsense generated, so a second HA node gets the same names. The search result appends the interface description to an assigned device (`vlan01.10 [STAFF]`); that suffix is stripped before comparing and exporting.
+
+**Verified live** on a 26.7 test firewall: one apply created a VLAN with `device_name` set and assigned it to a new interface; the next plan was empty; changing `device_name` while the VLAN was assigned failed the plan with the message above; removing both entries deleted the assignment, then the VLAN. The opt-in test `tests/integration/opnsense/test_vlan_live.py::test_device_name_round_trip_plan_zero` covers an unassigned VLAN.
 
 ## Interface settings (#1092)
 

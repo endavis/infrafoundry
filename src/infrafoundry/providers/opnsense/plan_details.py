@@ -414,7 +414,7 @@ SAFE_FIELDS: dict[str, frozenset[str]] = {
         }
     ),
     "syslog.settings": frozenset({"enabled", "log_local", "max_preserve", "max_file_size"}),
-    "interfaces.vlans": frozenset({"description", "priority"}),
+    "interfaces.vlans": frozenset({"description", "priority", "device_name"}),
     "interfaces.assignments": frozenset(
         {
             "device",

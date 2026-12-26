@@ -202,8 +202,17 @@ def _category(name: str, hidden: str, new: str) -> Any:
 
 
 def _vlan(name: str, hidden: str, new: str) -> Any:
-    want = vlan.VlanConfig(name=name, device="igb0", tag=10, description="new", priority=1)
-    have = vlan.LiveVlan(uuid="u", device="igb0", tag=10, description="old", priority=0)
+    want = vlan.VlanConfig(
+        name=name,
+        device="igb0",
+        tag=10,
+        description="new",
+        priority=1,
+        device_name="vlan01.10",
+    )
+    have = vlan.LiveVlan(
+        uuid="u", device="igb0", tag=10, description="old", priority=0, device_name="vlan01.20"
+    )
     return vlan.Diff(adds=[want], updates=[(have, want)], deletes=[have])
 
 

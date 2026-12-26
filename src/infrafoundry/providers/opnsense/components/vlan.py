@@ -17,10 +17,18 @@ from ..services.vlan import (
     Diff,
     LiveVlan,
     VlanService,
+    find_device_name_conflicts,
     vlan_configs_from_resources,
 )
 from ._managed import managed_keys as derive_managed_keys
 from .base import BaseComponentManager
+
+
+def _raise_on_conflicts(diff: Diff, live: list[LiveVlan]) -> None:
+    """Raise when the diff sets a device name OPNsense would refuse (#2129)."""
+    conflicts = find_device_name_conflicts(diff, live)
+    if conflicts:
+        raise RuntimeError("interfaces.vlans: " + "; ".join(conflicts))
 
 
 class VlanManager(BaseComponentManager):
@@ -64,7 +72,7 @@ class VlanManager(BaseComponentManager):
         service = VlanService.from_environment(env_name, provider_name, self.config_dir)
         desired = vlan_configs_from_resources(resources)
         live = service.search()
-        return service.compute_diff(
+        diff = service.compute_diff(
             desired,
             live,
             add_only=add_only,
@@ -72,6 +80,8 @@ class VlanManager(BaseComponentManager):
                 managed_resources, vlan_configs_from_resources, type_name="interfaces.vlans"
             ),
         )
+        _raise_on_conflicts(diff, live)
+        return diff
 
     def apply(
         self,
@@ -117,6 +127,7 @@ class VlanManager(BaseComponentManager):
                 unresolved=unresolved_managed,
             ),
         )
+        _raise_on_conflicts(diff, live)
 
         outcomes: list[ResourceOutcome] = []
         for vlan in diff.adds:

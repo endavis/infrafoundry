@@ -119,6 +119,28 @@ def test_round_trip_apply_then_plan_zero(service: VlanService) -> None:
     assert diff_after.updates == []
 
 
+def test_device_name_round_trip_plan_zero(service: VlanService) -> None:
+    """A VLAN created with ``device_name`` reads back with it and the next plan is empty (#2129)."""
+    desired = [
+        VlanConfig(
+            name="test-device-name",
+            device=_pick_test_device(service),
+            tag=4089,
+            description="integration test VLAN",
+            priority=0,
+            device_name="vlan04090",
+        )
+    ]
+
+    diff = compute_diff(desired, service.search(), add_only=True)
+    assert len(diff.adds) == 1
+    service.apply_diff(diff)
+
+    diff_after = compute_diff(desired, service.search(), add_only=True)
+    assert diff_after.adds == []
+    assert diff_after.updates == []
+
+
 def test_lock_preserves_resource_across_destroy(service: VlanService) -> None:
     """A locked entry is reported but never deleted.
 
