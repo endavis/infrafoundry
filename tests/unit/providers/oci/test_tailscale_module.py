@@ -199,6 +199,7 @@ class TestOCITailscaleOAuth:
         return _instance(
             "ts-control",
             tailscale={
+                "ephemeral": True,
                 "advertise_tags": ["tag:example"],
                 "auth": {
                     "oauth": {
@@ -239,6 +240,7 @@ class TestOCITailscaleOAuth:
             "ts-control",
             tailscale={
                 "advertise_tags": ["tag:example"],
+                "ephemeral": True,
                 "auth": {"oauth": {"client_secret_secret": "tailscale.oauth_client_secret"}},
             },
         )

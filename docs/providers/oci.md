@@ -226,6 +226,7 @@ instance:
 | `ansible_roles` | No | Ansible roles for post-provisioning |
 | `ansible_vars` | No | Extra variables for Ansible inventory |
 | `ssh_user` | No | SSH user for Ansible (default: `ubuntu`) |
+| `tailscale` | No | Tailscale cloud-init block. With `auth.oauth`, `ephemeral` is required: `true` for an existing instance, `false` for a new one. See [Migrating existing instances](tailscale.md#migrating-existing-instances). |
 
 ## Object Storage and scoped access
 

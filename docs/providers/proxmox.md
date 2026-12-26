@@ -279,6 +279,8 @@ Rules:
 
 ### Cloud-init user-data
 
+A `tailscale:` block with `auth.oauth` must set `ephemeral`: `true` for an existing VM, whose user-data then stays unchanged, and `false` for a new one. Changing an existing VM to `false` changes its user-data and replaces it. See [Migrating existing instances](tailscale.md#migrating-existing-instances).
+
 A VM's user-data comes from the `cloud_init_snippets` listed on it (files under
 `envs/<env>/files/cloud-init-snippets/`, merged in order, with `cloud_init_vars` substituted).
 `cloud_init_extra` is an inline cloud-config mapping that is deep-merged after the snippets, with

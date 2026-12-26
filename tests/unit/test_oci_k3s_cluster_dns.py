@@ -68,6 +68,7 @@ def _write_package(tmp_path: Path, extra_vars: str = "") -> tuple[Path, PackageL
               image: "ocid1.image.oc1.iad.aaaaaaaa"
               ssh_public_key: "ssh-rsa AAAA"
               tailnet: "example.net"
+              ts_ephemeral: true
               workers:
                 - name: w0
                   ocpus: 1

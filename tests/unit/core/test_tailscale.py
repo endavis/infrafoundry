@@ -84,7 +84,7 @@ def _oauth_resource(
             "client_secret_secret": "tailscale.oauth_client_secret",
         }
     )
-    tailscale: dict[str, Any] = {"auth": {"oauth": oauth_block}}
+    tailscale: dict[str, Any] = {"auth": {"oauth": oauth_block}, "ephemeral": True}
     if tags is not None:
         tailscale["advertise_tags"] = list(tags) if isinstance(tags, tuple) else tags
     return ResourceConfig(

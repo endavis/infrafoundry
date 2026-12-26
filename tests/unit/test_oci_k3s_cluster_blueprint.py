@@ -264,6 +264,7 @@ def test_oci_k3s_cluster_blueprint_supports_multiple_worker_counts(tmp_path: Pat
               image: "ocid1.image.oc1.iad.aaaaaaaa"
               ssh_public_key: "ssh-rsa AAAA-a"
               tailnet: "a.ts.net"
+              ts_ephemeral: true
               workers:
                 - name: k3s-a-worker-0
                   ocpus: 1
@@ -284,6 +285,7 @@ def test_oci_k3s_cluster_blueprint_supports_multiple_worker_counts(tmp_path: Pat
               image: "ocid1.image.oc1.iad.bbbbbbbb"
               ssh_public_key: "ssh-rsa AAAA-b"
               tailnet: "b.ts.net"
+              ts_ephemeral: true
               vcn_name: k3s-b-vcn
               control_subnet_name: k3s-b-control-subnet
               worker_subnet_name: k3s-b-worker-subnet
@@ -364,6 +366,7 @@ def test_oci_k3s_cluster_blueprint_with_zero_workers(tmp_path: Path) -> None:
               image: "ocid1.image.oc1.iad.ssssssss"
               ssh_public_key: "ssh-rsa AAAA-solo"
               tailnet: "solo.ts.net"
+              ts_ephemeral: true
               workers: []
             """
         )
@@ -404,6 +407,7 @@ def _verify_cluster_env(tmp_path: Path, extra_vars: str = "") -> dict[str, str]:
               ssh_public_key: "ssh-rsa AAAA-ts"
               tailnet: "example.ts.net"
               ts_tags: ["tag:example"]
+              ts_ephemeral: true
             """
         )
         + extra_vars
@@ -445,6 +449,7 @@ def test_k3s_kubeconfig_fetch_handler_env_renders(tmp_path: Path) -> None:
               ssh_public_key: "ssh-rsa AAAA-ts"
               tailnet: "example.ts.net"
               ts_tags: ["tag:example"]
+              ts_ephemeral: true
               kubeconfig_refresh: true
             """
         )
@@ -628,6 +633,7 @@ def test_oci_k3s_cluster_blueprint_overrides_tailscale_secret_keys(tmp_path: Pat
               ssh_public_key: "ssh-rsa AAAA-ts"
               tailnet: "example.ts.net"
               ts_tags: ["tag:example"]
+              ts_ephemeral: true
               ts_oauth_client_id_secret: "tailscale.custom_id"
               ts_oauth_client_secret_secret: "tailscale.custom_secret"
             """
@@ -662,6 +668,7 @@ def _load_ts_cleanup(tmp_path: Path, extra: str) -> list[Any]:
               ssh_public_key: "ssh-rsa AAAA-cd"
               tailnet: "example.ts.net"
               ts_tags: ["tag:example"]
+              ts_ephemeral: true
             """
         )
         + extra

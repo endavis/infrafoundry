@@ -41,6 +41,11 @@ variables:
   # --- Optional: Tailscale ACL tags applied to every node ---
   ts_tags: ["tag:k3s"]
 
+  # --- Required: how the nodes register on the tailnet ---
+  # false registers permanent (non-ephemeral) nodes: right for a new deployment.
+  # Use true for machines that already exist, so their startup data stays unchanged.
+  ts_ephemeral: false
+
   # --- Required: Tailscale OAuth credentials in env secrets.yaml ---
   # secrets.tailscale.oauth_client_id and secrets.tailscale.oauth_client_secret
   # must exist in envs/oci-k3s/secrets.yaml (sops-encrypted). The framework's

@@ -307,7 +307,7 @@ def test_handler_env_for_an_override_package(tmp_path: Path) -> None:
         "name: k3s\ndescription: bootstrap test\nblueprint: k3s-cluster\nprovider: oci\n"
         "variables:\n  cluster_name: k3s\n  control_name: ctl\n"
         '  image: "ocid1.image.oc1.iad.aaaaaaaa"\n'
-        f'  ssh_public_key: "{KEY}"\n  tailnet: "example.net"\n'
+        f'  ssh_public_key: "{KEY}"\n  tailnet: "example.net"\n  ts_ephemeral: true\n'
         "  workers:\n    - name: w0\n      ocpus: 1\n      memory_gb: 8\n"
     )
     envs = tmp_path / "envs"

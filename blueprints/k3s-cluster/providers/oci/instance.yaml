@@ -12,7 +12,9 @@
 # in secrets.tailscale.oauth_client_secret; it is passed to the module as the
 # node auth key. ts_tags must be non-empty (Tailscale requires tags for
 # OAuth-generated keys). The client ID (secrets.tailscale.oauth_client_id) is
-# optional and unused. Override the secret key paths with
+# optional and unused. ts_ephemeral (required) sets tailscale.ephemeral on every
+# node: true for machines that already exist, false for new ones (issue #2126).
+# Override the secret key paths with
 # ts_oauth_client_id_secret / ts_oauth_client_secret_secret.
 # ts_cleanup_devices lists tailnet devices the cluster creates itself (for example
 # Kubernetes operator proxies); the control plane removes the offline ones on destroy.
@@ -46,6 +48,7 @@ instance:
       hostname: "{{ control_name }}"
       enable_ssh: true
       advertise_tags: {{ ts_tags | tojson }}
+      ephemeral: {{ ts_ephemeral | tojson }}
 {% if ts_cleanup_devices %}
       cleanup_devices: {{ ts_cleanup_devices | tojson }}
 {% endif %}
@@ -83,6 +86,7 @@ instance:
       hostname: "{{ worker.name }}"
       enable_ssh: true
       advertise_tags: {{ ts_tags | tojson }}
+      ephemeral: {{ ts_ephemeral | tojson }}
       auth:
         oauth:
           client_id_secret: "{{ ts_oauth_client_id_secret }}"

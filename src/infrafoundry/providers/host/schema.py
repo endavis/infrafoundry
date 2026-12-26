@@ -325,7 +325,9 @@ def _check_tailscale(resource: ResourceConfig) -> list[HostFinding]:
         return []
     err = ValidationLevel.ERROR
     try:
-        module = process_tailscale_config(copy.deepcopy(resource), base64_encode=False)
+        module = process_tailscale_config(
+            copy.deepcopy(resource), base64_encode=False, require_ephemeral=False
+        )
     except TailscaleSchemaError as exc:
         return [HostFinding(resource.name, err, str(exc))]
     if module and block.get("additional_parts"):
@@ -335,6 +337,15 @@ def _check_tailscale(resource: ResourceConfig) -> list[HostFinding]:
                 err,
                 f"Host '{resource.name}' tailscale.additional_parts is cloud-init only and "
                 "is not supported on an existing host",
+            )
+        ]
+    if module and module.get("ephemeral") is True:
+        return [
+            HostFinding(
+                resource.name,
+                err,
+                f"Host '{resource.name}' tailscale.ephemeral: true is not supported on an "
+                "existing host; hosts always join the tailnet as non-ephemeral nodes",
             )
         ]
     if module and module.get("advertise_exit_node"):

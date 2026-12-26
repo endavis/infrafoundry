@@ -25,7 +25,7 @@ module "{{ ts.module_name }}" {
   advertise_exit_node = true
   {% endif %}
 
-  auth_key = var.{{ ts.auth_key_var }}
+  auth_key = {{ ts.auth_key_expr }}
 
   {% if ts.additional_parts %}
   additional_parts = [
