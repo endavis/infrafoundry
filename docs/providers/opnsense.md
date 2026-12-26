@@ -168,7 +168,7 @@ opnsense:
 A subnet write through the API does not run OPNsense's auto-collect, so a `kea.dhcp4.subnets` entry with `auto_collect: true` would be added with empty router and DNS options (#2001). InfraFoundry fills them instead:
 
 - With `auto_collect: true`, a `routers` or `dns_servers` the entry leaves out is set to the static IPv4 address of the subnet's interface. An option the entry sets is kept.
-- The interface is the one named by `interface:`, or else the one whose static network contains the subnet CIDR.
+- The interface is the one named by `interface:` (see below), or else the one whose static network contains the subnet CIDR.
 - The address comes from `interfaces.assignments` when it declares a static `ipv4`, so a renumbered interface gets its new address. When the assignment is not declared or leaves `ipv4` unmanaged, it is read from the live interface.
 - When the address is not static or not known, the options stay empty and the plan warns. Set `routers` and `dns_servers` explicitly.
 - The first plan after upgrading shows an update for a subnet an earlier API add left with empty options.
@@ -184,6 +184,8 @@ opnsense:
             interface: opt1
             auto_collect: true   # routers and DNS servers become 192.0.2.1 (opt1's static address)
 ```
+
+In a `kea.dhcp4.subnets` entry, `interface` names an interface Kea listens on and the interface `auto_collect` takes the address from. It is not sent to OPNsense in a subnet add or update (#2134), because on OPNsense 26.7 the per-subnet `interface` field binds the subnet to a shared network and is rejected without a `match_code`. A shared-network binding set in the GUI is kept, and a different live value is not drift. DHCPv6 subnets are unchanged. Verified live on a 26.7 test firewall: one apply added a subnet and changed another, both with `interface` set, and the next plan was empty.
 
 A subnet whose `subnet` CIDR changes is a delete plus an add on the same `interface`. The plan then lists the live leases and reservations on the old subnet (#2000). Two more keys and one check belong to it:
 
@@ -215,7 +217,8 @@ A write to an existing subnet changes only the fields it sends, so what an entry
 | `pools`, `valid_lifetime`, `description` (DHCPv4 and DHCPv6) | Cleared: the next apply sends an empty value and the plan then shows no change. |
 | DHCPv6 `dns_servers`, `dns_search_list` | Cleared. |
 | DHCPv4 `routers`, `dns_servers`, `ntp_servers`, `dns_search_list`, `domain_name` | Unmanaged, because auto-collect fills them and the GUI may own them (#1165). Cleared when the entry sets `auto_collect: false`. |
-| DHCPv4 `match_client_id`, `auto_collect`, `interface` | Unmanaged: the live value is kept and never compared. |
+| DHCPv4 `match_client_id`, `auto_collect` | Unmanaged: the live value is kept and never compared. |
+| DHCPv4 `interface` | Never sent: the live value is kept and never compared (#2134). |
 
 Set `match_client_id` to `false` to match clients on the MAC only, or to `true` to match on the client ID too. When the entry sets it, the plan compares it with the live value (shown as `1` or `0`) and the apply sends it to OPNsense as `match-client-id` (#2132). A new subnet gets OPNsense's default, which is on. Verified live on a 26.7 test firewall: an apply changed it from `1` to `0`, Kea's configuration followed, and the next plan was empty.
 

@@ -285,17 +285,17 @@ class TestInterfaceNotReturnedByLiveApi:
         diff = self._plan({"subnet": "192.0.2.0/24", "description": "vlan10 desc"})
         assert diff.updates == []
 
-    def test_present_but_different_live_interface_still_updates(self) -> None:
+    def test_present_but_different_live_interface_is_not_drift(self) -> None:
+        # ``interface`` is never sent (#2134), so a live value never causes an update.
         diff = self._plan(
             {"subnet": "192.0.2.0/24", "interface": "opt1", "description": "vlan10 desc"}
         )
-        assert len(diff.updates) == 1
-        assert diff.updates[0][1]["interface"] == "lan"
+        assert diff.updates == []
 
     def test_other_field_differing_still_updates_without_live_interface(self) -> None:
         diff = self._plan({"subnet": "192.0.2.0/24", "description": "old"})
         assert len(diff.updates) == 1
-        assert diff.updates[0][1]["interface"] == "lan"
+        assert "interface" not in diff.updates[0][1]
 
 
 class TestApply:
@@ -1335,7 +1335,68 @@ class TestRemovedFields:
         with patch(SERVICE_PATH) as svc_cls:
             svc_cls.from_environment.return_value = service
             diff = KeaDHCPv4SubnetManager(tmp_path).plan("test-env", [bare])
-        assert set(diff.adds[0]) == {"subnet", "interface", "__name__"}
+        assert set(diff.adds[0]) == {"subnet", "__name__"}
+
+
+class TestInterfaceIsNeverSent:
+    """``interface`` selects Kea's listen interfaces; it is not a subnet write field (#2134)."""
+
+    def test_payload_has_no_interface(self) -> None:
+        assert "interface" not in _build_subnet_payload(_subnet("lan"))
+
+    def test_add_and_apply_send_no_interface(self, tmp_path: Path) -> None:
+        service = _make_service_mock(existing=[])
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = service
+            manager = KeaDHCPv4SubnetManager(tmp_path)
+            diff = manager.plan("test-env", [_subnet("lan")])
+            manager.apply("test-env", [_subnet("lan")])
+        assert "interface" not in diff.adds[0]
+        assert "interface" not in service.add_dhcpv4_subnet.call_args.args[0]
+        service.ensure_dhcpv4_enabled.assert_called_once_with(["opt1"])
+
+    def test_update_sends_no_interface_and_keeps_the_live_one(self, tmp_path: Path) -> None:
+        # A live value (a shared-network binding set in the GUI) is left alone.
+        box = _FakeBox(_live4(interface="shared-net", description="old"))
+        first, second = _plan_apply_plan(tmp_path, box, [_subnet("lan", **_KEPT_FIELDS)])
+        assert len(first.updates) == 1
+        assert len(box.updates) == 1
+        assert "interface" not in box.updates[0]
+        assert box.record["interface"] == "shared-net"
+        assert second.updates == []
+        assert second.is_empty
+
+    def test_auto_collect_still_resolves_through_the_declared_interface(
+        self, tmp_path: Path
+    ) -> None:
+        diff, _ = _plan(tmp_path, [_auto_subnet()], [_assignment("opt1", _static("192.0.2.1"))])
+        assert diff.adds[0]["option_data"] == _FILLED
+        assert "interface" not in diff.adds[0]
+
+    def test_renumber_pairs_through_the_declared_interface(self, tmp_path: Path) -> None:
+        # The live subnet reports ``opt1``; the new one declares it but sends nothing.
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = _renumber_service()
+            diff = KeaDHCPv4SubnetManager(tmp_path).plan(
+                "test-env",
+                [_subnet("new", subnet=_NEW)],
+                managed_resources=[_subnet("old", subnet=_OLD)],
+            )
+        assert [pair.interface for pair in diff.renumbered] == ["opt1"]
+        assert "interface" not in diff.adds[0]
+
+
+_KEPT_FIELDS: dict[str, Any] = {
+    "pools": ["192.0.2.10-192.0.2.99"],
+    "valid_lifetime": 7200,
+    "match_client_id": True,
+    "auto_collect": False,
+    "routers": ["192.0.2.1"],
+    "dns_servers": ["192.0.2.53"],
+    "ntp_servers": ["192.0.2.123"],
+    "domain_search": ["example.com"],
+    "domain_name": "example.com",
+}
 
 
 # ---------------------------------------------------------------------------
