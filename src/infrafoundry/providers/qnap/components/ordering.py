@@ -12,6 +12,10 @@ things true on the switch at every step:
 Port settings are written last (phases H and I), one ``PUT portlist`` per port. A port whose
 change includes ``mtu`` goes to phase I with all of its changes. Watched ports (those that
 may carry the management connection) come last within each phase.
+
+The management address is written last of all (phase J), by the manager and not by
+``order_changes``: it ends the connection, so it runs in its own stage after every other
+step was written and read back (ADR-0039 decision 12).
 """
 
 from __future__ import annotations
@@ -43,6 +47,7 @@ PHASE_TITLES = {
     "G": "delete LACP groups",
     "H": "update port settings",
     "I": "change port MTU",
+    "J": "change the management address",
 }
 
 _VLAN_PATH = "vlan"

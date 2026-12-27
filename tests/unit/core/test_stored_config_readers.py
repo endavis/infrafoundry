@@ -514,6 +514,12 @@ PROVIDERS: list[Case] = [
         _object_keys(qnap_schema.desired_from_resources),
     ),
     (
+        "qnap_management",
+        "management.address",
+        {"address": "192.0.2.10", "prefix": 24, "gateway": "192.0.2.1"},
+        _object_keys(qnap_schema.desired_from_resources),
+    ),
+    (
         "openwrt_interface",
         "network.interface",
         {

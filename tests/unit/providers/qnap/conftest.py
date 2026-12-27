@@ -95,3 +95,50 @@ def manager_for(
     return QnapConfigManager(
         tmp_path, client_factory=lambda _s: fake, sleep=clock.sleep, clock=clock.clock
     )
+
+
+def management(name: str = "sw-management", **config: Any) -> ResourceConfig:
+    """Build a ``management.address`` resource; defaults renumber the fake to 198.51.100.0/24."""
+    values: dict[str, Any] = {
+        "address": "198.51.100.10",
+        "prefix": 24,
+        "gateway": "198.51.100.1",
+        "dns": "198.51.100.53",
+    }
+    values.update(config)
+    return ResourceConfig(name=name, type="management.address", provider="qnap", config=values)
+
+
+def cutover_manager(
+    fake: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    *,
+    api_host: str = "198.51.100.10",
+    resolver: Any = None,
+    **settings: Any,
+) -> QnapConfigManager:
+    """Build a manager whose clients reach ``fake`` only at its current address.
+
+    The settings go through ``apply_connect_address``, so an active override swaps the host
+    of ``api_url`` (configured as ``api_host``) as in a real run.
+    """
+    from infrafoundry.providers.qnap.settings import apply_connect_address
+
+    from .config_fake import FakeClock
+
+    values: dict[str, Any] = {"management_vlan": 1, "api_url": f"https://{api_host}"}
+    values.update(settings)
+    monkeypatch.setattr(
+        "infrafoundry.providers.qnap.components.manager.load_settings",
+        lambda _dir, _env: apply_connect_address(replace(SETTINGS, **values)),
+    )
+    clock = fake.clock or FakeClock()
+    fake.clock = clock
+    return QnapConfigManager(
+        tmp_path,
+        client_factory=fake.client_for,
+        sleep=clock.sleep,
+        clock=clock.clock,
+        host_resolver=resolver or (lambda _host: frozenset()),
+    )

@@ -1,7 +1,8 @@
 """QNAP provider: manages a QNAP QSW-M series switch over its web API.
 
-One switch per environment. ``vlan``, ``lacp.group`` and ``port`` resources are diffed against
-the switch and written by ``QnapRestRunner`` through :class:`QnapConfigManager` (ADR-0039).
+One switch per environment. ``vlan``, ``lacp.group``, ``port`` and ``management.address``
+resources are diffed against the switch and written by ``QnapRestRunner`` through
+:class:`QnapConfigManager` (ADR-0039).
 The ``firmware.update`` resource is never applied: it only drives the plan's update report
 and ``foundry provider qnap upgrade`` (ADR-0038). Terraform has nothing to do here.
 """
@@ -30,6 +31,7 @@ from .components.firmware import (
     plan_line,
 )
 from .components.manager import QnapApplyResult, QnapConfigManager, QnapPlan
+from .management_schema import MANAGEMENT_ADDRESS_PREFIX, MANAGEMENT_TYPE
 from .schema import (
     DELETABLE_TYPES,
     LACP_ADDRESS_PREFIX,
@@ -66,18 +68,20 @@ class QnapProvider(
     @override
     def get_resource_types(self) -> list[str]:
         """Get supported resource types."""
-        return [VLAN_TYPE, LACP_TYPE, PORT_TYPE, FIRMWARE_TYPE]
+        return [VLAN_TYPE, LACP_TYPE, PORT_TYPE, MANAGEMENT_TYPE, FIRMWARE_TYPE]
 
     @override
     def get_dependencies(self) -> dict[str, list[str]]:
         """Get resource dependencies (a VLAN may list a LAG, so groups come first).
 
-        Port settings are written last, after the VLANs and LACP groups.
+        Port settings are written after the VLANs and LACP groups, and the management
+        address after all of them.
         """
         return {
             LACP_TYPE: [],
             VLAN_TYPE: [LACP_TYPE],
             PORT_TYPE: [VLAN_TYPE, LACP_TYPE],
+            MANAGEMENT_TYPE: [VLAN_TYPE, LACP_TYPE, PORT_TYPE],
             FIRMWARE_TYPE: [],
         }
 
@@ -88,6 +92,7 @@ class QnapProvider(
             VLAN_TYPE: [VLAN_ADDRESS_PREFIX],
             LACP_TYPE: [LACP_ADDRESS_PREFIX],
             PORT_TYPE: [PORT_ADDRESS_PREFIX],
+            MANAGEMENT_TYPE: [MANAGEMENT_ADDRESS_PREFIX],
             FIRMWARE_TYPE: [FIRMWARE_ADDRESS_PREFIX],
         }
 
@@ -283,6 +288,6 @@ def register() -> Any:
         version="0.1.0",
         description="QNAP QSW-M switch provider",
         provider_class=QnapProvider,
-        resource_types=[VLAN_TYPE, LACP_TYPE, PORT_TYPE, FIRMWARE_TYPE],
+        resource_types=[VLAN_TYPE, LACP_TYPE, PORT_TYPE, MANAGEMENT_TYPE, FIRMWARE_TYPE],
         cli_registration=register_cli,
     )

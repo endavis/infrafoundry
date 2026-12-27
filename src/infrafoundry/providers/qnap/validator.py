@@ -14,6 +14,8 @@ from infrafoundry.secrets.resolver import sops_uri_path
 
 from .client import QnapClient
 from .components.firmware import FirmwareClient, check_firmware_resources, read_firmware
+from .components.management import api_url_problem
+from .management_schema import MANAGEMENT_TYPE, desired_management
 from .schema import check_resources
 from .settings import PROVIDER_NAME, QnapSettings, load_settings, raw_settings_problems
 
@@ -50,7 +52,8 @@ class QnapValidator:
             resources: Resources to validate; ``firmware.update``, ``vlan`` and
                 ``lacp.group`` are checked.
         """
-        for finding in [*check_firmware_resources(resources), *check_resources(resources)]:
+        findings = [*check_firmware_resources(resources), *check_resources(resources)]
+        for finding in findings:
             self.report.add_check(
                 check_name=f"qnap_schema_{finding.resource}",
                 passed=False,
@@ -58,6 +61,20 @@ class QnapValidator:
                 level=finding.level,
             )
         self._check_settings()
+        self._check_management_url(resources, {f.resource for f in findings})
+
+    def _check_management_url(self, resources: list[ResourceConfig], invalid: set[str]) -> None:
+        """Require an IP-literal ``api_url`` to name the declared management address."""
+        declared = [r for r in resources if r.type == MANAGEMENT_TYPE and r.name not in invalid]
+        if not declared:
+            return
+        raw: dict[str, Any] = self.env_config.provider_settings.get(PROVIDER_NAME) or {}
+        for desired in desired_management(declared):
+            problem = api_url_problem(desired, raw.get("api_url"))
+            if problem:
+                self.report.add_check(
+                    f"qnap_management_url_{desired.resource_name}", False, problem
+                )
 
     def _check_settings(self) -> None:
         raw: dict[str, Any] = self.env_config.provider_settings.get(PROVIDER_NAME) or {}

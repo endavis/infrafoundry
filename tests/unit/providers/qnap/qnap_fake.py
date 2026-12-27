@@ -46,7 +46,7 @@ class FakeQnapState:
             "firmware/condition": {"anomaly": False, "message": ""},
             "firmware/update/check": {"newer": True, "version": "2.6.0", "buildNumber": "1"},
             "firmware/update/live": {},
-            "dns/server": [{"key": "1", "val": {"IpAddress": "192.0.2.53", "State": "up"}}],
+            "dns/server": [{"key": "1", "val": {"IpAddress": "192.0.2.53", "State": 0}}],
             "system/info": {"hostname": "sw-example", "mac": "02:00:00:00:00:01"},
             "vlan": [{"key": "1", "val": [{"Port": "1", "Tagged": False}]}],
         }

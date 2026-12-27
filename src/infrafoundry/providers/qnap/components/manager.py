@@ -7,6 +7,11 @@ the steps succeeded or not, it waits for the switch to answer and reads the writ
 objects back; a switch that does not answer or a re-read that differs fails the apply.
 ``destroy`` deletes the declared VLANs and LACP groups that exist on the switch; a ``port``
 is never deleted, so destroy and a row that leaves the YAML only release it.
+
+A ``management.address`` is written last, in its own stage (phase J): the write ends the
+connection, so it is sent once, then confirmed at the configured ``api_url`` by reading the
+address, gateway and DNS server back. A lost reply is not a failure when the switch answers
+there with the declared values. The write is never repeated.
 """
 
 from __future__ import annotations
@@ -14,15 +19,31 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from infrafoundry.core.connect_address import poll_until, release_connect_address
 from infrafoundry.core.managed_set import ReleasedResource
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.types import ResourceOutcome
 
-from ..client import QnapClient, QnapError, QnapWriter
+from ..client import (
+    QnapApiDriftError,
+    QnapClient,
+    QnapError,
+    QnapUnreachableError,
+    QnapWriter,
+)
+from ..management_schema import (
+    INTERFACE_INDEX,
+    MANAGEMENT_ADDRESS_PREFIX,
+    MANAGEMENT_TYPE,
+    DesiredManagement,
+    LiveManagement,
+    desired_management,
+    parse_management,
+)
 from ..schema import (
     CONFIG_TYPES,
     DEFAULT_VLAN_ID,
@@ -52,7 +73,7 @@ from ..schema import (
     port_matches,
     resolve_port,
 )
-from ..settings import QnapSettings, load_settings
+from ..settings import PROVIDER_NAME, QnapSettings, load_settings
 from ._managed import managed_index, managed_keys
 from .diff import (
     CREATE,
@@ -60,6 +81,7 @@ from .diff import (
     UPDATE,
     Change,
     LagEnd,
+    QnapPlanError,
     TypeDiff,
     check_end_state,
     check_port_fec,
@@ -70,8 +92,20 @@ from .diff import (
     label,
     untag_warnings,
 )
-from .executor import execute_steps
+from .executor import ExecutionResult, execute_steps
 from .lockout import check_lockout, check_port_lockout, management_vlan, watched_ports
+from .management import (
+    NOT_CHANGED_NOTE,
+    HostResolver,
+    ManagementPlan,
+    check_cutover,
+    diff_management,
+    dns_subnet_warning,
+    extra_gateway_warning,
+    management_mismatches,
+    management_step,
+    resolve_ipv4,
+)
 from .ordering import PHASE_TITLES, Step, order_changes
 
 logger = logging.getLogger(__name__)
@@ -81,8 +115,11 @@ _PREFIX = {
     VLAN_TYPE: VLAN_ADDRESS_PREFIX,
     LACP_TYPE: LACP_ADDRESS_PREFIX,
     PORT_TYPE: PORT_ADDRESS_PREFIX,
+    MANAGEMENT_TYPE: MANAGEMENT_ADDRESS_PREFIX,
 }
 _LIVE_POLL_SECONDS = 2.0
+_CUTOVER_POLL_SECONDS = 5.0
+_CUTOVER_REQUEST_TIMEOUT = 10
 _BACKUP_HINT = (
     "Restore from the 'infra collect' backup of this switch, or use physical access if the "
     "management connection is gone."
@@ -107,6 +144,8 @@ class QnapPlan:
     """The declared settings of the ports the plan changes (the read-back compares them)."""
     live_mtus: dict[int, int] = field(default_factory=dict)
     """Physical port number to its MTU before the writes (to spot a switch-wide MTU)."""
+    management: ManagementPlan | None = None
+    """The management address write, when the plan has one."""
 
     @property
     def counts(self) -> dict[str, int]:
@@ -141,9 +180,8 @@ class QnapPlan:
             lines.append(text)
             for change in diff.changes:
                 suffix = " (unmanaged)" if change.incidental else ""
-                lines.extend(
-                    f"{type_name} {label(change.key)}{suffix}: {note}" for note in change.notes
-                )
+                ident = change.resource_name if type_name == MANAGEMENT_TYPE else label(change.key)
+                lines.extend(f"{type_name} {ident}{suffix}: {note}" for note in change.notes)
         for phase, title in PHASE_TITLES.items():
             count = sum(1 for s in self.steps if s.phase == phase)
             if count:
@@ -243,6 +281,19 @@ def _read(client: QnapWriter, *, ports: bool = False) -> _Live:
     return live
 
 
+def _unreachable_hint(settings: QnapSettings, desired: DesiredManagement) -> str:
+    """Say what to try when nothing answers and the management address is declared."""
+    if settings.configured_api_url is not None:
+        return (
+            f"The switch may already have moved to {desired.address}: rerun without "
+            f"--connect-address (it is set to {settings.host})"
+        )
+    return (
+        "If the switch is being renumbered, pass its current address with "
+        "--connect-address qnap=<current address>"
+    )
+
+
 class QnapConfigManager:
     """Plans, applies and destroys VLAN, LACP and port changes for one QNAP switch."""
 
@@ -252,6 +303,7 @@ class QnapConfigManager:
         client_factory: ClientFactory | None = None,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
+        host_resolver: HostResolver | None = None,
     ) -> None:
         """Initialize the manager.
 
@@ -260,11 +312,13 @@ class QnapConfigManager:
             client_factory: Builds the client from settings; replaced in tests.
             sleep: Sleeps between liveness polls; replaced in tests.
             clock: Monotonic clock for the liveness deadline; replaced in tests.
+            host_resolver: Resolves ``api_url``'s host name to IPv4 addresses; replaced in tests.
         """
         self.config_dir = config_dir
         self._client_factory: ClientFactory = client_factory or QnapClient
         self._sleep = sleep
         self._clock = clock
+        self._resolver: HostResolver = host_resolver or resolve_ipv4
 
     # -- plan
 
@@ -295,45 +349,97 @@ class QnapConfigManager:
         """
         vlans, lags = desired_vlans(resources), desired_lags(resources)
         ports = desired_ports(resources)
+        addresses = desired_management(resources)
         if target_resources:
             wanted = set(target_resources)
             vlans = [d for d in vlans if d.resource_name in wanted]
             lags = [d for d in lags if d.resource_name in wanted]
             ports = [d for d in ports if d.resource_name in wanted]
+            addresses = [d for d in addresses if d.resource_name in wanted]
             add_only = True
         plan = QnapPlan(
             resources=list(resources), add_only=add_only, managed_resources=managed_resources
         )
         managed = {t: (managed_resources or {}).get(t) for t in CONFIG_TYPES}
         removable = not add_only and any(managed[t] for t in DELETABLE_TYPES)
-        if not vlans and not lags and not ports and not removable:
+        reads_config = bool(vlans or lags or ports or removable)
+        if not reads_config and not addresses:
             return plan
         settings = load_settings(self.config_dir, env_name)
         client = self._client_factory(settings)
-        with client.session():
-            live = _read(client, ports=bool(ports))
-            plan.diffs[VLAN_TYPE] = diff_vlans(
-                vlans,
-                live.vlans,
-                live.info.start_index,
-                add_only=add_only,
-                managed_keys=managed_keys(managed[VLAN_TYPE], VLAN_TYPE),
-            )
-            plan.diffs[LACP_TYPE] = diff_lags(
-                lags,
-                live.lags,
-                live.info.start_index,
-                add_only=add_only,
-                managed_keys=managed_keys(managed[LACP_TYPE], LACP_TYPE),
-            )
-            if ports:
-                port_diff = diff_ports(ports, live.ports)
-                plan.diffs[PORT_TYPE] = port_diff
-                changed = {c.key[0] for c in port_diff.changes}
-                plan.end_ports = {p.port: p for p in ports if p.port in changed}
-            if plan.has_changes:
-                self._finish(plan, client, settings, live, verify_references=True)
+        try:
+            with client.session():
+                if reads_config:
+                    self._plan_config(plan, client, settings, vlans, lags, ports, add_only, managed)
+                if addresses:
+                    self._plan_management(plan, client, settings, addresses[0])
+        except QnapUnreachableError as exc:
+            if not addresses:
+                raise
+            raise QnapPlanError(f"{exc}. {_unreachable_hint(settings, addresses[0])}") from exc
         return plan
+
+    def _plan_config(
+        self,
+        plan: QnapPlan,
+        client: QnapWriter,
+        settings: QnapSettings,
+        vlans: list[DesiredVlan],
+        lags: list[DesiredLag],
+        ports: list[DesiredPort],
+        add_only: bool,
+        managed: Mapping[str, list[ResourceConfig] | None],
+    ) -> None:
+        """Read the VLANs, LACP groups and ports, diff them and order their steps."""
+        live = _read(client, ports=bool(ports))
+        plan.diffs[VLAN_TYPE] = diff_vlans(
+            vlans,
+            live.vlans,
+            live.info.start_index,
+            add_only=add_only,
+            managed_keys=managed_keys(managed[VLAN_TYPE], VLAN_TYPE),
+        )
+        plan.diffs[LACP_TYPE] = diff_lags(
+            lags,
+            live.lags,
+            live.info.start_index,
+            add_only=add_only,
+            managed_keys=managed_keys(managed[LACP_TYPE], LACP_TYPE),
+        )
+        if ports:
+            port_diff = diff_ports(ports, live.ports)
+            plan.diffs[PORT_TYPE] = port_diff
+            changed = {c.key[0] for c in port_diff.changes}
+            plan.end_ports = {p.port: p for p in ports if p.port in changed}
+        if plan.has_changes:
+            self._finish(plan, client, settings, live, verify_references=True)
+
+    def _plan_management(
+        self,
+        plan: QnapPlan,
+        client: QnapWriter,
+        settings: QnapSettings,
+        desired: DesiredManagement,
+    ) -> None:
+        """Diff the management address, run the cut-over rules and add the phase J step."""
+        live = parse_management(
+            client.get("ip/ipv4/interface"), client.get("ip/ipv4/route"), client.get("dns/server")
+        )
+        diff = diff_management(desired, live)
+        plan.diffs[MANAGEMENT_TYPE] = diff
+        extra = extra_gateway_warning(desired, live)
+        if extra:
+            plan.warnings.append(extra)
+        if diff.is_empty:
+            return
+        plan.refusals.extend(check_cutover(desired, live, settings, self._resolver))
+        subnet = dns_subnet_warning(desired, live)
+        if subnet:
+            plan.warnings.append(subnet)
+        plan.management = ManagementPlan(
+            desired, desired.dns if desired.dns is not None else live.dns, live.address
+        )
+        plan.steps = [*plan.steps, management_step(desired, live.dns)]
 
     def _finish(
         self,
@@ -492,38 +598,151 @@ class QnapConfigManager:
             return result
         settings = load_settings(self.config_dir, env_name)
         client = self._client_factory(settings)
-        with client.session():
-            executed = execute_steps(client, plan.steps)
-        result.completed = executed.completed
-        result.outcomes = _outcomes(executed.completed, self._managed_names(plan))
+        others = [s for s in plan.steps if s.type_name != MANAGEMENT_TYPE]
+        address_steps = [s for s in plan.steps if s.type_name == MANAGEMENT_TYPE]
+        executed = ExecutionResult()
+        messages: list[str] = []
+        if others:
+            with client.session():
+                executed = execute_steps(client, others)
+            if executed.failed is not None:
+                result.failed = executed.failed
+                messages.append(
+                    _failure_message(
+                        others,
+                        executed.completed,
+                        executed.failed,
+                        executed.error or "unknown error",
+                    )
+                )
+                logger.error(
+                    "qnap apply failed at %s '%s'",
+                    executed.failed.type_name,
+                    executed.failed.resource_name,
+                )
+            messages.extend(
+                self._verify_after_apply(
+                    client, settings, plan, executed.completed, result.warnings
+                )
+            )
+        completed = list(executed.completed)
+        if messages and address_steps:
+            messages.append(NOT_CHANGED_NOTE)
+        elif address_steps and plan.management is not None:
+            problem = self._cut_over(env_name, settings, plan.management, address_steps[0], result)
+            if problem is None:
+                completed.append(address_steps[0])
+            else:
+                result.failed = address_steps[0]
+                messages.append(problem)
+        result.completed = completed
+        result.outcomes = _outcomes(completed, self._managed_names(plan))
         result.counts = {
             kind: sum(1 for o in result.outcomes if o.action == kind)
             for kind in (CREATE, UPDATE, DELETE)
         }
-        messages: list[str] = []
-        if executed.failed is not None:
-            result.failed = executed.failed
-            messages.append(
-                _failure_message(
-                    plan.steps,
-                    executed.completed,
-                    executed.failed,
-                    executed.error or "unknown error",
-                )
-            )
-            logger.error(
-                "qnap apply failed at %s '%s'",
-                executed.failed.type_name,
-                executed.failed.resource_name,
-            )
-        messages.extend(
-            self._verify_after_apply(client, settings, plan, executed.completed, result.warnings)
-        )
         if messages:
             result.error = "\n".join(messages)
             return result
         result.released = self._released(plan)
         return result
+
+    def _cut_over(
+        self,
+        env_name: str,
+        settings: QnapSettings,
+        management: ManagementPlan,
+        step: Step,
+        result: QnapApplyResult,
+    ) -> str | None:
+        """Send the address write once, then confirm it at the configured ``api_url``.
+
+        A login that fails, or a write the switch rejects, changed nothing: the override
+        stays. A lost reply, a timeout or an unreadable reply may have been applied, so the
+        override is released and the switch is read back. The write is never repeated.
+
+        Returns:
+            ``None`` when the switch shows the declared values, else the failure message.
+        """
+        client = self._client_factory(settings)
+        try:
+            with client.session():
+                try:
+                    client.put(step.path, step.body, timeout=step.timeout)
+                except (QnapUnreachableError, QnapApiDriftError) as exc:
+                    logger.debug("qnap: no usable reply to the address write, going on: %s", exc)
+        except QnapError as exc:
+            return f"the management address write failed: {exc}. {NOT_CHANGED_NOTE}"
+        release_connect_address(PROVIDER_NAME)
+        new_settings = load_settings(self.config_dir, env_name)
+        poll_client = self._client_factory(
+            replace(new_settings, timeout=min(new_settings.timeout, _CUTOVER_REQUEST_TIMEOUT))
+        )
+        desired = management.desired
+        state: dict[str, Any] = {"answered": False, "bad": [], "live": None}
+
+        def shows_declared() -> bool:
+            if not poll_client.live():
+                raise QnapUnreachableError("the switch does not answer")
+            with poll_client.session():
+                live = parse_management(
+                    poll_client.get("ip/ipv4/interface"),
+                    poll_client.get("ip/ipv4/route"),
+                    poll_client.get("dns/server"),
+                )
+            state["answered"], state["live"] = True, live
+            state["bad"] = management_mismatches(desired, live, management.dns)
+            return not state["bad"]
+
+        try:
+            confirmed = poll_until(
+                shows_declared,
+                timeout=new_settings.liveness_timeout,
+                interval=_CUTOVER_POLL_SECONDS,
+                retry_on=(QnapUnreachableError,),
+                label=PROVIDER_NAME,
+                sleep=self._sleep,
+                monotonic=self._clock,
+            )
+        except QnapError as exc:
+            return (
+                f"the management address write was sent once to {settings.host} and is not "
+                f"repeated, but reading the switch back at {new_settings.host} failed: {exc}. "
+                f"The switch may be at {management.old_address} or {desired.address}"
+            )
+        if not confirmed:
+            return self._unconfirmed_message(
+                new_settings, management, state["answered"], list(state["bad"])
+            )
+        live_now: LiveManagement | None = state["live"]
+        if live_now is not None:
+            extra = extra_gateway_warning(desired, live_now)
+            if extra:
+                result.warnings.append(extra)
+        return None
+
+    @staticmethod
+    def _unconfirmed_message(
+        settings: QnapSettings, management: ManagementPlan, answered: bool, bad: list[str]
+    ) -> str:
+        """Say what the confirmation saw when the liveness timeout ran out."""
+        desired, old = management.desired, management.old_address
+        if answered:
+            return (
+                f"the management address write was sent once and is not repeated; the switch "
+                f"answers at {settings.host} but still differs from the declared settings "
+                f"after {settings.liveness_timeout}s: {', '.join(bad)}. It may still answer at "
+                f"{old}"
+            )
+        return (
+            f"the management address write was sent once and is not repeated; the switch did "
+            f"not answer at {settings.host} within {settings.liveness_timeout}s (written "
+            f"address {desired.address}, previous address {old}). The old address may still "
+            "answer; a TLS error or a certificate that no longer matches tls_fingerprint can "
+            "look the same. Check from the console or the old address, then rerun without "
+            f"--connect-address if the switch moved, or with --connect-address qnap={old} "
+            "if it did not"
+        )
 
     def _verify_after_apply(
         self,
@@ -682,13 +901,14 @@ class QnapConfigManager:
             env_name: Environment name (for the settings).
             resources: The provider's resources.
         """
+        ids = {d.resource_name: INTERFACE_INDEX for d in desired_management(resources)}
         desired: list[DesiredVlan | DesiredLag | DesiredPort] = [
             *(d for d in desired_vlans(resources) if not d.absent),
             *(d for d in desired_lags(resources) if not d.absent),
             *desired_ports(resources),
         ]
         if not desired:
-            return {}
+            return ids
         has_ports = any(d.type_name == PORT_TYPE for d in desired)
         client = self._client_factory(load_settings(self.config_dir, env_name))
         with client.session():
@@ -698,6 +918,6 @@ class QnapConfigManager:
             | {(LACP_TYPE, g.group) for g in live.lags}
             | {(PORT_TYPE, p.key) for p in live.ports if not p.is_lag}
         )
-        return {
+        return ids | {
             d.resource_name: str(d.key[0]) for d in desired if (d.type_name, d.key[0]) in present
         }

@@ -13,6 +13,7 @@ group, as a real switch does. ``PUT portlist`` takes the array the web UI sends 
 
 from __future__ import annotations
 
+import ipaddress
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -95,6 +96,23 @@ class FakeQnapConfig:
         self.port_rows: dict[int, dict[str, Any]] = {
             p: port_row(Alias=f"spare-{p}") for p in range(1, ports + 1)
         }
+        self.address = "192.0.2.10"
+        """The management address; a client reaches the fake only at this host."""
+        self.prefix = 24
+        self.dhcp = False
+        self.gateways: list[str] = ["192.0.2.1"]
+        """Next hops of the default routes."""
+        self.dns: str | None = "192.0.2.53"
+        self.mgmt_mode = "applied"
+        """What ``PUT ip/ipv4/config`` does: ``applied``, ``lost`` (applied, reply lost),
+        ``dropped`` (not applied, no reply), ``ignored`` (success, nothing changes), ``rejected``,
+        ``keep_route`` (applied, the old default route stays) or ``late`` (gateway and DNS
+        follow after ``late_reads`` reads of the interface)."""
+        self.late_reads = 2
+        self.mgmt_put_error: Exception | None = None
+        self.mgmt_login_error: Exception | None = None
+        self._pending: tuple[list[str], str | None] | None = None
+        self._pending_reads = 0
         self.timeouts: list[tuple[str, float | None]] = []
         """``(path, timeout)`` of every PUT, in order."""
         self._writes = 0
@@ -108,6 +126,13 @@ class FakeQnapConfig:
 
     def port_writes(self) -> list[Any]:
         return [body for method, path, body in self.calls if path == "portlist" and method == "PUT"]
+
+    def mgmt_writes(self) -> list[Any]:
+        return [b for m, p, b in self.calls if p == "ip/ipv4/config" and m == "PUT"]
+
+    def client_for(self, settings: Any) -> Any:
+        """Return a client that reaches the fake only while ``settings.host`` is its address."""
+        return _HostClient(self, str(settings.host))
 
     def vlan_ids(self) -> list[int]:
         return sorted(self.vlans)
@@ -161,7 +186,34 @@ class FakeQnapConfig:
             ]
             return rows
         if path == "ip/ipv4/interface":
-            return [{"key": self.mgmt_key, "val": {"enableInterface": True}}]
+            self._settle()
+            return [
+                {
+                    "key": self.mgmt_key,
+                    "val": {
+                        "enableInterface": True,
+                        "enableDhcpClient": self.dhcp,
+                        "ipv4Address": self.address,
+                        "subnetMask": str(ipaddress.IPv4Network(f"0.0.0.0/{self.prefix}").netmask),
+                    },
+                }
+            ]
+        if path == "ip/ipv4/route":
+            return [
+                {
+                    "key": {
+                        "networkAddress": "0.0.0.0",
+                        "networkPrefixSize": 0,
+                        "nextHop": hop,
+                    },
+                    "val": {"vlanID": "1", "distance": 1},
+                }
+                for hop in self.gateways
+            ]
+        if path == "dns/server":
+            if self.dns is None:
+                return []
+            return [{"key": "1", "val": {"IpAddress": self.dns, "State": 0}}]
         raise QnapApiError(path, 404)
 
     def _write(self, method: str, path: str, body: dict[str, Any] | list[Any]) -> None:
@@ -174,6 +226,8 @@ class FakeQnapConfig:
             return
         if path == "portlist":
             self._write_ports(method, body)
+        elif path == "ip/ipv4/config":
+            self._write_management(method, body)
         elif not isinstance(body, dict):
             raise QnapApiError(path, 400)
         elif path == "vlan":
@@ -182,6 +236,39 @@ class FakeQnapConfig:
             self._write_lag(method, body)
         else:
             raise QnapApiError(path, 404)
+
+    def _settle(self) -> None:
+        """Apply the late gateway and DNS change once enough interface reads have passed."""
+        if self._pending is None:
+            return
+        if self._pending_reads > 0:
+            self._pending_reads -= 1
+            return
+        self.gateways, self.dns = self._pending
+        self._pending = None
+
+    def _write_management(self, method: str, body: dict[str, Any] | list[Any]) -> None:
+        if method != "PUT" or not isinstance(body, dict) or body.get("idx") != "1":
+            raise QnapApiError("ip/ipv4/config", 400)
+        mode = self.mgmt_mode
+        if mode == "rejected":
+            raise QnapApiError("ip/ipv4/config", 400)
+        if mode == "dropped":
+            raise self.mgmt_put_error or QnapUnreachableError("connection dropped")
+        if mode == "ignored":
+            return
+        data = body["data"]
+        dns = data["dnsAddress"][0] if data["dnsAddress"] else None
+        gateways = [data["nextHop"]] + (self.gateways if mode == "keep_route" else [])
+        self.address = data["ipv4Address"]
+        self.prefix = ipaddress.IPv4Network(f"0.0.0.0/{data['subnetMask']}").prefixlen
+        self.dhcp = bool(data["enableDhcpClient"])
+        if mode == "late":
+            self._pending, self._pending_reads = (gateways, dns), self.late_reads
+        else:
+            self.gateways, self.dns = gateways, dns
+        if mode == "lost":
+            raise self.mgmt_put_error or QnapUnreachableError("reply lost")
 
     def _write_ports(self, method: str, body: dict[str, Any] | list[Any]) -> None:
         # The real switch takes an array at the top level and refuses an object with 400.
@@ -252,6 +339,47 @@ class FakeQnapConfig:
 
     def delete(self, path: str, body: dict[str, Any]) -> Any:
         self._write("DELETE", path, body)
+
+
+class _HostClient:
+    """A view of the fake that is unreachable unless it is asked at the fake's current host."""
+
+    def __init__(self, fake: FakeQnapConfig, host: str) -> None:
+        self._fake = fake
+        self._host = host
+
+    def _check(self) -> None:
+        if self._host != self._fake.address:
+            raise QnapUnreachableError(f"no answer at {self._host}")
+
+    @contextmanager
+    def session(self) -> Iterator[None]:
+        self._check()
+        if self._fake.mgmt_login_error is not None:
+            raise self._fake.mgmt_login_error
+        with self._fake.session():
+            yield
+
+    def live(self) -> bool:
+        return self._host == self._fake.address and self._fake.live()
+
+    def get(self, path: str, *, timeout: float | None = None) -> Any:
+        self._check()
+        return self._fake.get(path, timeout=timeout)
+
+    def put(
+        self, path: str, body: dict[str, Any] | list[Any], *, timeout: float | None = None
+    ) -> Any:
+        self._check()
+        return self._fake.put(path, body, timeout=timeout)
+
+    def post(self, path: str, body: dict[str, Any] | None = None) -> Any:
+        self._check()
+        return self._fake.post(path, body)
+
+    def delete(self, path: str, body: dict[str, Any]) -> Any:
+        self._check()
+        return self._fake.delete(path, body)
 
 
 __all__ = ["FakeClock", "FakeQnapConfig", "QnapError", "QnapUnreachableError"]
