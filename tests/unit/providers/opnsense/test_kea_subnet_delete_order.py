@@ -181,3 +181,57 @@ def test_new_subnet_and_reservation_on_it_are_still_added_in_order(provider: Mag
     assert result["success"] is True
     assert fake.log == ["ensure_enabled", "add_subnet 203.0.113.0/24", "add_reservation nn:nn"]
     assert fake.reservations[0]["subnet"] == "new-sub-1"
+
+
+class FakeKeaWithLeases(FakeKea):
+    """``FakeKea`` plus a lease table, with the lease read in the call log."""
+
+    def __init__(
+        self,
+        subnets: dict[str, str],
+        reservations: list[dict[str, Any]],
+        leases: list[dict[str, Any]],
+    ) -> None:
+        super().__init__(subnets, reservations)
+        self.leases = leases
+
+    def search_dhcpv4_leases(self) -> list[dict[str, Any]]:
+        self.log.append("read_leases")
+        return [dict(row) for row in self.leases]
+
+
+def test_renumber_reboots_the_reserved_guest_only(provider: MagicMock) -> None:
+    """A flagged renumber keeps the name; the reserved guest is reported with ``reserved``."""
+    mac = "02:00:00:00:00:01"
+    pool_only = "02:00:00:00:00:02"
+    old, new = "192.0.2.0/24", "198.51.100.0/24"
+    fake = FakeKeaWithLeases(
+        {"u-old": old},
+        [{"uuid": "r1", "subnet": "u-old", "hw_address": mac, "ip_address": "192.0.2.5"}],
+        [
+            {"hwaddr": mac, "address": "192.0.2.5", "hostname": "host-a", "expire": "4102444800"},
+            {"hwaddr": pool_only, "address": "192.0.2.77", "expire": "4102444800"},
+        ],
+    )
+    flagged = ResourceConfig(
+        name="s",
+        type=SUBNETS,
+        provider="opnsense",
+        config={"subnet": new, "restart_guests_on_renumber": True},
+    )
+    managed_subnet = ResourceConfig(
+        name="s", type=SUBNETS, provider="opnsense", config={"subnet": old}
+    )
+    reservation = _reservation("r", "s", mac)
+    managed = {SUBNETS: [managed_subnet], RESERVATIONS: [_reservation("r", "s", mac)]}
+
+    result, _ = _run(provider, fake, [flagged, reservation], managed)
+
+    assert result["success"] is True
+    assert fake.log.index("read_leases") < fake.log.index(f"delete_subnet {old}")
+    moved = {c["mac"]: c for c in result["moved_dhcp_clients"]}
+    assert set(moved) == {mac, pool_only}
+    assert moved[mac]["restart"] is True
+    assert moved[mac]["reserved"] is True
+    assert moved[pool_only]["reserved"] is False
+    assert moved[mac]["interface"] == ""

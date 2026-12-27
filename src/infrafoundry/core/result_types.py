@@ -32,7 +32,7 @@ class MovedDhcpClient(TypedDict):
     """The subnet that replaces it."""
 
     interface: str
-    """The interface both subnets sit on."""
+    """The interface both subnets sit on; empty when the box does not return one (#2133)."""
 
     restart: bool
     """Whether the new subnet sets ``restart_guests_on_renumber``."""

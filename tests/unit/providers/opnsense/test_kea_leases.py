@@ -259,3 +259,23 @@ def test_sanitize_escape_markup_flag() -> None:
     assert sanitize("[red]x\x07", escape_markup=False) == "[red]x"
     assert sanitize("[red]x") == "\\[red]x"
     assert len(sanitize("a" * 200, escape_markup=False)) == 63
+
+
+def test_renumber_warning_without_an_interface_has_no_on() -> None:
+    text = renumber_warning("", "192.0.2.0/24", "198.51.100.0/24", [], [], None, False)
+    assert text.startswith("kea subnet moves 192.0.2.0/24")
+    assert " on " not in text.split(":")[0]
+
+
+def test_renumber_warning_names_only_reserved_macs_when_given() -> None:
+    lease = Lease(MAC_A, "192.0.2.50", "host-a", "4102444800")
+    reservations = [_reservation(MAC_A, "192.0.2.9")]
+    text = renumber_warning(
+        "opt1", "192.0.2.0/24", "198.51.100.0/24", [lease], reservations, None, True, {MAC_B}
+    )
+    assert "will be rebooted: none" in text
+    assert "1 pool-only" in text
+    default = renumber_warning(
+        "opt1", "192.0.2.0/24", "198.51.100.0/24", [lease], reservations, None, True
+    )
+    assert f"will be rebooted: {MAC_A}" in default

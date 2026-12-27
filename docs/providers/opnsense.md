@@ -187,12 +187,12 @@ opnsense:
 
 In a `kea.dhcp4.subnets` entry, `interface` names an interface Kea listens on and the interface `auto_collect` takes the address from. It is not sent to OPNsense in a subnet add or update (#2134), because on OPNsense 26.7 the per-subnet `interface` field binds the subnet to a shared network and is rejected without a `match_code`. A shared-network binding set in the GUI is kept, and a different live value is not drift. DHCPv6 subnets are unchanged. Verified live on a 26.7 test firewall: one apply added a subnet and changed another, both with `interface` set, and the next plan was empty.
 
-A subnet whose `subnet` CIDR changes is a delete plus an add on the same `interface`. The plan then lists the live leases and reservations on the old subnet (#2000). Two more keys and one check belong to it:
+A subnet whose `subnet` CIDR changes is a delete plus an add. Keep the entry's `name`: the new CIDR is matched to the old subnet by name. A renamed entry is matched only by the same declared `interface`, when it is unambiguous (#2133). The plan then lists the live leases and reservations on the old subnet (#2000), when a host holds a lease or `restart_guests_on_renumber` is set. Two more keys and one check belong to it:
 
 | Key | Default | Meaning |
 |-----|---------|---------|
 | `valid_lifetime` | Kea default, 4000 s | The old subnet's value is the time its clients keep the old address. A subnet whose live value is empty gets the configured one on the next apply. |
-| `restart_guests_on_renumber` | `false` | On the new subnet entry: reboot the Proxmox guests that held a lease on the old subnet and have a Kea reservation (pool-only clients are not restarted), and wait up to 300 s for their reservations. Not sent to the box. |
+| `restart_guests_on_renumber` | `false` | On the new subnet entry: reboot the Proxmox guests that held a lease on the old subnet and whose MAC a YAML reservation declares (pool-only clients are not restarted), and wait up to 300 s for their reservations. Not sent to the box. The plan warns when the entry could not be matched with the subnet it replaces. |
 
 After an apply that changed Kea DHCPv4 subnets or reservations, the active leases are compared with the reservations and a mismatch is reported in the warnings panel. See [DHCP hosts on a renumbered subnet](../guides/renumbering.md#dhcp-hosts-on-a-renumbered-subnet).
 
