@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798359487534,
+  "lastUpdate": 1798403991349,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -15432,6 +15432,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000007039360298610355",
             "extra": "mean: 98.39187408175879 usec\nrounds: 11023"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8f43b638956263689f577c22e258333fb667150f",
+          "message": "feat: manage the management address of qnap switches (merges PR #2139, addresses #2138)\n\nAdd a management.address resource to the qnap provider and honour\n--connect-address qnap=<ip>. The address, gateway and DNS server are written\nin one call, last and only once, and confirmed at the configured api_url. A\nchange the run could not confirm is refused before any write.\n\nAddresses #2138\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1scd4eRDZprcEwGguAg\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-27T20:38:59Z",
+          "tree_id": "98f9f09aec1e110cce4b9f38f80b686ab5f8d44e",
+          "url": "https://github.com/endavis/infrafoundry/commit/8f43b638956263689f577c22e258333fb667150f"
+        },
+        "date": 1798403990271,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 83.44227727954414,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00008740605274220585",
+            "extra": "mean: 11.984332554226079 msec\nrounds: 83"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 13159.275766012832,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000004982361371009186",
+            "extra": "mean: 75.99202401265529 usec\nrounds: 14034"
           }
         ]
       }
