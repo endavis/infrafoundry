@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798320828972,
+  "lastUpdate": 1798330473773,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -15356,6 +15356,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000007599642780092011",
             "extra": "mean: 102.54981557179956 usec\nrounds: 10519"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9fd0cf9c6433921a1e892cf3ef8b1aaedc3082a8",
+          "message": "fix: do not send interface in opnsense kea dhcpv4 subnet writes (merges PR #2136, addresses #2134)\n\nOn OPNsense 26.7 the per-subnet interface field binds the subnet to a\nshared network and is rejected without a match_code, so every write of\nan entry with interface failed. In YAML the key only selects the\ninterfaces Kea listens on and the one auto_collect reads the address\nfrom. It is no longer sent, and a live binding is left alone.\n\nAddresses #2134\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1scd4eRDZprcEwGguAg\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-27T00:13:17Z",
+          "tree_id": "b17db0dff4211475cbf9b6dbfca697d27a38b64a",
+          "url": "https://github.com/endavis/infrafoundry/commit/9fd0cf9c6433921a1e892cf3ef8b1aaedc3082a8"
+        },
+        "date": 1798330472142,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 83.28138045836232,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0003244412159610913",
+            "extra": "mean: 12.007485880952272 msec\nrounds: 84"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 13013.889830800983,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000004898085797575476",
+            "extra": "mean: 76.84097629543646 usec\nrounds: 13837"
           }
         ]
       }
