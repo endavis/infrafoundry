@@ -1,6 +1,6 @@
 ---
 title: "QNAP Provider"
-description: "Manage the VLANs, LACP groups and port settings of a QNAP QSW-M series switch and track its firmware over its web JSON API, with a pinned certificate, lock-out checks and a provider upgrade command"
+description: "Manage the VLANs, LACP groups, port settings and management address of a QNAP QSW-M series switch and track its firmware over its web JSON API, with a pinned certificate, lock-out checks and a provider upgrade command"
 audience:
   - users
 tags:
@@ -61,6 +61,7 @@ The pin is checked during the TLS handshake, before any request byte is sent. Af
 | `vlan` | A VLAN and its member ports. Key `id` (1-4000); fields `tagged`, `untagged` (lists of ports) and `absent`. |
 | `lacp.group` | A link aggregation group. Key `group`; fields `mode` (the switch's `AggrMode`, verbatim), `members` (physical ports) and `absent`. |
 | `port` | The settings of one physical port. Key `port` (a number); fields `alias`, `shutdown`, `speed`, `duplex`, `flow_control`, `fec` and `mtu`. Never created or deleted. See [Port settings](#port-settings). |
+| `management.address` | The switch's static IPv4 management address. Singleton; fields `address`, `prefix`, `gateway` (required) and `dns` (optional). Never created or deleted. See [Changing the management address](#changing-the-management-address). |
 | `firmware.update` | Marks the switch whose firmware follows the vendor's latest release. No fields; at most one per environment; no version pinning. |
 
 A port is an integer (a physical port) or `lagN`, the interface of LACP group `N`. The provider maps `lagN` to interface number `N + StartIndex`, where `StartIndex` is `lacp/info.StartIndex`; this numbering comes from the web UI's code and is unverified on a device.
@@ -153,6 +154,37 @@ Each changed port is one `PUT portlist` with the 60 s timeout the web UI uses. T
 
 A `port` row that leaves the YAML is released from the managed set and the port keeps its settings. `infra destroy` never writes `portlist`.
 
+## Changing the management address
+
+```yaml
+# envs/lab/resources/switch-management.yaml
+resources:
+  - name: sw-management
+    provider: qnap
+    type: management.address
+    config:
+      address: 198.51.100.10
+      prefix: 24
+      gateway: 198.51.100.1
+      dns: 198.51.100.53
+```
+
+`address`, `prefix` (1-30) and `gateway` are required. The gateway must be a host address inside the subnet and differ from `address`. `dns` is optional; when it is left out, the live DNS server is kept (and sent again in the write, because the call sets everything at once). At most one `management.address` is allowed per environment, and `absent` is a schema error: the address always exists, so it is never created or deleted. Offline, an `api_url` that is an IP address must equal the declared address; a host name passes.
+
+The plan compares address, mask, default gateway, DNS server and the DHCP flag with the switch, and prints the change, for example `management.address sw-management: 192.0.2.10/24 → 198.51.100.10/24`. The plan warns when the switch has more than one default route (remove the extras in the web UI, because resending the write is not known to remove them) and when `dns` is omitted while the kept server lies in the old subnet.
+
+**Renumbering.** Set `api_url` to the new address, then connect to the current one with `--connect-address qnap=<current address>` (see [Renumbering Deployed Devices](../guides/renumbering.md)). The override changes only the host; the port and the certificate pin still apply. The address is written last, in phase J, after every other step was written and read back; an earlier failure or read-back difference stops the run before it and the error says the address was not changed. The write is one `PUT ip/ipv4/config` and is never repeated. A lost reply is not a failure: the run releases the override, then polls the configured `api_url` (every 5 s up to `liveness_timeout`), logs in and reads the address, gateway and DNS server back. It succeeds only when they match. A refused login or a pin mismatch there ends the polling at once. On a timeout the error names the new and the old address and says the old one may still answer.
+
+**Refusals before any write** (`allow_lockout_risk` does not override them):
+
+- the address changes and `--connect-address` is not set;
+- the override is set and `api_url` does not name the declared address: an IP must equal it, a host name must resolve (on the controller, at plan time) only to it, otherwise update DNS first or put the IP in `api_url`;
+- `dns` is omitted while the switch uses DHCP.
+
+Changing only the gateway, prefix or DNS server keeps the address, so no override is needed; the write and the confirmation are the same. After a run that failed halfway, rerun without the option if the switch moved (a remaining difference then plans as an update at the same address), or with it if it did not. A stale override that nothing answers fails the plan with that hint.
+
+A row that leaves the YAML is released and the switch keeps its address; `infra destroy` ignores it and an address-only destroy makes no device call. An address-only plan reads only the three management endpoints: it makes no VLAN or LACP reads and does not need `management_vlan`.
+
 ## Existing Objects, Deletes and Unmanaged Objects
 
 A declared VLAN or LACP group that already exists is compared field by field and updated only when it differs. Objects that exist on the switch but are not declared are listed in the plan as `unmanaged (kept)`.
@@ -181,7 +213,7 @@ The *watched* ports for refusals 6 and 7 are `protected_ports` (a `lagN` entry s
 
 **Override.** `allow_lockout_risk: true` turns refusals 1 to 8 into warnings. Every plan prints a warning while it is set and `infra doctor` warns too. Use it only when you can reach the switch another way.
 
-**Write order.** The writes run in nine phases:
+**Write order.** The writes run in ten phases:
 
 | Phase | What runs | Why |
 | :-- | :-- | :-- |
@@ -194,6 +226,7 @@ The *watched* ports for refusals 6 and 7 are `protected_ports` (a `lagN` entry s
 | G | `lacp.group` deletes | |
 | H | `port` updates, watched ports last | Port settings come after the VLANs and LACP groups they depend on. |
 | I | `port` updates that include `mtu`, watched ports last | A port whose change includes `mtu` is written here with all of its changes. |
+| J | `management.address` | The one write that ends the connection, so it runs last, in its own stage. See [Changing the management address](#changing-the-management-address). |
 
 **After the writes** the provider polls the switch's unauthenticated `/api/live` until `liveness_timeout` runs out, then logs in again and reads `vlan` and `lacp/group` back, and `ports` too when a port step completed. If the switch does not answer, the apply fails, names the steps that completed and says the switch stopped answering. If the read-back differs from the plan for an object that was written, the apply fails and names the object. A port is compared on its declared fields only, with the same rules as the plan. After an `mtu` write, the apply warns when undeclared physical ports now show the new MTU too, which confirms the MTU is switch-wide.
 
@@ -206,7 +239,7 @@ The *watched* ports for refusals 6 and 7 are `protected_ports` (a `lagN` entry s
 
 ## Drift Detection
 
-`infra drift detect` runs the plan add-only: it reports declared objects that are missing or differ and never deletes. A firmware-only environment reports no drift.
+`infra drift detect` runs the plan add-only: it reports declared objects that are missing or differ and never deletes. A difference in the management gateway, prefix, DNS server or DHCP mode counts as an update. While the address itself is still to move, the drift run fails (the switch is unreachable at the configured `api_url`, or the plan is refused) instead of reporting a count. A firmware-only environment reports no drift.
 
 ## Plan output
 
@@ -277,15 +310,17 @@ A login is one `POST users/login`. A refusal is never retried, because the switc
 - **Unverified:** `PUT vlan` (changing members), every `lacp/group` write, and the numbering of LAG interfaces. They come from the web UI's code. The post-apply read-back checks each write on the first use.
 - **Verified on a switch (port write):** `PUT portlist` with the array body described under [Port settings](#port-settings), changing the `alias` of a port in auto mode and then changing it back. The switch accepted the body, the read-back passed, a second plan was clean, and no other field of the port changed.
 - **Unverified port writes:** `shutdown`, `speed` and `duplex`, `flow_control` and `fec` are fields the web UI itself edits, but none was changed on a device. `mtu` is never edited by the UI, so whether the switch accepts a changed value, and whether it applies to every port, is unknown until the first apply. The read-back reports an ignored write by naming the port. The `GET ports` shape was read on a real switch (read-only), including the LACP interface rows with `Type` `ieee8023ad`.
+- **Management address:** the reads `ip/ipv4/interface`, `ip/ipv4/route` and `dns/server` were run on a real switch. `PUT ip/ipv4/config` was verified on firmware 1.2.1 by moving a switch to a new subnet (address, gateway and DNS server in one write): the switch answered at the new address within seconds, the old default route was replaced, and the next plan was empty. Not verified: a switch that gets its address by DHCP, and whether the address survives a reboot.
 - **Out of scope:** the UI's offline upload paths (`firmware/update/local` and chunked upload).
 
 ## Doctor
 
-`foundry infra doctor --env <env> -P qnap` checks the settings offline (secret references, pin, ranges, the `vlan`, `lacp.group` and `port` schema) and then, online, that the switch answers, the pin matches and a login works. It reports the installed firmware and warns when `verify_ssl` or `allow_lockout_risk` is set.
+`foundry infra doctor --env <env> -P qnap` checks the settings offline (secret references, pin, ranges, the `vlan`, `lacp.group`, `port` and `management.address` schema) and then, online, that the switch answers, the pin matches and a login works. It reports the installed firmware and warns when `verify_ssl` or `allow_lockout_risk` is set.
 
 ## Limitations
 
 - One switch per environment.
+- The management address is IPv4 and static only. Switching to DHCP, IPv6 and moving the management interface to another VLAN are not managed. A collector entry's own `api_url` for the switch is not changed by this resource.
 - A `port` can only be a physical port. LACP interface rows (`lagN`) are not managed, because the web UI's handling of them was not traced.
 - The MTU is treated as switch-wide, and a change is refused unless `allow_lockout_risk` is set, until a live check shows otherwise.
 - Port settings that the web UI does not offer (such as storm control or PoE) are not managed.

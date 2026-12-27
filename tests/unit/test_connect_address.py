@@ -103,6 +103,10 @@ def test_parse_accepts_aiqum() -> None:
     assert parse_connect_addresses(["aiqum=192.0.2.10"]) == {"aiqum": "192.0.2.10"}
 
 
+def test_parse_accepts_qnap() -> None:
+    assert parse_connect_addresses(["qnap=192.0.2.10"]) == {"qnap": "192.0.2.10"}
+
+
 class _Clock:
     """A fake clock whose ``sleep`` advances it."""
 

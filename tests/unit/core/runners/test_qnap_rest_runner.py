@@ -302,3 +302,25 @@ def test_firmware_only_environment_plans_no_changes_and_applies_with_zero_counts
     assert "2.5.0 → 2.6.0 available" in out.getvalue()
     assert applied["success"] and applied["resources_created"] == 0
     assert destroyed["success"] and destroyed["resources_destroyed"] == 0
+
+
+def _address_plan(dns: str) -> Any:
+    from infrafoundry.providers.qnap.components.management import management_step
+    from infrafoundry.providers.qnap.components.manager import QnapPlan
+    from infrafoundry.providers.qnap.management_schema import DesiredManagement
+
+    desired = DesiredManagement("sw-management", "198.51.100.10", 24, "198.51.100.1", dns)
+    return QnapPlan(steps=[management_step(desired, None)])
+
+
+def test_fingerprint_changes_when_the_address_body_changes(tmp_path: Path) -> None:
+    prints = []
+    for dns in ("198.51.100.53", "198.51.100.54"):
+        runner = QnapRestRunner(Console(file=io.StringIO()))
+        with (
+            patch.object(QnapRestRunner, "_load_resources", return_value=[]),
+            patch.object(QnapProvider, "rest_plan", return_value=_address_plan(dns)),
+        ):
+            result = runner.plan(_provider(tmp_path), plan_key=b"k" * 32)
+        prints.append(result["fingerprint"])
+    assert prints[0] != prints[1]

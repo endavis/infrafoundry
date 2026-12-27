@@ -13,18 +13,20 @@
         allow_lockout_risk: false      # optional: downgrade lock-out refusals to warnings
         liveness_timeout: 60           # optional: seconds to wait for the switch after a write
 
-One switch per environment. ``username`` and ``password`` must be ``secret://``
+One switch per environment. ``--connect-address qnap=<ip>`` replaces the host of ``api_url``
+for one run (ADR-0056). ``username`` and ``password`` must be ``secret://``
 references. Messages name keys, never values.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 from infrafoundry.core.config import ConfigManager
+from infrafoundry.core.connect_address import connect_address_for, replace_url_host
 from infrafoundry.core.exceptions import InfraFoundryError
 from infrafoundry.core.tls_pin import FINGERPRINT_HEX_LENGTH, normalize_fingerprint
 from infrafoundry.secrets.environment import resolved_provider_settings
@@ -73,6 +75,17 @@ class QnapSettings:
     protected_ports: tuple[int | str, ...] = ()
     allow_lockout_risk: bool = False
     liveness_timeout: int = DEFAULT_LIVENESS_TIMEOUT
+    configured_api_url: str | None = None
+    """The ``api_url`` from the configuration, set only while ``--connect-address`` is active.
+
+    ``api_url`` then holds the same URL with its host replaced by the override (the address
+    the switch answers at today), and this field holds the configured one (#2138).
+    """
+
+    @property
+    def target_api_url(self) -> str:
+        """The configured ``api_url``, whatever the connect-address override says."""
+        return self.configured_api_url or self.api_url
 
     @property
     def host(self) -> str:
@@ -204,6 +217,25 @@ def settings_from_mapping(
     )
 
 
+def apply_connect_address(settings: QnapSettings) -> QnapSettings:
+    """Point ``settings`` at the ``--connect-address qnap=<ip>`` override, when one is active.
+
+    The port and the certificate pin stay as configured (the pin does not depend on the
+    host). The configured URL is kept in ``configured_api_url``.
+
+    Args:
+        settings: Settings built from the configuration.
+    """
+    override = connect_address_for(PROVIDER_NAME)
+    if not override or settings.configured_api_url is not None:
+        return settings
+    return replace(
+        settings,
+        api_url=replace_url_host(settings.api_url, override),
+        configured_api_url=settings.api_url,
+    )
+
+
 def load_settings(config_dir: Path, env_name: str) -> QnapSettings:
     """Load and secret-resolve ``provider_settings.qnap`` for an environment.
 
@@ -223,4 +255,4 @@ def load_settings(config_dir: Path, env_name: str) -> QnapSettings:
     if problems:
         raise QnapSettingsError("; ".join(problems))
     resolved = resolved_provider_settings(env_config, PROVIDER_NAME) or {}
-    return settings_from_mapping(resolved)
+    return apply_connect_address(settings_from_mapping(resolved))

@@ -13,6 +13,7 @@ Two config types are managed over the switch's JSON API:
 A port is an integer (a physical port) or ``"lagN"``, the interface of LACP group ``N``,
 numbered ``N + StartIndex`` (``lacp/info``). That numbering is taken from the web UI's
 code and is not verified on a device.
+* ``management.address``: a singleton (see :mod:`.management_schema`).
 """
 
 from __future__ import annotations
@@ -28,13 +29,20 @@ from infrafoundry.core.validation import ValidationLevel
 
 from .client import QnapApiDriftError
 from .components.firmware import SchemaFinding
+from .management_schema import (
+    MANAGEMENT_ADDRESS_PREFIX,
+    MANAGEMENT_TYPE,
+    DesiredManagement,
+    check_management,
+    desired_management,
+)
 
 VLAN_TYPE = "vlan"
 LACP_TYPE = "lacp.group"
 PORT_TYPE = "port"
-CONFIG_TYPES = (VLAN_TYPE, LACP_TYPE, PORT_TYPE)
+CONFIG_TYPES = (VLAN_TYPE, LACP_TYPE, PORT_TYPE, MANAGEMENT_TYPE)
 DELETABLE_TYPES = (VLAN_TYPE, LACP_TYPE)
-"""Types InfraFoundry can delete; a ``port`` row is released, never deleted."""
+"""Types InfraFoundry can delete; a ``port`` or ``management.address`` row is only released."""
 VLAN_ADDRESS_PREFIX = "qnap_vlan"
 LACP_ADDRESS_PREFIX = "qnap_lacp_group"
 PORT_ADDRESS_PREFIX = "qnap_port"
@@ -271,13 +279,18 @@ def desired_ports(resources: Iterable[ResourceConfig]) -> list[DesiredPort]:
 
 def desired_from_resources(
     resources: list[ResourceConfig],
-) -> list[DesiredVlan | DesiredLag | DesiredPort]:
-    """Return the declared VLANs, LACP groups and ports; other types are skipped.
+) -> list[DesiredVlan | DesiredLag | DesiredPort | DesiredManagement]:
+    """Return the declared config objects; other types are skipped.
 
     Raises:
         ValueError: If a resource has no usable key (run ``check_resources`` first).
     """
-    return [*desired_vlans(resources), *desired_lags(resources), *desired_ports(resources)]
+    return [
+        *desired_vlans(resources),
+        *desired_lags(resources),
+        *desired_ports(resources),
+        *desired_management(resources),
+    ]
 
 
 def _is_int(value: Any) -> bool:
@@ -285,7 +298,7 @@ def _is_int(value: Any) -> bool:
 
 
 def check_resources(resources: list[ResourceConfig]) -> list[SchemaFinding]:
-    """Check each ``vlan``, ``lacp.group`` and ``port`` resource.
+    """Check each ``vlan``, ``lacp.group``, ``port`` and ``management.address`` resource.
 
     Args:
         resources: Resources of any type; only the config types are checked.
@@ -298,6 +311,7 @@ def check_resources(resources: list[ResourceConfig]) -> list[SchemaFinding]:
     lag_keys: Counter[int] = Counter()
     port_keys: Counter[int] = Counter()
     port_mtus: list[int] = []
+    management_seen: list[str] = []
     untagged_in: dict[Port, int] = {}
     member_of: dict[Port, int] = {}
 
@@ -325,6 +339,9 @@ def check_resources(resources: list[ResourceConfig]) -> list[SchemaFinding]:
         config = _config(resource)
         if resource.type == PORT_TYPE:
             _check_port(resource, config, error, port_keys, port_mtus)
+            continue
+        if resource.type == MANAGEMENT_TYPE:
+            check_management(resource, config, error, management_seen)
             continue
         absent = config.pop("absent", False)
         if not isinstance(absent, bool):
@@ -815,6 +832,8 @@ __all__ = [
     "LACP_ADDRESS_PREFIX",
     "LACP_TYPE",
     "LAG_ROW_TYPE",
+    "MANAGEMENT_ADDRESS_PREFIX",
+    "MANAGEMENT_TYPE",
     "PORTLIST_TIMEOUT",
     "PORT_ADDRESS_PREFIX",
     "PORT_FIELD_ORDER",

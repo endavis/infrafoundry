@@ -201,3 +201,27 @@ def test_config_keys_round_trip() -> None:
 def test_bad_config_keys_are_named_by_key_only(key: str, value: Any) -> None:
     problems = _problems(**{key: value})
     assert len(problems) == 1 and key in problems[0]
+
+
+def test_connect_address_swaps_the_host_and_keeps_port_and_pin() -> None:
+    from infrafoundry.core.connect_address import connect_addresses, release_connect_address
+    from infrafoundry.providers.qnap.settings import apply_connect_address
+
+    settings = QnapSettings(
+        api_url="https://198.51.100.10:8443", username="u", password="p", fingerprint="a" * 64
+    )
+    with connect_addresses({"qnap": "192.0.2.10"}):
+        moved = apply_connect_address(settings)
+        assert (moved.host, moved.port, moved.fingerprint) == ("192.0.2.10", 8443, "a" * 64)
+        assert moved.target_api_url == "https://198.51.100.10:8443"
+        assert apply_connect_address(moved) is moved
+        release_connect_address("qnap")
+        assert apply_connect_address(settings) is settings
+
+
+def test_without_an_override_settings_are_unchanged() -> None:
+    from infrafoundry.providers.qnap.settings import apply_connect_address
+
+    settings = QnapSettings(api_url="https://198.51.100.10", username="u", password="p")
+    assert apply_connect_address(settings) is settings
+    assert settings.target_api_url == "https://198.51.100.10"

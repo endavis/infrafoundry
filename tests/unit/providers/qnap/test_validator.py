@@ -13,7 +13,7 @@ from infrafoundry.providers.qnap import validator as qnap_validator
 from infrafoundry.providers.qnap.client import QnapAuthError, QnapTlsPinError
 from infrafoundry.providers.qnap.validator import QnapValidator
 
-from .conftest import RAW_SETTINGS, SETTINGS, firmware, lag, make_env, vlan
+from .conftest import RAW_SETTINGS, SETTINGS, firmware, lag, make_env, management, vlan
 from .update_fake import FakeQnapSwitch
 
 pytestmark = pytest.mark.unit
@@ -135,3 +135,24 @@ def test_sops_secret_uri_is_checked_against_the_secrets() -> None:
         [firmware()]
     )
     assert "qnap_secret_password" in _names(report)
+
+
+def _management_names(api_url: str, **config: Any) -> list[str]:
+    report = ValidationReport()
+    env = make_env({**RAW_SETTINGS, "api_url": api_url}, SECRETS)
+    QnapValidator(env, report).validate_offline([management(**config)])
+    return _names(report)
+
+
+def test_ip_api_url_must_name_the_declared_management_address() -> None:
+    assert _management_names("https://198.51.100.10") == []
+    assert _management_names("https://192.0.2.10") == ["qnap_management_url_sw-management"]
+
+
+def test_host_name_api_url_passes_offline() -> None:
+    assert _management_names("https://sw.example.com") == []
+
+
+def test_invalid_management_resource_skips_the_api_url_check() -> None:
+    names = _management_names("https://192.0.2.10", prefix=99)
+    assert names and "qnap_management_url_sw-management" not in names
