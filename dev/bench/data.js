@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798330473773,
+  "lastUpdate": 1798359487534,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -15394,6 +15394,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000004898085797575476",
             "extra": "mean: 76.84097629543646 usec\nrounds: 13837"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ab78b65b74626f352ebb18bd6c33460122c52ac9",
+          "message": "fix: find the dhcp clients of a renumbered kea subnet by entry name (merges PR #2137, addresses #2133)\n\nThe old and the new subnet were paired by the live per-subnet interface,\nwhich is empty on OPNsense, so the plan listed no clients and\nrestart_guests_on_renumber did nothing. They are now paired by the\nentry's name through the managed rows, with the declared interface as\nthe fallback for a renamed entry.\n\nThe apply also never rebooted a guest: the reservations were already\ndeleted when it looked for them. The MACs to reboot now come from the\ndeclared reservations, so the plan and the apply name the same set.\n\nAn entry that sets the flag but cannot be matched gets a warning.\n\nAddresses #2133\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1scd4eRDZprcEwGguAg\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-27T08:17:05Z",
+          "tree_id": "7aa3a9a7ec1d734b32c735d11d51f5ba301c3162",
+          "url": "https://github.com/endavis/infrafoundry/commit/ab78b65b74626f352ebb18bd6c33460122c52ac9"
+        },
+        "date": 1798359485982,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 69.90652314378805,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0002899847383268709",
+            "extra": "mean: 14.304816704202814 msec\nrounds: 71"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10163.44092774419,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000007039360298610355",
+            "extra": "mean: 98.39187408175879 usec\nrounds: 11023"
           }
         ]
       }
