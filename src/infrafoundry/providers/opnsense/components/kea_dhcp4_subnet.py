@@ -18,6 +18,9 @@ Mirrors :mod:`.kea_dhcp6_subnet` line-for-line; differences are flagged inline:
 - With ``auto_collect: true``, ``routers`` and ``dns_servers`` the YAML leaves out are
   filled with the static IPv4 address of the subnet's interface, the value OPNsense's
   auto-collect writes on a GUI save; an API write alone leaves them empty (#2001).
+- ``interface`` in YAML is never sent in a subnet write (#2134). It selects Kea's listen
+  interfaces and the interface ``auto_collect`` takes the address from; a shared-network
+  binding set in the GUI is kept.
 - A subnet whose CIDR changes is a delete plus an add on the same ``interface``. The pair is
   reported with its live leases and reservations in the plan warnings, and the leases of the
   deleted subnet are returned as ``moved_dhcp_clients`` so the orchestrator can restart the
@@ -546,8 +549,8 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
             subnet_address = str(subnet_data["subnet"])
             seen_subnets.add(subnet_address)
             existing_uuid = existing_by_subnet.get(subnet_address)
-            if not existing_uuid and subnet_data.get("interface"):
-                new_by_interface[str(subnet_data["interface"])] = (subnet_address, resource)
+            if not existing_uuid and resource.config.get("interface"):
+                new_by_interface[str(resource.config["interface"])] = (subnet_address, resource)
             if deletes_only:
                 continue
 
@@ -791,8 +794,10 @@ def _build_subnet_payload(resource: ResourceConfig) -> dict[str, Any]:
         "subnet": config.get("subnet"),
     }
 
-    if "interface" in config:
-        subnet_data["interface"] = config["interface"]
+    # ``interface`` is not sent (#2134). In YAML it names an interface Kea listens on (the
+    # general ``interfaces`` list) and the one ``auto_collect`` takes the address from. The
+    # model field of OPNsense 26.7 is something else: it binds the subnet to a shared
+    # network and is rejected without a ``match_code``.
 
     # Pools is a newline-separated string of ranges. The legacy terraform
     # template accepted plain string entries (e.g., "198.51.100.10-198.51.100.99"),

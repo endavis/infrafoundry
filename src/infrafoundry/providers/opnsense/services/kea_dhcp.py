@@ -253,8 +253,8 @@ _EMPTY_IS_VALUE_WHEN_RETURNED: Final[frozenset[str]] = frozenset({"valid_lifetim
 # *cleared*: the entry is the whole truth about them, and a stale pool or DNS server
 # keeps being handed to clients. The DHCPv4 options are unmanaged instead unless
 # ``auto_collect`` is explicitly off, see ``subnet4_update_payload``; the DHCPv4
-# ``match_client_id`` / ``auto_collect`` flags and ``interface`` are always unmanaged
-# (a flag has no "removed" state, and an interface cannot be cleared).
+# ``match_client_id`` / ``auto_collect`` flags are always unmanaged (a flag has no
+# "removed" state); the DHCPv4 ``interface`` is never sent (#2134).
 _CLEARED_SUBNET_FIELDS: Final[tuple[str, ...]] = ("pools", "valid_lifetime", "description")
 _CLEARED_SUBNET6_OPTIONS: Final[tuple[str, ...]] = ("dns_servers", "domain_search")
 
@@ -545,8 +545,10 @@ def _build_desired_reservation4_fields(reservation_data: dict[str, Any]) -> dict
 # ``subnet4`` with no ``interface`` key (Kea's listen interfaces are the global
 # setting, managed via ``ensure_dhcpv4_enabled``). With the key absent the live
 # value normalizes to ``""`` and would differ from the desired value forever, so
-# it is not compared when the box does not return it (#1253). It is still sent
-# on write. A live value that is present is still compared.
+# it is not compared when the box does not return it (#1253). Since #2134 the
+# DHCPv4 payload no longer carries ``interface`` at all (OPNsense 26.7 reads it as a
+# shared-network binding), so it never differs and never causes an update; the
+# entry stays for a caller that passes a desired ``interface`` to this helper.
 _ASYMMETRIC_SUBNET4_FIELDS: Final[tuple[str, ...]] = ("valid_lifetime", "interface")
 
 
@@ -561,11 +563,12 @@ def _drop_non_round_trip_subnet4_fields(
     Mutates both dicts in place. Mirrors
     :func:`_drop_non_round_trip_subnet_fields` for the DHCPv6 case; the
     desired-side payload sent to ``update_dhcp4_subnet`` still includes
-    these fields, so apply continues to set them. This helper only
-    governs whether a diff is *triggered* by them. It also drops the fields
+    ``valid_lifetime``, so apply continues to set it. This helper only
+    governs whether a diff is *triggered* by it. It also drops the fields
     the YAML does not manage (#2048). ``interface`` is
     included because OPNsense 26.1 returns no per-subnet interface on GET
-    (#1253); a non-empty live value is still compared. ``returned_fields``
+    (#1253); the DHCPv4 payload does not send it (#2134), so it is dropped
+    whenever the desired side has none. ``returned_fields``
     keeps an empty ``valid_lifetime`` in the comparison, as in the DHCPv6
     helper (#2006).
 
