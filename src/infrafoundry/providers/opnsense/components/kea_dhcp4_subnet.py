@@ -21,11 +21,13 @@ Mirrors :mod:`.kea_dhcp6_subnet` line-for-line; differences are flagged inline:
 - ``interface`` in YAML is never sent in a subnet write (#2134). It selects Kea's listen
   interfaces and the interface ``auto_collect`` takes the address from; a shared-network
   binding set in the GUI is kept.
-- A subnet whose CIDR changes is a delete plus an add on the same ``interface``. The pair is
-  reported with its live leases and reservations in the plan warnings, and the leases of the
-  deleted subnet are returned as ``moved_dhcp_clients`` so the orchestrator can restart the
-  guests (``restart_guests_on_renumber``, never sent to the box) and check the new leases
-  (#2000, ADR-0058).
+- A subnet whose CIDR changes is a delete plus an add. The old subnet is paired with the new
+  one by resource name through the managed rows, and for a renamed entry by a shared declared
+  ``interface`` (#2133). The pair is reported with its live leases and reservations in the plan
+  warnings, and the leases of the deleted subnet are returned as ``moved_dhcp_clients`` so the
+  orchestrator can restart the guests (``restart_guests_on_renumber``, never sent to the box)
+  and check the new leases (#2000, ADR-0058). The guests restarted are those whose MAC a
+  declared reservation names.
 - The ``add`` API response does not include the new UUID; the manager
   re-runs ``search_dhcpv4_subnets`` after each create to recover it.
 
@@ -45,6 +47,7 @@ from __future__ import annotations
 import ipaddress
 import logging
 import time
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, ClassVar, Final, Literal
@@ -86,7 +89,10 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class _Renumber:
-    """A live subnet deleted while another subnet on the same interface is added (#2000)."""
+    """A live subnet that goes away and the subnet that replaces it (#2000, #2133).
+
+    ``interface`` may be empty: the box does not return it for a subnet written without one.
+    """
 
     uuid: str
     interface: str
@@ -542,15 +548,15 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
         update_deltas: dict[str, list[Delta]] = {}
         seen_subnets: set[str] = set()
         fill_warnings: list[str] = []
-        new_by_interface: dict[str, tuple[str, ResourceConfig]] = {}
+        added_subnets: list[tuple[str, ResourceConfig]] = []
 
         for resource in resources:
             subnet_data = _build_subnet_payload(resource)
             subnet_address = str(subnet_data["subnet"])
             seen_subnets.add(subnet_address)
             existing_uuid = existing_by_subnet.get(subnet_address)
-            if not existing_uuid and resource.config.get("interface"):
-                new_by_interface[str(resource.config["interface"])] = (subnet_address, resource)
+            if not existing_uuid:
+                added_subnets.append((subnet_address, resource))
             if deletes_only:
                 continue
 
@@ -637,12 +643,11 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
             )
             warnings.extend(delete_warnings)
 
-        renumbered = _find_renumbered(
-            service,
-            [*deletes, *((uuid, cidr) for uuid, cidr, _ in blocked)],
-            new_by_interface,
-            live_reservations,
-        )
+        old_subnets = [*deletes, *((uuid, cidr) for uuid, cidr, _ in blocked)]
+        pairs = _pair_subnets(service, old_subnets, resources, managed_subnets, added_subnets)
+        renumbered = _build_renumbers(service, pairs, live_reservations, dependent_resources)
+        # Without a lease or the flag nothing depends on the move; the reservation move shows
+        # as its own delete and add.
         warnings.extend(
             renumber_warning(
                 pair.interface,
@@ -655,7 +660,19 @@ class KeaDHCPv4SubnetManager(BaseComponentManager):
                 pair.reserved_macs,
             )
             for pair in renumbered
+            if pair.leases or pair.restart
         )
+        if not add_only:
+            warnings.extend(
+                _unpaired_restart_warnings(
+                    resources,
+                    managed_subnets,
+                    existing_by_subnet,
+                    paired_names={pair.resource.name for pair in pairs},
+                    removed_uuids={uuid for uuid, _ in old_subnets},
+                    unpaired_old=len(old_subnets) - len(pairs),
+                )
+            )
 
         return _Diff(
             adds=adds,
@@ -703,65 +720,222 @@ def _router_loss_warning(
     )
 
 
-def _find_renumbered(
+@dataclass(frozen=True)
+class _Pair:
+    """A subnet that goes away, the new CIDR that replaces it and the entry that declares it."""
+
+    uuid: str
+    old_cidr: str
+    new_cidr: str
+    resource: ResourceConfig
+    interface: str
+    valid_lifetime: int | None
+
+
+def _pair_subnets(
     service: KeaDHCPService,
     old_subnets: list[tuple[str, str]],
-    new_by_interface: dict[str, tuple[str, ResourceConfig]],
-    live_reservations: list[dict[str, Any]] | None,
-) -> list[_Renumber]:
-    """Pair each subnet that goes away with the new subnet on its interface (#2000).
+    resources: list[ResourceConfig],
+    managed_subnets: list[ResourceConfig] | None,
+    added: list[tuple[str, ResourceConfig]],
+) -> list[_Pair]:
+    """Pair each subnet that goes away with the entry that replaces it (#2000, #2133).
 
-    The leases and reservations are read once, and only when there is a pair.
+    Pass 1 is by name: the managed row of an entry holds the CIDR it was last applied with,
+    so an entry whose managed CIDR is going away and whose YAML CIDR differs is the
+    successor. Pass 2 is for a renamed entry: an added entry whose name has no managed row,
+    matched on its declared ``interface`` against the old managed row's, or the live one.
+    It needs exactly one candidate on that interface and one old subnet on it.
+
+    The live subnet is read only for a paired subnet (its lifetime) or when pass 2 has
+    candidates.
 
     Args:
         service: The Kea service.
         old_subnets: ``(uuid, cidr)`` of the live subnets that are deleted or blocked.
-        new_by_interface: Interface to ``(cidr, resource)`` of the subnets to add.
+        resources: The subnet entries in YAML.
+        managed_subnets: The managed rows, or ``None`` for the legacy full reconcile.
+        added: ``(cidr, resource)`` of the entries whose CIDR is not live.
+
+    Returns:
+        One ``_Pair`` per paired subnet, in ``old_subnets`` order.
+    """
+    if not old_subnets:
+        return []
+    managed_cidr = {row.name: str(row.config.get("subnet", "")) for row in managed_subnets or []}
+    matched: dict[str, tuple[str, ResourceConfig]] = {}
+    used: set[str] = set()
+    for uuid, old_cidr in old_subnets:
+        for resource in resources:
+            new_cidr = str(resource.config.get("subnet", ""))
+            if resource.name in used or managed_cidr.get(resource.name) != old_cidr:
+                continue
+            if new_cidr in ("", old_cidr):
+                continue
+            matched[uuid] = (new_cidr, resource)
+            used.add(resource.name)
+            break
+
+    live: dict[str, dict[str, str]] = {}
+
+    def _live_fields(uuid: str) -> dict[str, str]:
+        if uuid not in live:
+            live[uuid] = _extract_subnet4_fields(service.get_dhcpv4_subnet(uuid))
+        return live[uuid]
+
+    def _managed_interface(old_cidr: str) -> str:
+        for row in managed_subnets or []:
+            if str(row.config.get("subnet", "")) == old_cidr:
+                return str(row.config.get("interface") or "")
+        return ""
+
+    unpaired = [(uuid, cidr) for uuid, cidr in old_subnets if uuid not in matched]
+    candidates: dict[str, list[tuple[str, ResourceConfig]]] = {}
+    for cidr, resource in added:
+        interface = str(resource.config.get("interface") or "")
+        if interface and resource.name not in managed_cidr and resource.name not in used:
+            candidates.setdefault(interface, []).append((cidr, resource))
+    if unpaired and candidates:
+        old_interface = {
+            uuid: _managed_interface(cidr) or _live_fields(uuid).get("interface", "")
+            for uuid, cidr in unpaired
+        }
+        per_interface = Counter(old_interface.values())
+        for uuid, _ in unpaired:
+            interface = old_interface[uuid]
+            options = candidates.get(interface, [])
+            if interface and len(options) == 1 and per_interface[interface] == 1:
+                matched[uuid] = options[0]
+
+    pairs: list[_Pair] = []
+    for uuid, old_cidr in old_subnets:
+        if uuid not in matched:
+            continue
+        new_cidr, resource = matched[uuid]
+        fields = _live_fields(uuid)
+        interface = (
+            str(resource.config.get("interface") or "")
+            or _managed_interface(old_cidr)
+            or fields.get("interface", "")
+        )
+        lifetime = fields.get("valid_lifetime", "")
+        pairs.append(
+            _Pair(
+                uuid,
+                old_cidr,
+                new_cidr,
+                resource,
+                interface,
+                int(lifetime) if lifetime.isdigit() else None,
+            )
+        )
+    return pairs
+
+
+def _build_renumbers(
+    service: KeaDHCPService,
+    pairs: list[_Pair],
+    live_reservations: list[dict[str, Any]] | None,
+    dependent_resources: list[ResourceConfig] | None,
+) -> list[_Renumber]:
+    """Read the leases and reservations of each pair once, and only when there is a pair.
+
+    The MACs to reboot are those the YAML reservations declare, so the plan and the apply name
+    the same set: the delete phase has already removed the live reservations of the old
+    subnet by the time the apply reads them. A declared reservation counts whatever subnet it
+    sits on. Without ``dependent_resources`` (not threaded in), every live reservation counts.
+
+    Args:
+        service: The Kea service.
+        pairs: The paired subnets.
         live_reservations: The live reservations when already read, else None.
+        dependent_resources: The ``kea.dhcp4.reservations`` in YAML, or ``None``.
 
     Returns:
         One ``_Renumber`` per pair, with the leases and reservations on the old network.
     """
-    if not old_subnets or not new_by_interface:
-        return []
-    pairs: list[tuple[str, str, str, str, ResourceConfig, int | None]] = []
-    for uuid, old_cidr in old_subnets:
-        fields = _extract_subnet4_fields(service.get_dhcpv4_subnet(uuid))
-        interface = fields.get("interface", "")
-        match = new_by_interface.get(interface)
-        if not interface or match is None:
-            continue
-        lifetime = fields.get("valid_lifetime", "")
-        pairs.append(
-            (
-                uuid,
-                interface,
-                old_cidr,
-                match[0],
-                match[1],
-                int(lifetime) if lifetime.isdigit() else None,
-            )
-        )
     if not pairs:
         return []
     leases = active_leases(service.search_dhcpv4_leases(), time.time())
     reservations = (
         live_reservations if live_reservations is not None else service.search_dhcpv4_reservations()
     )
+    if dependent_resources is None:
+        reserved = frozenset(reserved_set(reservations))
+    else:
+        reserved = frozenset(
+            reserved_set([], {str(r.config.get("hw_address") or "") for r in dependent_resources})
+        )
     return [
         _Renumber(
-            uuid=uuid,
-            interface=interface,
-            old_cidr=old_cidr,
-            new_cidr=new_cidr,
-            restart=bool(resource.config.get("restart_guests_on_renumber")),
-            valid_lifetime=lifetime,
-            leases=on_network(leases, old_cidr, "address"),
-            reservations=on_network(reservations, old_cidr, "ip_address"),
-            reserved_macs=frozenset(reserved_set(reservations)),
+            uuid=pair.uuid,
+            interface=pair.interface,
+            old_cidr=pair.old_cidr,
+            new_cidr=pair.new_cidr,
+            restart=bool(pair.resource.config.get("restart_guests_on_renumber")),
+            valid_lifetime=pair.valid_lifetime,
+            leases=on_network(leases, pair.old_cidr, "address"),
+            reservations=on_network(reservations, pair.old_cidr, "ip_address"),
+            reserved_macs=reserved,
         )
-        for uuid, interface, old_cidr, new_cidr, resource, lifetime in pairs
+        for pair in pairs
     ]
+
+
+def _unpaired_restart_warnings(
+    resources: list[ResourceConfig],
+    managed_subnets: list[ResourceConfig] | None,
+    existing_by_subnet: dict[str, str],
+    *,
+    paired_names: set[str],
+    removed_uuids: set[str],
+    unpaired_old: int,
+) -> list[str]:
+    """Warn that ``restart_guests_on_renumber`` has no effect on an entry with no pair (#2133).
+
+    Two cases, for an entry that sets the flag and has no pair:
+
+    1. Its managed CIDR differs from its YAML CIDR and is still live, not being deleted: a
+       chain or a swap.
+    2. It is added under a name with no managed row while a deleted or blocked subnet has no
+       pair: a renamed entry that declares no ``interface``, or a lone add beside an unrelated
+       delete.
+
+    Args:
+        resources: The subnet entries in YAML.
+        managed_subnets: The managed rows, or ``None``.
+        existing_by_subnet: Live CIDR to UUID.
+        paired_names: Names of the entries that have a pair.
+        removed_uuids: UUIDs of the live subnets that are deleted or blocked.
+        unpaired_old: How many deleted or blocked subnets have no pair.
+
+    Returns:
+        The sanitized warnings.
+    """
+    managed_cidr = {row.name: str(row.config.get("subnet", "")) for row in managed_subnets or []}
+    warnings: list[str] = []
+    for resource in resources:
+        if not resource.config.get("restart_guests_on_renumber") or resource.name in paired_names:
+            continue
+        new_cidr = str(resource.config.get("subnet", ""))
+        old_cidr = managed_cidr.get(resource.name)
+        if old_cidr is not None:
+            old_uuid = existing_by_subnet.get(old_cidr, "")
+            applies = bool(old_cidr and old_cidr != new_cidr and old_uuid)
+            applies = applies and old_uuid not in removed_uuids
+        else:
+            applies = unpaired_old > 0 and new_cidr not in existing_by_subnet
+        if not applies:
+            continue
+        name = safe_name(resource.name, "(name hidden)")
+        cidr = safe_name(new_cidr, "(subnet hidden)")
+        warnings.append(
+            f"kea subnet '{name}' ({cidr}): restart_guests_on_renumber has no effect on this "
+            "change, because the entry could not be matched with the subnet it replaces; no "
+            "guest will be rebooted. Keep the entry's name when changing its subnet, or see "
+            "docs/guides/renumbering.md"
+        )
+    return warnings
 
 
 # (YAML key, option_data wire key) for the comma-joined list options.

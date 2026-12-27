@@ -1571,3 +1571,353 @@ class TestMatchClientIdWireKey:
         sent = service.add_dhcpv4_subnet.call_args.args[0]
         assert sent["match-client-id"] == "0"
         assert "match_client_id" not in sent
+
+
+# ---------------------------------------------------------------------------
+# Pairing by name and the no-effect warning (#2133)
+# ---------------------------------------------------------------------------
+
+_OTHER = "203.0.113.0/24"
+_THIRD = "198.51.100.128/25"
+_RESERVATIONS = "kea.dhcp4.reservations"
+
+
+def _bare(name: str, *, subnet: str, **overrides: Any) -> ResourceConfig:
+    """A subnet entry that declares no ``interface``."""
+    resource = _subnet(name, subnet=subnet, **overrides)
+    resource.config.pop("interface")
+    return resource
+
+
+def _declared(mac: str, name: str = "r") -> ResourceConfig:
+    return ResourceConfig(
+        name=name,
+        type=_RESERVATIONS,
+        provider="opnsense",
+        config={"subnet_ref": "s", "hw_address": mac, "ip_address": "198.51.100.9"},
+    )
+
+
+class TestPairByName:
+    """An entry that keeps its name is paired through its managed row (#2133)."""
+
+    def _plan(
+        self,
+        service: MagicMock,
+        resources: list[ResourceConfig],
+        managed: list[ResourceConfig] | None,
+        tmp_path: Path,
+        **kwargs: Any,
+    ) -> Any:
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = service
+            return KeaDHCPv4SubnetManager(tmp_path).plan(
+                "test-env", resources, managed_resources=managed, **kwargs
+            )
+
+    def test_same_name_without_interface_is_paired(self, tmp_path: Path) -> None:
+        diff = self._plan(
+            _renumber_service(interface=""),
+            [_bare("s", subnet=_NEW, restart_guests_on_renumber=True)],
+            [_bare("s", subnet=_OLD)],
+            tmp_path,
+            dependent_resources=[_declared(_MAC)],
+        )
+        (pair,) = diff.renumbered
+        assert (pair.old_cidr, pair.new_cidr, pair.interface) == (_OLD, _NEW, "")
+        assert [lease.mac for lease in pair.leases] == [_MAC]
+        text = "\n".join(diff.warnings)
+        assert "kea subnet moves" in text
+        assert " on " not in text.split(":")[0]
+        assert f"{_MAC} 192.0.2.50 host-a" in text
+        assert f"will be rebooted: {_MAC}" in text
+
+    def test_apply_delete_phase_returns_the_client(self, tmp_path: Path) -> None:
+        service = _renumber_service(interface="")
+        service.search_dhcpv4_reservations.return_value = []
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = service
+            result = KeaDHCPv4SubnetManager(tmp_path).apply(
+                "test-env",
+                [_bare("s", subnet=_NEW, restart_guests_on_renumber=True)],
+                deletes_only=True,
+                managed_resources=[_bare("s", subnet=_OLD)],
+                dependent_resources=[_declared(_MAC)],
+            )
+        (client,) = result["moved_dhcp_clients"]
+        assert (client["mac"], client["interface"], client["restart"], client["reserved"]) == (
+            _MAC,
+            "",
+            True,
+            True,
+        )
+
+    def test_new_cidr_already_live_is_still_paired(self, tmp_path: Path) -> None:
+        service = _renumber_service(interface="")
+        service.search_dhcpv4_subnets.return_value = [
+            {"subnet": _OLD, "uuid": "u-old"},
+            {"subnet": _NEW, "uuid": "u-new"},
+        ]
+        diff = self._plan(service, [_bare("s", subnet=_NEW)], [_bare("s", subnet=_OLD)], tmp_path)
+        assert [(p.old_cidr, p.new_cidr) for p in diff.renumbered] == [(_OLD, _NEW)]
+
+    def test_renamed_entry_pairs_through_the_managed_row_interface(self, tmp_path: Path) -> None:
+        diff = self._plan(
+            _renumber_service(interface=""),
+            [_subnet("renamed", subnet=_NEW, interface="opt1")],
+            [_subnet("old", subnet=_OLD, interface="opt1")],
+            tmp_path,
+        )
+        (pair,) = diff.renumbered
+        assert (pair.old_cidr, pair.new_cidr, pair.interface) == (_OLD, _NEW, "opt1")
+
+    def test_two_renamed_subnets_on_one_interface_are_not_paired(self, tmp_path: Path) -> None:
+        service = _renumber_service(interface="")
+        diff = self._plan(
+            service,
+            [_subnet("n1", subnet=_NEW), _subnet("n2", subnet=_OTHER)],
+            [_subnet("old", subnet=_OLD)],
+            tmp_path,
+        )
+        assert diff.renumbered == []
+        service.search_dhcpv4_leases.assert_not_called()
+
+    def test_two_entries_each_renumbered_under_their_own_name(self, tmp_path: Path) -> None:
+        service = _make_service_mock(
+            existing=[{"subnet": _OLD, "uuid": "u1"}, {"subnet": _OTHER, "uuid": "u2"}]
+        )
+        service.search_dhcpv4_leases.return_value = []
+        service.search_dhcpv4_reservations.return_value = []
+        new_other = "203.0.113.128/25"
+        diff = self._plan(
+            service,
+            [_subnet("a", subnet=_NEW), _subnet("b", subnet=new_other)],
+            [_subnet("a", subnet=_OLD), _subnet("b", subnet=_OTHER)],
+            tmp_path,
+        )
+        assert sorted((p.old_cidr, p.new_cidr) for p in diff.renumbered) == sorted(
+            [(_OLD, _NEW), (_OTHER, new_other)]
+        )
+
+    def test_chain_pairs_the_first_entry_only(self, tmp_path: Path) -> None:
+        service = _make_service_mock(
+            existing=[{"subnet": _OLD, "uuid": "u-x"}, {"subnet": _NEW, "uuid": "u-y"}]
+        )
+        service.search_dhcpv4_leases.return_value = []
+        service.search_dhcpv4_reservations.return_value = []
+        diff = self._plan(
+            service,
+            [
+                _bare("a", subnet=_NEW),
+                _bare("b", subnet=_THIRD, restart_guests_on_renumber=True),
+            ],
+            [_bare("a", subnet=_OLD), _bare("b", subnet=_NEW)],
+            tmp_path,
+        )
+        assert [(p.old_cidr, p.new_cidr) for p in diff.renumbered] == [(_OLD, _NEW)]
+        text = "\n".join(diff.warnings)
+        assert "kea subnet 'b' (198.51.100.128/25)" in text
+        assert "kea subnet 'a'" not in text
+
+
+class TestReservedMacs:
+    """The MACs the plan names for reboot are the ones the apply reboots (#2133)."""
+
+    def _both(
+        self,
+        tmp_path: Path,
+        declared: list[ResourceConfig] | None,
+        *,
+        leases: list[dict[str, Any]] | None = None,
+    ) -> tuple[str, list[dict[str, Any]]]:
+        new = _bare("s", subnet=_NEW, restart_guests_on_renumber=True)
+        old = _bare("s", subnet=_OLD)
+        plan_service = _renumber_service(interface="")
+        apply_service = _renumber_service(interface="")
+        # The reservation phase has deleted the reservations of the old subnet.
+        apply_service.search_dhcpv4_reservations.return_value = []
+        if leases is not None:
+            plan_service.search_dhcpv4_leases.return_value = leases
+            apply_service.search_dhcpv4_leases.return_value = leases
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = plan_service
+            diff = KeaDHCPv4SubnetManager(tmp_path).plan(
+                "test-env", [new], managed_resources=[old], dependent_resources=declared
+            )
+            svc_cls.from_environment.return_value = apply_service
+            result = KeaDHCPv4SubnetManager(tmp_path).apply(
+                "test-env",
+                [new],
+                deletes_only=True,
+                managed_resources=[old],
+                dependent_resources=declared,
+            )
+        return "\n".join(diff.warnings), result["moved_dhcp_clients"]
+
+    @staticmethod
+    def _named(text: str) -> set[str]:
+        tail = text.split("will be rebooted: ")[1].split(";")[0]
+        return set() if tail == "none" else {m.strip() for m in tail.split(",")}
+
+    def test_plan_names_exactly_the_macs_the_apply_reserves(self, tmp_path: Path) -> None:
+        text, moved = self._both(tmp_path, [_declared(_MAC)])
+        assert self._named(text) == {c["mac"] for c in moved if c["reserved"]} == {_MAC}
+
+    def test_a_lease_mac_without_a_reservation_is_not_reserved(self, tmp_path: Path) -> None:
+        text, moved = self._both(tmp_path, [_declared(_MAC)])
+        by_mac = {c["mac"]: c["reserved"] for c in moved}
+        assert by_mac == {_MAC: True}  # the pool-only lease is on another network
+        pool_only = "02:00:00:00:00:07"
+        leases = [
+            {"hwaddr": _MAC, "address": "192.0.2.50", "expire": _FAR_FUTURE},
+            {"hwaddr": pool_only, "address": "192.0.2.60", "expire": _FAR_FUTURE},
+        ]
+        text, moved = self._both(tmp_path, [_declared(_MAC)], leases=leases)
+        assert {c["mac"]: c["reserved"] for c in moved} == {_MAC: True, pool_only: False}
+        assert self._named(text) == {_MAC}
+        assert "1 pool-only" in text
+
+    def test_a_reservation_dropped_from_yaml_is_not_rebooted(self, tmp_path: Path) -> None:
+        text, moved = self._both(tmp_path, [])
+        assert self._named(text) == set()
+        assert [c["reserved"] for c in moved] == [False]
+
+    def test_yaml_macs_are_normalized_like_lease_macs(self, tmp_path: Path) -> None:
+        text, moved = self._both(tmp_path, [_declared("02-00-00-00-00-01".upper())])
+        assert self._named(text) == {c["mac"] for c in moved if c["reserved"]} == {_MAC}
+
+    def test_a_reservation_declared_on_another_subnet_counts(self, tmp_path: Path) -> None:
+        other = _declared(_MAC)
+        other.config["subnet_ref"] = "elsewhere"
+        text, moved = self._both(tmp_path, [other])
+        assert self._named(text) == {c["mac"] for c in moved if c["reserved"]} == {_MAC}
+
+    def test_without_dependent_resources_every_live_reservation_counts(
+        self, tmp_path: Path
+    ) -> None:
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = _renumber_service(interface="")
+            diff = KeaDHCPv4SubnetManager(tmp_path).plan(
+                "test-env",
+                [_bare("s", subnet=_NEW, restart_guests_on_renumber=True)],
+                managed_resources=[_bare("s", subnet=_OLD)],
+            )
+        assert diff.renumbered[0].reserved_macs == {_MAC}
+
+
+class TestNoEffectWarning:
+    """restart_guests_on_renumber that cannot take effect says so (#2133)."""
+
+    @staticmethod
+    def _plan(
+        tmp_path: Path,
+        service: MagicMock,
+        resources: list[ResourceConfig],
+        managed: list[ResourceConfig] | None,
+        **kwargs: Any,
+    ) -> str:
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = service
+            diff = KeaDHCPv4SubnetManager(tmp_path).plan(
+                "test-env", resources, managed_resources=managed, **kwargs
+            )
+        return "\n".join(diff.warnings)
+
+    def test_renamed_entry_without_interface_warns_once(self, tmp_path: Path) -> None:
+        text = self._plan(
+            tmp_path,
+            _renumber_service(interface=""),
+            [_bare("renamed", subnet=_NEW, restart_guests_on_renumber=True)],
+            [_bare("old", subnet=_OLD)],
+        )
+        assert text.count("has no effect") == 1
+        assert "kea subnet 'renamed' (198.51.100.0/24)" in text
+        assert "no guest will be rebooted" in text
+        assert "docs/guides/renumbering.md" in text
+
+    def test_swap_warns_for_each_flagged_entry(self, tmp_path: Path) -> None:
+        service = _make_service_mock(
+            existing=[{"subnet": _OLD, "uuid": "u1"}, {"subnet": _NEW, "uuid": "u2"}]
+        )
+        text = self._plan(
+            tmp_path,
+            service,
+            [
+                _bare("a", subnet=_NEW, restart_guests_on_renumber=True),
+                _bare("b", subnet=_OLD, restart_guests_on_renumber=True),
+            ],
+            [_bare("a", subnet=_OLD), _bare("b", subnet=_NEW)],
+        )
+        assert text.count("has no effect") == 2
+
+    def test_no_warning_for_a_flagged_plain_add(self, tmp_path: Path) -> None:
+        text = self._plan(
+            tmp_path,
+            _make_service_mock(existing=[]),
+            [_bare("a", subnet=_NEW, restart_guests_on_renumber=True)],
+            [],
+        )
+        assert text == ""
+
+    def test_no_warning_for_a_flagged_unchanged_entry_beside_an_unrelated_delete(
+        self, tmp_path: Path
+    ) -> None:
+        service = _make_service_mock(
+            existing=[{"subnet": _OLD, "uuid": "u1"}, {"subnet": _OTHER, "uuid": "u2"}]
+        )
+        text = self._plan(
+            tmp_path,
+            service,
+            [_bare("keep", subnet=_OLD, restart_guests_on_renumber=True)],
+            [_bare("keep", subnet=_OLD), _bare("gone", subnet=_OTHER)],
+        )
+        assert "has no effect" not in text
+
+    def test_no_warning_with_add_only(self, tmp_path: Path) -> None:
+        text = self._plan(
+            tmp_path,
+            _renumber_service(interface=""),
+            [_bare("renamed", subnet=_NEW, restart_guests_on_renumber=True)],
+            [_bare("old", subnet=_OLD)],
+            add_only=True,
+        )
+        assert text == ""
+
+    def test_no_warning_with_an_empty_managed_set(self, tmp_path: Path) -> None:
+        text = self._plan(
+            tmp_path,
+            _renumber_service(interface=""),
+            [_bare("renamed", subnet=_NEW, restart_guests_on_renumber=True)],
+            [],
+        )
+        assert text == ""
+
+    def test_unflagged_pair_without_leases_does_not_warn(self, tmp_path: Path) -> None:
+        service = _renumber_service(interface="")
+        service.search_dhcpv4_leases.return_value = []
+        text = self._plan(tmp_path, service, [_bare("s", subnet=_NEW)], [_bare("s", subnet=_OLD)])
+        assert text == ""
+
+    def test_flagged_pair_without_leases_warns(self, tmp_path: Path) -> None:
+        service = _renumber_service(interface="")
+        service.search_dhcpv4_leases.return_value = []
+        text = self._plan(
+            tmp_path,
+            service,
+            [_bare("s", subnet=_NEW, restart_guests_on_renumber=True)],
+            [_bare("s", subnet=_OLD)],
+        )
+        assert "kea subnet moves" in text
+        assert "will be rebooted: none" in text
+
+    def test_entry_name_in_the_warning_is_sanitized(self, tmp_path: Path) -> None:
+        name = "bad\nname\x1b[31m"
+        text = self._plan(
+            tmp_path,
+            _renumber_service(interface=""),
+            [_bare(name, subnet=_NEW, restart_guests_on_renumber=True)],
+            [_bare("old", subnet=_OLD)],
+        )
+        assert "has no effect" in text
+        assert "\n" not in text
+        assert "\x1b" not in text

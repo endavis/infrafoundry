@@ -154,21 +154,22 @@ def renumber_warning(
     """Build the plan warning for a subnet that moves to a new CIDR.
 
     Args:
-        interface: The interface both subnets sit on.
+        interface: The interface both subnets sit on; empty when the box does not return it.
         old_cidr: The live subnet being deleted.
         new_cidr: The subnet being added.
         leases: Active leases on the old network.
         reservations: Reservations on the old network.
         valid_lifetime: The old subnet's lifetime in seconds, ``None`` when unset.
         restart: Whether ``restart_guests_on_renumber`` is set on the new subnet.
-        reserved_macs: MACs with a Kea reservation, the only ones restarted. Defaults to
-            the MACs of ``reservations``.
+        reserved_macs: MACs with a Kea reservation, the only ones restarted. When given,
+            it alone decides; defaults to the MACs of ``reservations``.
 
     Returns:
         The one-line warning. Every lease-derived field is sanitized for Rich.
     """
     lifetime = valid_lifetime if valid_lifetime else DEFAULT_VALID_LIFETIME
-    reserved = reserved_set(reservations, reserved_macs)
+    reserved = reserved_set(reservations if reserved_macs is None else [], reserved_macs)
+    on = f" on {sanitize(interface)}" if interface else ""
     named = [
         f"{sanitize(lease.mac)} {sanitize(lease.address)} {sanitize(lease.hostname)}".strip()
         for lease in leases
@@ -182,7 +183,7 @@ def renumber_warning(
     if len(named) > _MAX_NAMED:
         shown += f", +{len(named) - _MAX_NAMED} more"
     text = (
-        f"kea subnet on {interface} moves {old_cidr} -> {new_cidr}: {len(leases)} active "
+        f"kea subnet{on} moves {old_cidr} -> {new_cidr}: {len(leases)} active "
         f"lease(s) and {len(reservations)} reservation(s) on the old subnet ({shown}); "
         f"hosts keep the old address until they rebind, within {lifetime} s"
     )
