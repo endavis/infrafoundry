@@ -32,6 +32,10 @@ IPv4 or IPv6 address the run connects through is held back from the forward writ
 pass (install the controller, ``setAddress`` detached, release ``--connect-address``,
 poll at the configured ``api_url`` until the new address answers).
 
+A device change, or a mode change that drops a runtime (DHCP) address, on the interface the
+run connects through is refused before any write (#2147). Connect through another interface
+to make it.
+
 Destroy flow honors ``lock: true`` per-resource — locked entries are
 skipped and reported under ``locked_skipped``.
 """
@@ -72,6 +76,7 @@ from ..services.interface_assignment import (
     _needs_update,
     _project_live_ipv4,
     _project_live_ipv6,
+    find_connection_lockouts,
     find_disable_lockouts,
     find_lockout_conflicts,
     interface_assignment_configs_from_resources,
@@ -241,6 +246,7 @@ class InterfaceAssignmentManager(BaseComponentManager):
             ),
         )
         self._check_disable_lockout(diff, env_name, provider_name)
+        self._check_connection_lockout(diff, env_name, provider_name)
         checked = self._check_cutover(diff, env_name, provider_name)
         if checked is not None:
             diff.cutover = (checked[0], checked[1])
@@ -367,6 +373,7 @@ class InterfaceAssignmentManager(BaseComponentManager):
         # --connect-address _check_cutover raises before anything is written.
         cutover_pending = False
         self._check_disable_lockout(diff, env_name, provider_name)
+        self._check_connection_lockout(diff, env_name, provider_name)
         checked = self._check_cutover(diff, env_name, provider_name)
         if checked is not None:
             cutover_pending = True
@@ -701,6 +708,23 @@ class InterfaceAssignmentManager(BaseComponentManager):
             )
         except ValueError as exc:
             raise RuntimeError(f"interfaces.assignments: {exc}") from exc
+        if conflicts:
+            raise RuntimeError(f"interface_assignments lockout conflicts: {'; '.join(conflicts)}")
+
+    def _check_connection_lockout(self, diff: Diff, env_name: str, provider_name: str) -> None:
+        """Refuse a plan that moves or re-modes the interface this run connects through.
+
+        It runs before the cutover check, so a device change is refused with or without
+        ``--connect-address`` and never reaches the forward writes (#2147).
+
+        Raises:
+            RuntimeError: If an update changes the device of an interface that carries
+                an address this run reaches the firewall at, or changes the mode of a
+                runtime address of such an interface so that the address goes away.
+        """
+        if not diff.updates:
+            return
+        conflicts = find_connection_lockouts(diff, self._connect_addresses(env_name, provider_name))
         if conflicts:
             raise RuntimeError(f"interface_assignments lockout conflicts: {'; '.join(conflicts)}")
 

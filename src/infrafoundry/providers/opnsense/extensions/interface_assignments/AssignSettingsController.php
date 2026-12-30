@@ -39,6 +39,8 @@ use OPNsense\Base\ApiControllerBase;
 use OPNsense\Base\UserException;
 use OPNsense\Core\Backend;
 use OPNsense\Core\Config;
+use OPNsense\Core\FileObject;
+use OPNsense\Interfaces\NetworkInterface;
 
 class AssignSettingsController extends ApiControllerBase
 {
@@ -79,6 +81,13 @@ class AssignSettingsController extends ApiControllerBase
     // interface name ('all' is not one and changes nothing), as the core
     // Interfaces/OverviewController does (#1903).
     private const BACKEND_INTERFACE_RECONFIGURE_ONE = 'interface reconfigure';
+
+    // A device change goes through OPNsense's own "relink" apply (#2147): 'interface apply'
+    // reads the pending-changes file, resets the interface on its old device while
+    // config.xml still names it (VIPs included), then configures it on the new one.
+    private const BACKEND_INTERFACE_APPLY = 'interface apply';
+    private const BACKEND_FILTER_RELOAD = 'filter reload skip_alias';
+    private const PENDING_ACTION_RELINK = 'relink';
 
     /**
      * Add and configure a new OPT interface.
@@ -202,7 +211,7 @@ class AssignSettingsController extends ApiControllerBase
     }
 
     /**
-     * Update an existing OPT interface in place.
+     * Update an existing logical interface in place, 'lan' and 'wan' included.
      *
      * Same payload shape as addItem (under 'assign' key), except that
      * ipv4Type/ipv6Type may also be 'keep' (leave that address stack as it is).
@@ -214,10 +223,19 @@ class AssignSettingsController extends ApiControllerBase
      *
      * Validation:
      *  - The supplied uuid must exist in <interfaces>.
-     *  - Refuses if uuid is 'lan' or 'wan' (mirror delItem safety).
      *  - Per-field validation identical to addItem.
      *  - If 'device' is specified and differs from the current binding,
      *    refuses if the new device is already bound to another interface.
+     *
+     * Apply:
+     *  - Device unchanged, or firmware without OPNsense\Interfaces\NetworkInterface:
+     *    save, then one 'interface reconfigure <uuid>'.
+     *  - Device changed: OPNsense's "relink" apply. The change goes into the pending-changes
+     *    file, 'interface apply' resets the interface on the old device and configures the new
+     *    one, and only then is the configuration saved, the file removed and the filter
+     *    reloaded. A plain reconfigure left the address and CARP VIPs on the old device.
+     *    Refuses while the pending-changes file holds other changes. If the apply fails,
+     *    nothing is saved and the old settings are restored.
      *
      * @param string $uuid The logical interface name (e.g., 'opt1') to update.
      * @return array ['result' => 'saved', 'ifname' => $uuid] on success.
@@ -236,9 +254,6 @@ class AssignSettingsController extends ApiControllerBase
             }
             if (!preg_match('/^[a-zA-Z0-9_]+$/', $uuid)) {
                 throw new UserException("Invalid format for parameter 'uuid'.");
-            }
-            if (in_array(strtolower($uuid), ['lan', 'wan'])) {
-                throw new UserException("Modification of core interfaces 'lan'/'wan' is not permitted via this action.");
             }
 
             // --- Get and validate payload ---
@@ -269,7 +284,8 @@ class AssignSettingsController extends ApiControllerBase
             $current_device = isset($existingNode->{self::CONFIG_KEY_IF}) ? (string)$existingNode->{self::CONFIG_KEY_IF} : null;
 
             // If device is changing, verify the new one isn't bound elsewhere.
-            if ($current_device !== $kernel_device) {
+            $deviceChanged = $current_device !== $kernel_device;
+            if ($deviceChanged) {
                 error_log("{$log_prefix} Device changing from '{$current_device}' to '{$kernel_device}'. Verifying no collision...");
                 if (isset($configHandle->{self::CONFIG_KEY_INTERFACES})) {
                     foreach ($configHandle->{self::CONFIG_KEY_INTERFACES}->children() as $existing_ifname => $node) {
@@ -288,17 +304,33 @@ class AssignSettingsController extends ApiControllerBase
             // does not model (gateway, mtu, mss, blockpriv, dhcp client options, the
             // track6 prefix id, ...). applyAssignmentToNode only sets or unsets the keys
             // it owns, so everything else survives.
+            $relink = $deviceChanged && class_exists(NetworkInterface::class);
+            if ($relink) {
+                // Refuse before the in-memory node changes, so nothing is half done.
+                $this->assertNoPendingInterfaceChanges();
+            }
             $newNode = $existingNode;
             $this->applyAssignmentToNode($newNode, $kernel_device, $description, $enable, $spoofMac, $ipv4, $ipv6, $log_prefix, $uuid);
 
-            // --- Save and Apply ---
-            error_log("{$log_prefix} Saving configuration changes for '{$uuid}'...");
-            $config->save();
-            error_log("{$log_prefix} Configuration saved for '{$uuid}'.");
-
             $backend = new Backend();
-            $backend_result = $backend->configdpRun(self::BACKEND_INTERFACE_RECONFIGURE_ONE, [$uuid]);
-            error_log("{$log_prefix} Backend reconfigure finished. Result: " . trim($backend_result));
+            if ($relink) {
+                if (!$this->relinkInterface($uuid, $newNode, $backend, $log_prefix)) {
+                    $this->response->setStatusCode(500, "Internal Server Error");
+                    error_log("{$log_prefix} --- Request Finished for '{$uuid}' ---");
+                    return [
+                        "result" => "failed",
+                        "errorMessage" => "The interface could not be moved to the new device; the configuration was not changed.",
+                    ];
+                }
+            } else {
+                // --- Save and Apply ---
+                error_log("{$log_prefix} Saving configuration changes for '{$uuid}'...");
+                $config->save();
+                error_log("{$log_prefix} Configuration saved for '{$uuid}'.");
+
+                $backend_result = $backend->configdpRun(self::BACKEND_INTERFACE_RECONFIGURE_ONE, [$uuid]);
+                error_log("{$log_prefix} Backend reconfigure finished. Result: " . trim($backend_result));
+            }
 
             $result['result'] = 'saved';
             $result['ifname'] = $uuid;
@@ -504,6 +536,67 @@ class AssignSettingsController extends ApiControllerBase
             error_log("{$log_prefix} CRITICAL EXCEPTION: " . $e->getMessage());
             $this->response->setStatusCode(500, "Internal Server Error");
             return ["result" => "failed", "errorMessage" => "An unexpected server error occurred."];
+        }
+    }
+
+    /**
+     * Refuse while OPNsense holds pending interface changes (#2147).
+     *
+     * @throws UserException when the pending-changes file exists and holds non-empty JSON.
+     */
+    private function assertNoPendingInterfaceChanges(): void
+    {
+        $file = NetworkInterface::getTodoFilename();
+        if (!file_exists($file)) {
+            return;
+        }
+        $pending = json_decode((string)file_get_contents($file), true);
+        if (!empty($pending)) {
+            throw new UserException("OPNsense has pending interface changes. Apply or discard them in the GUI (Interfaces: Assignments), then run again.");
+        }
+    }
+
+    /**
+     * Move an interface to another device through OPNsense's "relink" apply (#2147).
+     *
+     * The caller has already changed $node in memory and has not saved. The full node goes
+     * into the pending-changes file; 'interface apply' resets the interface on the old
+     * device while config.xml still names it, then configures the new one. On success the
+     * configuration is saved, the file removed and the filter reloaded. On failure nothing
+     * is saved and 'interface reconfigure <uuid>' brings the old settings back. The file is
+     * removed on every path, an exception included.
+     *
+     * @return bool true when the apply answered OK and the configuration was saved.
+     */
+    private function relinkInterface(string $uuid, \SimpleXMLElement $node, Backend $backend, string $log_prefix): bool
+    {
+        $todoFile = NetworkInterface::getTodoFilename();
+        $pending = [];
+        foreach ($node->children() as $key => $value) {
+            $pending[(string)$key] = (string)$value;
+        }
+        $todo = [$uuid => ['pending_action' => self::PENDING_ACTION_RELINK, 'pending' => $pending]];
+
+        try {
+            $handle = new FileObject($todoFile, 'a+', 0600, LOCK_EX);
+            $handle->truncate(0)->writeJson($todo);
+            unset($handle); // releases the lock before the apply script reads the file
+
+            $applyResult = trim((string)$backend->configdRun(self::BACKEND_INTERFACE_APPLY));
+            error_log("{$log_prefix} Relink apply for '{$uuid}' answered: {$applyResult}");
+            if ($applyResult === 'OK') {
+                Config::getInstance()->save();
+                @unlink($todoFile);
+                $backend->configdRun(self::BACKEND_FILTER_RELOAD, true);
+                return true;
+            }
+            @unlink($todoFile);
+            $backend->configdpRun(self::BACKEND_INTERFACE_RECONFIGURE_ONE, [$uuid]);
+            return false;
+        } finally {
+            if (file_exists($todoFile)) {
+                @unlink($todoFile);
+            }
         }
     }
 

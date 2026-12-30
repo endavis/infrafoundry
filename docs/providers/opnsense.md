@@ -146,6 +146,14 @@ For `interfaces.assignments` (#1902, [ADR-0056](../decisions/0056-deployed-manag
 - A managed stack whose live mode is not supported (for example `pppoe`, `idassoc6`) fails the plan. An unmanaged one does not.
 - `enabled` (default `true`) is compared with the interface's `enable` element in `config.xml`: an interface without it is disabled, so one disabled by hand plans an update. When the firewall returns no `config` node and no `enable` flag for an interface, the live value is unknown: the plan prints a warning and shows no `enabled` difference.
 - `plan` and `apply` refuse `enabled: false` on an interface whose live static address is the one the run connects through, because disabling it would cut the connection.
+- The device of `lan` and `wan` can change like any other interface (#2147). Deleting `lan` or `wan` is still refused.
+- A device change uses OPNsense's own "relink" apply. It resets the interface on the old device, then configures the new one, and only then saves. A plain reconfigure left the address and the CARP virtual IPs on the old device (measured on a 26.7 test firewall). If the apply fails, nothing is saved and the old settings are restored.
+- The change is refused while OPNsense holds other pending interface changes. Apply or discard them in the GUI (Interfaces: Assignments), then run again.
+- Older firmware without the relink apply keeps the old behaviour: the controller saves and reconfigures once. The old device can keep its address until it is cleared or the firewall reboots.
+- `plan` and `apply` refuse a device change on the interface the run connects through, and a mode change (for example DHCP to static at another address) that would drop the address it connects through. The refusal also holds with `--connect-address`, even when the same update changes the address. A static-to-static address change alone is still a [cutover](#changing-the-management-address).
+- An interface matches when a connect address is its configured static address or any address it holds now, a DHCP lease or a CARP virtual IP included. A DHCP address changing to static at the same address is allowed.
+- To make the change, connect through another interface: set `api_url` to an address there, or pass `--connect-address <provider-id>=<that address>`.
+- The check only knows the addresses on the interfaces. If the `api_url` host does not resolve, or its address is on no interface (NAT, a tunnel), nothing is refused.
 
 ```yaml
 opnsense:
@@ -242,6 +250,7 @@ If the new address does not answer in time, the run fails and says so, naming bo
 
 Limits:
 
+- A device change cannot be part of a cutover: it is refused (see [Interface assignment addresses](#interface-assignment-addresses)).
 - Only a static-to-static change is supported, for either family. A change of the management address to DHCP, track-interface or none fails with an error.
 - Changing both management addresses of one interface in one run fails; change one per run.
 - `system.firmware` is left out of a run that carries a cutover, with a printed note; a firmware update can reboot the box mid-run. It runs on the next apply.

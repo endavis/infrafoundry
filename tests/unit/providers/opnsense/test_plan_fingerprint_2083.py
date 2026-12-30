@@ -355,3 +355,31 @@ def test_a_changed_monit_password_changes_the_fingerprint(tmp_path: Path) -> Non
     assert one != two
     assert one == again
     assert "FAKE-MONIT" not in repr(diff)
+
+
+def test_runtime_interface_addresses_do_not_count() -> None:
+    from infrafoundry.providers.opnsense.services.interface_assignment import (
+        Diff as AssignDiff,
+    )
+    from infrafoundry.providers.opnsense.services.interface_assignment import (
+        LiveInterfaceAssignment,
+    )
+
+    def live(address: str) -> LiveInterfaceAssignment:
+        return LiveInterfaceAssignment(
+            identifier="lan",
+            device="em0",
+            description="x",
+            is_physical=True,
+            ipv4={"ipaddr": "dhcp"},
+            ipv6={},
+            macaddr="",
+            mtu=1500,
+            raw={"ipv4": [{"ipaddr": f"{address}/24"}]},
+        )
+
+    one, two = AssignDiff(deletes=[live("192.0.2.10")]), AssignDiff(deletes=[live("192.0.2.20")])
+    material = OPNsenseDirectRunner._diff_material
+    assert plan_fingerprint(KEY, material("interfaces.assignments", one)) == plan_fingerprint(
+        KEY, material("interfaces.assignments", two)
+    )
