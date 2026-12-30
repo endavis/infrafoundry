@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798655200713,
+  "lastUpdate": 1798659291427,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -15622,6 +15622,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000005150706149682347",
             "extra": "mean: 75.66578356418184 usec\nrounds: 14152"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "60cff4ef1da1feb3e71e2f0787229520fa1e85ba",
+          "message": "fix: keep config-synced objects on an opnsense ha backup (merges PR #2153, addresses #2152)\n\n* fix: keep config-synced objects on an opnsense ha backup\n\nConfig sync copies the primary's objects to the backup together with\nInfraFoundry's marker, so an apply on the backup deleted every synced rule\nthat was not in the backup's own YAML.\n\n- The plan, apply and destroy of a firewall that is another one's ha_backup\n  skip the types the primary's sync_items own, and say so in one line.\n- The state rows the backup still has for those types are released without\n  a delete.\n- YAML that declares such a type for the backup fails validation and names\n  the primary.\n- Sync set up without ha_backup gives a warning.\n- An environment that exists but does not load raises, so the backup role is\n  never silently lost.\n\nAddresses #2152\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1scd4eRDZprcEwGguAg\n\n* fix: keep the positional order of the opnsense diff fields\n\nThe new unmanaged field goes last, so existing positional arguments keep their meaning.\n\nAddresses #2152\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1scd4eRDZprcEwGguAg\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T19:33:48Z",
+          "tree_id": "b436fd62ae5b989f4eea334d224cf922704f07b9",
+          "url": "https://github.com/endavis/infrafoundry/commit/60cff4ef1da1feb3e71e2f0787229520fa1e85ba"
+        },
+        "date": 1798659289826,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 45.97953409555707,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0002665677110026113",
+            "extra": "mean: 21.74880671739187 msec\nrounds: 46"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6298.981814948676,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000102076937761625",
+            "extra": "mean: 158.75581631729918 usec\nrounds: 6631"
           }
         ]
       }
