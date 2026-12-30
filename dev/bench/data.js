@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798633407389,
+  "lastUpdate": 1798651021493,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -15508,6 +15508,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.0000048830718769942955",
             "extra": "mean: 78.47021187965993 usec\nrounds: 13300"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "de1698e07e75fde387b3718707b3805ca02951c1",
+          "message": "chore: fix the type errors mypy 2.5.0 reports (merges PR #2146, addresses #2145)\n\nmypy 2.5.0 reports 10 errors that 2.4.1 does not: returns it now sees as\nAny, and \"type: ignore\" comments it no longer needs. Declare the type of\nthe returned values, and set up the mock clients in a local variable, so\nboth versions pass.\n\nTyping only: no behavior and no test assertion changes.\n\nAddresses #2145\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1scd4eRDZprcEwGguAg\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T17:13:55Z",
+          "tree_id": "6c7a7de13d916632cd344efb804697c3d0133971",
+          "url": "https://github.com/endavis/infrafoundry/commit/de1698e07e75fde387b3718707b3805ca02951c1"
+        },
+        "date": 1798651019897,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 43.47128235416966,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0009181284087732047",
+            "extra": "mean: 23.00369222726834 msec\nrounds: 44"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 6143.4342380248045,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000014507570820104165",
+            "extra": "mean: 162.77540562093057 usec\nrounds: 6511"
           }
         ]
       }
