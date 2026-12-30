@@ -43,9 +43,12 @@ import contextlib
 import ipaddress
 import logging
 import re
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal, override
 
+from infrafoundry.core.connect_address import poll_until
 from infrafoundry.core.exceptions import APIError
 from infrafoundry.core.provider import ResourceConfig
 
@@ -69,6 +72,13 @@ PROTECTED_IDENTIFIERS: frozenset[str] = frozenset({"lan", "wan"})
 # rejects anything outside this set with a server-side 400).
 _IPV4_TYPES: tuple[str, ...] = ("static", "dhcp", "none")
 _IPV6_TYPES: tuple[str, ...] = ("static", "dhcp", "track-interface", "none")
+
+#: After an update switches a stack to a static address, wait up to this long for the
+#: live row to show the address (#2154). The check returns as soon as the address is
+#: there, so it proves the address was set. It does not prove that no DHCP client
+#: returns later: the relink apply is what stops the client.
+_STATIC_VERIFY_TIMEOUT_S: float = 15.0
+_STATIC_VERIFY_POLL_S: float = 1.0
 
 
 # ---------------------------------------------------------------------------
@@ -1383,7 +1393,13 @@ class InterfaceAssignmentService(BaseService):
             protected_keys=protected_keys,
         )
 
-    def apply_diff(self, diff: Diff) -> ApplyDiffResult:
+    def apply_diff(
+        self,
+        diff: Diff,
+        *,
+        sleep: Callable[[float], None] = time.sleep,
+        monotonic: Callable[[], float] = time.monotonic,
+    ) -> ApplyDiffResult:
         """Dispatch the operations described by ``diff`` to the controller.
 
         Each ``add``/``update``/``delete`` call triggers ``interface
@@ -1398,8 +1414,16 @@ class InterfaceAssignmentService(BaseService):
         mode and an explicit list of what succeeded so manual
         continuation is possible.
 
+        After the updates, each update that switched a stack of an enabled interface
+        to a static address is checked against the live row (#2154): the row must
+        hold the declared address within a short wait, or the apply fails. A row
+        that reports no runtime addresses is not checked, and neither is an update
+        for which the controller returned a warning.
+
         Args:
             diff: Pending diff from ``compute_diff``.
+            sleep: Sleep function of the verification wait; a test seam.
+            monotonic: Clock of the verification wait; a test seam.
 
         Returns:
             ``ApplyDiffResult`` with per-operation counts plus a
@@ -1407,6 +1431,7 @@ class InterfaceAssignmentService(BaseService):
             occurred.
         """
         result = ApplyDiffResult()
+        to_verify: list[tuple[str, str]] = []
 
         for cfg in diff.adds:
             response = self.add(cfg)
@@ -1432,6 +1457,17 @@ class InterfaceAssignmentService(BaseService):
                 result.failure_message = _describe_failure(response, label)
                 return result
             result.updated += 1
+            warning = response.get("warning") if isinstance(response, dict) else None
+            if isinstance(warning, str) and warning:
+                result.warnings.append(f"{want.name}: {warning}")
+            else:
+                to_verify.extend(_static_switches(live, want))
+
+        if to_verify:
+            problem = self._verify_static_addresses(to_verify, sleep, monotonic)
+            if problem is not None:
+                result.failure_message = problem
+                return result
 
         for live in diff.deletes:
             response = self.delete(live.identifier)
@@ -1441,6 +1477,51 @@ class InterfaceAssignmentService(BaseService):
             result.deleted += 1
 
         return result
+
+    def _verify_static_addresses(
+        self,
+        pending: list[tuple[str, str]],
+        sleep: Callable[[float], None],
+        monotonic: Callable[[], float],
+    ) -> str | None:
+        """Wait until every ``(name, address)`` shows on its live row (#2154).
+
+        Returns:
+            ``None`` when all rows hold their address or report no runtime addresses;
+            otherwise an error naming the interface, the declared address and the
+            addresses the row holds.
+        """
+        last_unmet: list[tuple[str, str, tuple[str, ...]]] = []
+
+        def all_present() -> bool:
+            rows = {row.identifier: row for row in self.list()}
+            unmet: list[tuple[str, str, tuple[str, ...]]] = []
+            for name, address in pending:
+                row = rows.get(name)
+                addresses = row.runtime_addresses if row is not None else ()
+                # No addresses at all means the box does not report them: unknown.
+                if addresses and not any(_same_ip(address, a) for a in addresses):
+                    unmet.append((name, address, addresses))
+            last_unmet[:] = unmet
+            return not unmet
+
+        if poll_until(
+            all_present,
+            timeout=_STATIC_VERIFY_TIMEOUT_S,
+            interval=_STATIC_VERIFY_POLL_S,
+            retry_on=(APIError, OSError),
+            label="interface_assignments",
+            sleep=sleep,
+            monotonic=monotonic,
+        ):
+            return None
+        if not last_unmet:
+            return "interface address check failed: the live interfaces could not be read"
+        return "; ".join(
+            f"interface '{name}' does not hold the declared static address {address} "
+            f"after {_STATIC_VERIFY_TIMEOUT_S:.0f} s; it holds {', '.join(held)}"
+            for name, address, held in last_unmet
+        )
 
     # ------------------------------------------------------------------
     # Migration / export
@@ -1566,12 +1647,15 @@ class ApplyDiffResult:
         failure_message: Human-readable description of the first
             failure encountered (option-c rollback). ``None`` when
             apply completed without errors.
+        warnings: Warnings the controller returned (for example an older
+            firmware that cannot reset the interface before a mode change).
     """
 
     created: int = 0
     updated: int = 0
     deleted: int = 0
     failure_message: str | None = None
+    warnings: list[str] = field(default_factory=list)
 
     @property
     def succeeded(self) -> bool:
@@ -1722,6 +1806,32 @@ def _search_row_to_live_assignment(row: dict[str, Any]) -> LiveInterfaceAssignme
 
 
 _SUCCESS_TOKENS: frozenset[str] = frozenset({"saved", "deleted", "ok"})
+
+
+def _static_switches(
+    live: LiveInterfaceAssignment, want: InterfaceAssignmentConfig
+) -> list[tuple[str, str]]:
+    """Return ``(name, address)`` for each stack an update switches to static (#2154).
+
+    Only an enabled interface counts. A stack already static on the live row, or one
+    the config leaves unmanaged, is not a switch.
+    """
+    if not want.enabled:
+        return []
+    found: list[tuple[str, str]] = []
+    if (
+        want.ipv4_type == "static"
+        and want.ipv4_address
+        and _configured_mode(live, "ipv4") != "static"
+    ):
+        found.append((want.name, want.ipv4_address))
+    if (
+        want.ipv6_type == "static"
+        and want.ipv6_address
+        and _configured_mode(live, "ipv6") != "static"
+    ):
+        found.append((want.name, want.ipv6_address))
+    return found
 
 
 def _is_success(response: dict[str, Any] | Any) -> bool:

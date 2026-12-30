@@ -2044,3 +2044,159 @@ class TestDeviceChangeDispatch:
         diff = Diff(updates=[(_static_live("lan"), _static_cfg("lan"))])
         InterfaceAssignmentService(client).apply_diff(diff)
         assert client.request.call_args.args[1] == "interfaces/assign_settings/setAddress/lan"
+
+
+# ---------------------------------------------------------------------------
+# Static address verification and controller warnings (#2154)
+# ---------------------------------------------------------------------------
+
+
+def _with_runtime(
+    live: LiveInterfaceAssignment, ipv4: list[str] | None = None, ipv6: list[str] | None = None
+) -> LiveInterfaceAssignment:
+    raw: dict[str, Any] = {}
+    if ipv4 is not None:
+        raw["ipv4"] = [{"ipaddr": a} for a in ipv4]
+    if ipv6 is not None:
+        raw["ipv6"] = [{"ipaddr": a} for a in ipv6]
+    return dataclasses.replace(live, raw=raw)
+
+
+class _Clock:
+    """A fake clock: ``sleep`` advances it, so no test waits."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.sleeps = 0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps += 1
+        self.now += seconds
+
+
+def _dhcp_to_static_diff(name: str = "opt1") -> Diff:
+    live = _live(name, "em0", ipv4={"ipaddr": "dhcp"})
+    want = _cfg(name, ipv4_type="static", ipv4_address="192.0.2.4", ipv4_subnet=24)
+    return Diff(updates=[(live, want)])
+
+
+def _run_apply(
+    diff: Diff,
+    rows_per_read: list[list[LiveInterfaceAssignment]],
+    response: dict[str, Any] | None = None,
+) -> tuple[ApplyDiffResult, _Clock, Any]:
+    client = opnsense_client_mock()
+    client.request.return_value = response or {"result": "saved"}
+    service = InterfaceAssignmentService(client)
+    reads = iter(rows_per_read)
+    last: list[LiveInterfaceAssignment] = rows_per_read[-1] if rows_per_read else []
+
+    def fake_list() -> list[LiveInterfaceAssignment]:
+        return next(reads, last)
+
+    service.list = fake_list  # type: ignore[method-assign]
+    clock = _Clock()
+    result = service.apply_diff(diff, sleep=clock.sleep, monotonic=clock.monotonic)
+    return result, clock, client
+
+
+class TestStaticVerification:
+    def test_success_when_the_row_shows_the_address(self) -> None:
+        row = _with_runtime(_live("opt1", "em0"), ipv4=["192.0.2.4/24"])
+        result, clock, _ = _run_apply(_dhcp_to_static_diff(), [[row]])
+        assert result.succeeded is True
+        assert result.updated == 1
+        assert clock.sleeps == 0
+
+    def test_waits_until_the_address_appears(self) -> None:
+        old = _with_runtime(_live("opt1", "em0"), ipv4=["192.0.2.128/24"])
+        new = _with_runtime(_live("opt1", "em0"), ipv4=["192.0.2.4/24"])
+        result, clock, _ = _run_apply(_dhcp_to_static_diff(), [[old], [old], [new]])
+        assert result.succeeded is True
+        assert clock.sleeps == 2
+
+    def test_fails_naming_interface_address_and_held_addresses(self) -> None:
+        row = _with_runtime(_live("opt1", "em0"), ipv4=["192.0.2.128/24"])
+        result, clock, _ = _run_apply(_dhcp_to_static_diff(), [[row]])
+        assert result.succeeded is False
+        message = result.failure_message or ""
+        assert "'opt1'" in message
+        assert "192.0.2.4" in message
+        assert "192.0.2.128" in message
+        assert result.updated == 1
+        assert clock.now >= 15.0
+
+    def test_unknown_addresses_do_not_fail(self) -> None:
+        row = _live("opt1", "em0")  # no runtime addresses reported
+        result, _, _ = _run_apply(_dhcp_to_static_diff(), [[row]])
+        assert result.succeeded is True
+
+    def test_controller_warning_skips_the_check(self) -> None:
+        row = _with_runtime(_live("opt1", "em0"), ipv4=["192.0.2.128/24"])
+        result, clock, client = _run_apply(
+            _dhcp_to_static_diff(),
+            [[row]],
+            response={"result": "saved", "warning": "may keep its old address"},
+        )
+        assert result.succeeded is True
+        assert result.warnings == ["opt1: may keep its old address"]
+        assert clock.sleeps == 0
+        assert client.request.call_count == 1
+
+    def test_ipv6_is_compared_in_compressed_form(self) -> None:
+        live = _live("opt1", "em0", ipv6={"ipaddrv6": "dhcp6"})
+        want = _cfg(
+            "opt1", ipv6_type="static", ipv6_address="2001:0db8:0:0:0:0:0:4", ipv6_subnet=64
+        )
+        row = _with_runtime(_live("opt1", "em0"), ipv6=["2001:db8::4/64"])
+        result, _, _ = _run_apply(Diff(updates=[(live, want)]), [[row]])
+        assert result.succeeded is True
+
+    def test_ipv6_missing_address_fails(self) -> None:
+        live = _live("opt1", "em0", ipv6={"ipaddrv6": "dhcp6"})
+        want = _cfg("opt1", ipv6_type="static", ipv6_address="2001:db8::4", ipv6_subnet=64)
+        row = _with_runtime(_live("opt1", "em0"), ipv6=["2001:db8::99/64"])
+        result, _, _ = _run_apply(Diff(updates=[(live, want)]), [[row]])
+        assert result.succeeded is False
+        assert "2001:db8::4" in (result.failure_message or "")
+
+    def test_static_to_static_is_not_checked(self) -> None:
+        diff = Diff(updates=[(_static_live("opt1"), _static_cfg("opt1", device="em9"))])
+        client = opnsense_client_mock()
+        client.request.return_value = {"result": "saved"}
+        service = InterfaceAssignmentService(client)
+        service.list = lambda: pytest.fail("list must not be read")  # type: ignore[method-assign]
+        assert service.apply_diff(diff).succeeded is True
+
+    def test_disabled_interface_is_not_checked(self) -> None:
+        live = _live("opt1", "em0", ipv4={"ipaddr": "dhcp"})
+        want = _cfg(
+            "opt1", enabled=False, ipv4_type="static", ipv4_address="192.0.2.4", ipv4_subnet=24
+        )
+        result, clock, _ = _run_apply(Diff(updates=[(live, want)]), [[]])
+        assert result.succeeded is True
+        assert clock.sleeps == 0
+
+    def test_read_error_while_polling_is_retried(self) -> None:
+        client = opnsense_client_mock()
+        client.request.return_value = {"result": "saved"}
+        service = InterfaceAssignmentService(client)
+        good = _with_runtime(_live("opt1", "em0"), ipv4=["192.0.2.4/24"])
+        calls = {"n": 0}
+
+        def flaky() -> list[LiveInterfaceAssignment]:
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise APIError("boom")
+            return [good]
+
+        service.list = flaky  # type: ignore[method-assign]
+        clock = _Clock()
+        result = service.apply_diff(
+            _dhcp_to_static_diff(), sleep=clock.sleep, monotonic=clock.monotonic
+        )
+        assert result.succeeded is True
+        assert calls["n"] == 2
