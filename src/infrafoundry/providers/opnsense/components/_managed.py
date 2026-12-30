@@ -96,3 +96,30 @@ def subnet_cidr_keys(
         elif unresolved is not None:
             unresolved.add(row.name)
     return keys
+
+
+def keep_unmanaged_marked(
+    diff: Any,
+    desired_names: set[str],
+    managed_resources: list[ResourceConfig] | None,
+) -> None:
+    """Keep marker-tagged live objects InfraFoundry did not apply on an HA backup (#2152).
+
+    The marker alone says an object was written by InfraFoundry, possibly on the primary
+    and copied here by the config sync. On a firewall that is an ``ha_backup``, only the
+    names in its own managed rows, and further copies of a name its YAML declares, may be
+    deleted. The other planned deletes move to ``diff.unmanaged``.
+
+    Args:
+        diff: A diff with ``deletes`` (live objects with ``managed_name``) and ``unmanaged``.
+        desired_names: Names the YAML declares.
+        managed_resources: The firewall's managed rows, or ``None`` to leave the diff alone.
+    """
+    if managed_resources is None:
+        return
+    allowed = {row.name for row in managed_resources} | desired_names
+    kept = [live for live in diff.deletes if getattr(live, "managed_name", None) in allowed]
+    moved = [live for live in diff.deletes if live not in kept]
+    if moved:
+        diff.deletes = kept
+        diff.unmanaged = [*diff.unmanaged, *moved]

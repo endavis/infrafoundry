@@ -148,6 +148,26 @@ class _ReloadOutcome:
     errors: list[str] = field(default_factory=list)
 
 
+class _BackupManagedSet(dict[str, list[ResourceConfig]]):
+    """Managed rows of an HA backup, without the types its primary's config sync owns (#2152).
+
+    The type tells ``_managed_kwargs`` to pass the rows to marker managers too, which then
+    delete only what this firewall applied.
+    """
+
+
+@dataclass
+class _HaScoped:
+    """The dispatch table and managed rows of one run, after the HA sync scope (#2152)."""
+
+    table: dict[str, type[Any]]
+    managed: ManagedResources | None
+    primary: str | None = None
+    synced: list[str] = field(default_factory=list)
+    unknown: list[str] = field(default_factory=list)
+    release: list[ReleasedResource] = field(default_factory=list)
+
+
 class _Deferred:
     """Marker returned when a type waits for the firmware update (#1458)."""
 
@@ -559,8 +579,13 @@ class OPNsenseDirectRunner(BaseRunner):
             manager with a sibling type) for ``"managed_set"`` managers;
             otherwise an empty dict.
         """
-        if managed is None or self._delete_scope(manager_cls) != "managed_set":
+        scope = self._delete_scope(manager_cls)
+        if managed is None or scope is None:
             return {}
+        if scope == "marker":
+            if not isinstance(managed, _BackupManagedSet):
+                return {}
+            return {"managed_resources": list(managed.get(type_name, []))}
         kwargs: dict[str, Any] = {"managed_resources": list(managed.get(type_name, []))}
         sibling_types = self._sibling_types(manager_cls)
         if sibling_types:
@@ -568,6 +593,82 @@ class OPNsenseDirectRunner(BaseRunner):
                 row for sibling_type in sibling_types for row in managed.get(sibling_type, [])
             ]
         return kwargs
+
+    def _apply_ha_scope(
+        self,
+        provider: ProviderBase,
+        env_name: str,
+        dispatch_table: dict[str, type[Any]],
+        managed: ManagedResources | None,
+    ) -> _HaScoped:
+        """Take the types the primary's config sync owns out of this run (#2152).
+
+        Asks the provider's duck-typed ``ha_sync_scope(env_name)`` hook. A firewall that is
+        nobody's ``ha_backup`` (or a provider without the hook) is returned unchanged. On a
+        backup, the synced types leave the dispatch table, the managed rows of synced and
+        unknown types are dropped from the managed set (so nothing of them is deleted), and
+        the rows of synced types are listed for release.
+
+        Args:
+            provider: OPNsense provider instance.
+            env_name: Active environment name.
+            dispatch_table: The provider's direct-API dispatch table.
+            managed: Managed rows by type, or ``None``.
+
+        Returns:
+            The narrowed table and managed set with what was skipped and released.
+
+        Raises:
+            Exception: Whatever the hook raises; the caller fails the run.
+        """
+        hook = getattr(provider, "ha_sync_scope", None)
+        scope = hook(env_name) if callable(hook) else None
+        if not isinstance(scope, dict):
+            return _HaScoped(dispatch_table, managed)
+        synced_map = scope.get("synced")
+        unknown_list = scope.get("unknown")
+        synced_types = set(synced_map) if isinstance(synced_map, dict) else set()
+        unknown_types = (
+            {str(t) for t in unknown_list}
+            if isinstance(unknown_list, list | set | tuple)
+            else set()
+        )
+        table = {t: c for t, c in dispatch_table.items() if t not in synced_types}
+        rows: dict[str, list[ResourceConfig]] = {}
+        release: list[ReleasedResource] = []
+        for type_name, type_rows in (managed or {}).items():
+            if type_name in synced_types:
+                seen: set[str] = set()
+                for row in type_rows:
+                    if row.name not in seen:
+                        seen.add(row.name)
+                        release.append({"resource_type": type_name, "name": row.name})
+            elif type_name not in unknown_types:
+                rows[type_name] = list(type_rows)
+        return _HaScoped(
+            table=table,
+            managed=_BackupManagedSet(rows),
+            primary=str(scope.get("primary", "")) or None,
+            synced=sorted(t for t in dispatch_table if t in synced_types),
+            unknown=sorted(t for t in dispatch_table if t in unknown_types),
+            release=release,
+        )
+
+    def _print_ha_scope(self, provider: ProviderBase, scoped: _HaScoped) -> None:
+        """Say which types the HA primary's config sync owns and were skipped (#2152)."""
+        label = self._label(provider)
+        primary = escape(scoped.primary or "the primary")
+        if scoped.synced:
+            self.console.print(
+                f"  [dim]{label}: skipped, config sync from {primary} owns: "
+                f"{escape(', '.join(scoped.synced))}[/dim]"
+            )
+        if scoped.unknown:
+            self.console.print(
+                f"  [yellow]{label}: {primary} declares no readable sync_items, so nothing is "
+                f"deleted of: {escape(', '.join(scoped.unknown))}. Declare sync_items on "
+                f"{primary} ([] if nothing is synced)[/yellow]"
+            )
 
     @staticmethod
     def _released_for(
@@ -738,9 +839,17 @@ class OPNsenseDirectRunner(BaseRunner):
         add_only = bool(kwargs.get("add_only", False)) or bool(target_resources)
 
         resources = self._load_provider_resources(provider)
-        managed: ManagedResources | None = kwargs.get("managed_resources")
+        try:
+            scoped = self._apply_ha_scope(
+                provider, env_name, dispatch_table, kwargs.get("managed_resources")
+            )
+        except Exception as exc:
+            logger.exception("opnsense_direct HA sync scope failed")
+            return PlanResult(success=False, error=f"HA sync scope: {exc}")
+        managed: ManagedResources | None = scoped.managed
+        self._print_ha_scope(provider, scoped)
         selected = self._types_to_dispatch(
-            dispatch_table, resources, target_resources, add_only=add_only, managed=managed
+            scoped.table, resources, target_resources, add_only=add_only, managed=managed
         )
 
         # Reject resource types the box's OPNsense version cannot serve before
@@ -1101,12 +1210,27 @@ class OPNsenseDirectRunner(BaseRunner):
         add_only = bool(kwargs.get("add_only", False)) or bool(target_resources)
 
         resources = self._load_provider_resources(provider)
-        managed: ManagedResources | None = kwargs.get("managed_resources")
+        try:
+            scoped = self._apply_ha_scope(
+                provider, env_name, dispatch_table, kwargs.get("managed_resources")
+            )
+        except Exception as exc:
+            logger.exception("opnsense_direct HA sync scope failed")
+            failed = self._empty_apply_result()
+            failed["success"] = False
+            failed["error"] = f"HA sync scope: {exc}"
+            return failed
+        managed: ManagedResources | None = scoped.managed
+        self._print_ha_scope(provider, scoped)
         selected = self._types_to_dispatch(
-            dispatch_table, resources, target_resources, add_only=add_only, managed=managed
+            scoped.table, resources, target_resources, add_only=add_only, managed=managed
         )
 
         totals = _ApplyTotals()
+        if not add_only:
+            # Rows of types the primary's sync owns are not this firewall's: release them
+            # without touching the box.
+            totals.released.extend(scoped.release)
         any_dispatched = bool(selected)
         # Reloads an earlier failed apply left owed (#2033), read from the state ledger.
         raw_pending = kwargs.get("pending_reloads")
@@ -1347,7 +1471,7 @@ class OPNsenseDirectRunner(BaseRunner):
             The apply result: success only without ``error`` and without reload errors.
         """
         label = self._label(provider)
-        if error is None and not any_dispatched and not pending_in:
+        if error is None and not any_dispatched and not pending_in and not totals.released:
             self.console.print(f"  [dim]{label}: no direct-API resources to apply[/dim]")
             return self._empty_apply_result()
 
@@ -1862,6 +1986,17 @@ class OPNsenseDirectRunner(BaseRunner):
         )
 
         resources = self._load_provider_resources(provider)
+        try:
+            scoped = self._apply_ha_scope(provider, env_name, dispatch_table, None)
+        except Exception as exc:
+            logger.exception("opnsense_direct HA sync scope failed")
+            return DestroyResult(
+                success=False,
+                error=f"HA sync scope: {exc}",
+                pending_reloads=sorted(owed),
+            )
+        dispatch_table = scoped.table
+        self._print_ha_scope(provider, scoped)
 
         total_destroyed = 0
         any_dispatched = False
@@ -1957,6 +2092,11 @@ class OPNsenseDirectRunner(BaseRunner):
 
         env_name = self._resolve_env_name(provider)
         resources = self._load_provider_resources(provider)
+        try:
+            dispatch_table = self._apply_ha_scope(provider, env_name, dispatch_table, None).table
+        except Exception as exc:
+            logger.warning("opnsense_direct HA sync scope failed: %s", exc)
+            return {}
 
         merged: dict[str, str] = {}
         for type_name, manager_cls in dispatch_table.items():

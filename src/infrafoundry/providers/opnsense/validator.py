@@ -33,6 +33,7 @@ from infrafoundry.providers.opnsense.firewalls import (
     ha_primary_name,
     validate_firewalls_settings,
 )
+from infrafoundry.providers.opnsense.ha_sync_scope import HaSyncScope
 from infrafoundry.providers.opnsense.services.carp_status import CarpStatusService  # #1393
 from infrafoundry.providers.opnsense.services.hasync_settings import (
     HasyncSettingsService,  # #1393
@@ -697,6 +698,56 @@ class OPNsenseValidator:
             replace(context, resources=resource_refs["system_groups"])
         )
         self.resource_name_validator.validate(context)
+
+    def validate_ha_sync_scope(
+        self, resources: list[ResourceConfig], scope: HaSyncScope | None
+    ) -> None:
+        """Check the types the HA primary's config sync owns (#2152).
+
+        A synced type declared for the backup is an error: the next sync overwrites it. A
+        ``synchronize_to_ip`` on a firewall that is nobody's primary is a warning when the
+        environment declares several firewalls, since its target may be an unmanaged box.
+
+        Args:
+            resources: This firewall's resources.
+            scope: Sync scope of this firewall as an HA backup, or ``None``.
+        """
+        if scope is not None:
+            for resource in resources:
+                item = scope["synced"].get(resource.type)
+                if item is None:
+                    continue
+                self.api_validator.add_error(
+                    check_name="opnsense_ha_sync_scope",
+                    message=(
+                        f"{resource.type} '{resource.name}' is declared for the HA backup, but "
+                        f"the config sync from '{scope['primary']}' owns it (sync item "
+                        f"'{item}'): declare it on '{scope['primary']}' instead, or remove "
+                        f"'{item}' from its sync_items"
+                    ),
+                )
+        if ha_backup_name(self.env_config, self.provider_name) is not None:
+            return
+        settings = self.env_config.get_provider_settings("opnsense")
+        firewalls = settings.get(FIREWALLS_KEY) if isinstance(settings, dict) else None
+        if not isinstance(firewalls, dict) or len(firewalls) < 2:
+            return
+        for resource in resources:
+            config = resource.config
+            target = config.get("synchronize_to_ip") if isinstance(config, dict) else None
+            if resource.type != "hasync.settings" or config.get("reset") is True:
+                continue
+            if isinstance(target, str) and target.strip():
+                self.api_validator.add_error(
+                    check_name="opnsense_ha_sync_target",
+                    message=(
+                        "hasync.settings synchronize_to_ip is set, but this firewall has no "
+                        "ha_backup: InfraFoundry will not skip the types the sync owns on the "
+                        "target. Set ha_backup on this firewall if the target is a firewall "
+                        "declared here"
+                    ),
+                    level=ValidationLevel.WARNING,
+                )
 
     def validate_offline(
         self,

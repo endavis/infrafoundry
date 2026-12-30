@@ -28,6 +28,7 @@ from ..services.firewall_rule import (
     max_live_sequence,
 )
 from ..services.firewall_rule_legacy import parse_legacy_rules
+from ._managed import keep_unmanaged_marked
 from ._migrate_names import env_provider_resources, reserved_names
 from .base import BaseComponentManager
 
@@ -71,6 +72,7 @@ class FirewallRuleManager(BaseComponentManager):
         *,
         add_only: bool = False,
         provider_name: str = "opnsense",
+        managed_resources: list[ResourceConfig] | None = None,
     ) -> Diff:
         """Compute the add/update/delete diff for the given resources.
 
@@ -82,6 +84,8 @@ class FirewallRuleManager(BaseComponentManager):
                 not in YAML. Unmanaged live rules are always ignored.
             provider_name: Provider identifier (defaults to
                 ``opnsense``).
+            managed_resources: Set only on an HA backup (#2152): deletes are limited to
+                these rows' names and to copies of a declared name.
 
         Returns:
             ``Diff`` describing what apply would do.
@@ -89,7 +93,9 @@ class FirewallRuleManager(BaseComponentManager):
         service = FirewallRuleService.from_environment(env_name, provider_name, self.config_dir)
         desired = firewall_rule_configs_from_resources(resources)
         live = service.search()
-        return service.compute_diff(desired, live, add_only=add_only)
+        diff = service.compute_diff(desired, live, add_only=add_only)
+        keep_unmanaged_marked(diff, {d.name for d in desired}, managed_resources)
+        return diff
 
     def apply(
         self,
@@ -100,6 +106,7 @@ class FirewallRuleManager(BaseComponentManager):
         add_only: bool = False,
         deletes_only: bool = False,
         provider_name: str = "opnsense",
+        managed_resources: list[ResourceConfig] | None = None,
     ) -> dict[str, Any]:
         """Apply the diff: add/update/delete rules and applyChanges.
 
@@ -112,6 +119,7 @@ class FirewallRuleManager(BaseComponentManager):
                 before the adds and updates (#1269).
             provider_name: Provider identifier (defaults to
                 ``opnsense``).
+            managed_resources: Set only on an HA backup, as for ``plan`` (#2152).
 
         Returns:
             Dict with ``resources_created``, ``resources_updated``,
@@ -123,6 +131,7 @@ class FirewallRuleManager(BaseComponentManager):
         desired = firewall_rule_configs_from_resources(resources)
         live = service.search()
         diff = service.compute_diff(desired, live, add_only=add_only)
+        keep_unmanaged_marked(diff, {d.name for d in desired}, managed_resources)
 
         if deletes_only:
             diff.adds = []

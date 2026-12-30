@@ -429,6 +429,7 @@ class Diff(DescribesChanges):
     updates: list[tuple[LiveFirewallRule, FirewallRuleConfig]] = field(default_factory=list)
     deletes: list[LiveFirewallRule] = field(default_factory=list)
     locked: list[tuple[FirewallRuleConfig, LiveFirewallRule | None]] = field(default_factory=list)
+    unmanaged: list[Any] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     categories: Mapping[str, str] | None = field(default=None, repr=False)
 
