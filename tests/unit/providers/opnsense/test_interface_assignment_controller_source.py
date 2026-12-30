@@ -133,10 +133,12 @@ def _private_body(source: str, name: str) -> str:
     return match.group(0)
 
 
-def test_relink_only_on_device_change_with_class_guard(php_source: str) -> None:
+def test_relink_only_on_device_or_mode_change_with_class_guard(php_source: str) -> None:
     body = _action_body(php_source, "setItemAction")
     assert "$deviceChanged = $current_device !== $kernel_device;" in body
-    assert "$deviceChanged && class_exists(NetworkInterface::class)" in body
+    assert "$needsReset = $deviceChanged || $modeChanged;" in body
+    assert "$hasRelink = class_exists(NetworkInterface::class);" in body
+    assert "$relink = $needsReset && $hasRelink;" in body
     assert "if ($relink) {" in body
     assert "relinkInterface(" in body
 
@@ -177,3 +179,51 @@ def test_unchanged_device_path_still_saves_and_reconfigures_once(php_source: str
     else_part = body[body.index("} else {", body.index("relinkInterface(")) :]
     assert "$config->save();" in else_part
     assert "BACKEND_INTERFACE_RECONFIGURE_ONE, [$uuid]" in else_part
+
+
+# --- relink apply for a mode change (#2154) -------------------------------------------
+
+
+def test_mode_change_decided_before_the_node_changes(php_source: str) -> None:
+    body = _action_body(php_source, "setItemAction")
+    assert "$modeChanged = $this->stackModeChanged($existingNode, $ipv4, $ipv6);" in body
+    assert body.index("stackModeChanged(") < body.index("assertNoPendingInterfaceChanges()")
+    assert body.index("assertNoPendingInterfaceChanges()") < body.index("applyAssignmentToNode(")
+
+
+def test_stack_mode_reads_none_static_and_keywords(php_source: str) -> None:
+    body = _private_body(php_source, "stackMode")
+    assert "return 'none';" in body
+    assert "FILTER_VALIDATE_IP" in body
+    assert "return 'static';" in body
+    assert "return $value;" in body
+
+
+def test_keep_never_changes_the_mode(php_source: str) -> None:
+    body = _private_body(php_source, "stackModeChanged")
+    assert "$ipv4['type'] !== self::TYPE_KEEP" in body
+    assert "$ipv6['type'] !== self::TYPE_KEEP" in body
+
+
+def test_static_to_static_is_not_a_mode_change(php_source: str) -> None:
+    body = _private_body(php_source, "stackModeChanged")
+    assert "$ipv4['type'] === self::IPV4_TYPE_STATIC ? 'static'" in body
+    assert "$ipv6['type'] === self::IPV6_TYPE_STATIC" in body
+    assert "$newV4 !== $oldV4" in body
+    assert "$newV6 !== $oldV6" in body
+
+
+def test_mode_change_failure_message_keeps_the_device_text(php_source: str) -> None:
+    body = _action_body(php_source, "setItemAction")
+    assert "could not be moved to the new device; the configuration was not changed." in body
+    assert "could not be switched to the new address mode" in body
+    assert "$deviceChanged" in body[body.index("$failure =") :]
+
+
+def test_old_firmware_warns_when_a_reset_was_needed(php_source: str) -> None:
+    body = _action_body(php_source, "setItemAction")
+    assert "if ($needsReset && !$hasRelink) {" in body
+    assert "$result['warning']" in body
+    assert "until the firewall reboots" in body
+    # The old save then one reconfigure path stays for firmware without the class.
+    assert "BACKEND_INTERFACE_RECONFIGURE_ONE" in body

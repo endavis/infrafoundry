@@ -230,12 +230,19 @@ class AssignSettingsController extends ApiControllerBase
      * Apply:
      *  - Device unchanged, or firmware without OPNsense\Interfaces\NetworkInterface:
      *    save, then one 'interface reconfigure <uuid>'.
-     *  - Device changed: OPNsense's "relink" apply. The change goes into the pending-changes
+     *  - Device changed, or the mode of the IPv4 or IPv6 stack changed (none, static, dhcp,
+     *    slaac, track6, ...): OPNsense's "relink" apply. The change goes into the pending-changes
      *    file, 'interface apply' resets the interface on the old device and configures the new
      *    one, and only then is the configuration saved, the file removed and the filter
-     *    reloaded. A plain reconfigure left the address and CARP VIPs on the old device.
-     *    Refuses while the pending-changes file holds other changes. If the apply fails,
+     *    reloaded. A plain reconfigure left the address and CARP VIPs on the old device, and
+     *    a saved 'static' hid the old DHCP client from the reset, so it took its lease back (#2154).
+     *    A stack sent as 'keep' never changes mode. A static address changed to another static
+     *    address on the same device keeps the plain path. Refuses while the
+     *    pending-changes file holds other changes. If the apply fails,
      *    nothing is saved and the old settings are restored.
+     *  - Firmware without the class: save and reconfigure as before. When the device or a mode
+     *    changed, the reply carries a 'warning': the interface may keep its old address until
+     *    the firewall reboots.
      *
      * @param string $uuid The logical interface name (e.g., 'opt1') to update.
      * @return array ['result' => 'saved', 'ifname' => $uuid] on success.
@@ -304,7 +311,11 @@ class AssignSettingsController extends ApiControllerBase
             // does not model (gateway, mtu, mss, blockpriv, dhcp client options, the
             // track6 prefix id, ...). applyAssignmentToNode only sets or unsets the keys
             // it owns, so everything else survives.
-            $relink = $deviceChanged && class_exists(NetworkInterface::class);
+            // The old modes are read before applyAssignmentToNode changes the node in place.
+            $modeChanged = $this->stackModeChanged($existingNode, $ipv4, $ipv6);
+            $needsReset = $deviceChanged || $modeChanged;
+            $hasRelink = class_exists(NetworkInterface::class);
+            $relink = $needsReset && $hasRelink;
             if ($relink) {
                 // Refuse before the in-memory node changes, so nothing is half done.
                 $this->assertNoPendingInterfaceChanges();
@@ -317,10 +328,10 @@ class AssignSettingsController extends ApiControllerBase
                 if (!$this->relinkInterface($uuid, $newNode, $backend, $log_prefix)) {
                     $this->response->setStatusCode(500, "Internal Server Error");
                     error_log("{$log_prefix} --- Request Finished for '{$uuid}' ---");
-                    return [
-                        "result" => "failed",
-                        "errorMessage" => "The interface could not be moved to the new device; the configuration was not changed.",
-                    ];
+                    $failure = $deviceChanged
+                        ? "The interface could not be moved to the new device; the configuration was not changed."
+                        : "The interface could not be switched to the new address mode; the configuration was not changed.";
+                    return ["result" => "failed", "errorMessage" => $failure];
                 }
             } else {
                 // --- Save and Apply ---
@@ -334,6 +345,9 @@ class AssignSettingsController extends ApiControllerBase
 
             $result['result'] = 'saved';
             $result['ifname'] = $uuid;
+            if ($needsReset && !$hasRelink) {
+                $result['warning'] = "This firmware cannot reset the interface before the change. '{$uuid}' may keep its old address until the firewall reboots.";
+            }
             error_log("{$log_prefix} Interface '{$uuid}' updated successfully. Returning: " . json_encode($result));
         } catch (UserException $e) {
             error_log("{$log_prefix} UserException: " . $e->getMessage());
@@ -540,6 +554,59 @@ class AssignSettingsController extends ApiControllerBase
     }
 
     /**
+     * Mode of an address stack as OPNsense reads it (#2154).
+     *
+     * Empty or absent is 'none', an IP address is 'static', anything else is the keyword
+     * itself (dhcp, dhcp6, slaac, track6, idassoc6, ...).
+     */
+    private function stackMode(string $value): string
+    {
+        $value = trim($value);
+        if ($value === '') {
+            return 'none';
+        }
+        if (filter_var($value, FILTER_VALIDATE_IP) !== false) {
+            return 'static';
+        }
+        return $value;
+    }
+
+    /**
+     * Tell whether the update changes the mode of the IPv4 or IPv6 stack (#2154).
+     *
+     * Reads the live node, so call it before applyAssignmentToNode. A stack of type 'keep'
+     * never changes mode.
+     */
+    private function stackModeChanged(\SimpleXMLElement $node, array $ipv4, array $ipv6): bool
+    {
+        $oldV4 = $this->stackMode(isset($node->{self::CONFIG_KEY_IPADDR}) ? (string)$node->{self::CONFIG_KEY_IPADDR} : '');
+        $oldV6 = $this->stackMode(isset($node->{self::CONFIG_KEY_IPADDRV6}) ? (string)$node->{self::CONFIG_KEY_IPADDRV6} : '');
+
+        if ($ipv4['type'] !== self::TYPE_KEEP) {
+            $newV4 = $ipv4['type'] === self::IPV4_TYPE_STATIC ? 'static'
+                : ($ipv4['type'] === self::IPV4_TYPE_DHCP ? self::IPV4_TYPE_DHCP : 'none');
+            if ($newV4 !== $oldV4) {
+                return true;
+            }
+        }
+        if ($ipv6['type'] !== self::TYPE_KEEP) {
+            if ($ipv6['type'] === self::IPV6_TYPE_STATIC) {
+                $newV6 = 'static';
+            } elseif ($ipv6['type'] === self::IPV6_TYPE_DHCP) {
+                $newV6 = self::IPV6_TYPE_DHCP;
+            } elseif ($ipv6['type'] === self::IPV6_TYPE_TRACK) {
+                $newV6 = 'track6';
+            } else {
+                $newV6 = 'none';
+            }
+            if ($newV6 !== $oldV6) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Refuse while OPNsense holds pending interface changes (#2147).
      *
      * @throws UserException when the pending-changes file exists and holds non-empty JSON.
@@ -557,7 +624,8 @@ class AssignSettingsController extends ApiControllerBase
     }
 
     /**
-     * Move an interface to another device through OPNsense's "relink" apply (#2147).
+     * Move an interface to another device, or change its address mode, through
+     * OPNsense's "relink" apply (#2147, #2154).
      *
      * The caller has already changed $node in memory and has not saved. The full node goes
      * into the pending-changes file; 'interface apply' resets the interface on the old

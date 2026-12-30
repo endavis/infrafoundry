@@ -23,7 +23,7 @@ the InfraFoundry contributors (2026).
 | `searchItemAction()`                | Controller-side list                 | Confirms the extended controller is installed and reachable.                         |
 | Explicit `name` field on `addItem`  | Bind a specific `optN` on creation   | Cutover continuity — keeps logical names stable between the legacy and the new box.  |
 | IPv6 support across add/set         | `ipv6Type`, `ipv6Address`, `ipv6Subnet`, `ipv6Track` | Production write path needs dual-stack (no upstream IPv6).            |
-| `setItem` accepts `lan`/`wan`; relink apply on a device change | `setItemAction` | The device of `lan` and `wan` must be changeable; `delItem` still refuses them. A device change writes OPNsense's pending-changes file and runs `interface apply` so the old device is cleared (#2147). |
+| `setItem` accepts `lan`/`wan`; relink apply on a device change | `setItemAction` | The device of `lan` and `wan` must be changeable; `delItem` still refuses them. A device change writes OPNsense's pending-changes file and runs `interface apply` so the old device is cleared (#2147). The same apply runs when the mode of the IPv4 or IPv6 stack changes, so the old DHCP client is stopped before the static address is set (#2154). Firmware without the class gets a `warning` in the reply. |
 | In-place `setItem` + `keep` stack type | `setItemAction`, `ipv4Type`/`ipv6Type` = `keep` | An update must not destroy config it does not model (gateway, mtu, dhcp client options, track6 prefix id); `keep` leaves an unmanaged address stack alone (#1902). |
 | `setAddressAction($identifier)`     | Change only `ipaddr`/`subnet` or only `ipaddrv6`/`subnetv6`, any interface, optional detached reconfigure | Management-address cutover: an address-only change that writes nothing else (#1903, #1908). |
 | Removed legacy `sessionClose()` x2  | Two call sites                       | Modern OPNsense rejects the call (Paradoxis comment 2026-02-25 on the gist).         |
@@ -108,6 +108,10 @@ write-up.
   surface: OPNsense's own pending-changes file (`NetworkInterface::getTodoFilename()`),
   written through `FileObject` and removed on every path. Two more configd commands
   (`interface apply`, `filter reload skip_alias`) are constant strings.
+- **Mode change relink (#2154):** `setItem` also uses the relink apply when the mode of the
+  IPv4 or IPv6 stack changes. The mode is read from the live node before it is changed, and
+  the pending-changes refusal comes first. No new input, command or file surface. On firmware
+  without `NetworkInterface` the reply adds a fixed `warning` string.
 - **Privilege escalation surface:** None added. The configd call
   inherits the existing OPNsense privilege model; the action runs
   under the same uid/gid as every other GUI-driven interface

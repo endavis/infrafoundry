@@ -1338,3 +1338,28 @@ class TestConnectionLockoutGuard:
             svc_cls.from_environment.return_value = service_mock
             diff = InterfaceAssignmentManager(tmp_path).plan("test-env", [_resource("lan")])
         assert len(diff.updates) == 1
+
+
+class TestApplyWarnings:
+    def test_controller_warnings_reach_the_apply_result(
+        self, tmp_path: Path, ssh_env: None
+    ) -> None:
+        manager = InterfaceAssignmentManager(tmp_path)
+        diff = Diff(updates=[(_live("opt1"), _cfg("opt1"))])
+        service_mock = _make_service_mock(
+            diff=diff,
+            apply_result=ApplyDiffResult(updated=1, warnings=["opt1: may keep its old address"]),
+        )
+        with patch(SERVICE_PATH) as svc_cls, patch(INSTALLER_PATH):
+            svc_cls.from_environment.return_value = service_mock
+            result = manager.apply("test-env", [_resource("opt1")])
+        assert result["warnings"] == ["opt1: may keep its old address"]
+
+    def test_no_warnings_key_without_warnings(self, tmp_path: Path, ssh_env: None) -> None:
+        manager = InterfaceAssignmentManager(tmp_path)
+        diff = Diff(adds=[_cfg("opt5")])
+        service_mock = _make_service_mock(diff=diff, apply_result=ApplyDiffResult(created=1))
+        with patch(SERVICE_PATH) as svc_cls, patch(INSTALLER_PATH):
+            svc_cls.from_environment.return_value = service_mock
+            result = manager.apply("test-env", [_resource("opt5")])
+        assert "warnings" not in result

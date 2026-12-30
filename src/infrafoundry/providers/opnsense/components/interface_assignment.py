@@ -405,6 +405,8 @@ class InterfaceAssignmentManager(BaseComponentManager):
             "resource_outcomes": outcomes,
             "unresolved_managed": sorted(unresolved_managed),
         }
+        if apply_result.warnings:
+            result["warnings"] = list(apply_result.warnings)
         if cutover_pending:
             result["cutover_pending"] = True
         if apply_result.failure_message is not None:
