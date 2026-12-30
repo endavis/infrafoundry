@@ -32,7 +32,7 @@ For a read-only backup of a device InfraFoundry does not manage, see [Device con
 - `ansible-playbook` on the controller (the `ansible` dependency of InfraFoundry provides it).
 - The `community.openwrt` collection, version 1.11.0 or later. The provider declares it, so `foundry deps check --env <env>` reports it and `foundry deps sync --env <env>` installs it.
 - Key-based SSH to the device as a user that can run `uci` and `ubus` (normally `root`). Host-key checking is always on, even when `ANSIBLE_HOST_KEY_CHECKING=False` is set in the environment. Every connection checks the key under the settings `address` (ssh `HostKeyAlias`), whatever address it reaches the device at, so the reconnect after a management-address change is checked against the key you already trust. Add the key under the plain `address`, without a port, even when `ssh_port` is not 22; for example, `ssh -o HostKeyAlias=<address> -p <port> <user>@<address>` once. After you change `address` in the settings, add the key under the new address the same way. Or record the key in the config repo once with `foundry secrets host-keys`, so every controller verifies the same key: see [SSH host keys](#ssh-host-keys).
-- No Python on the device. The collection's modules run in `ucode`, which `infra doctor` checks for at `/usr/bin/ucode`.
+- No Python on the device. The collection's modules run in `ucode`, which `infra doctor` checks for at `/usr/bin/ucode`. The modules and the handover script also need the ucode modules `fs`, `uci` and `ubus` (packages `ucode-mod-fs`, `ucode-mod-uci`, `ucode-mod-ubus`); `infra doctor` checks that they load. See [ucode modules](#ucode-modules).
 - On the device, `ubus call uci apply` must accept `rollback` and `uci confirm` must exist. `infra doctor` checks both.
 - Both apply to every UCI type except `glinet.host_allowlist`, which uses the plain `uci` CLI. `infra doctor` checks them only when a declared resource needs them (it reports them as not needed for a device that declares only an allowlist) and, when an allowlist is declared, checks that `oui-httpd.main` exists.
 
@@ -52,6 +52,7 @@ provider_settings:
     ssh_private_key_file: ~/.ssh/example_key
     rollback_timeout: 90              # seconds, 30-600, default 90
     connect_timeout: 10               # seconds, default 10
+    install_ucode_modules: false      # default; true lets apply install missing ucode modules
 ```
 
 `secret://sops/...` references resolve from the environment's SOPS secrets. Over SSH the provider stores no password; the one exception is the web password of a [`glinet.firmware`](#glinet-firmware) resource. With a `secret_backends.bitwarden` block in `settings.yaml`, `secret://bitwarden/<item>/<field>` works wherever `secret://sops/...` does ([Bitwarden / Vaultwarden secret backend](../configuration/secrets-vaultwarden.md)).
@@ -88,7 +89,7 @@ The decision is in [ADR-0050](../decisions/0050-openwrt-device-ssh-host-keys-are
 
 ## Several devices per environment
 
-Declare a `devices:` map instead of a flat `address`. Shared defaults (`ssh_user`, `ssh_port`, `ssh_private_key_file`, `rollback_timeout`, `connect_timeout`) sit beside the map and an entry overrides them:
+Declare a `devices:` map instead of a flat `address`. Shared defaults (`ssh_user`, `ssh_port`, `ssh_private_key_file`, `rollback_timeout`, `connect_timeout`, `install_ucode_modules`) sit beside the map and an entry overrides them:
 
 ```yaml
 provider_settings:
@@ -455,6 +456,43 @@ A router that cannot be reached is logged and skipped by that check; it does not
 
 The WebDAV/Samba PEM that some firmware builds keep elsewhere is not touched.
 
+## ucode modules
+
+The collection's modules and InfraFoundry's handover script import the ucode modules `fs`, `uci` and `ubus`. A router that has `ucode` but not these modules fails at the first task. A GL.iNet firmware that ships `ucode` can lack them. A check pass needs `fs` and `uci`; a real run needs all three, so InfraFoundry always requires all three.
+
+One read-only SSH probe asks the device which of them load (`ucode -e "import * as m from 'fs';"`, and the same for `uci` and `ubus`) and whether `opkg` exists. `infra doctor`, `infra plan`, `infra apply`, drift detection and `infra destroy` all use it. It runs only when the run uses the generic UCI block (not for a device with only `glinet.*` resources). A device without `ucode`, a probe that cannot run and an unreachable device report nothing here, and the run goes on exactly as before.
+
+| Command | Modules missing, `install_ucode_modules` off (default) | Modules missing, `install_ucode_modules: true` |
+| :--- | :--- | :--- |
+| `infra doctor` | `openwrt_ucode` fails and names the missing packages | fails too, and says apply installs them |
+| `infra plan` | fails, names the packages and the setting | succeeds with changes: `install package: ucode-mod-...`, and says the device's UCI changes cannot be previewed yet |
+| `infra apply` | fails before any write | installs, shows the real plan, asks again, applies |
+| drift detection | failed check naming the packages (drift is unknown) | the same; drift never installs |
+| `infra destroy` | fails before any write | fails before any write; run `infra apply` first or install them by hand |
+
+### Install
+
+With `install_ucode_modules: true` (under `provider_settings.openwrt`, or in a `devices:` entry that overrides the shared value), apply installs only the missing packages of the fixed list `ucode-mod-fs`, `ucode-mod-uci`, `ucode-mod-ubus`:
+
+1. `opkg list-installed`. If a needed package is already installed but its module does not load, the run stops: an install could upgrade it.
+2. `opkg update`.
+3. `opkg install --nodeps <missing packages>`. `--nodeps` guarantees nothing outside the list is pulled in.
+4. The probe again. A module that still does not load is an error.
+
+Nothing is upgraded, removed or forced. Each failing step stops the run with the tail of opkg's error. A device without `opkg` (an apk-based firmware) fails plan and apply with an error naming the packages; install them by hand.
+
+### The second question
+
+The packages are installed after you approve the plan, in the same run. Because the device's real UCI changes cannot be previewed before the modules exist, the run then plans again, shows that plan and asks again. Answering no leaves the packages installed and changes nothing else. With `--auto-approve`, apply installs, runs the check pass and its management-change refusals on the real diff, then writes. See [What was approved is applied](../usage/cli-reference.md#what-was-approved-is-applied).
+
+### Firmware upgrades
+
+A firmware upgrade can replace the packages. The probe runs on every plan, apply and doctor, so the next run notices and installs them again (or reports them with the setting off).
+
+### Verification notes
+
+Measured on a real router: `ucode -e "0;"` exits 0, `ucode -e "import * as m from 'math';"` exits 0, and the same import of `fs`, `uci` or `ubus` exits 255 while the packages are absent. `opkg` supports `--nodeps`. `opkg install --nodeps` was verified live on that router: an answered apply installed exactly the three packages, showed the real plan, asked again, changed a DHCP pool and left an empty next plan. Not tested on a device: `--auto-approve` with an install, a failed install, drift or destroy with modules missing, and a firmware upgrade that removes the packages.
+
 ## Matching and adoption
 
 Every write uses `community.openwrt.uci` with `command: section` and `replace: false`, so options you set in the vendor UI and do not declare survive. The exception is `glinet.host_allowlist`, which replaces the whole `allowed_host` option over the plain `uci` CLI.
@@ -518,4 +556,5 @@ The collection targets stock OpenWrt. GL.iNet builds are OpenWrt with a vendor U
 | `more than one dhcp host section has MAC ...` | Duplicate leases on the device. Remove one. |
 | `a dhcp host section already has MAC ...` | The device stores the MAC in the other letter case. Use that spelling. |
 | `... refused, it could cut the management connection` | See [Management-change refusal](#management-change-refusal). |
+| `the device lacks the ucode modules (ucode-mod-...)` | The router has `ucode` but not the modules. Set `install_ucode_modules: true` to let apply install them, or install them by hand. See [ucode modules](#ucode-modules). |
 | `the device did not confirm the change and reverts it by itself` | The device was unreachable after the apply. Check it, then run again. |

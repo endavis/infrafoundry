@@ -1228,6 +1228,7 @@ class DeploymentExecutor:
             return {}
         generate_resources = all_resources if resource_filter else resources
         trusted: set[str] = set()
+        installed: list[str] = []
         while True:
             managed = build_managed_resources(
                 self.state_manager.get_managed_resources(env_name, provider_name), provider_name
@@ -1277,17 +1278,33 @@ class DeploymentExecutor:
                         f"it was shown. Nothing of '{provider_name}' was changed. The new plan "
                         "is shown above; run the command again to review and apply it."
                     )
-                self.console.print(
-                    f"[bold yellow]The plan for '{escape(provider_name)}' changed after the "
-                    "earlier providers were applied.[/bold yellow]"
-                )
+                if installed:
+                    self.console.print(
+                        f"[bold yellow]Packages were installed on '{escape(provider_name)}' "
+                        f"({escape(', '.join(installed))}); the plan with them in place is "
+                        "shown above.[/bold yellow]"
+                    )
+                    for tool_name in changed:
+                        summary = fresh[tool_name][0].get("changes_summary")
+                        if summary:
+                            self.console.print(f"  [dim]{escape(str(summary))}[/dim]")
+                else:
+                    self.console.print(
+                        f"[bold yellow]The plan for '{escape(provider_name)}' changed after the "
+                        "earlier providers were applied.[/bold yellow]"
+                    )
                 if not approval.ask():
                     applied = ", ".join(approval.applied) or "none"
+                    kept = (
+                        f" The installed packages ({', '.join(installed)}) stay on the device."
+                        if installed
+                        else ""
+                    )
                     raise ApplyDeclinedError(
                         f"Stopped at '{provider_name}': the new plan was not approved. "
                         f"Applied: {applied}. Not applied: {', '.join(not_applied) or 'none'}. "
                         "Providers that were applied stay applied; run the command again "
-                        "to continue."
+                        f"to continue.{kept}"
                     ) from approval.declined_by
                 approval.check_config()
             for tool_name, (result, _) in fresh.items():
@@ -1300,7 +1317,14 @@ class DeploymentExecutor:
                 approval, provider_name, provider, generate_resources, fresh
             )
             if not changed:
-                break
+                needs = self._install_prerequisites(
+                    approval, provider_name, provider, fresh, env_name
+                )
+                if not needs:
+                    break
+                installed.extend(p for p in needs if p not in installed)
+                approved = approval.remembered(provider_name)
+                continue
             # The operator approved the new plan; the other runners are checked once more,
             # because a device can change while the question waits.
             approved = approval.remembered(provider_name)
@@ -1309,6 +1333,43 @@ class DeploymentExecutor:
             for tool, plan in approval.remembered(provider_name).items()
             if plan.plan_file
         }
+
+    def _install_prerequisites(
+        self,
+        approval: ApprovedRun,
+        provider_name: str,
+        provider: ProviderBase,
+        fresh: dict[str, tuple[PlanResult, str]],
+        env_name: str,
+    ) -> list[str]:
+        """Install what a verified plan lists as ``prerequisites`` and report it (#2143).
+
+        The plan was just compared with the approved one, so exactly the approved packages
+        are installed. The caller plans again and asks again, because the real changes can
+        only be previewed once the packages are in place.
+
+        Returns:
+            The installed packages; empty when no fresh plan lists any.
+
+        Raises:
+            DeploymentError: If the install fails; nothing of the provider was written.
+        """
+        installed: list[str] = []
+        for tool_name, (result, _) in fresh.items():
+            packages = result.get("prerequisites")
+            if not packages or not isinstance(packages, list):
+                continue
+            runner = self.runners.get(tool_name)
+            install = getattr(runner, "install_prerequisites", None)
+            if not callable(install):
+                continue
+            approval.run_changed = True
+            outcome = install(provider, list(packages), env_name=env_name)
+            raise_on_runner_failure(
+                outcome, provider_name=provider_name, phase="apply", runner_name=tool_name
+            )
+            installed.extend(str(p) for p in packages)
+        return installed
 
     def _show_changed_plan(
         self, provider_name: str, changed: list[str], fresh: dict[str, tuple[PlanResult, str]]

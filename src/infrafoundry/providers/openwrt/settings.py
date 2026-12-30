@@ -52,6 +52,8 @@ class OpenWrtSettings:
     """The recorded ed25519 host key (``ssh-ed25519 AAAA...``); None keeps the controller's own."""
     host_key_name: str | None = None
     """The name the host key is recorded under, for messages."""
+    install_ucode_modules: bool = False
+    """Let ``apply`` install missing ``ucode-mod-*`` packages with ``opkg`` (#2143, ADR-0062)."""
 
     @property
     def reconnect_timeout(self) -> int:
@@ -98,6 +100,9 @@ def settings_from_mapping(
             f"{where}.rollback_timeout must be within {MIN_ROLLBACK_TIMEOUT}-{MAX_ROLLBACK_TIMEOUT}"
         )
     key_file = raw.get("ssh_private_key_file")
+    install_modules = raw.get("install_ucode_modules", False)
+    if not isinstance(install_modules, bool):
+        raise OpenWrtSettingsError(f"{where}.install_ucode_modules must be true or false")
     return OpenWrtSettings(
         address=str(raw["address"]),
         ssh_user=str(raw.get("ssh_user") or DEFAULT_SSH_USER),
@@ -105,6 +110,7 @@ def settings_from_mapping(
         ssh_private_key_file=str(key_file) if key_file else None,
         rollback_timeout=timeout,
         connect_timeout=_int_setting(raw, "connect_timeout", DEFAULT_CONNECT_TIMEOUT, where),
+        install_ucode_modules=install_modules,
     )
 
 

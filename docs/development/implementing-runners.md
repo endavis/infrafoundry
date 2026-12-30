@@ -123,6 +123,16 @@ material:
 - A runner without a fingerprint is simply not checked; list it as an exception in the runner's
   documentation.
 
+### Prerequisites
+
+A plan that cannot be completed until something is installed on the target (the OpenWrt ucode modules,
+#2143) returns `prerequisites`, a list of package names, with `has_changes` true. Put the list in the
+fingerprint material, so a different list is a different plan. Implement
+`install_prerequisites(provider, packages, **kwargs) -> {"success": bool, "error": str | None}`.
+After the executor verified the plan against the approved one, it calls that method with exactly the
+listed packages, plans again and asks again. A runner that never returns `prerequisites` is not
+affected.
+
 ### Optional destroy result keys
 
 A destroy result may carry `leftover_resources`: a `list` of `{"name", "message"}` for resources the

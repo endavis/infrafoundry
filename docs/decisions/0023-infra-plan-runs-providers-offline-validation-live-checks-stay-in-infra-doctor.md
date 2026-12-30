@@ -68,6 +68,7 @@ Alternatives rejected:
 - Issue #1133: validate references against resources outside a filter
 - Issue #2080: apply plans first and asks after showing the plan
 - Issue #2083: apply the approved plan, or stop when it is out of date
+- Issue #2143: a plan that lists `prerequisites` (OpenWrt ucode module packages) is installed after the first yes; the provider is then planned again and the operator is asked a second time ([ADR-0062](0062-openwrt-ucode-modules-are-installed-by-apply-from-the-devices-own-feeds-when-a-setting-allows-it.md))
 
 ## Related Documentation
 
