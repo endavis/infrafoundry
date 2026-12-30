@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798651021493,
+  "lastUpdate": 1798653368010,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -15546,6 +15546,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000014507570820104165",
             "extra": "mean: 162.77540562093057 usec\nrounds: 6511"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "927c8b6d7e1b52b02686723cdb2b7aae6379ef68",
+          "message": "feat: change the device of the opnsense lan and wan interfaces (merges PR #2149, addresses #2147)\n\nThe interface assignment controller refused every setItem on lan and wan,\nso an apply that moved one of them to another device failed partway. It\nnow accepts them; delItem still refuses.\n\nA device change uses OPNsense's own relink apply. A plain interface\nreconfigure left the old address and the CARP virtual IPs on the old\ndevice.\n\nThe plan, and the apply before its first write, refuse a device change,\nor a mode change that drops the address, on the interface the run connects\nthrough. The check also matches runtime addresses, so a DHCP lease or a\nCARP virtual IP counts.\n\nAddresses #2147\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1scd4eRDZprcEwGguAg\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T17:55:14Z",
+          "tree_id": "a8cf2c5f78b2a44d8343875bc881a3e29bb09991",
+          "url": "https://github.com/endavis/infrafoundry/commit/927c8b6d7e1b52b02686723cdb2b7aae6379ef68"
+        },
+        "date": 1798653367007,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 59.9054475456516,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0011039615164328523",
+            "extra": "mean: 16.692972692307144 msec\nrounds: 65"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 9671.350052378584,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000018074947597304945",
+            "extra": "mean: 103.39818066600316 usec\nrounds: 11203"
           }
         ]
       }
