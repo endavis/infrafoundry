@@ -31,6 +31,7 @@ from ..services.nat_rule import (
     nat_rule_configs_from_resources,
 )
 from ..services.nat_rule_legacy import parse_legacy_outbound_rules
+from ._managed import keep_unmanaged_marked
 from ._migrate_names import env_provider_resources, reserved_names
 from .base import BaseComponentManager
 
@@ -108,6 +109,7 @@ class NATRuleManager(BaseComponentManager):
         add_only: bool = False,
         provider_name: str = "opnsense",
         sibling_resources: list[ResourceConfig] | None = None,
+        managed_resources: list[ResourceConfig] | None = None,
     ) -> Diff:
         """Compute the add/update/delete diff for the given resources.
 
@@ -118,6 +120,8 @@ class NATRuleManager(BaseComponentManager):
                 not in YAML. Unmanaged live rules are always ignored.
             provider_name: Provider identifier (defaults to ``opnsense``).
             sibling_resources: ``firewall.source_nat`` resources from YAML.
+            managed_resources: Set only on an HA backup (#2152): deletes are limited to
+                these rows' names and to copies of a declared name.
 
         Returns:
             ``Diff`` describing what apply would do.
@@ -126,6 +130,7 @@ class NATRuleManager(BaseComponentManager):
         desired = nat_rule_configs_from_resources(resources)
         live = service.search_all()
         diff = service.compute_diff(desired, live, add_only=add_only)
+        keep_unmanaged_marked(diff, {d.name for d in desired}, managed_resources)
         diff.warnings.extend(_snat_mode_warnings(service, desired, sibling_resources))
         return diff
 
@@ -139,6 +144,7 @@ class NATRuleManager(BaseComponentManager):
         deletes_only: bool = False,
         provider_name: str = "opnsense",
         sibling_resources: list[ResourceConfig] | None = None,
+        managed_resources: list[ResourceConfig] | None = None,
     ) -> dict[str, Any]:
         """Apply the diff: add/update/delete rules and applyChanges.
 
@@ -152,6 +158,7 @@ class NATRuleManager(BaseComponentManager):
                 before the adds and updates (#1269).
             provider_name: Provider identifier (defaults to ``opnsense``).
             sibling_resources: ``firewall.source_nat`` resources from YAML.
+            managed_resources: Set only on an HA backup, as for ``plan`` (#2152).
 
         Returns:
             Dict with ``resources_created``, ``resources_updated``,
@@ -162,6 +169,7 @@ class NATRuleManager(BaseComponentManager):
         desired = nat_rule_configs_from_resources(resources)
         live = service.search_all()
         diff = service.compute_diff(desired, live, add_only=add_only)
+        keep_unmanaged_marked(diff, {d.name for d in desired}, managed_resources)
 
         if deletes_only:
             diff.adds = []

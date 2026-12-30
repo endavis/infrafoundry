@@ -987,7 +987,7 @@ opnsense:
 
 ## Kea DHCPv4 high availability (#1392)
 
-Kea DHCPv4 high availability is managed through two direct-API types on the `kea/dhcpv4` controller: `kea.dhcp4.ha` (a singleton dict for the `dhcpv4.ha` section) and `kea.dhcp4.ha_peers` (a managed-set list for the peer grid, [ADR-0018](../decisions/0018-opnsense-direct-api-deletes-are-limited-to-the-managed-set.md)). Kea is part of core OPNsense, so every endpoint is stock: the offline conformance test and the plan-time version check cover them. DHCPv6 HA is not covered.
+Kea DHCPv4 high availability is managed through two direct-API types on the `kea/dhcpv4` controller: `kea.dhcp4.ha` (a singleton dict for the `dhcpv4.ha` section) and `kea.dhcp4.ha_peers` (a managed-set list for the peer grid, [ADR-0018](../decisions/0018-opnsense-direct-api-deletes-are-limited-to-the-managed-set.md)). With the `kea` sync item on the primary, declare the peers and settings on the primary only (#2152). Kea is part of core OPNsense, so every endpoint is stock: the offline conformance test and the plan-time version check cover them. DHCPv6 HA is not covered.
 
 ```yaml
 opnsense:
@@ -1096,6 +1096,8 @@ Configure the pair on the primary only. Leave `this_server_name` empty so each n
 **Reset (#1460).** `reset: true` writes HA sync off in one `set`: `synchronize_to_ip`, `username`, `password`, `pfsync_peer_ip`, `pfsync_interface` and `sync_items` become `""` and `pfsync_version` becomes `"1400"` (the default). The booleans (`disable_preempt`, `disconnect_ppps`, `pfsync_defer`, `verify_peer`) are not touched. `reset` must be a boolean and cannot be combined with any other key, `password` and `update_password` included; both the validator and the manager reject it, naming keys only. A node already at these values plans clean. The live password counts as set when it has any text, masked text included, and the plan shows it only as `[REDACTED]`. The `hasync_reconfigure` hook still runs once after the apply.
 
 **CARP pair.** Configure the primary only. Nothing is pushed to the backup until the XMLRPC sync runs; the provider triggers it after an apply (see below).
+
+**Types the sync owns (#2152).** On a firewall named as another's `ha_backup`, the types covered by the primary's `sync_items` are skipped by plan, apply, drift and destroy, and a synced type declared for the backup fails validation. See [Types the primary's config sync owns](../providers/opnsense.md#several-firewalls-per-environment) for the item table, the unknown case and the apply order.
 
 **Sync after apply.** See [Sync after apply (#1390)](#sync-after-apply-1390) below.
 

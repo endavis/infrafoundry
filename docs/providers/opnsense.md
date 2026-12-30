@@ -507,7 +507,7 @@ provider_settings:
 |-----|---------|
 | `firewalls` | Map of firewall name to its settings: `api_url`, `api_key`, `api_secret`, `ssh_*`, `verify_ssl`, `proxy`, `ha_sync_after_apply`, `ha_sync_timeout` and `ha_backup` (the firewall whose CARP state `infra doctor` compares, and whose missing CARP VIPs trigger an HA sync after a no-op apply) |
 | `primary` | Name of the primary firewall. Required with more than one entry |
-| `ha_backup` | On an entry: the firewall that is its HA backup. Enables the CARP pair check in `infra doctor` |
+| `ha_backup` | On an entry: the firewall that is its HA backup. Enables the CARP pair check in `infra doctor`, and leaves the types its config sync owns to this firewall (see below) |
 
 Top-level `verify_ssl`, `proxy`, `ssh_user`, `ssh_port`, `ssh_key`, `ha_sync_after_apply` and `ha_sync_timeout` are shared defaults; an entry overrides them. Combining `firewalls:` with a top-level `api_url`, `api_key`, `api_secret` or `ssh_host` is an error, and so is a `primary` or `ha_backup` that names no entry. Firewall names are lowercase letters, digits and `-`, 1 to 32 characters. The flat shape above is unchanged and means one unnamed firewall.
 
@@ -524,7 +524,7 @@ firewall: fw-b
 opnsense:
   hasync:
     settings:
-      synchronize_to_ip: 192.0.2.1
+      pfsync_peer_ip: 192.0.2.1
 ```
 
 Settings that exist once per node (`hasync.settings`, `system.watchdog`, `interfaces.assignments`, interface addresses) go in a file or package with `firewall: fw-b` and, for the primary, in a default one. Resources that OPNsense carries to the backup through HA sync default to the primary. To switch HA sync off on a node, declare `reset: true` in its `hasync.settings`; removing the block does not reset it. See [HA sync settings](../development/opnsense-resource-coverage.md#ha-sync-settings-1389).
@@ -540,6 +540,42 @@ foundry infra apply --env <env> --firewall fw-b
 **Output.** With `firewalls:` declared, runner lines read `opnsense_direct[fw-b]: ...` and `plan` and `doctor` messages start with `[fw-b] `. A flat configuration prints as before.
 
 **Environment overrides apply to the primary only.** `OPNSENSE_*` variables do not redirect the other firewalls; with `INFRAFOUNDRY_ALLOW_ENV_OVERRIDE` set, a warning says they are ignored for them.
+
+**Types the primary's config sync owns.** With `ha_backup: fw-b` on `fw-a`, the items in `fw-a`'s `hasync.settings` `sync_items` are pushed to `fw-b` and overwrite its copy. The types those items cover belong to `fw-a`. InfraFoundry reads `sync_items` from the primary's YAML, so a plan of `fw-b` needs no other box.
+
+| Sync item | Types it covers |
+|-----------|-----------------|
+| `users` | `system.users`, `system.groups` |
+| `certs` | `trust.cas`, `trust.certs` |
+| `virtualip` | `interfaces.virtual_ips` |
+| `staticroutes` | `routing.gateways`, `routing.static` |
+| `syslog-ng` | `syslog.settings` |
+| `cron` | `cron.jobs` |
+| `sysctl` | `system.tuning` |
+| `hostwatch` | `hostdiscovery` |
+| `kea` | all `kea.*` types |
+| `monit` | all `monit.*` types |
+| `openvpn` | `openvpn.static_keys`, `openvpn.instances` |
+| `rules` | `firewall.rules` |
+| `categories` | `firewall.categories` |
+| `aliases` | `firewall.aliases` |
+| `nat` | `firewall.nat`, `firewall.source_nat` |
+| `radvd` | `radvd` |
+| `dnsresolver` | all `unbound.*` types |
+
+The other items the box offers (`authservers`, `webgui`, `dhcrelay`, `dnsforwarder`, `shaper`, `captiveportal`, `ipsec`, `syslog`, `ntpd`, `opendns`, `ssh`, `ifgroups`, `schedules`, `lvtemplate`, `suricata`, `wireguard`) cover no InfraFoundry type. `syslog` is NetFlow, not syslog. Never synced, so always owned by each firewall: `system.firmware`, `system.watchdog`, `interfaces.settings`, `interfaces.vlans`, `interfaces.assignments`, `hasync.settings`, `acmeclient.*` and `tailscale.*`.
+
+- **Plan, apply and drift** skip the synced types on `fw-b` and print one line, for example `opnsense_direct[fw-b]: skipped, config sync from fw-a owns: firewall.aliases, firewall.rules`. Nothing of them is read, written or deleted there.
+- **Validation** (`infra plan` offline and `infra doctor`) fails a synced type declared for `fw-b`. The next sync would overwrite it. Declare it on `fw-a`, or take the item out of `fw-a`'s `sync_items`. This includes the Kea peers and settings and the Unbound settings when `kea` or `dnsresolver` is synced. Adding the item on `fw-a` and removing the block from `fw-b` in one change is valid.
+- **State.** A full apply of `fw-b` marks the rows it holds for synced types as deleted. It does not touch the box. A filtered or `--add-only` apply releases nothing.
+- **Destroy** of `fw-b` leaves the synced objects on the box. They go away when `fw-a` is destroyed and syncs.
+- **Sync off** (`reset: true`, `synchronize_to_ip: ""` or `sync_items: []` on `fw-a`) means `fw-b` owns everything again. An undeclared `synchronize_to_ip` counts as synced, because only declared keys are written.
+- **Unknown.** Without `hasync.settings` or `sync_items` on `fw-a` (or with an item this table does not know), InfraFoundry cannot tell which types are synced. Those types can still be declared, added and updated on `fw-b`, but nothing of them is deleted and their rows stay. The plan says to declare `sync_items` on `fw-a`, with `[]` if nothing is synced.
+- **Marker types.** `firewall.rules`, `firewall.nat` and `cron.jobs` on an HA backup delete only the names `fw-b` applied itself and extra copies of a name its YAML declares. Other tagged objects show as `unmanaged (kept)`. If `fw-b` once held synced copies, remove the leftovers by hand.
+
+Order matters. To turn a sync item on, apply `fw-a` first, then `fw-b`. To take an item out, apply `fw-a` first as well. The objects the sync already copied to `fw-b` stay there until you remove them by hand. `--firewall fw-b` alone can delete only objects its own state rows list.
+
+A `synchronize_to_ip` on a firewall without `ha_backup` is a warning when the environment declares more than one firewall. Its target may be a firewall InfraFoundry does not manage, so it is not an error.
 
 **CARP pair check.** With `ha_backup: fw-b` on `fw-a`, `infra doctor` also reads the CARP state on `fw-b` through its own credentials and compares every VIP by `vhid` and subnet. MASTER on `fw-a` and BACKUP on `fw-b` passes. A VIP missing on `fw-b`, MASTER on both nodes, or any other state is an error. If `fw-b` cannot be read the result is a warning. The per-node CARP health check still runs for each firewall. A firewall that another entry names as its `ha_backup` is checked as a backup: every VIP is expected BACKUP, a MASTER VIP is an error, and there is no role warning or split check. See [ADR-0024](../decisions/0024-opnsense-firewalls-are-provider-instances-several-per-environment.md).
 

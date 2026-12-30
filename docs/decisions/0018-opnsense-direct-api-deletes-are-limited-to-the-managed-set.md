@@ -106,4 +106,5 @@ Operator-facing behavior is described in [OPNsense resource coverage: how delete
 - [#1899](https://github.com/endavis/infrafoundry/issues/1899): resolves managed kea reservations through the managed subnet row's CIDR, so a renumbered subnet no longer orphans them.
 - [#1271](https://github.com/endavis/infrafoundry/issues/1271): splits interface assignment deletes so an assignment is deleted before the VLAN it uses.
 - [#1272](https://github.com/endavis/infrafoundry/issues/1272): splits radvd deletes so a radvd record is deleted before its interface assignment, and makes radvd `add_only` suppress deletes only.
+- [#2152](https://github.com/endavis/infrafoundry/issues/2152) (2026-12-30): on an HA backup, marker types (`firewall.rules`, `firewall.nat`, `cron.jobs`) delete only the names the backup's own managed rows list and extra copies of a declared name; the types the primary's config sync owns are skipped. See [Types the primary's config sync owns](../providers/opnsense.md#several-firewalls-per-environment).
 - [#1252](https://github.com/endavis/infrafoundry/issues/1252): documented and pinned the last-list-entry limitation this change removes.

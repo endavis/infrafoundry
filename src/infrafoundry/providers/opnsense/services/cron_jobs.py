@@ -179,6 +179,7 @@ class Diff(DescribesChanges):
     updates: list[tuple[LiveCronJob, CronJobConfig]] = field(default_factory=list)
     deletes: list[LiveCronJob] = field(default_factory=list)
     locked: list[tuple[CronJobConfig, LiveCronJob | None]] = field(default_factory=list)
+    unmanaged: list[Any] = field(default_factory=list)
 
     @property
     def is_empty(self) -> bool:

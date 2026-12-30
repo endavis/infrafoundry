@@ -47,6 +47,7 @@ Alternatives rejected:
 - Issue #1393: CARP health in infra doctor
 - Issue #1539: Kubernetes clusters reuse this model (see ADR-0030)
 - Issue #1656: OpenWrt devices reuse this model (see ADR-0035)
+- Issue #2152 (2026-12-30): the types covered by the primary's `sync_items` belong to the primary; the `ha_backup` firewall skips, validates and never deletes them ([OPNsense provider: types the primary's config sync owns](../providers/opnsense.md#several-firewalls-per-environment))
 
 ## Related Documentation
 

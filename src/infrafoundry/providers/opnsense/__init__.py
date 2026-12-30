@@ -20,7 +20,13 @@ from infrafoundry.core.validation import ValidationReport
 from infrafoundry.core.validation_helpers import resolved_env_or_report
 
 from . import endpoints
-from .firewalls import allows_env_override, firewall_label, firewall_settings
+from .firewalls import (
+    allows_env_override,
+    firewall_label,
+    firewall_settings,
+    ha_primary_name,
+)
+from .ha_sync_scope import HaSyncScope, ha_sync_scope
 from .validator import OPNsenseValidator
 
 logger = logging.getLogger(__name__)
@@ -184,6 +190,41 @@ class OPNsenseProvider(
                 label = firewall_label(env_config, self.name)
             self._label_cache[env_name] = label
         return self._label_cache[env_name]
+
+    def _ha_scope(self, env_config: EnvironmentConfig) -> HaSyncScope | None:
+        """Return the config-sync scope of this firewall, loading the resources it needs."""
+        if ha_primary_name(env_config, self.name) is None:
+            return None
+        from infrafoundry.core.config import ConfigManager
+
+        resources = ConfigManager(self.config_dir).get_all_resources_all_providers(env_config.name)
+        return ha_sync_scope(env_config, resources, self.name)
+
+    def ha_sync_scope(self, env_name: str) -> HaSyncScope | None:
+        """Return the types an HA primary's config sync owns on this firewall (#2152).
+
+        Duck-typed hook read by ``OPNsenseDirectRunner``. It reads the primary's
+        ``hasync.settings`` from YAML, so a plan of the backup needs no other box.
+
+        Args:
+            env_name: Environment whose settings declare the firewalls.
+
+        Returns:
+            ``None`` when this firewall is nobody's ``ha_backup`` (or the environment
+            has no settings file). A configuration that fails to load raises.
+        """
+        from infrafoundry.core.config import ConfigManager
+
+        manager = ConfigManager(self.config_dir)
+        try:
+            env_config = manager.load_environment(env_name)
+        except FileNotFoundError:
+            if (manager.base_dir / env_name / "settings.yaml").exists():
+                raise  # the environment exists but does not load: its ha_backup is unknown
+            return None  # no environment on disk, so no firewalls declare an ha_backup
+        if not env_config:
+            return None
+        return self._ha_scope(env_config)
 
     def _register_extractors(self) -> None:
         """Register per-component extractors with the global registry.
@@ -1093,6 +1134,26 @@ class OPNsenseProvider(
         for result in report.results[start:]:
             result.message = f"[{label}] {result.message}"
 
+    def _check_ha_scope(
+        self,
+        env_config: EnvironmentConfig,
+        report: ValidationReport,
+        resources: list[ResourceConfig],
+    ) -> None:
+        """Reject config-synced types declared for an HA backup (#2152).
+
+        Runs without credentials, so a missing key cannot skip it.
+        """
+        scope = self._ha_scope(env_config)
+        if scope is None and not any(r.type == "hasync.settings" for r in resources):
+            return  # neither a backup's resources nor a sync target to check
+        self._run_labelled(
+            env_config,
+            report,
+            lambda v: v.validate_ha_sync_scope(resources, scope),
+            resolve=False,
+        )
+
     @override
     def validate_connectivity(
         self, env_config: EnvironmentConfig, report: ValidationReport
@@ -1109,6 +1170,8 @@ class OPNsenseProvider(
     ) -> None:
         """Validate that referenced OPNsense resources exist."""
 
+        self._check_ha_scope(env_config, report, resources)
+
         def checks(validator: OPNsenseValidator) -> None:
             validator.validate_references(resources)
             validator.validate_endpoint_support(resources)
@@ -1124,6 +1187,8 @@ class OPNsenseProvider(
         report: ValidationReport,
     ) -> None:
         """Validate *resources*, resolving names against *reference_resources* (#1133)."""
+
+        self._check_ha_scope(env_config, report, resources)
 
         def checks(validator: OPNsenseValidator) -> None:
             validator.validate_references(resources, reference_resources)
@@ -1143,6 +1208,7 @@ class OPNsenseProvider(
 
         Endpoint support is not checked here: the direct runner's plan already does.
         """
+        self._check_ha_scope(env_config, report, resources)
         self._run_labelled(
             env_config,
             report,

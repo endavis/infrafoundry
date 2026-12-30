@@ -33,6 +33,7 @@ from ..services.cron_jobs import (
     cron_job_configs_from_resources,
     plugin_conflicts,
 )
+from ._managed import keep_unmanaged_marked
 from .base import BaseComponentManager
 
 logger = logging.getLogger(__name__)
@@ -68,6 +69,7 @@ class CronJobsManager(BaseComponentManager):
         *,
         add_only: bool = False,
         provider_name: str = "opnsense",
+        managed_resources: list[ResourceConfig] | None = None,
     ) -> Diff:
         """Compute the add/update/delete diff for the given resources.
 
@@ -83,6 +85,8 @@ class CronJobsManager(BaseComponentManager):
                 not in YAML. Unmanaged live jobs are always ignored.
             provider_name: Provider identifier (defaults to
                 ``opnsense``).
+            managed_resources: Set only on an HA backup (#2152): deletes are limited to
+                these rows' names and to copies of a declared name.
 
         Returns:
             ``Diff`` describing what apply would do.
@@ -101,7 +105,9 @@ class CronJobsManager(BaseComponentManager):
                 conflicting.raw.get("description", ""),
             )
 
-        return service.compute_diff(desired, live, add_only=add_only)
+        diff = service.compute_diff(desired, live, add_only=add_only)
+        keep_unmanaged_marked(diff, {d.name for d in desired}, managed_resources)
+        return diff
 
     def apply(
         self,
@@ -111,6 +117,7 @@ class CronJobsManager(BaseComponentManager):
         auto_approve: bool = True,
         add_only: bool = False,
         provider_name: str = "opnsense",
+        managed_resources: list[ResourceConfig] | None = None,
     ) -> dict[str, Any]:
         """Apply the diff: add/update/delete cron jobs.
 
@@ -125,6 +132,7 @@ class CronJobsManager(BaseComponentManager):
             add_only: If True, suppress deletes.
             provider_name: Provider identifier (defaults to
                 ``opnsense``).
+            managed_resources: Set only on an HA backup, as for ``plan`` (#2152).
 
         Returns:
             Dict with ``resources_created``, ``resources_updated``,
@@ -135,6 +143,7 @@ class CronJobsManager(BaseComponentManager):
         desired = cron_job_configs_from_resources(resources)
         live = service.search()
         diff = service.compute_diff(desired, live, add_only=add_only)
+        keep_unmanaged_marked(diff, {d.name for d in desired}, managed_resources)
 
         outcomes: list[ResourceOutcome] = []
 

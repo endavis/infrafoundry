@@ -431,6 +431,7 @@ class Diff(DescribesChanges):
     locked: list[tuple[FirewallRuleConfig, LiveFirewallRule | None]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     categories: Mapping[str, str] | None = field(default=None, repr=False)
+    unmanaged: list[Any] = field(default_factory=list)
 
     @property
     def is_empty(self) -> bool:
