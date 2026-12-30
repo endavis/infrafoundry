@@ -36,6 +36,7 @@ from .settings import (
     load_settings,
     settings_from_mapping,
 )
+from .ucode_modules import MODULE_PROBE, parse_modules
 
 COLLECTION = CollectionRequirement("community.openwrt", ">=1.11.0")
 ANSIBLE_BINARY = "ansible-playbook"
@@ -43,10 +44,11 @@ UCODE_OK = "INFRAFOUNDRY_UCODE_OK"
 OUI_HTTPD_OK = "INFRAFOUNDRY_OUI_HTTPD_OK"
 PROBE_COMMAND = (
     f"ubus -v list uci; if test -x /usr/bin/ucode; then echo {UCODE_OK}; fi; "
-    f"if uci -q get oui-httpd.main >/dev/null 2>&1; then echo {OUI_HTTPD_OK}; fi"
+    f"if uci -q get oui-httpd.main >/dev/null 2>&1; then echo {OUI_HTTPD_OK}; fi; "
+    f"{MODULE_PROBE}"
 )
-"""Read-only: lists the ``uci`` ubus object, checks for ``ucode`` (the modules need it) and
-for the GL.iNet ``oui-httpd.main`` section."""
+"""Read-only: lists the ``uci`` ubus object, checks for ``ucode`` (the modules need it), for the
+GL.iNet ``oui-httpd.main`` section and for the ucode modules ``fs``, ``uci`` and ``ubus``."""
 
 Runner = Callable[[list[str]], "subprocess.CompletedProcess[str]"]
 Which = Callable[[str], str | None]
@@ -281,13 +283,7 @@ class OpenWrtValidator:
                 if has_apply
                 else "the device's ubus uci object lacks apply with rollback or confirm",
             )
-            self.report.add_check(
-                "openwrt_ucode",
-                UCODE_OK in listing,
-                "ucode present"
-                if UCODE_OK in listing
-                else "/usr/bin/ucode is missing; the community.openwrt modules need it",
-            )
+            self._check_ucode(listing, settings)
         else:
             self.report.add_check("openwrt_ubus_rollback", True, f"not needed: {reason}")
             self.report.add_check("openwrt_ucode", True, f"not needed: {reason}")
@@ -300,6 +296,31 @@ class OpenWrtValidator:
                 else "the device has no oui-httpd.main section (not a GL.iNet firmware); "
                 "glinet.host_allowlist needs it",
             )
+
+    def _check_ucode(self, listing: str, settings: OpenWrtSettings) -> None:
+        """Report ``ucode`` and, when it runs, the modules that do not load (#2143)."""
+        if UCODE_OK not in listing:
+            self.report.add_check(
+                "openwrt_ucode",
+                False,
+                "/usr/bin/ucode is missing; the community.openwrt modules need it",
+            )
+            return
+        state = parse_modules(listing)
+        if state is None or not state.missing:
+            self.report.add_check("openwrt_ucode", True, "ucode present")
+            return
+        names = ", ".join(state.missing)
+        if not state.has_opkg:
+            hint = "opkg is not on the device, install them by hand"
+        elif settings.install_ucode_modules:
+            hint = "infra apply installs them with opkg (install_ucode_modules is on)"
+        else:
+            hint = "set install_ucode_modules: true under provider_settings.openwrt to let apply "
+            hint += "install them, or install them by hand"
+        self.report.add_check(
+            "openwrt_ucode", False, f"ucode modules do not load, missing {names}; {hint}"
+        )
 
     def _load(self) -> OpenWrtSettings:
         if self.config_dir is None:

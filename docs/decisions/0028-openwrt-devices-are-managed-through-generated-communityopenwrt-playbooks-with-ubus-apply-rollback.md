@@ -46,6 +46,7 @@ Finding: handing the staged files to the session by copying them into rpcd's sav
 - Issue #1481: read-only collectors for unmanaged devices (ADR-0027)
 - Issue #1656: several devices per environment (see ADR-0035)
 - Issue #1724: `glinet.host_allowlist` is the one exception: it uses the plain `uci` CLI over `ansible.builtin.raw`, without ubus rollback, so it works on GL.iNet firmware without `ucode`; the option only changes which names the admin page answers to and cannot cut the management connection
+- Issue #2143: the ucode modules `fs`, `uci` and `ubus` are probed, and installed by apply when `install_ucode_modules` is on (see ADR-0062)
 - Issue #1655: GL.iNet firmware upgrade (see ADR-0036); "the provider stores no password" no longer holds for the `glinet.firmware` resource, which takes a `secret://` web password
 
 ## Related Documentation

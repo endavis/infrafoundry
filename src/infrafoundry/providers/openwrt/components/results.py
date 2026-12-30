@@ -82,15 +82,23 @@ class OpenWrtRunResult:
     diffs: dict[str, dict[str, Any]] = field(default_factory=dict)
     details: list[str] = field(default_factory=list)
     """Per-entry lines for list options (``<type>|<name>: add <host>``)."""
+    pending_packages: list[str] = field(default_factory=list)
+    """ucode module packages an apply would install first (#2143); the device's UCI changes
+    cannot be previewed until they are installed."""
 
     @property
     def has_changes(self) -> bool:
-        """True when any object changes."""
-        return any(self.counts.values())
+        """True when any object changes or packages are to be installed."""
+        return any(self.counts.values()) or bool(self.pending_packages)
 
     def summary_lines(self) -> list[str]:
         """Human-readable summary lines."""
-        lines = [f"{kind}: {count}" for kind, count in self.counts.items() if count]
+        lines = [f"install package: {name}" for name in self.pending_packages]
+        if self.pending_packages:
+            lines.append(
+                "the device's UCI changes cannot be previewed until the packages are installed"
+            )
+        lines.extend(f"{kind}: {count}" for kind, count in self.counts.items() if count)
         lines.extend(f"change: {name.split('|', 1)[1]}" for name in self.changed)
         lines.extend(self.details)
         return lines

@@ -664,6 +664,7 @@ When you answered the question, the apply is held to the plan that was shown.
 - **Configuration files** (`envs/<env>`, the top-level files of `envs/` and the blueprints) edited after the plan stop the run; saving a file without changing it, and editor swap files, do not.
 - **A difference before anything was applied** stops the run before that provider's first write, shows the new plan and exits non-zero ([IF-RUNNER-005](../reference/errors.md#if-runner-005-plan-changed-since-approval)). Run the command again to review it.
 - **A difference after an earlier provider was applied** may come from that apply, so the new plan is shown and the question is asked again. Answering no (or Ctrl-C) stops there: the providers already applied stay applied, the message names the applied and the not applied providers, the deployment is recorded as failed and the command exits 0.
+- **A plan that lists `prerequisites`** (OpenWrt, when `install_ucode_modules` is on and ucode modules are missing) is verified like any other. Then exactly the approved packages are installed, the provider is planned again and the new plan is shown with a second question, because the real changes cannot be previewed before the packages exist. Answering no keeps the packages and applies nothing else. See [ucode modules](../providers/openwrt.md#ucode-modules).
 - **`--auto-approve`** shows no plan, so nothing is checked: the run compares again and applies the current result.
 
 | Not covered | Why |

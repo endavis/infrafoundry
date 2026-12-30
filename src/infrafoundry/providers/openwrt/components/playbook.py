@@ -554,6 +554,16 @@ def host_allowlist_tasks(item: Desired, index: int) -> list[dict[str, Any]]:
     return tasks
 
 
+def uses_modules(items: list[Desired]) -> bool:
+    """Return whether the run renders the generic block, which needs the ucode modules.
+
+    Args:
+        items: Objects to stage or delete.
+    """
+    plain = [item for item in items if item.spec.plain_uci]
+    return len(plain) < len(items) or not plain
+
+
 def build_playbook(settings: OpenWrtSettings, items: list[Desired]) -> list[dict[str, Any]]:
     """Return the play for one run.
 
@@ -564,7 +574,6 @@ def build_playbook(settings: OpenWrtSettings, items: list[Desired]) -> list[dict
     order = {name: index for index, name in enumerate(SPECS)}
     ordered = sorted(items, key=lambda i: (i.absent, order[i.type_name]))
     plain = [item for item in ordered if item.spec.plain_uci]
-    generic = [item for item in ordered if not item.spec.plain_uci]
     if any(item.absent for item in plain):
         # The schema rejects ``absent`` on these types; never render a delete for one.
         raise ValueError("a plain-uci item cannot be absent")
@@ -578,7 +587,7 @@ def build_playbook(settings: OpenWrtSettings, items: list[Desired]) -> list[dict
         if item.spec.plain_uci
     ]
     tasks: list[dict[str, Any]] = list(allowlist_blocks)
-    if generic or not plain:
+    if uses_modules(ordered):
         staging: list[dict[str, Any]] = []
         for index, item in enumerate(ordered):
             if item.spec.plain_uci:

@@ -103,6 +103,13 @@ class PlanResult(BaseResult):
     planned_deletes: NotRequired[list[dict[str, str]]]
     """Addresses the plan deletes or replaces, as ``ResourceOutcome`` dicts (#1771)."""
 
+    prerequisites: NotRequired[list[str]]
+    """Packages the runner must install on the target before its plan can be completed (#2143).
+
+    The executor installs exactly these after the approval, through the runner's
+    ``install_prerequisites``, then plans again and asks again.
+    """
+
 
 class ApplyResult(BaseResult):
     """Result from apply operation.

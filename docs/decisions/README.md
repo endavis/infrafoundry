@@ -200,3 +200,4 @@ The Issue contains the full discussion; the ADR summarizes the outcome.
 | [0059](0059-opnsense-major-release-upgrades-are-an-operator-command-that-snapshots-first.md) | OPNsense major release upgrades are an operator command that snapshots first | Accepted |
 | [0060](0060-proxmox-guest-backups-are-managed-by-a-direct-rest-runner-after-terraform.md) | Proxmox guest backups are managed by a direct REST runner after Terraform | Accepted |
 | [0061](0061-opnsense-runs-the-freebsd-software-watchdog-installed-over-ssh.md) | OPNsense runs the FreeBSD software watchdog, installed over SSH | Accepted |
+| [0062](0062-openwrt-ucode-modules-are-installed-by-apply-from-the-devices-own-feeds-when-a-setting-allows-it.md) | OpenWrt ucode modules are installed by apply from the device's own feeds when a setting allows it | Accepted |

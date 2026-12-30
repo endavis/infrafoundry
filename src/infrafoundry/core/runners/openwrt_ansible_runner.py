@@ -86,6 +86,7 @@ class _RunResult(Protocol):
     outcomes: list[ResourceOutcome]
     released: list[ReleasedResource]
     counts: dict[str, int]
+    pending_packages: list[str]
 
     @property
     def has_changes(self) -> bool:
@@ -315,6 +316,59 @@ class OpenWrtAnsibleRunner(BaseRunner):
         except ValueError as exc:
             return None, str(exc)
 
+    def _ucode_packages(
+        self,
+        provider: ProviderBase,
+        run: _Rendered,
+        kwargs: dict[str, Any],
+        purpose: str,
+    ) -> list[str]:
+        """Ask the provider which ucode module packages the run lacks (#2143, ADR-0062).
+
+        A provider without the hook, or a hook that reports nothing, means the run goes on as
+        before.
+
+        Raises:
+            Exception: Whatever the hook raises (the modules are missing and may not be
+                installed); the caller fails the run with it.
+        """
+        hook = getattr(provider, "missing_ucode_packages", None)
+        if not callable(hook):
+            return []
+        if purpose == "plan" and kwargs.get("read_only"):
+            purpose = "drift"
+        found = hook(run, purpose=purpose)
+        if not isinstance(found, list) or not all(isinstance(p, str) for p in found):
+            return []
+        return list(found)
+
+    def install_prerequisites(
+        self, provider: ProviderBase, packages: list[str], **kwargs: Any
+    ) -> dict[str, Any]:
+        """Install the packages a plan listed as ``prerequisites`` (#2143).
+
+        Args:
+            provider: The OpenWrt provider.
+            packages: The packages the approved plan named.
+            **kwargs: ``env_name`` overrides the provider's current environment.
+
+        Returns:
+            ``{"success": bool, "error": str | None}``.
+        """
+        hook = getattr(provider, "install_ucode_packages", None)
+        if not self._supports(provider) or not callable(hook):
+            return {"success": False, "error": "this provider cannot install packages"}
+        try:
+            env_name = self._env_name(provider, kwargs)
+            self.console.print(
+                f"  [dim]{self._label(provider)}: installing {escape(' '.join(packages))}[/dim]"
+            )
+            hook(env_name, list(packages))
+        except Exception as exc:
+            logger.warning("openwrt_ansible package install failed: %s", type(exc).__name__)
+            return {"success": False, "error": str(exc)}
+        return {"success": True, "error": None}
+
     def _check_pass(
         self, provider: ProviderBase, kwargs: dict[str, Any], verb: str = "plan"
     ) -> tuple[_Rendered | None, _RunResult | None, str | None, list[ResourceConfig]]:
@@ -339,6 +393,15 @@ class OpenWrtAnsibleRunner(BaseRunner):
             managed_resources=kwargs.get("managed_resources"),
             target_resources=target_resources,
         )
+        packages = self._ucode_packages(provider, run, kwargs, verb)
+        if packages and verb == "plan":
+            pending = getattr(provider, "pending_packages_result", None)
+            if callable(pending):
+                return run, cast(_RunResult, pending(packages)), None, resources
+        elif packages:
+            outcome = self.install_prerequisites(provider, packages, env_name=env_name)
+            if not outcome["success"]:
+                return run, None, outcome["error"], resources
         result, error = self._pass(provider, run, check=True)
         return run, result, error, resources
 
@@ -480,20 +543,29 @@ class OpenWrtAnsibleRunner(BaseRunner):
             counts["update"] = counts.get("update", 0) + tailscale_changes
             lines = [*lines, *(ln for ln in tailscale_lines if "up to date" not in ln)]
         has_changes = result.has_changes or tailscale_changes > 0
+        pending = getattr(result, "pending_packages", None)
+        packages = list(pending) if isinstance(pending, list) else []
+        planned = PlanResult(
+            success=True,
+            has_changes=has_changes,
+            changes_summary=" | ".join(lines) if has_changes else "No changes",
+            output=json.dumps(counts),
+        )
+        if packages:
+            planned["prerequisites"] = packages
         return with_fingerprint(
-            PlanResult(
-                success=True,
-                has_changes=has_changes,
-                changes_summary=" | ".join(lines) if has_changes else "No changes",
-                output=json.dumps(counts),
-            ),
+            planned,
             kwargs.get("plan_key"),
-            lambda: self._plan_material(run, result, tailscale_lines, tailscale_changes),
+            lambda: self._plan_material(run, result, tailscale_lines, tailscale_changes, packages),
         )
 
     @staticmethod
     def _plan_material(
-        run: Any, result: Any, tailscale_lines: list[str], tailscale_changes: int
+        run: Any,
+        result: Any,
+        tailscale_lines: list[str],
+        tailscale_changes: int,
+        packages: list[str] | None = None,
     ) -> dict[str, Any]:
         """Return what the apply would write: the rendered playbook and the check pass (#2083).
 
@@ -501,7 +573,7 @@ class OpenWrtAnsibleRunner(BaseRunner):
             OSError: If the rendered playbook cannot be read.
         """
         playbook = (run.ansible_dir / run.playbook).read_text(encoding="utf-8")
-        return {
+        material: dict[str, Any] = {
             "playbook": playbook,
             "counts": dict(result.counts),
             "changed": sorted(getattr(result, "changed", [])),
@@ -510,6 +582,9 @@ class OpenWrtAnsibleRunner(BaseRunner):
             "released": sorted_material(result.released),
             "tailscale": {"lines": sorted(tailscale_lines), "changes": tailscale_changes},
         }
+        if packages:
+            material["packages"] = sorted(packages)
+        return material
 
     def parse_plan_for_drift(self, plan_result: PlanResult) -> DriftInfo:
         """Count the changes of a plan run add-only, from its structured output.
@@ -638,6 +713,7 @@ class OpenWrtAnsibleRunner(BaseRunner):
                 mode="destroy",
                 target_resources=kwargs.get("target_resources"),
             )
+            self._ucode_packages(provider, run, kwargs, "destroy")
             result, error = self._pass(provider, run, check=False)
         except Exception as exc:
             logger.exception("openwrt_ansible destroy failed")

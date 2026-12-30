@@ -51,7 +51,7 @@ from infrafoundry.core.types import ResourceOutcome
 from infrafoundry.core.validation import ValidationReport
 
 from .components._managed import managed_index
-from .components.playbook import PLAYBOOK_NAME, build_playbook, dump_playbook
+from .components.playbook import PLAYBOOK_NAME, build_playbook, dump_playbook, uses_modules
 from .components.results import (
     OpenWrtRunResult,
     RunSpec,
@@ -82,6 +82,13 @@ from .glinet.targets import device_provider_id, target_matches_device
 from .host_keys import known_hosts_line, pinned_options_string
 from .schema import SPECS, Desired, check_resources, desired_from_resources
 from .settings import PROVIDER_NAME, OpenWrtSettings, load_settings
+from .ucode_modules import (
+    PACKAGES,
+    SshTransport,
+    UcodeModulesError,
+    install_packages,
+    probe_modules,
+)
 from .validator import COLLECTION, OpenWrtValidator
 
 INVENTORY_HOST = "openwrt"
@@ -338,6 +345,71 @@ class OpenWrtProvider(
         if spec.items or spec.forgotten or spec.forgotten_items:
             return None
         return OpenWrtRunResult()
+
+    @staticmethod
+    def _ucode_ssh(settings: OpenWrtSettings) -> SshTransport:
+        """Return the ssh transport of the ucode module probe (replaced in tests)."""
+        return SubprocessSsh(settings)
+
+    def missing_ucode_packages(self, run: RenderedRun, *, purpose: str = "apply") -> list[str]:
+        """Return the ucode module packages a run is missing and may install (#2143, ADR-0062).
+
+        Duck-typed hook read by ``OpenWrtAnsibleRunner``. One read-only ssh probe; a run that
+        renders no generic block, a device without ``ucode`` and an inconclusive probe all
+        report nothing, so the run goes on as before.
+
+        Args:
+            run: The result of :meth:`render_run`.
+            purpose: ``plan``, ``apply``, ``drift`` or ``destroy``.
+
+        Returns:
+            The missing packages, in a fixed order, to install before the run.
+
+        Raises:
+            UcodeModulesError: If modules are missing and the run may not install them: the
+                setting is off, ``opkg`` is absent, or the purpose is drift or destroy.
+        """
+        if self.empty_result(run) is not None or not uses_modules(run.spec.items):
+            return []
+        state = probe_modules(self._ucode_ssh(run.settings))
+        if state is None or not state.missing:
+            return []
+        names = ", ".join(state.missing)
+        if purpose == "drift":
+            raise UcodeModulesError(
+                f"the device lacks the ucode modules ({names}); its drift cannot be checked "
+                "until they are installed"
+            )
+        if purpose == "destroy":
+            raise UcodeModulesError(
+                f"the device lacks the ucode modules ({names}); run infra apply with "
+                "install_ucode_modules: true, or install them by hand, then destroy again"
+            )
+        if not state.has_opkg:
+            raise UcodeModulesError(
+                f"the device lacks the ucode modules ({names}) and has no opkg; "
+                "install them by hand"
+            )
+        if not run.settings.install_ucode_modules:
+            raise UcodeModulesError(
+                f"the device lacks the ucode modules ({names}); set install_ucode_modules: true "
+                "under provider_settings.openwrt to let apply install them, or install them by hand"
+            )
+        return list(state.missing)
+
+    @staticmethod
+    def pending_packages_result(packages: list[str]) -> OpenWrtRunResult:
+        """Return the plan result of a run that must install ``packages`` first."""
+        return OpenWrtRunResult(pending_packages=[p for p in PACKAGES if p in packages])
+
+    def install_ucode_packages(self, env_name: str, packages: list[str]) -> None:
+        """Install the ucode module packages on this device and check they load (#2143).
+
+        Raises:
+            UcodeModulesError: If the install or the check afterwards fails.
+        """
+        settings = load_settings(self.config_dir, env_name, self.name)
+        install_packages(self._ucode_ssh(settings), packages)
 
     def reachability_endpoint(self, env_name: str) -> Endpoint:
         """Return the SSH endpoint probed to tell whether a transient device is offline (#1753).
