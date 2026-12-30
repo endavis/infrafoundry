@@ -398,8 +398,8 @@ class Diff(DescribesChanges):
     updates: list[tuple[LiveNATRule, NATRuleConfig]] = field(default_factory=list)
     deletes: list[LiveNATRule] = field(default_factory=list)
     locked: list[tuple[NATRuleConfig, LiveNATRule | None]] = field(default_factory=list)
-    unmanaged: list[Any] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    unmanaged: list[Any] = field(default_factory=list)
 
     @property
     def is_empty(self) -> bool:
