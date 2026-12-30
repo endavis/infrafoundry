@@ -23,8 +23,9 @@ the InfraFoundry contributors (2026).
 | `searchItemAction()`                | Controller-side list                 | Confirms the extended controller is installed and reachable.                         |
 | Explicit `name` field on `addItem`  | Bind a specific `optN` on creation   | Cutover continuity — keeps logical names stable between the legacy and the new box.  |
 | IPv6 support across add/set         | `ipv6Type`, `ipv6Address`, `ipv6Subnet`, `ipv6Track` | Production write path needs dual-stack (no upstream IPv6).            |
+| `setItem` accepts `lan`/`wan`; relink apply on a device change | `setItemAction` | The device of `lan` and `wan` must be changeable; `delItem` still refuses them. A device change writes OPNsense's pending-changes file and runs `interface apply` so the old device is cleared (#2147). |
 | In-place `setItem` + `keep` stack type | `setItemAction`, `ipv4Type`/`ipv6Type` = `keep` | An update must not destroy config it does not model (gateway, mtu, dhcp client options, track6 prefix id); `keep` leaves an unmanaged address stack alone (#1902). |
-| `setAddressAction($identifier)`     | Change only `ipaddr`/`subnet` or only `ipaddrv6`/`subnetv6`, any interface, optional detached reconfigure | Management-address cutover: `setItem` refuses `lan`/`wan` and rebuilds the node (#1903, #1908). |
+| `setAddressAction($identifier)`     | Change only `ipaddr`/`subnet` or only `ipaddrv6`/`subnetv6`, any interface, optional detached reconfigure | Management-address cutover: an address-only change that writes nothing else (#1903, #1908). |
 | Removed legacy `sessionClose()` x2  | Two call sites                       | Modern OPNsense rejects the call (Paradoxis comment 2026-02-25 on the gist).         |
 
 LoC delta vs. upstream: ~265 net-new (additions + minor refactor for shared
@@ -101,6 +102,12 @@ write-up.
   same `validateIpv4`/`validateIpv6` as `setItem`. The only new argument to `configdRun` is a
   boolean `detach` parsed with `FILTER_VALIDATE_BOOLEAN`; the command string
   stays constant. No new shell or filesystem surface.
+- **setItem on lan/wan (#2147):** the `lan`/`wan` refusal is removed from `setItem`; the
+  uuid format check, the exists check, the per-field validation and the device collision
+  check still apply. `delItem` keeps its refusal. A device change adds one filesystem
+  surface: OPNsense's own pending-changes file (`NetworkInterface::getTodoFilename()`),
+  written through `FileObject` and removed on every path. Two more configd commands
+  (`interface apply`, `filter reload skip_alias`) are constant strings.
 - **Privilege escalation surface:** None added. The configd call
   inherits the existing OPNsense privilege model; the action runs
   under the same uid/gid as every other GUI-driven interface

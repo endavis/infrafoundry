@@ -1274,3 +1274,67 @@ class TestDisableLockoutGuard:
             svc_cls.from_environment.return_value = service_mock
             diff = InterfaceAssignmentManager(tmp_path).plan("test-env", [_resource("lan")])
         assert len(diff.updates) == 1
+
+
+class TestConnectionLockoutGuard:
+    """A device change on the interface the run connects through is refused (#2147)."""
+
+    @staticmethod
+    def _moved_diff(address: str = NEW) -> Diff:
+        want = dataclasses.replace(_mgmt_cfg(address=address), device="em9")
+        return Diff(updates=[(_mgmt_live(), want)])
+
+    def test_plan_refuses(self, tmp_path: Path, provider_settings: dict[str, Any]) -> None:
+        provider_settings["api_url"] = f"https://{OLD}"
+        service_mock = _make_service_mock(diff=self._moved_diff(OLD))
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = service_mock
+            with pytest.raises(RuntimeError, match="changing the device"):
+                InterfaceAssignmentManager(tmp_path).plan("test-env", [_resource("lan")])
+
+    def test_find_cutover_refuses(self, tmp_path: Path, provider_settings: dict[str, Any]) -> None:
+        provider_settings["api_url"] = f"https://{OLD}"
+        service_mock = _make_service_mock(diff=self._moved_diff(OLD))
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = service_mock
+            with pytest.raises(RuntimeError, match="changing the device"):
+                InterfaceAssignmentManager(tmp_path).find_cutover("test-env", [_resource("lan")])
+
+    def test_apply_refuses_before_any_write(
+        self, tmp_path: Path, provider_settings: dict[str, Any], ssh_env: None
+    ) -> None:
+        provider_settings["api_url"] = f"https://{OLD}"
+        service_mock = _make_service_mock(diff=self._moved_diff(OLD))
+        with patch(SERVICE_PATH) as svc_cls, patch(INSTALLER_PATH) as inst:
+            svc_cls.from_environment.return_value = service_mock
+            with pytest.raises(RuntimeError, match="changing the device"):
+                InterfaceAssignmentManager(tmp_path).apply("test-env", [_resource("lan")])
+        service_mock.apply_diff.assert_not_called()
+        inst.ensure_installed.assert_not_called()
+
+    def test_device_plus_address_change_is_refused_with_the_override(
+        self, tmp_path: Path, provider_settings: dict[str, Any]
+    ) -> None:
+        provider_settings["api_url"] = f"https://{NEW}"
+        service_mock = _make_service_mock(diff=self._moved_diff())
+        with patch(SERVICE_PATH) as svc_cls, connect_addresses({"opnsense": OLD}):
+            svc_cls.from_environment.return_value = service_mock
+            with pytest.raises(RuntimeError, match="changing the device"):
+                InterfaceAssignmentManager(tmp_path).plan("test-env", [_resource("lan")])
+
+    def test_override_at_another_interface_passes(
+        self, tmp_path: Path, provider_settings: dict[str, Any]
+    ) -> None:
+        provider_settings["api_url"] = "https://192.0.2.200"
+        service_mock = _make_service_mock(diff=self._moved_diff())
+        with patch(SERVICE_PATH) as svc_cls, connect_addresses({"opnsense": "192.0.2.200"}):
+            svc_cls.from_environment.return_value = service_mock
+            diff = InterfaceAssignmentManager(tmp_path).plan("test-env", [_resource("lan")])
+        assert len(diff.updates) == 1
+
+    def test_unresolvable_api_url_does_not_block(self, tmp_path: Path) -> None:
+        service_mock = _make_service_mock(diff=self._moved_diff())
+        with patch(SERVICE_PATH) as svc_cls:
+            svc_cls.from_environment.return_value = service_mock
+            diff = InterfaceAssignmentManager(tmp_path).plan("test-env", [_resource("lan")])
+        assert len(diff.updates) == 1

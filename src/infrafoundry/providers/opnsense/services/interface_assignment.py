@@ -12,8 +12,8 @@ Read path: ``client.request("GET", "interfaces/overview/interfacesInfo")``
 returns ``{"rows": [...]}`` where each row carries ``identifier``
 (logical interface name like ``lan``/``wan``/``opt1``), ``device``
 (physical NIC or VLAN child), ``description``, ``ipv4``/``ipv6`` (lists of
-runtime CIDR addresses, which the service ignores), ``config`` (the interface's
-``config.xml`` node, the source of the configured mode and address),
+runtime CIDR addresses, which only ``find_connection_lockouts`` reads, #2147),
+``config`` (the interface's ``config.xml`` node, the source of the configured mode and address),
 ``is_physical``, and others. Rows with empty ``identifier``
 are physical NICs that are not assigned to any logical interface — the
 service skips them. ``interfacesInfo`` omits an assignment whose device does
@@ -23,7 +23,8 @@ every ``lan``/``wan``/``optN`` assignment missing from ``interfacesInfo``
 (#1499). Without the controller it falls back to ``interfacesInfo`` alone.
 
 Write path: the controller exposes ``addItem``, ``setItem`` (in-place
-update), ``setAddress`` (address-only, ``lan``/``wan`` included, #1903),
+update), ``setAddress`` (address-only, #1903),
+``setItem`` and ``setAddress`` both take ``lan``/``wan`` (#2147),
 ``delItem``, ``getItem``, and ``searchItem``. Each call
 triggers ``interface reconfigure all`` on the box server-side via
 configd, so there is **no end-of-batch reconfigure step** (differs
@@ -98,6 +99,10 @@ class LiveInterfaceAssignment:
             interface with an ``enable`` element and a disabled one by leaving it
             out. ``None`` when the row carries no ``config`` node and no ``enable``
             flag, so the live value is unknown (#2042).
+        raw: The row's runtime ``ipv4``/``ipv6`` address lists, under those keys. Only
+            ``runtime_addresses`` reads it. It is named ``raw`` and left out of
+            comparison so the plan fingerprint ignores it: a DHCP lease can change
+            between plan and apply.
     """
 
     identifier: str
@@ -109,11 +114,36 @@ class LiveInterfaceAssignment:
     macaddr: str
     mtu: int
     enabled: bool | None = None
+    raw: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
     @property
     def diff_key(self) -> str:
         """Identity on the box: the logical interface name (e.g. 'opt3')."""
         return self.identifier
+
+    @property
+    def runtime_addresses(self) -> tuple[str, ...]:
+        """Addresses the interface holds now, DHCP leases and CARP VIPs included.
+
+        Entries of the row's ``ipv4``/``ipv6`` lists look like ``{"ipaddr": "192.0.2.1/24"}``;
+        plain strings are accepted too. The prefix and an IPv6 ``%zone`` are dropped and
+        values that are not an IP address are skipped.
+        """
+        found: list[str] = []
+        for key in ("ipv4", "ipv6"):
+            entries = self.raw.get(key)
+            if not isinstance(entries, list):
+                continue
+            for entry in entries:
+                value = entry.get("ipaddr") if isinstance(entry, dict) else entry
+                if not isinstance(value, str):
+                    continue
+                text = value.split("/", 1)[0].split("%", 1)[0].strip()
+                try:
+                    found.append(str(ipaddress.ip_address(text)))
+                except ValueError:
+                    continue
+        return tuple(found)
 
 
 @dataclass(frozen=True)
@@ -1107,6 +1137,104 @@ def find_disable_lockouts(diff: Diff, connect_addresses: set[str]) -> list[str]:
     return msgs
 
 
+def _configured_static(
+    live: LiveInterfaceAssignment, family: Literal["ipv4", "ipv6"]
+) -> str | None:
+    """Return the family's configured static address, or ``None`` (read without projection)."""
+    value = (live.ipv4 if family == "ipv4" else live.ipv6).get(
+        "ipaddr" if family == "ipv4" else "ipaddrv6"
+    )
+    if not isinstance(value, str):
+        return None
+    try:
+        return str(ipaddress.ip_address(value))
+    except ValueError:
+        return None
+
+
+def _configured_mode(live: LiveInterfaceAssignment, family: Literal["ipv4", "ipv6"]) -> str:
+    """Return the family's configured mode token, ``"other"`` when it is not modelled."""
+    if family == "ipv4":
+        value = live.ipv4.get("ipaddr", "")
+        if value in ("", None):
+            return "none"
+        if value == "dhcp":
+            return "dhcp"
+        return "static" if _configured_static(live, "ipv4") else "other"
+    value = live.ipv6.get("ipaddrv6", "")
+    if value in ("", None):
+        return "none"
+    if isinstance(value, str) and value in _IPV6_LIVE_MODE_MAP:
+        return _IPV6_LIVE_MODE_MAP[value]
+    return "static" if _configured_static(live, "ipv6") else "other"
+
+
+def find_connection_lockouts(diff: Diff, connect_addresses: set[str]) -> list[str]:
+    """Return messages for updates that move or re-mode the interface the run connects through.
+
+    An interface carries a connect address when it is the configured static address of
+    either family, or any runtime address of the row (a DHCP lease, a CARP VIP). Moving
+    such an interface to another device, or changing the mode of a runtime address to
+    something that does not keep it, cuts the connection with no way back from this run.
+    An address-only change of a static address is the management cutover and is not
+    reported here. A connect address on no interface (NAT, tunnel, unresolved host) never
+    matches, so the run goes on.
+
+    Args:
+        diff: Pending diff from ``compute_diff``.
+        connect_addresses: Addresses this run reaches the firewall at.
+
+    Returns:
+        One message per update that would cut the connection; empty otherwise.
+    """
+    hint = (
+        "Connect through another interface: set api_url to an address there, or pass "
+        "--connect-address <provider-id>=<that address>. Refusing to apply."
+    )
+    msgs: list[str] = []
+    for live, want in diff.updates:
+        carried: list[tuple[Literal["ipv4", "ipv6"], str, bool]] = []
+        static_by_family = {f: _configured_static(live, f) for f in ("ipv4", "ipv6")}
+        for address in (*(a for a in static_by_family.values() if a), *live.runtime_addresses):
+            if not any(_same_ip(address, c) for c in connect_addresses):
+                continue
+            family: Literal["ipv4", "ipv6"] = (
+                "ipv4" if ipaddress.ip_address(address).version == 4 else "ipv6"
+            )
+            carried.append((family, address, _same_ip(static_by_family[family], address) is False))
+        if not carried:
+            continue
+        address = carried[0][1]
+        if live.device != want.device:
+            msgs.append(
+                f"update {want.name!r}: changing the device from '{live.device}' to "
+                f"'{want.device}' would cut the interface that carries the address this "
+                f"run connects through ({address}). {hint}"
+            )
+            continue
+        changed = {d.field for d in field_deltas(live, want)}
+        for family, matched, runtime in carried:
+            if not runtime:
+                continue
+            if family == "ipv4":
+                names = {"ipv4_type"}
+                new_type, new_address = want.ipv4_type, want.ipv4_address
+            else:
+                names = {"ipv6_type", "ipv6_track"}
+                new_type, new_address = want.ipv6_type, want.ipv6_address
+            if not names & changed:
+                continue
+            if new_type == "static" and _same_ip(new_address, matched):
+                continue
+            msgs.append(
+                f"update {want.name!r}: changing the {family} mode from "
+                f"'{_configured_mode(live, family)}' to '{new_type}' would drop the address "
+                f"this run connects through ({matched}). {hint}"
+            )
+            break
+    return msgs
+
+
 # ---------------------------------------------------------------------------
 # Service
 # ---------------------------------------------------------------------------
@@ -1531,6 +1659,8 @@ def _row_to_live_assignment(row: dict[str, Any]) -> LiveInterfaceAssignment:
     if isinstance(config_node, dict) and config_node:
         enabled = _config_flag_set(config_node.get("enable"))
 
+    runtime = {k: row[k] for k in ("ipv4", "ipv6") if isinstance(row.get(k), list)}
+
     return LiveInterfaceAssignment(
         identifier=identifier,
         device=device,
@@ -1541,6 +1671,7 @@ def _row_to_live_assignment(row: dict[str, Any]) -> LiveInterfaceAssignment:
         macaddr=macaddr,
         mtu=mtu,
         enabled=enabled,
+        raw=runtime,
     )
 
 

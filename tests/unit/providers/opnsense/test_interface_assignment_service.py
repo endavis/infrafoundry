@@ -40,6 +40,7 @@ from infrafoundry.providers.opnsense.services.interface_assignment import (
     _row_to_live_assignment,
     _search_row_to_live_assignment,
     compute_diff,
+    find_connection_lockouts,
     find_disable_lockouts,
     find_lockout_conflicts,
     interface_assignment_configs_from_resources,
@@ -1873,3 +1874,173 @@ class TestDisableLockout:
 
     def test_enabling_is_allowed(self) -> None:
         assert find_disable_lockouts(self._diff(enabled=True), {"192.0.2.1"}) == []
+
+
+# ---------------------------------------------------------------------------
+# lan/wan device changes and the connection lockout (#2147)
+# ---------------------------------------------------------------------------
+
+
+def _conn_live(
+    name: str = "lan",
+    *,
+    ipv4: dict[str, Any] | None = None,
+    ipv6: dict[str, Any] | None = None,
+    runtime: dict[str, Any] | None = None,
+    device: str = "em0",
+) -> LiveInterfaceAssignment:
+    return dataclasses.replace(
+        _live(
+            name,
+            device,
+            ipv4=ipv4 if ipv4 is not None else {"ipaddr": "192.0.2.1", "subnet": "24"},
+            ipv6=ipv6,
+        ),
+        raw=runtime or {},
+    )
+
+
+def _conn_cfg(name: str = "lan", **kwargs: Any) -> InterfaceAssignmentConfig:
+    kwargs.setdefault("ipv4_type", None)
+    kwargs.setdefault("ipv6_type", None)
+    return _cfg(name, **kwargs)
+
+
+def _conn_diff(live: LiveInterfaceAssignment, want: InterfaceAssignmentConfig) -> Diff:
+    return Diff(updates=[(live, want)])
+
+
+class TestRuntimeAddresses:
+    def test_dict_and_string_entries_prefix_and_zone(self) -> None:
+        live = _conn_live(
+            runtime={
+                "ipv4": [{"ipaddr": "192.0.2.1/24"}, "192.0.2.5/32"],
+                "ipv6": [{"ipaddr": "fe80::1%em0/64"}, {"ipaddr": "2001:db8::1/64"}],
+            }
+        )
+        assert live.runtime_addresses == ("192.0.2.1", "192.0.2.5", "fe80::1", "2001:db8::1")
+
+    def test_missing_lists_and_junk_values(self) -> None:
+        assert _conn_live().runtime_addresses == ()
+        live = _conn_live(
+            runtime={"ipv4": [{"ipaddr": "nope"}, {"x": 1}, 5, None, "dhcp"], "ipv6": "x"}
+        )
+        assert live.runtime_addresses == ()
+
+    def test_row_fills_raw_from_runtime_lists(self) -> None:
+        live = _row_to_live_assignment(_info_row("lan", config=_STATIC_CONFIG))
+        assert "192.0.2.254" in live.runtime_addresses
+        assert "2001:db8::1" in live.runtime_addresses
+
+    def test_rows_differing_only_in_runtime_addresses_are_equal(self) -> None:
+        one = _row_to_live_assignment(_info_row("lan", config=_STATIC_CONFIG))
+        row = _info_row("lan", config=_STATIC_CONFIG)
+        row["ipv4"] = [{"ipaddr": "192.0.2.77/24"}]
+        two = _row_to_live_assignment(row)
+        assert one.runtime_addresses != two.runtime_addresses
+        assert one == two
+        want = _conn_cfg(ipv4_type="static", ipv4_address="192.0.2.1", ipv4_subnet=24)
+        assert compute_diff([want], [one]) == compute_diff([want], [two])
+
+
+class TestFindConnectionLockouts:
+    @pytest.mark.parametrize("name", ["lan", "wan", "opt1"])
+    def test_device_change_on_static_match_is_refused(self, name: str) -> None:
+        diff = _conn_diff(_conn_live(name), _conn_cfg(name, device="em9"))
+        msgs = find_connection_lockouts(diff, {"192.0.2.1"})
+        assert len(msgs) == 1
+        assert name in msgs[0]
+        assert "'em0'" in msgs[0]
+        assert "'em9'" in msgs[0]
+        assert "192.0.2.1" in msgs[0]
+        assert "--connect-address" in msgs[0]
+
+    def test_device_change_on_dhcp_runtime_match_is_refused(self) -> None:
+        live = _conn_live(ipv4={"ipaddr": "dhcp"}, runtime={"ipv4": [{"ipaddr": "192.0.2.50/24"}]})
+        msgs = find_connection_lockouts(_conn_diff(live, _conn_cfg(device="em9")), {"192.0.2.50"})
+        assert len(msgs) == 1
+
+    def test_device_change_on_ipv6_matches(self) -> None:
+        live = _conn_live(
+            ipv4={}, ipv6={"ipaddrv6": "dhcp6"}, runtime={"ipv6": [{"ipaddr": "2001:db8::9/64"}]}
+        )
+        msgs = find_connection_lockouts(_conn_diff(live, _conn_cfg(device="em9")), {"2001:db8::9"})
+        assert len(msgs) == 1
+
+    def test_static_ipv6_match(self) -> None:
+        live = _conn_live(ipv4={}, ipv6={"ipaddrv6": "2001:db8::1", "subnetv6": "64"})
+        msgs = find_connection_lockouts(_conn_diff(live, _conn_cfg(device="em9")), {"2001:db8::1"})
+        assert len(msgs) == 1
+
+    def test_other_interface_or_no_address_is_allowed(self) -> None:
+        diff = _conn_diff(_conn_live(), _conn_cfg(device="em9"))
+        assert find_connection_lockouts(diff, {"192.0.2.99"}) == []
+        assert find_connection_lockouts(diff, set()) == []
+
+    def test_address_only_change_is_not_reported(self) -> None:
+        want = _conn_cfg(ipv4_type="static", ipv4_address="198.51.100.1", ipv4_subnet=24)
+        assert find_connection_lockouts(_conn_diff(_conn_live(), want), {"192.0.2.1"}) == []
+
+    def test_unmanaged_pppoe_stack_does_not_raise(self) -> None:
+        live = _conn_live(ipv4={"ipaddr": "192.0.2.1", "subnet": "24"}, ipv6={"ipaddrv6": "pppoe"})
+        want = _conn_cfg(description="other")
+        assert find_connection_lockouts(_conn_diff(live, want), {"192.0.2.1"}) == []
+        moved = _conn_cfg(device="em9")
+        assert len(find_connection_lockouts(_conn_diff(live, moved), {"192.0.2.1"})) == 1
+
+    def _dhcp_live(self) -> LiveInterfaceAssignment:
+        return _conn_live(ipv4={"ipaddr": "dhcp"}, runtime={"ipv4": [{"ipaddr": "192.0.2.50/24"}]})
+
+    def test_dhcp_to_static_at_another_address_is_refused(self) -> None:
+        want = _conn_cfg(ipv4_type="static", ipv4_address="192.0.2.60", ipv4_subnet=24)
+        msgs = find_connection_lockouts(_conn_diff(self._dhcp_live(), want), {"192.0.2.50"})
+        assert len(msgs) == 1
+        assert "'dhcp'" in msgs[0]
+        assert "'static'" in msgs[0]
+
+    def test_dhcp_to_static_at_the_same_address_is_allowed(self) -> None:
+        want = _conn_cfg(ipv4_type="static", ipv4_address="192.0.2.50", ipv4_subnet=24)
+        assert find_connection_lockouts(_conn_diff(self._dhcp_live(), want), {"192.0.2.50"}) == []
+
+    def test_dhcp_to_none_is_refused(self) -> None:
+        want = _conn_cfg(ipv4_type="none")
+        assert (
+            len(find_connection_lockouts(_conn_diff(self._dhcp_live(), want), {"192.0.2.50"})) == 1
+        )
+
+    def test_mode_change_of_the_other_family_is_allowed(self) -> None:
+        live = dataclasses.replace(self._dhcp_live(), ipv6={"ipaddrv6": "dhcp6"})
+        want = _conn_cfg(ipv4_type="dhcp", ipv6_type="none")
+        assert find_connection_lockouts(_conn_diff(live, want), {"192.0.2.50"}) == []
+
+    def test_ipv6_track_interface_change_is_refused(self) -> None:
+        live = _conn_live(
+            ipv4={},
+            ipv6={"ipaddrv6": "track6", "track6-interface": "wan"},
+            runtime={"ipv6": [{"ipaddr": "2001:db8::7/64"}]},
+        )
+        want = _conn_cfg(ipv6_type="track-interface", ipv6_track="opt2")
+        msgs = find_connection_lockouts(_conn_diff(live, want), {"2001:db8::7"})
+        assert len(msgs) == 1
+        assert "ipv6" in msgs[0]
+
+
+class TestDeviceChangeDispatch:
+    @pytest.mark.parametrize("name", ["lan", "wan"])
+    def test_device_and_address_change_sends_one_set_item(self, name: str) -> None:
+        client = opnsense_client_mock()
+        client.request.return_value = {"result": "saved"}
+        diff = Diff(updates=[(_static_live(name), _static_cfg(name, device="em9"))])
+        result = InterfaceAssignmentService(client).apply_diff(diff)
+        assert result.updated == 1
+        assert client.request.call_count == 1
+        call = client.request.call_args
+        assert call.args[1] == f"interfaces/assign_settings/setItem/{name}"
+        assert call.kwargs["data"]["assign"]["device"] == "em9"
+
+    def test_address_only_change_still_sends_set_address(self) -> None:
+        client = opnsense_client_mock()
+        client.request.return_value = {"result": "saved"}
+        diff = Diff(updates=[(_static_live("lan"), _static_cfg("lan"))])
+        InterfaceAssignmentService(client).apply_diff(diff)
+        assert client.request.call_args.args[1] == "interfaces/assign_settings/setAddress/lan"

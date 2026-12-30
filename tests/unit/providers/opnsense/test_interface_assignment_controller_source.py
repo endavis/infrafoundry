@@ -101,3 +101,79 @@ def test_set_address_never_unsets_or_readds_the_node(php_source: str) -> None:
     body = _action_body(php_source, "setAddressAction")
     assert "unset(" not in body
     assert "->addChild(" not in body
+
+
+# --- lan and wan in setItem (#2147) ---------------------------------------------------
+
+
+def test_set_item_accepts_lan_and_wan(php_source: str) -> None:
+    body = _action_body(php_source, "setItemAction")
+    assert "'lan', 'wan'" not in body
+    assert "not permitted" not in body
+
+
+def test_set_item_keeps_the_exists_and_device_collision_checks(php_source: str) -> None:
+    body = _action_body(php_source, "setItemAction")
+    assert "is already assigned to interface" in body
+    assert "Interface '{$uuid}' does not exist." in body
+
+
+def test_del_item_still_refuses_lan_and_wan(php_source: str) -> None:
+    body = _action_body(php_source, "delItemAction")
+    assert "['lan', 'wan']" in body
+    assert "Deletion of core interfaces" in body
+
+
+# --- relink apply for a device change (#2147) -----------------------------------------
+
+
+def _private_body(source: str, name: str) -> str:
+    match = re.search(rf"private function {name}\(.*?\n    \}}\n", source, re.DOTALL)
+    assert match is not None, name
+    return match.group(0)
+
+
+def test_relink_only_on_device_change_with_class_guard(php_source: str) -> None:
+    body = _action_body(php_source, "setItemAction")
+    assert "$deviceChanged = $current_device !== $kernel_device;" in body
+    assert "$deviceChanged && class_exists(NetworkInterface::class)" in body
+    assert "if ($relink) {" in body
+    assert "relinkInterface(" in body
+
+
+def test_pending_changes_are_refused_before_the_node_changes(php_source: str) -> None:
+    body = _action_body(php_source, "setItemAction")
+    assert body.index("assertNoPendingInterfaceChanges()") < body.index("applyAssignmentToNode(")
+    check = _private_body(php_source, "assertNoPendingInterfaceChanges")
+    assert "getTodoFilename()" in check
+    assert "OPNsense has pending interface changes" in check
+
+
+def test_relink_applies_before_the_config_save(php_source: str) -> None:
+    body = _private_body(php_source, "relinkInterface")
+    assert "'pending_action' => self::PENDING_ACTION_RELINK" in body
+    assert "PENDING_ACTION_RELINK = 'relink'" in php_source
+    assert "BACKEND_INTERFACE_APPLY = 'interface apply'" in php_source
+    assert body.index("BACKEND_INTERFACE_APPLY") < body.index("->save()")
+    assert "$applyResult === 'OK'" in body
+
+
+def test_relink_removes_the_todo_file_on_every_path(php_source: str) -> None:
+    body = _private_body(php_source, "relinkInterface")
+    assert "finally {" in body
+    assert body.count("unlink($todoFile)") >= 3
+    assert "BACKEND_INTERFACE_RECONFIGURE_ONE" in body
+    assert "the configuration was not changed" in _action_body(php_source, "setItemAction")
+
+
+def test_relink_reloads_the_filter_after_the_save(php_source: str) -> None:
+    body = _private_body(php_source, "relinkInterface")
+    assert "BACKEND_FILTER_RELOAD = 'filter reload skip_alias'" in php_source
+    assert body.index("->save()") < body.index("BACKEND_FILTER_RELOAD")
+
+
+def test_unchanged_device_path_still_saves_and_reconfigures_once(php_source: str) -> None:
+    body = _action_body(php_source, "setItemAction")
+    else_part = body[body.index("} else {", body.index("relinkInterface(")) :]
+    assert "$config->save();" in else_part
+    assert "BACKEND_INTERFACE_RECONFIGURE_ONE, [$uuid]" in else_part
