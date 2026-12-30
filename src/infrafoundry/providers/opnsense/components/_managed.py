@@ -51,7 +51,7 @@ def managed_keys(
     for row in resources:
         try:
             configs = parse([row])
-        except (ValueError, TypeError, KeyError, InfraFoundryError):
+        except ValueError, TypeError, KeyError, InfraFoundryError:
             logger.warning(
                 "opnsense %s: managed row %r could not be parsed; it will not be deleted",
                 type_name,

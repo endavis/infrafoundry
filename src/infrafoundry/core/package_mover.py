@@ -682,7 +682,7 @@ class PackageMover:
                 continue
             try:
                 data = yaml.safe_load(resource_path.read_text())
-            except (OSError, yaml.YAMLError):
+            except OSError, yaml.YAMLError:
                 continue
             if not isinstance(data, dict):
                 continue

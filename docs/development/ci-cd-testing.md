@@ -44,7 +44,11 @@ Only the **last 3 major Python versions** are actively supported. This means:
 - CI runs these versions on every PR (using bookend strategy - oldest + newest)
 - Documentation and examples target these versions
 
-**Current active versions:** Python 3.13, 3.14
+**Current active versions:** Python 3.15 only.
+
+This is an exception to the "last 3 major versions" rule: `pynetappfoundry` requires Python 3.15, so
+3.13 and 3.14 are no longer supported. With one supported version the oldest and newest bookends are
+the same, so CI runs a single job per PR instead of the two shown below.
 
 ### Passive Compatibility
 
@@ -83,8 +87,8 @@ Python versions are configured in `.github/python-versions.json`:
 
 ```json
 {
-  "oldest": "3.13",
-  "newest": "3.14"
+  "oldest": "3.15",
+  "newest": "3.15"
 }
 ```
 
@@ -571,7 +575,7 @@ Using `tox`:
 ```ini
 # tox.ini
 [tox]
-envlist = py313,py314
+envlist = py315
 
 [testenv]
 deps =
@@ -585,7 +589,7 @@ commands = pytest {posargs}
 tox
 
 # Run on specific environment
-tox -e py314
+tox -e py315
 ```
 
 ## Merge Gate Workflow

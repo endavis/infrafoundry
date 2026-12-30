@@ -521,7 +521,7 @@ class ScriptHandler(BaseHandler):
                 return None
             if repo_root is not None:
                 rendered = self._resolve_output_in_repo(rendered, repo_root)
-        except (jinja2.TemplateError, ValueError):
+        except jinja2.TemplateError, ValueError:
             return None
         if not self._is_absolute_output_path(rendered):
             return None

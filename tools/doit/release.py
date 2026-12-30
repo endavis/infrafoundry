@@ -26,7 +26,7 @@ _PR_REFERENCE = re.compile(r"\(merges PR #\d+|\(#\d+\)")
 _FORK_MERGE_SUBJECT = "Merge commit from fork"
 
 
-def validate_merge_commits(console: "ConsoleType", accept_subjects: bool = False) -> bool:
+def validate_merge_commits(console: ConsoleType, accept_subjects: bool = False) -> bool:
     """Validate that every commit on main since the last tag has a conventional subject.
 
     Walks the first-parent history, so a squash commit, a merge commit and a direct commit
@@ -117,7 +117,7 @@ def validate_merge_commits(console: "ConsoleType", accept_subjects: bool = False
     return True
 
 
-def validate_issue_links(console: "ConsoleType") -> bool:
+def validate_issue_links(console: ConsoleType) -> bool:
     """Validate that commits (except docs) reference issues.
 
     Returns:
@@ -346,7 +346,7 @@ def _get_pypi_name_from_pyproject() -> str | None:
     try:
         with pyproject_path.open("rb") as f:
             data = tomllib.load(f)
-    except (tomllib.TOMLDecodeError, OSError):
+    except tomllib.TOMLDecodeError, OSError:
         return None
     project = data.get("project")
     if not isinstance(project, dict):
@@ -368,7 +368,7 @@ def _major_version_zero_enabled() -> bool:
     try:
         with Path("pyproject.toml").open("rb") as f:
             data = tomllib.load(f)
-    except (tomllib.TOMLDecodeError, OSError):
+    except tomllib.TOMLDecodeError, OSError:
         return False
     return data.get("tool", {}).get("commitizen", {}).get("major_version_zero") is True
 
@@ -393,7 +393,7 @@ def _version_provider_is_scm() -> bool:
     try:
         with Path("pyproject.toml").open("rb") as f:
             data = tomllib.load(f)
-    except (tomllib.TOMLDecodeError, OSError):
+    except tomllib.TOMLDecodeError, OSError:
         return True
     provider = data.get("tool", {}).get("commitizen", {}).get("version_provider", "scm")
     return bool(provider == "scm")
@@ -413,7 +413,7 @@ def _changelog_is_handwritten_enabled() -> bool:
     try:
         with Path("pyproject.toml").open("rb") as f:
             data = tomllib.load(f)
-    except (tomllib.TOMLDecodeError, OSError):
+    except tomllib.TOMLDecodeError, OSError:
         return False
     return data.get("tool", {}).get("commitizen", {}).get("update_changelog_on_bump") is not True
 
@@ -431,7 +431,7 @@ def _version_files_from_pyproject() -> list[str]:
     try:
         with Path("pyproject.toml").open("rb") as f:
             data = tomllib.load(f)
-    except (tomllib.TOMLDecodeError, OSError):
+    except tomllib.TOMLDecodeError, OSError:
         return []
     files = data.get("tool", {}).get("commitizen", {}).get("version_files", [])
     if not isinstance(files, list):

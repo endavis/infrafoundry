@@ -72,7 +72,7 @@ def parse_secret_uri(value: str) -> tuple[str, str]:
     return match.group(1), match.group(2)
 
 
-def ensure_secret_backends_registered(registry: "PluginRegistry") -> None:
+def ensure_secret_backends_registered(registry: PluginRegistry) -> None:
     """Discover installed ``secret_backend`` plugins and register missing ones.
 
     Idempotent: plugins already present in the registry (for example ones a
@@ -370,7 +370,7 @@ class SecretResolver:
         self._backends.clear()
         logger.debug("Closed all backends")
 
-    def __enter__(self) -> "SecretResolver":
+    def __enter__(self) -> SecretResolver:
         """Context manager entry.
 
         Example:

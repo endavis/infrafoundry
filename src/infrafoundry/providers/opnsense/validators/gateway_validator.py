@@ -277,7 +277,7 @@ class GatewayValidator(SpecializedValidator[OPNsenseValidationContext]):
         priority_raw = gateway.config["priority"]
         try:
             priority = int(priority_raw)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             self.report.add_check(
                 check_name=f"gateway_{gateway.name}_priority",
                 passed=False,
@@ -301,7 +301,7 @@ class GatewayValidator(SpecializedValidator[OPNsenseValidationContext]):
         weight_raw = gateway.config["weight"]
         try:
             weight = int(weight_raw)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             self.report.add_check(
                 check_name=f"gateway_{gateway.name}_weight",
                 passed=False,

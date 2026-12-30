@@ -389,7 +389,7 @@ def _decode_authorizedkeys(value: str) -> str:
     """
     try:
         return base64.b64decode(value, validate=True).decode("utf-8")
-    except (binascii.Error, ValueError):
+    except binascii.Error, ValueError:
         return value
 
 

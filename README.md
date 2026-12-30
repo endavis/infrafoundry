@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/endavis/infrafoundry/actions/workflows/ci.yml/badge.svg)](https://github.com/endavis/infrafoundry/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/endavis/infrafoundry/branch/main/graph/badge.svg)](https://codecov.io/gh/endavis/infrafoundry)
-[![Python 3.13+](https://img.shields.io/badge/python-3.13+-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.15+](https://img.shields.io/badge/python-3.15+-blue.svg)](https://www.python.org/downloads/)
 
 A pluggable infrastructure code generator and orchestration framework that turns YAML into Terraform/Ansible, with optional execution, state tracking, policies, and notifications.
 
@@ -12,7 +12,7 @@ A pluggable infrastructure code generator and orchestration framework that turns
 - You need reproducible, policy-enforced plans/applies with state/history and notifications.
 - You prefer separating the framework from your configuration repository.
 
-**Audience:** platform and infrastructure engineers operating InfraFoundry. **Prerequisites:** Python 3.13+, `uv`, Terraform ≥1.6 or OpenTofu ≥1.6, Ansible ≥2.15, SOPS + age, and a config repo (`INFRAFOUNDRY_CONFIG_REPO` or `--config-dir`). The setup script below installs the tools.
+**Audience:** platform and infrastructure engineers operating InfraFoundry. **Prerequisites:** Python 3.15+, `uv`, Terraform ≥1.6 or OpenTofu ≥1.6, Ansible ≥2.15, SOPS + age, and a config repo (`INFRAFOUNDRY_CONFIG_REPO` or `--config-dir`). The setup script below installs the tools.
 
 ## Features
 

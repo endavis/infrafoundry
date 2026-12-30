@@ -193,7 +193,7 @@ class UnboundForwardValidator(SpecializedValidator[OPNsenseValidationContext]):
             return None
         try:
             port_int = int(value)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             self.report.add_check(
                 check_name=f"unbound_forward_{forward.name}_port",
                 passed=False,

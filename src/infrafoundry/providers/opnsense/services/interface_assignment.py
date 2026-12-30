@@ -1734,7 +1734,7 @@ def _row_to_live_assignment(row: dict[str, Any]) -> LiveInterfaceAssignment:
 
     try:
         mtu = int(row.get("mtu", 0) or 0)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         mtu = 0
 
     # config.xml marks an enabled interface with an ``enable`` element; a disabled one

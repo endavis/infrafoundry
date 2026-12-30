@@ -257,7 +257,7 @@ def current_version(client: FirmwareClient) -> str:
     """Describe the switch's firmware for a failure message; best effort, never raises."""
     try:
         return f"firmware {read_firmware(client).version}"
-    except (QnapError, OSError):
+    except QnapError, OSError:
         return "the switch is unreachable, so its firmware version could not be read"
 
 

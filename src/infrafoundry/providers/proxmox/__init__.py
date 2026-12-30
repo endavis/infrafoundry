@@ -711,7 +711,7 @@ class ProxmoxProvider(
         def _as_int(value: Any) -> int | None:
             try:
                 return int(value)
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 return None
 
         templates: dict[int, str] = {}
@@ -937,11 +937,11 @@ class ProxmoxProvider(
         except APIError as exc:
             return [f"SDN dry-run skipped: {exc.message}"]
 
-    def _sdn_dry_run_client(self) -> "ProxmoxClient | None":
+    def _sdn_dry_run_client(self) -> ProxmoxClient | None:
         """Build an API client from the environment settings, as the validator does."""
         return self._api_client()
 
-    def _api_client(self) -> "ProxmoxClient | None":
+    def _api_client(self) -> ProxmoxClient | None:
         """Build an API client from the environment settings, as the validator does."""
         from infrafoundry.core.credential_override import resolve_settings
         from infrafoundry.secrets.environment import resolve_secret_settings
@@ -961,7 +961,7 @@ class ProxmoxProvider(
     @override
     def restart_dhcp_guests(
         self, macs: Collection[str], env_config: EnvironmentConfig | None
-    ) -> "DhcpGuestRestart":
+    ) -> DhcpGuestRestart:
         """Reboot the running guests whose NIC MAC is in ``macs`` (#2000, ADR-0058).
 
         Args:
@@ -1003,7 +1003,7 @@ class ProxmoxProvider(
         resources: list[ResourceConfig],
         target_resources: list[str] | None,
         managed_resources: Mapping[str, list[ResourceConfig]] | None = None,
-    ) -> tuple[list["GuestBackup"], list["GuestBackup"], set[str]]:
+    ) -> tuple[list[GuestBackup], list[GuestBackup], set[str]]:
         """Return the guests in scope, the guests of the last apply, and the declared storages.
 
         Raises:
@@ -1032,7 +1032,7 @@ class ProxmoxProvider(
         }
         return guests, managed, storages
 
-    def _backup_client(self) -> "ProxmoxClient":
+    def _backup_client(self) -> ProxmoxClient:
         """Return the API client for backups.
 
         Raises:
@@ -1054,7 +1054,7 @@ class ProxmoxProvider(
         target_resources: list[str] | None = None,
         managed_resources: Mapping[str, list[ResourceConfig]] | None = None,
         add_only: bool = False,
-    ) -> "BackupPlan":
+    ) -> BackupPlan:
         """Plan the guest backup changes; called by ``ProxmoxBackupRunner``.
 
         The API is called only when a guest in scope, or a recorded guest, has a ``backup`` key.
@@ -1092,7 +1092,7 @@ class ProxmoxProvider(
         target_resources: list[str] | None = None,
         managed_resources: Mapping[str, list[ResourceConfig]] | None = None,
         add_only: bool = False,
-    ) -> "BackupApplyResult":
+    ) -> BackupApplyResult:
         """Apply the guest backup changes; called by ``ProxmoxBackupRunner``.
 
         Args:
@@ -1120,7 +1120,7 @@ class ProxmoxProvider(
         resources: list[ResourceConfig],
         *,
         target_resources: list[str] | None = None,
-    ) -> "BackupApplyResult":
+    ) -> BackupApplyResult:
         """Delete the destroyed guests' own jobs and leftover exclusions; keeps the backups.
 
         Args:
@@ -1154,7 +1154,7 @@ class ProxmoxProvider(
         resources: list[ResourceConfig],
         *,
         target_resources: list[str] | None = None,
-    ) -> "OvaPowerPlan":
+    ) -> OvaPowerPlan:
         """Plan the starts of stopped OVA VMs; called by ``ProxmoxOvaPowerRunner``.
 
         Args:
@@ -1179,7 +1179,7 @@ class ProxmoxProvider(
         resources: list[ResourceConfig],
         *,
         target_resources: list[str] | None = None,
-    ) -> "OvaPowerApplyResult":
+    ) -> OvaPowerApplyResult:
         """Start the stopped OVA VMs; called by ``ProxmoxOvaPowerRunner``.
 
         Args:
@@ -1204,7 +1204,7 @@ class ProxmoxProvider(
         resources: list[ResourceConfig],
         *,
         target_resources: list[str] | None = None,
-    ) -> "OvaPowerApplyResult":
+    ) -> OvaPowerApplyResult:
         """Do nothing: Terraform's destroy provisioner already stops and purges the VM."""
         from .ova_power import OvaPowerApplyResult
 
@@ -1213,7 +1213,7 @@ class ProxmoxProvider(
     @staticmethod
     def _corosync_spec(
         resources: list[ResourceConfig], target_resources: list[str] | None
-    ) -> "CorosyncSpec | None":
+    ) -> CorosyncSpec | None:
         """Return the spec of the one corosync resource in scope, or None."""
         from .corosync.spec import spec_from_resource
 
@@ -1225,7 +1225,7 @@ class ProxmoxProvider(
             return spec_from_resource(resource)
         return None
 
-    def _corosync_manager(self) -> "CorosyncManager":
+    def _corosync_manager(self) -> CorosyncManager:
         """Build the corosync manager from the environment's API and SSH settings.
 
         Raises:
@@ -1257,7 +1257,7 @@ class ProxmoxProvider(
         resources: list[ResourceConfig],
         *,
         target_resources: list[str] | None = None,
-    ) -> "CorosyncPlan":
+    ) -> CorosyncPlan:
         """Plan the corosync link additions; called by ``ProxmoxCorosyncRunner``.
 
         Args:
@@ -1279,7 +1279,7 @@ class ProxmoxProvider(
         resources: list[ResourceConfig],
         *,
         target_resources: list[str] | None = None,
-    ) -> "CorosyncApplyResult":
+    ) -> CorosyncApplyResult:
         """Apply the corosync link additions; called by ``ProxmoxCorosyncRunner``.
 
         Args:
@@ -1301,7 +1301,7 @@ class ProxmoxProvider(
         resources: list[ResourceConfig],
         *,
         target_resources: list[str] | None = None,
-    ) -> "CorosyncApplyResult":
+    ) -> CorosyncApplyResult:
         """Do nothing: corosync links are never removed by destroy."""
         from .corosync.manager import CorosyncApplyResult
 
@@ -1349,7 +1349,7 @@ def register_cli(provider_group: Any) -> None:
         provider_group.add_command(command, name=name)
 
 
-def register() -> "ProviderMetadata":
+def register() -> ProviderMetadata:
     """Return provider metadata for plugin discovery.
 
     Referenced from the ``infrafoundry.providers`` entry point in

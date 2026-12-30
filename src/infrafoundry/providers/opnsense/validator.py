@@ -231,7 +231,7 @@ class OPNsenseValidator:
             api_url, api_key, api_secret, verify_ssl, proxy = resolve_credentials(
                 provider_settings, allow_env_override=allows_env_override(self.provider_name)
             )
-        except (ValueError, KeyError):
+        except ValueError, KeyError:
             return
         client = OPNsenseClient(
             api_key=api_key,
@@ -273,7 +273,7 @@ class OPNsenseValidator:
             api_url, api_key, api_secret, verify_ssl, proxy = resolve_credentials(
                 provider_settings, allow_env_override=allows_env_override(self.provider_name)
             )
-        except (ValueError, KeyError):
+        except ValueError, KeyError:
             return
         try:
             options = resolve_ha_sync_options(provider_settings)

@@ -186,7 +186,7 @@ class ProxmoxClient:
             )
         try:
             return dict(response.json())
-        except (json.JSONDecodeError, ValueError):
+        except json.JSONDecodeError, ValueError:
             raise APIError("Invalid JSON response from Proxmox", provider="proxmox") from None
 
     def post_json(self, endpoint: str, data: dict[str, Any]) -> dict[str, Any]:

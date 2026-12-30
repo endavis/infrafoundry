@@ -123,7 +123,7 @@ class ProviderRegistry:
                     and attr is not ProviderBase
                 ):
                     return attr
-            except (AttributeError, TypeError):
+            except AttributeError, TypeError:
                 continue
 
         return None

@@ -188,7 +188,7 @@ def read_recorded_backend(working_dir: Path) -> dict[str, Any] | None:
     recorded = working_dir / ".terraform" / "terraform.tfstate"
     try:
         data = json.loads(recorded.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return None
     if not isinstance(data, dict):
         return None

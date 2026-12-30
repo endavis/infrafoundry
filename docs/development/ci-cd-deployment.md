@@ -38,8 +38,7 @@ For test automation and code quality CI, see [CI/CD Testing Guide](ci-cd-testing
    - Generates HTML/XML reports
 
 2. **Python Matrix**
-   - Tests on Python 3.13 (minimum)
-   - Tests on Python 3.13 (latest)
+   - Tests on Python 3.15, the only supported version
 
 3. **Integration Tests**
    - Installs Terraform and Ansible

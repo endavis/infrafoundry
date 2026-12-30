@@ -90,7 +90,7 @@ class AnsibleRunner(BaseRunner):
             if len(parts) >= 2:
                 return parts[1]
             return first_line
-        except (subprocess.CalledProcessError, IndexError):
+        except subprocess.CalledProcessError, IndexError:
             return None
 
     @override

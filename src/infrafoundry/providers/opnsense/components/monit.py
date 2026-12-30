@@ -399,7 +399,7 @@ class MonitServicesManager(_MonitListManager):
                 continue
             try:
                 parsed = configs_from_resources(spec, [row])
-            except (ValueError, InfraFoundryError):
+            except ValueError, InfraFoundryError:
                 continue
             wires[row.name] = parsed[0].wire_name
         return wires

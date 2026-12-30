@@ -302,7 +302,7 @@ class NATRuleValidator(SpecializedValidator[OPNsenseValidationContext]):
         sequence_raw = rule.config["sequence"]
         try:
             int(sequence_raw)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             self.report.add_check(
                 check_name=f"nat_rule_{rule.name}_sequence",
                 passed=False,

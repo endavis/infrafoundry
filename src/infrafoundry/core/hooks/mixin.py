@@ -49,13 +49,13 @@ class HookExecutionMixin:
     # Type hints for mixin - these are provided by the class using this mixin
     _hook_manager: HookManager | None
     console: Console
-    event_manager: "UnifiedEventBus"
+    event_manager: UnifiedEventBus
 
     def _execute_env_hooks(
         self,
         env_name: str,
         stage: str,
-        env_config: "EnvironmentConfig | None",
+        env_config: EnvironmentConfig | None,
     ) -> None:
         """Execute environment-level hooks for a lifecycle stage.
 
@@ -79,14 +79,14 @@ class HookExecutionMixin:
 
     def _emit_workflow_event(
         self,
-        event_type: "EventType",
+        event_type: EventType,
         env_name: str,
         data: dict[str, Any],
         *,
         resource_filter: list[str] | None,
         package_filter: str | None,
         provider_filter: list[str] | None,
-    ) -> list["EventResult"]:
+    ) -> list[EventResult]:
         """Emit a workflow-level event with the operation's full scope.
 
         This is the single scoping point for plan, apply and destroy events:
@@ -113,7 +113,7 @@ class HookExecutionMixin:
             provider_filter=provider_filter,
         )
 
-    def _load_event_config(self, env_config: "EnvironmentConfig | None") -> None:
+    def _load_event_config(self, env_config: EnvironmentConfig | None) -> None:
         """Register event handlers from environment configuration.
 
         Always clears existing config-based handlers before loading to prevent
@@ -134,7 +134,7 @@ class HookExecutionMixin:
         self,
         env_name: str,
         stage: str,
-        resource: "ResourceConfig",
+        resource: ResourceConfig,
         provider_name: str,
     ) -> None:
         """Execute resource-level hooks for a lifecycle stage.

@@ -33,7 +33,7 @@ def find_deprecated_notifications(config_root: Path) -> list[str]:
     for path in sorted(envs_dir.glob("*/settings.yaml")):
         try:
             data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        except OSError, UnicodeDecodeError, yaml.YAMLError:
             continue
         if isinstance(data, dict) and "notifications" in data:
             found.append(path.relative_to(config_root).as_posix())

@@ -143,7 +143,7 @@ class UnifiedEventBus(BaseManager):
         config_base_dir: Path | None = None,
         secret_resolver: Callable[[str, str], str] | None = None,
         console: Console | None = None,
-        env_config_loader: Callable[[str], "EnvironmentConfig"] | None = None,
+        env_config_loader: Callable[[str], EnvironmentConfig] | None = None,
     ) -> None:
         """Initialize the event bus.
 

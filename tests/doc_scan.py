@@ -66,7 +66,7 @@ def load_sync_excludes(project_root: Path) -> list[str]:
     try:
         with exclude_file.open("rb") as f:
             data = tomllib.load(f)
-    except (tomllib.TOMLDecodeError, OSError):
+    except tomllib.TOMLDecodeError, OSError:
         return []
 
     excludes = data.get("exclude", [])

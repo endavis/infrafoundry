@@ -94,7 +94,7 @@ def _read_password(reference: str, environ: Mapping[str, str], loader: SecretLoa
 
     try:
         value = loader(secrets_file.parent, secrets_file.name, key)
-    except (KeyError, TypeError, IndexError):
+    except KeyError, TypeError, IndexError:
         raise _fail(reference, "the key is not present in the decrypted file.") from None
     except Exception:  # provider text can quote secrets; report a fixed message
         raise _fail(

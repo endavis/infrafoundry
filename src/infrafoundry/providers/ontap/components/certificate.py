@@ -205,7 +205,7 @@ class OntapCertificateInstaller:
         chain = _CERT_RE.findall(chain_pem)
         try:
             top = x509.load_pem_x509_certificate((chain[-1] if chain else cert_pem).encode())
-        except (ValueError, UnicodeEncodeError):
+        except ValueError, UnicodeEncodeError:
             raise CertificateInstallError("the certificate chain is not valid PEM") from None
         if _issued_by(top, top):
             return chain
@@ -217,7 +217,7 @@ class OntapCertificateInstaller:
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore", CryptographyDeprecationWarning)
                     anchor = x509.load_pem_x509_certificate(pem.encode())
-            except (ValueError, UnicodeEncodeError):
+            except ValueError, UnicodeEncodeError:
                 continue
             if _issued_by(anchor, anchor) and _issued_by(top, anchor):
                 return [*chain, pem]
@@ -448,7 +448,7 @@ def _issued_by(cert: x509.Certificate, issuer: x509.Certificate) -> bool:
     """Tell whether ``issuer`` issued ``cert``: same name and a verifying signature."""
     try:
         cert.verify_directly_issued_by(issuer)
-    except (ValueError, TypeError, InvalidSignature):
+    except ValueError, TypeError, InvalidSignature:
         return False
     return True
 
@@ -466,7 +466,7 @@ def _common_name(cert_pem: str) -> str:
     """Return the subject common name, or else the first DNS name (ONTAP insists on one)."""
     try:
         cert = x509.load_pem_x509_certificate(cert_pem.encode("ascii"))
-    except (ValueError, UnicodeEncodeError):
+    except ValueError, UnicodeEncodeError:
         raise CertificateError("the certificate is not a valid PEM certificate") from None
     for attribute in cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME):
         value = attribute.value

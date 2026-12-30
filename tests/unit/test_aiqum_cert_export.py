@@ -93,7 +93,7 @@ def tls_server(certs: tuple[Path, Path, Path]) -> Iterator[int]:
             try:
                 with ctx.wrap_socket(conn, server_side=True):
                     pass
-            except (OSError, ssl.SSLError):
+            except OSError, ssl.SSLError:
                 pass
 
     thread = threading.Thread(target=serve, daemon=True)

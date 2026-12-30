@@ -119,7 +119,7 @@ class ReleaseSource:
             )
         try:
             assets = {a["name"]: a for a in response.json()["assets"]}
-        except (ValueError, KeyError, TypeError):
+        except ValueError, KeyError, TypeError:
             raise TailscaleReleaseError(
                 f"release v{version} has an unreadable asset list"
             ) from None

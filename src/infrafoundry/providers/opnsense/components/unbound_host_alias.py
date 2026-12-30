@@ -388,7 +388,7 @@ def _managed_alias_keys(
     for row in managed:
         try:
             configs = unbound_host_alias_configs_from_resources([row])
-        except (ValueError, TypeError, KeyError, InfraFoundryError):
+        except ValueError, TypeError, KeyError, InfraFoundryError:
             logger.warning(
                 "unbound.host_aliases: managed row %r could not be parsed; it will not be deleted",
                 row.name,

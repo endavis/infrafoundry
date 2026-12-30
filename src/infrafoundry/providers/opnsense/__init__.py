@@ -184,7 +184,7 @@ class OPNsenseProvider(
 
             try:
                 env_config = ConfigManager(self.config_dir).load_environment(env_name)
-            except (FileNotFoundError, OSError):
+            except FileNotFoundError, OSError:
                 label = None
             else:
                 label = firewall_label(env_config, self.name)

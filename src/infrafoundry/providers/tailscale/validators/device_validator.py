@@ -127,7 +127,7 @@ class DeviceReferenceValidator(SpecializedValidator[TailscaleConfigContext]):
         for route in routes:
             try:
                 ipaddress.ip_network(route, strict=True)
-            except (ValueError, TypeError):
+            except ValueError, TypeError:
                 fail(
                     self.report,
                     check,

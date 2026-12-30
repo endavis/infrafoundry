@@ -87,7 +87,7 @@ def check_python(
 def _module_missing(name: str, find_spec: SpecFinder) -> bool:
     try:
         spec = find_spec(name)
-    except (ImportError, ValueError):
+    except ImportError, ValueError:
         return True
     return spec is None
 

@@ -195,7 +195,7 @@ class CredentialLoader:
 
     def temporary_credentials(
         self, env_name: str, providers: list[str] | None = None
-    ) -> "_TemporaryCredentials":
+    ) -> _TemporaryCredentials:
         """Context manager for temporary credential loading.
 
         Loads credentials, applies them, and restores original values on exit.

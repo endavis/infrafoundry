@@ -44,7 +44,7 @@ def managed_index[K](
     for row in resources or []:
         try:
             keys = [obj.key for obj in parse([row])]
-        except (ValueError, TypeError, KeyError):
+        except ValueError, TypeError, KeyError:
             logger.warning(
                 "ontap: managed row %r could not be parsed; it will not be deleted or released",
                 row.name,

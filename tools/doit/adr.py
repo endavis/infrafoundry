@@ -154,7 +154,7 @@ def _open_editor_with_template(template: str, suffix: str = ".md") -> str | None
             os.remove(temp_path)
 
 
-def _read_body_file(file_path: str, console: "ConsoleType") -> str | None:
+def _read_body_file(file_path: str, console: ConsoleType) -> str | None:
     """Read body content from a file.
 
     Args:
@@ -176,7 +176,7 @@ def _read_body_file(file_path: str, console: "ConsoleType") -> str | None:
         return None
 
 
-def _validate_adr_content(content: str, console: "ConsoleType") -> bool:
+def _validate_adr_content(content: str, console: ConsoleType) -> bool:
     """Validate that ADR has required sections with content.
 
     Required sections are read from the ADR template file.
@@ -456,7 +456,7 @@ def _add_to_nav(mkdocs: Path, number: int, title: str, nav_path: str) -> bool:
 
 
 def _register_adr(
-    console: "ConsoleType",
+    console: ConsoleType,
     number: int,
     title: str,
     filename: str,

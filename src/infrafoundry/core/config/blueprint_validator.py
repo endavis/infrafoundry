@@ -271,7 +271,7 @@ class BlueprintValidator:
         """
         try:
             content = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+        except OSError, UnicodeDecodeError:
             return frozenset()
         return frozenset(_SCRIPT_ENV_VAR_RE.findall(content) + _SCRIPT_JINJA_RE.findall(content))
 

@@ -25,7 +25,7 @@ def _env_has_sops_files(env_dir: Path) -> bool:
         try:
             if path.is_file() and is_sops_encrypted(path.read_text(encoding="utf-8")):
                 return True
-        except (OSError, UnicodeDecodeError):
+        except OSError, UnicodeDecodeError:
             continue
     return False
 

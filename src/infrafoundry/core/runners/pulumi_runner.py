@@ -252,7 +252,7 @@ class PulumiRunner(BaseRunner):
 
             # Extract URNs as resource identifiers
             return {res.get("type", ""): res.get("urn", "") for res in resources if res.get("urn")}
-        except (subprocess.CalledProcessError, json.JSONDecodeError, KeyError):
+        except subprocess.CalledProcessError, json.JSONDecodeError, KeyError:
             return {}
 
     def parse_plan_for_drift(self, plan_result: dict[str, Any]) -> dict[str, Any]:

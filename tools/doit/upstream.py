@@ -44,7 +44,7 @@ def read_recorded_commit(root: Path) -> str | None:
     """Return ``[template].commit`` from settings.toml under *root*, or None when unavailable."""
     try:
         data = tomllib.loads((root / SETTINGS_RELATIVE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return None
     template = data.get("template")
     if not isinstance(template, dict):

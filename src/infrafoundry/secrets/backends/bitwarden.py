@@ -248,7 +248,7 @@ def _seed_app_id(app_dir: str, device_file: str | None, server: str) -> None:
             loaded[_APP_ID_KEY] = stored
             _write_data_json(data_path, loaded)
     # JSONDecodeError and UnicodeDecodeError are ValueError subclasses.
-    except (OSError, ValueError):
+    except OSError, ValueError:
         logger.debug("could not persist or seed the bw device id; using bw's own")
 
 
@@ -421,7 +421,7 @@ class _BitwardenSession:
         """Return the vault state from ``bw status`` for an error message, else ``unknown``."""
         try:
             status = self.run_json(["status"])
-        except (_BwError, SecretBackendError):
+        except _BwError, SecretBackendError:
             return "unknown"
         state = status.get("status") if isinstance(status, dict) else None
         return state if isinstance(state, str) and state in _KNOWN_VAULT_STATES else "unknown"

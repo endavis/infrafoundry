@@ -358,7 +358,7 @@ class AuditLogger(BaseManager):
             # Get hostname and resolve to IP
             hostname = socket.gethostname()
             return socket.gethostbyname(hostname)
-        except (OSError, socket.gaierror):
+        except OSError, socket.gaierror:
             return None
 
     def cleanup(self) -> None:

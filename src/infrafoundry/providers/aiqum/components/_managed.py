@@ -38,7 +38,7 @@ def managed_index(resources: list[ResourceConfig] | None) -> ManagedIndex:
     for row in resources or []:
         try:
             keys = [obj.key for obj in desired_from_resources([row])]
-        except (ValueError, TypeError, KeyError):
+        except ValueError, TypeError, KeyError:
             logger.warning(
                 "aiqum: managed row %r could not be parsed; it will not be deleted or released",
                 row.name,

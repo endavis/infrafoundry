@@ -98,7 +98,7 @@ def uri_referenced(env_dir: Path, uri: str) -> bool:
                 continue
             if any(_contains(doc, uri) for doc in yaml.safe_load_all(text)):
                 return True
-        except (yaml.YAMLError, OSError, UnicodeDecodeError):
+        except yaml.YAMLError, OSError, UnicodeDecodeError:
             continue
     return False
 

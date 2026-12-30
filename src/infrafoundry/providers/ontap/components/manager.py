@@ -112,7 +112,7 @@ def resolve_host(host: str) -> str | None:
         pass
     try:
         return str(ipaddress.ip_address(socket.getaddrinfo(host, None)[0][4][0]))
-    except (OSError, ValueError, IndexError):
+    except OSError, ValueError, IndexError:
         return None
 
 

@@ -566,11 +566,11 @@ def _row_to_live_vlan(row: dict[str, Any]) -> LiveVlan:
     device = str(row.get("if", ""))
     try:
         tag = int(row.get("tag", 0))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         tag = 0
     try:
         priority = int(row.get("pcp", 0))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         priority = 0
     description = str(row.get("descr", ""))
     # The search result appends the interface description to an assigned device

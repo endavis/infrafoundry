@@ -80,7 +80,7 @@ class VLANValidator(SpecializedValidator[OPNsenseValidationContext]):
         tag_raw = vlan.config["tag"]
         try:
             tag = int(tag_raw)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             self.report.add_check(
                 check_name=f"vlan_{vlan.name}_tag",
                 passed=False,
@@ -103,7 +103,7 @@ class VLANValidator(SpecializedValidator[OPNsenseValidationContext]):
         priority_raw = vlan.config["priority"]
         try:
             priority = int(priority_raw)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             self.report.add_check(
                 check_name=f"vlan_{vlan.name}_priority",
                 passed=False,

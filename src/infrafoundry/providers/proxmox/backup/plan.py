@@ -55,7 +55,7 @@ def parse_prune(value: Any) -> Prune:
     for key, count in pairs:
         try:
             number = int(count)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             continue
         if key and number > 0:
             result.append((key, number))
@@ -67,7 +67,7 @@ def _truthy(value: Any, default: bool) -> bool:
         return default
     try:
         return bool(int(value))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return default
 
 

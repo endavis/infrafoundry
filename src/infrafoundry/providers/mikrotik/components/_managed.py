@@ -38,7 +38,7 @@ def managed_keys(
     for row in resources:
         try:
             keys.update(obj.key for obj in desired_from_resources([row]))
-        except (ValueError, TypeError, KeyError):
+        except ValueError, TypeError, KeyError:
             logger.warning(
                 "mikrotik %s: managed row %r could not be parsed; it will not be deleted",
                 type_name,
@@ -71,7 +71,7 @@ def managed_index(resources: list[ResourceConfig] | None, type_name: str) -> Man
     for row in resources or []:
         try:
             keys = [obj.key for obj in desired_from_resources([row])]
-        except (ValueError, TypeError, KeyError):
+        except ValueError, TypeError, KeyError:
             logger.warning(
                 "mikrotik %s: managed row %r could not be parsed; it will not be released",
                 type_name,

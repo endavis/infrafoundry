@@ -365,7 +365,7 @@ def _coerce_positive_int(value: Any) -> int | None:
     """Return ``value`` as a positive int, or ``None`` if not coercible."""
     try:
         result = int(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     if result <= 0:
         return None

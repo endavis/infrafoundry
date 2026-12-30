@@ -202,7 +202,7 @@ class EnvSecretBackend:
         return True
 
 
-def register() -> "SecretBackendMetadata":
+def register() -> SecretBackendMetadata:
     """Register the environment variable secret backend.
 
     Returns:

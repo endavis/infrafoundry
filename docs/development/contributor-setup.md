@@ -15,7 +15,7 @@ How to set up a checkout to work on InfraFoundry's own code. To *use* InfraFound
 
 ## Prerequisites
 
-- Python 3.13+
+- Python 3.15+
 - [uv](https://github.com/astral-sh/uv), the Python package and environment manager
 - [direnv](https://direnv.net/), optional but recommended, for automatic environment loading
 - [GitHub CLI (`gh`)](https://cli.github.com/), required: many `doit` tasks use it for issues and PRs,

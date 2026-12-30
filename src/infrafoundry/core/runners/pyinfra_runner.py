@@ -86,7 +86,7 @@ class PyInfraRunner(BaseRunner):
             )
             # Output format: "pyinfra v2.x.x"
             return result.stdout.strip().split("v")[-1]
-        except (subprocess.CalledProcessError, IndexError):
+        except subprocess.CalledProcessError, IndexError:
             return None
 
     @override

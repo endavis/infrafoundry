@@ -131,7 +131,7 @@ def tls_server(tmp_path: Path) -> Iterator[TlsServer]:
             try:
                 with context.wrap_socket(conn, server_side=True):
                     pass
-            except (OSError, ssl.SSLError):
+            except OSError, ssl.SSLError:
                 conn.close()
 
     thread = threading.Thread(target=serve, daemon=True)

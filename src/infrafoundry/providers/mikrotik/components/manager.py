@@ -92,7 +92,7 @@ def resolve_host(host: str) -> IPAddress | None:
     try:
         info = socket.getaddrinfo(host, None)
         return ipaddress.ip_address(info[0][4][0])
-    except (OSError, ValueError, IndexError):
+    except OSError, ValueError, IndexError:
         return None
 
 

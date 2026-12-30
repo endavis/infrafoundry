@@ -182,7 +182,7 @@ def parse_config_document(xml_text: str) -> Element:
     """
     try:
         return SafeET.fromstring(xml_text)
-    except (DefusedXmlException, ParseError):
+    except DefusedXmlException, ParseError:
         # Never chain or format the cause: a parse error can quote document text.
         raise APIError("config backup is not valid XML", provider="opnsense") from None
 

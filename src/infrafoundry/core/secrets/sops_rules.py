@@ -90,7 +90,7 @@ def age_recipients_of_text(text: str) -> list[str] | None:
         try:
             # _TagTolerantLoader extends SafeLoader and builds plain data for unknown tags.
             documents = list(yaml.load_all(text, Loader=_TagTolerantLoader))
-        except (yaml.YAMLError, ValueError, TypeError):
+        except yaml.YAMLError, ValueError, TypeError:
             return None
     metas = [
         meta
@@ -114,7 +114,7 @@ def age_recipients(path: Path) -> list[str] | None:
     try:
         raw = path.read_bytes()
         text = raw.decode("utf-8")
-    except (OSError, UnicodeDecodeError):
+    except OSError, UnicodeDecodeError:
         return None
     return age_recipients_of_text(text)
 
