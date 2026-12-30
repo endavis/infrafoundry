@@ -170,8 +170,9 @@ def test_get_and_set_use_the_settings_endpoints() -> None:
 
 def test_set_settings_raises_on_failed_result() -> None:
     svc = _svc()
-    svc.client = opnsense_client_mock()
-    svc.client.request.return_value = {"result": "failed", "validations": {"x": "bad"}}  # type: ignore[attr-defined]
+    client = opnsense_client_mock()
+    client.request.return_value = {"result": "failed", "validations": {"x": "bad"}}
+    svc.client = client
     with pytest.raises(APIError):
         svc.set_settings({})
 

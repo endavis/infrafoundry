@@ -43,8 +43,9 @@ def _resource(config: dict[str, Any]) -> ResourceConfig:
 
 def _service() -> UnboundSettingsService:
     service = UnboundSettingsService(MagicMock())
-    service.client = opnsense_client_mock()
-    service.client.request.return_value = LIVE  # type: ignore[attr-defined]
+    client = opnsense_client_mock()
+    client.request.return_value = LIVE
+    service.client = client
     return service
 
 

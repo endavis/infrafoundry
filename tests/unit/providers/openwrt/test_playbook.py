@@ -180,7 +180,8 @@ def test_commit_tail_follows_the_measured_ubus_sequence() -> None:
 
 
 def _by_step(step: str) -> dict[str, Any]:
-    return next(t for t in _tail()["block"] if t["name"].endswith(f"|{step}"))
+    task: dict[str, Any] = next(t for t in _tail()["block"] if t["name"].endswith(f"|{step}"))
+    return task
 
 
 def test_session_is_created_with_a_timeout_beyond_the_rollback_and_validated() -> None:

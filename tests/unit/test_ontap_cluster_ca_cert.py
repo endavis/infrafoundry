@@ -54,7 +54,8 @@ def _all_tasks() -> Iterator[tuple[Path, dict[str, Any]]]:
 
 
 def _play(name: str, play_name: str) -> dict[str, Any]:
-    return next(p for p in _load(BLUEPRINT / name) if p["name"] == play_name)
+    play: dict[str, Any] = next(p for p in _load(BLUEPRINT / name) if p["name"] == play_name)
+    return play
 
 
 @pytest.mark.unit

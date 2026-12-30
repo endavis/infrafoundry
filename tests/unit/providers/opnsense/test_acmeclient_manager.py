@@ -63,7 +63,8 @@ class FakeBox:
         return [p for m, p, _ in self.calls if m == "POST" and not p.endswith("/search")]
 
     def body(self, path: str) -> dict[str, Any]:
-        return next(d for _, p, d in self.calls if p == path)
+        body: dict[str, Any] = next(d for _, p, d in self.calls if p == path)
+        return body
 
 
 @pytest.fixture(autouse=True)
