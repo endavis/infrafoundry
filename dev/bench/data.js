@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798659291427,
+  "lastUpdate": 1798665845121,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -15660,6 +15660,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.0000102076937761625",
             "extra": "mean: 158.75581631729918 usec\nrounds: 6631"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "127fcfb4b1973699ead531c547aa9c512712a843",
+          "message": "fix: stop the dhcp client when an opnsense interface becomes static (merges PR #2155, addresses #2154)\n\nThe interface controller saved the new settings before it reconfigured the\ninterface. OPNsense reads the saved settings to decide what to stop, so the\nold DHCP client kept running and took its lease back.\n\n- A change of the IPv4 or IPv6 address mode now uses OPNsense's own\n  pending-changes apply, like a device change does. It resets the interface\n  while the old settings are still saved.\n- The apply checks that an interface switched to static holds the declared\n  address, and fails if it does not.\n- Firmware without that apply keeps the old path and prints a warning.\n\nAddresses #2154\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1scd4eRDZprcEwGguAg\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T21:23:11Z",
+          "tree_id": "650b474d908d17b4a139a49153d2812268ac8340",
+          "url": "https://github.com/endavis/infrafoundry/commit/127fcfb4b1973699ead531c547aa9c512712a843"
+        },
+        "date": 1798665842878,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 69.84317221802075,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000671121861509849",
+            "extra": "mean: 14.317791821918172 msec\nrounds: 73"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 11413.970980180478,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000010444016616877852",
+            "extra": "mean: 87.6119276749894 usec\nrounds: 12430"
           }
         ]
       }
