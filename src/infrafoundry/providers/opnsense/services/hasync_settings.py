@@ -170,6 +170,17 @@ def _live_text(live: dict[str, Any], key: str) -> str:
     return text
 
 
+def plan_delta_values(live: dict[str, Any], desired: dict[str, str], key: str) -> tuple[Any, Any]:
+    """Return the ``(live, desired)`` values a plan delta shows for ``key``.
+
+    The password and the user name give ``(None, None)``: the live password is masked or
+    unreadable, and neither side of either is ever put in a plan.
+    """
+    if key in SECRET_FIELDS or key == "username" or key not in FIELD_MAP:
+        return None, None
+    return _live_text(live, key), desired[key].strip()
+
+
 class HasyncSettingsService(BaseService):
     """Service for the OPNsense HA sync settings singleton."""
 
