@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798403991349,
+  "lastUpdate": 1798633407389,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -15470,6 +15470,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000004982361371009186",
             "extra": "mean: 75.99202401265529 usec\nrounds: 14034"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "885eac516250ee863cf40e4c299665780ad428af",
+          "message": "feat: install the ucode modules openwrt resources need (merges PR #2144, addresses #2143)\n\nSome GL.iNet firmware ships ucode without the fs, uci and ubus modules, and\nruns then failed as \"unreachable\". Doctor and plan now name the missing\npackages. With install_ucode_modules: true, infra apply installs exactly\nthose with opkg, shows the real plan and asks again before writing.\n\nAddresses #2143\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1scd4eRDZprcEwGguAg\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T12:22:22Z",
+          "tree_id": "e9c4ad7222308b94dbe7d0c93a315490bf9aadea",
+          "url": "https://github.com/endavis/infrafoundry/commit/885eac516250ee863cf40e4c299665780ad428af"
+        },
+        "date": 1798633406158,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 83.16698311873147,
+            "unit": "iter/sec",
+            "range": "stddev: 0.001529514474907741",
+            "extra": "mean: 12.024002344444462 msec\nrounds: 90"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12743.689306377515,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000048830718769942955",
+            "extra": "mean: 78.47021187965993 usec\nrounds: 13300"
           }
         ]
       }
