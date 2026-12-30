@@ -38,8 +38,9 @@ def _live(**overrides: Any) -> dict[str, Any]:
 
 def _svc(response: Any = None) -> HostDiscoveryService:
     service = HostDiscoveryService(MagicMock())
-    service.client = opnsense_client_mock()
-    service.client.request.return_value = response  # type: ignore[attr-defined]
+    client = opnsense_client_mock()
+    client.request.return_value = response
+    service.client = client
     return service
 
 

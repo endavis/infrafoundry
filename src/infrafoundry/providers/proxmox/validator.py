@@ -387,5 +387,6 @@ class ProxmoxValidator:
             self._cluster_vm_cache = None
             return None
 
-        self._cluster_vm_cache = data.get("data", [])
-        return self._cluster_vm_cache
+        cluster_vms: list[ClusterVM] = data.get("data", [])
+        self._cluster_vm_cache = cluster_vms
+        return cluster_vms
