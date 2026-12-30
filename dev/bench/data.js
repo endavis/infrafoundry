@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798653368010,
+  "lastUpdate": 1798655200713,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -15584,6 +15584,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000018074947597304945",
             "extra": "mean: 103.39818066600316 usec\nrounds: 11203"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "931c3dda16f2b97223533fcdc1979ad093ae5cf6",
+          "message": "fix: show the values of opnsense hasync settings in the plan (merges PR #2151, addresses #2150)\n\nA plan printed every changed field as \"(empty) -> (empty)\", because the\nmanager built the changes without values. It now passes the live and the\ndeclared value. The password and the user name stay hidden.\n\nAddresses #2150\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1scd4eRDZprcEwGguAg\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T18:25:35Z",
+          "tree_id": "18953e0ad32610df4eedbfc8f4f5a6971563cc20",
+          "url": "https://github.com/endavis/infrafoundry/commit/931c3dda16f2b97223533fcdc1979ad093ae5cf6"
+        },
+        "date": 1798655199133,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 82.60220742835162,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00008741507220465155",
+            "extra": "mean: 12.106213999999826 msec\nrounds: 83"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 13216.013274372186,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000005150706149682347",
+            "extra": "mean: 75.66578356418184 usec\nrounds: 14152"
           }
         ]
       }
