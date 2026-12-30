@@ -22,6 +22,7 @@ from ..plan_details import make_delta
 from ..services.hasync_settings import (
     HasyncSettingsService,
     password_unreadable,
+    plan_delta_values,
     redacted,
     wants_password_update,
 )
@@ -79,7 +80,7 @@ class HasyncSettingsManager(BaseComponentManager):
         return SingletonDiff(
             redacted(desired) if changed else None,
             warnings=warnings or None,
-            deltas=[make_delta(key, None, None) for key in changed],
+            deltas=[make_delta(key, *plan_delta_values(live, desired, key)) for key in changed],
             approved_values=desired if changed else None,
         )
 

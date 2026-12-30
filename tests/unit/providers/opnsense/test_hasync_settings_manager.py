@@ -264,3 +264,62 @@ def test_reset_secret_not_in_logs_or_exceptions(
         _run("apply", tmp_path, {"reset": True, "password": URI}, _configured_live())
     assert FAKE not in str(exc.value)
     assert OTHER not in str(exc.value)
+
+
+def _shown(diff: Any) -> list[Any]:
+    return diff.describe_changes("hasync.settings")[0].fields  # type: ignore[no-any-return]
+
+
+def test_plan_deltas_carry_live_and_desired_values(tmp_path: Path) -> None:
+    diff, _ = _run("plan", tmp_path, {"pfsync_peer_ip": "192.0.2.2"}, _live())
+    assert [(d.field, d.old, d.new) for d in diff.deltas] == [("pfsync_peer_ip", "", "192.0.2.2")]
+    change = _shown(diff)[0]
+    assert (change.name, change.old, change.new, change.hidden) == (
+        "pfsync_peer_ip",
+        "",
+        "192.0.2.2",
+        False,
+    )
+
+
+@pytest.mark.parametrize(
+    ("config", "live_password"),
+    [
+        ({"username": "u", "password": URI}, ""),
+        ({"username": "u", "password": URI, "update_password": True}, "*********"),
+        ({"username": "u", "password": URI}, OTHER),
+        ({"reset": True}, OTHER),
+    ],
+)
+def test_password_and_username_stay_hidden(
+    tmp_path: Path, config: dict[str, Any], live_password: str
+) -> None:
+    live = _live(live_password, username="live-user")
+    diff, _ = _run("plan", tmp_path, config, live)
+    by_name = {d.field: d for d in diff.deltas}
+    assert "password" in by_name or config.get("update_password") is None
+    for name in ("password", "username"):
+        if name in by_name:
+            assert (by_name[name].old, by_name[name].new) == (None, None)
+    for change in _shown(diff):
+        if change.name in ("password", "username"):
+            assert change.hidden
+    text = repr(diff.deltas) + repr(_shown(diff)) + repr(diff.updates)
+    for secret in (FAKE, OTHER, "live-user"):
+        assert secret not in text
+
+
+def test_same_diff_gives_same_fingerprint(tmp_path: Path) -> None:
+    from infrafoundry.core.approved_plan import plan_fingerprint
+    from infrafoundry.core.runners.opnsense_direct_runner import OPNsenseDirectRunner
+
+    def material(diff: Any) -> dict[str, Any]:
+        return OPNsenseDirectRunner._diff_material("hasync.settings", diff)
+
+    config = {"pfsync_peer_ip": "192.0.2.2", "username": "u", "password": URI}
+    first, _ = _run("plan", tmp_path, config, _live(""))
+    second, _ = _run("plan", tmp_path, config, _live(""))
+    key = b"k" * 32
+    assert plan_fingerprint(key, material(first)) == plan_fingerprint(key, material(second))
+    other, _ = _run("plan", tmp_path, {**config, "pfsync_peer_ip": "192.0.2.3"}, _live(""))
+    assert plan_fingerprint(key, material(first)) != plan_fingerprint(key, material(other))
