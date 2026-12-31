@@ -85,7 +85,7 @@ Keep InfraFoundry framework code and infrastructure configs in distinct reposito
   ```bash
   INFRAFOUNDRY_CONFIG_REPO=../my-infra-config infra plan --env prod
   # or
-  foundry --config-dir ../my-infra-config apply --env prod
+  foundry --config-dir ../my-infra-config infra apply --env prod
   ```
 - **Per-env SOPS rules (config repo `.sops.yaml`):**
   ```yaml

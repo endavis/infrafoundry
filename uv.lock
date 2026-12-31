@@ -371,7 +371,7 @@ wheels = [
 
 [[package]]
 name = "commitizen"
-version = "4.21.0"
+version = "4.21.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "argcomplete" },
@@ -387,9 +387,9 @@ dependencies = [
     { name = "termcolor" },
     { name = "tomlkit" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f2/23/af17210c670e06ec3f3b71a7cc839a0d5fd979a677fd50db0d0d18ff809d/commitizen-4.21.0.tar.gz", hash = "sha256:5147cb15aef72228ea41c8de4e98a5ccbbf6a8fea6110dd2c66d5aa84903b997", size = 74642, upload-time = "2026-12-22T07:41:57.937Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e4/51/eeb50ee1ec5e6616aa1c08ab901b87609e92a3fa4f38476c22b51464b85f/commitizen-4.21.3.tar.gz", hash = "sha256:11cbbc084c8277bbfcf30b4b003b7aef45945949cecd8c539ce02dde34b10f14", size = 74642, upload-time = "2026-12-30T05:51:26.923Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/44/d6/3eb737bf387f5b6fd87d8f27ad8c9347f7f686f7e7dbed601ecb85ebccb2/commitizen-4.21.0-py3-none-any.whl", hash = "sha256:2e0e910529f0d838312df374e5f9346644c23acdfd0cab1e00e805a87cbba89e", size = 92844, upload-time = "2026-12-22T07:41:56.485Z" },
+    { url = "https://files.pythonhosted.org/packages/0a/1a/35ba3593d2b63c69111433b9b64f8b2497d2cec4d75382feba77e8f29d13/commitizen-4.21.3-py3-none-any.whl", hash = "sha256:b048d047ea57291aa3ff9f2346394b64843730d4e93a378135f3a76a0bf13b47", size = 92711, upload-time = "2026-12-30T05:51:25.196Z" },
 ]
 
 [[package]]
@@ -676,12 +676,38 @@ wheels = [
 ]
 
 [[package]]
-name = "griffelib"
-version = "2.0.0"
+name = "griffe"
+version = "2.5.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/ad/06/eccbd311c9e2b3ca45dbc063b93134c57a1ccc7607c5e545264ad092c4a9/griffelib-2.0.0.tar.gz", hash = "sha256:e504d637a089f5cab9b5daf18f7645970509bf4f53eda8d79ed71cce8bd97934", size = 166312, upload-time = "2026-03-23T21:06:55.954Z" }
+dependencies = [
+    { name = "griffecli" },
+    { name = "griffelib" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/a5/ed/80923662f44220ddf5a011116279f866b58eed27706248fd0f304c7d9c67/griffe-2.5.0.tar.gz", hash = "sha256:9007cb5415490e12cf09491e643e467bb7f2da3a6358483df62ef4ebde280c76", size = 408691, upload-time = "2026-12-21T20:25:31.643Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/4d/51/c936033e16d12b627ea334aaaaf42229c37620d0f15593456ab69ab48161/griffelib-2.0.0-py3-none-any.whl", hash = "sha256:01284878c966508b6d6f1dbff9b6fa607bc062d8261c5c7253cb285b06422a7f", size = 142004, upload-time = "2026-02-09T19:09:40.561Z" },
+    { url = "https://files.pythonhosted.org/packages/f0/1f/13e1581328983e9fd5396c82e9d62370de27f8958a8c1421dbfd9e07e3d8/griffe-2.5.0-py3-none-any.whl", hash = "sha256:cd7ea1951dfa449fe251765ea5d27189540c3a42f634ec5b020ab3604e56fb2c", size = 7175, upload-time = "2026-12-21T20:25:27.947Z" },
+]
+
+[[package]]
+name = "griffecli"
+version = "2.5.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "colorama" },
+    { name = "griffelib" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/93/59/d3245f216315a838ad736db5ae72ab1d5686aaf4369f49784d7aef5c0850/griffecli-2.5.0.tar.gz", hash = "sha256:8e7b3ce01c81c8908fe14a57357ffe9d401d66401f690b70a2a35a9b7694d1a6", size = 65026, upload-time = "2026-12-21T20:25:32.777Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/75/18/f9e8e5276dee37e517873118841174e1a22dd3eea06da3dc8aec0f1805e3/griffecli-2.5.0-py3-none-any.whl", hash = "sha256:e8a39dc10d420877f61f074d1b692c9a87dcc3083016847f055c789600e79986", size = 11774, upload-time = "2026-12-21T20:25:29.045Z" },
+]
+
+[[package]]
+name = "griffelib"
+version = "2.5.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/ca/bc/221710187cb9739b178bf3638bbe74928cde13bb95bd974d47eb162e6428/griffelib-2.5.0.tar.gz", hash = "sha256:9b920dc4da5bcd5bd14b34a8bc5e757ac43f2b03e580836aaf393210fcec6375", size = 257398, upload-time = "2026-12-21T20:25:33.752Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ca/32/3d23054a0c8d96fec75a3dfb5a9c3483ba227d9a3fc757b84afc2b6cc443/griffelib-2.5.0-py3-none-any.whl", hash = "sha256:585fde796d3766998962a7cf9b7f8c4764087b54d53d40a1100611456552c1c8", size = 174682, upload-time = "2026-12-21T20:25:30.286Z" },
 ]
 
 [[package]]
@@ -814,6 +840,7 @@ dev = [
     { name = "commitizen" },
     { name = "coverage-badge" },
     { name = "doit" },
+    { name = "griffe" },
     { name = "hypothesis" },
     { name = "mkdocs-material" },
     { name = "mkdocstrings", extra = ["python"] },
@@ -859,47 +886,48 @@ requires-dist = [
     { name = "bandit", marker = "extra == 'security'", specifier = ">=1.7" },
     { name = "click", specifier = ">=8.5.1" },
     { name = "codespell", marker = "extra == 'dev'", specifier = ">=2.4.3" },
-    { name = "commitizen", marker = "extra == 'dev'", specifier = ">=4.20.1" },
+    { name = "commitizen", marker = "extra == 'dev'", specifier = ">=4.21.1" },
     { name = "coverage-badge", marker = "extra == 'dev'", specifier = ">=1.1.0" },
     { name = "cryptography", specifier = ">=47.0.0" },
     { name = "cyclonedx-bom", marker = "extra == 'security'", specifier = ">=9.0.2" },
     { name = "defusedxml", specifier = ">=0.7.1" },
     { name = "doit", specifier = ">=0.36.0" },
     { name = "doit", marker = "extra == 'dev'", specifier = ">=0.36.0" },
-    { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6.170.33" },
+    { name = "griffe", marker = "extra == 'dev'", specifier = ">=2.4.0" },
+    { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6.177.3" },
     { name = "jinja2", specifier = ">=3.1.0" },
-    { name = "mkdocs-material", marker = "extra == 'dev'", specifier = ">=9.8.2" },
+    { name = "mkdocs-material", marker = "extra == 'dev'", specifier = ">=9.8.3" },
     { name = "mkdocstrings", extras = ["python"], marker = "extra == 'dev'", specifier = ">=1.0.8" },
     { name = "mutmut", marker = "extra == 'dev'", specifier = ">=3.10.0" },
-    { name = "mypy", marker = "extra == 'dev'", specifier = ">=2.4.1" },
+    { name = "mypy", marker = "extra == 'dev'", specifier = ">=2.5.0" },
     { name = "opnsense-openapi", specifier = ">=0.10.0" },
     { name = "packaging", specifier = ">=24.0" },
-    { name = "pip", marker = "extra == 'security'", specifier = ">=26.3" },
+    { name = "pip", marker = "extra == 'security'", specifier = ">=26.3.1" },
     { name = "pip-audit", marker = "extra == 'security'", specifier = ">=2.10.1" },
-    { name = "pip-licenses", marker = "extra == 'security'", specifier = ">=6.0.1" },
+    { name = "pip-licenses", marker = "extra == 'security'", specifier = ">=6.0.2" },
     { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=4.7.0" },
     { name = "psycopg", extras = ["binary"], marker = "extra == 'postgres'", specifier = ">=3.3.9" },
     { name = "pydantic", specifier = ">=2.13.4" },
     { name = "pyinfra", specifier = ">=3.10.0" },
-    { name = "pymdown-extensions", marker = "extra == 'dev'", specifier = ">=13.1.2" },
+    { name = "pymdown-extensions", marker = "extra == 'dev'", specifier = ">=14.0.1" },
     { name = "pynetappfoundry", marker = "extra == 'netapp'", specifier = ">=0.5.0" },
-    { name = "pyproject-fmt", marker = "extra == 'dev'", specifier = ">=2.31.4" },
+    { name = "pyproject-fmt", marker = "extra == 'dev'", specifier = ">=2.31.6" },
     { name = "pyright", marker = "extra == 'dev'", specifier = ">=1.1.414" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=9.2.0" },
     { name = "pytest-benchmark", marker = "extra == 'dev'", specifier = ">=5.3.1" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=5.0" },
-    { name = "pytest-xdist", marker = "extra == 'dev'", specifier = ">=3.5" },
+    { name = "pytest-xdist", marker = "extra == 'dev'", specifier = ">=3.9.0" },
     { name = "python-dotenv", specifier = ">=1.0.0" },
     { name = "pyyaml", specifier = ">=6.0" },
-    { name = "pyyaml", marker = "extra == 'dev'", specifier = ">=6.0.4" },
+    { name = "pyyaml", marker = "extra == 'dev'", specifier = ">=6.0.5" },
     { name = "radon", marker = "extra == 'dev'", specifier = ">=6.0" },
     { name = "requests", specifier = ">=2.34.2" },
     { name = "rich", specifier = ">=15.0.0" },
-    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.17.6" },
+    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.17.8" },
     { name = "socksio", marker = "extra == 'socks'", specifier = ">=1.0.0" },
     { name = "sqlalchemy", specifier = ">=2.0.51" },
     { name = "types-defusedxml", marker = "extra == 'dev'", specifier = ">=0.7.0.20260504" },
-    { name = "types-pyyaml", marker = "extra == 'dev'", specifier = ">=6.0.12.20261206" },
+    { name = "types-pyyaml", marker = "extra == 'dev'", specifier = ">=6.0.12.20261223" },
     { name = "types-requests", marker = "extra == 'dev'", specifier = ">=2.33.0.20260712" },
     { name = "vulture", marker = "extra == 'dev'", specifier = ">=2.11" },
 ]

@@ -17,6 +17,7 @@ jobs:
   guard:
     name: Require a release tag
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions: {}
     steps:
       - name: Require a tag named vX.Y.Z
@@ -41,6 +42,7 @@ jobs:
   build:
     needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,8 +88,12 @@ jobs:
       - name: Build artifacts
         run: uv build
 
+      # The guard job has already required a tag named vX.Y.Z, so ref_name is the
+      # version being released. The tag reaches the command through env:, never ${{ }}.
       - name: Check the built wheel
-        run: uv run doit package_wheel_check --dist=dist
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: uv run doit package_wheel_check --dist=dist --expect-version="$RELEASE_TAG"
 
       - name: Install security extras for SBOM generation
         run: uv sync --extra security
@@ -131,6 +137,7 @@ jobs:
     name: Publish to TestPyPI
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment: testpypi
     permissions:
       id-token: write
@@ -152,6 +159,7 @@ jobs:
     name: Publish to PyPI
     needs: publish-testpypi
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment: pypi
     permissions:
       id-token: write
@@ -172,6 +180,7 @@ jobs:
     name: Create GitHub Release
     needs: publish
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:

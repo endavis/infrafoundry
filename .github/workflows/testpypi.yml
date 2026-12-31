@@ -23,6 +23,7 @@ jobs:
   build:
     needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,8 +69,21 @@ jobs:
       - name: Build artifacts
         run: uv build
 
+      # A tag push is checked against its tag. A manual run from a branch has no
+      # tag, so the version is not compared there. The values reach the script
+      # through env:, never ${{ }} in the script.
       - name: Check the built wheel
-        run: uv run doit package_wheel_check --dist=dist
+        shell: bash
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [[ "$REF_TYPE" == "tag" ]]; then
+            uv run doit package_wheel_check --dist=dist --expect-version="$REF_NAME"
+          else
+            echo "Run for the $REF_TYPE '$REF_NAME', not a tag: the wheel version is not compared."
+            uv run doit package_wheel_check --dist=dist
+          fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -80,6 +94,7 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment: testpypi
     permissions:
       id-token: write

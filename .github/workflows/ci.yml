@@ -32,8 +32,13 @@ on:
 permissions:
   contents: read
 
+# One lane per pull request, keyed on its number: head_ref is only a branch name,
+# so two forks' PRs from same-named branches would cancel each other (#1522).
+# When ci.yml is called (full-matrix, nightly, testpypi, release), github.workflow
+# and github.event are the caller's, so a called run never shares a lane with the
+# PR's own "CI" run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -269,6 +274,12 @@ jobs:
           mkdir -p tmp
           uv run pytest -n auto --cov --cov-report=xml:tmp/coverage.xml --cov-report=term -v --durations=0 --durations-min=0.05 --junitxml=tmp/junit.xml --ignore=tests/benchmarks/
 
+      # Reads the data the step above left; no second test run (#1527). Runs even when the
+      # combined gate failed, so a run reports both. Fails the job, and so ci-complete.
+      - name: Check the package coverage
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: uv run python tools/package_coverage.py
+
       - name: Show the coverage core
         if: always()
         run: grep "Using core=" tmp/coverage-debug.txt || echo "No coverage core line found"
@@ -440,6 +451,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Check CI status
+        env:
+          FULL_MATRIX: ${{ inputs.full_matrix }}
         run: |
           setup_result="${{ needs.setup.result }}"
           test_result="${{ needs.test.result }}"
@@ -465,10 +478,14 @@ jobs:
             exit 1
           fi
 
-          # Coverage must succeed or be skipped (skipped = full_matrix run)
-          if [[ "$coverage_result" != "success" && "$coverage_result" != "skipped" ]]; then
-            echo "Coverage job failed"
-            exit 1
+          # Coverage must succeed. It is skipped only on a full_matrix run, where
+          # the PR's own CI run already measured it. FULL_MATRIX is empty on
+          # push and pull_request events, so a skip there is a failure.
+          if [[ "$coverage_result" != "success" ]]; then
+            if [[ "$coverage_result" != "skipped" || "$FULL_MATRIX" != "true" ]]; then
+              echo "Coverage job failed"
+              exit 1
+            fi
           fi
 
           # Lint must succeed. A skip means setup failed, reported above.

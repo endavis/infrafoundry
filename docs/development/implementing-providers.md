@@ -416,6 +416,7 @@ All providers use a **composition pattern** for validation: a main validator com
 
 ### Main Validator Pattern
 
+<!-- doc-check: hypothetical -->
 ```python
 from infrafoundry.core.validation_helpers import BaseAPIValidator
 from infrafoundry.providers.yourprovider.api_client import YourClient

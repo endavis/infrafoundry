@@ -373,8 +373,12 @@ triage is the repo admin's call.
 
 A fix for a development-tooling (`tools/`) finding, once the repo admin picks it up, takes the
 normal issue and PR flow, worded neutrally: it describes the change, never the bypass, reproduction
-commands or advisory ID. Close the advisory after the merge; do not publish it. Package (`src/`)
-findings keep the private-fork, publish-after-fix track. See
+commands or advisory ID. Close the advisory after the merge; do not publish it. A package (`src/`)
+fix takes the same flow: fix locally, open the issue and push only when the fix is ready, release
+soon after the merge, then close the advisory; do not publish it. The diff is public between the
+push and the release. A temporary private fork skips CI and the branch rules; use one only when the
+repo admin chooses it, run the full `doit code_check` locally first, and ask the repo admin before
+creating one. See
 [SECURITY.md — Security Update Process](.github/SECURITY.md#security-update-process).
 
 ## Tooling & Environment

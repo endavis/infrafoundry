@@ -136,6 +136,23 @@ class TestWheelCheckOrdering:
         )
 
 
+class TestWheelCheckExpectsTheTag:
+    """The wheel check compares the wheel's version with the tag being released (#1531)."""
+
+    def _step(self) -> dict[Any, Any]:
+        steps = _steps_for_job("build")
+        return next(s for s in steps if "doit package_wheel_check" in str(s.get("run", "")))
+
+    def test_check_passes_the_tag_through_env(self) -> None:
+        step = self._step()
+        assert "--expect-version=" in step["run"]
+        assert step["env"]["RELEASE_TAG"] == "${{ github.ref_name }}"
+        assert '"$RELEASE_TAG"' in step["run"]
+
+    def test_tag_is_not_interpolated_into_the_script(self) -> None:
+        assert "${{" not in self._step()["run"]
+
+
 def _needs(job: dict[Any, Any]) -> list[str]:
     needs = job.get("needs", [])
     return [needs] if isinstance(needs, str) else list(needs)

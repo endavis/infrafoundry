@@ -17,6 +17,9 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    # 180 minutes for `Run mutmut`, the rest for setup and the survivor diffs,
+    # which took the longest shard to 272 minutes in all (#2160).
+    timeout-minutes: 330
     env:
       # As in ci.yml: no per-example deadline, so a slow runner cannot fail a
       # property test on timing and stop the run.
@@ -75,6 +78,7 @@ jobs:
           echo "MUTANT_PATTERNS=${patterns}" >> "$GITHUB_ENV"
 
       - name: Run mutmut
+        id: mutmut
         # The first run to test every mutant hit the old 120-minute limit with
         # 273 of 48,611 left (#1116). A single job then outgrew 180 minutes, so
         # the run is split over the matrix and each job gets 180 for its share
@@ -96,6 +100,8 @@ jobs:
 
       - name: Mutation results
         if: always()
+        env:
+          MUTMUT_OUTCOME: ${{ steps.mutmut.outcome }}
         run: |
           mkdir -p tmp
           if [ -f tmp/mutmut-run-raw.log ]; then
@@ -111,7 +117,10 @@ jobs:
           fi
           # mutmut leaves killed mutants out of its results unless asked with
           # --all, and without them the run cannot give a score (#878).
-          uv run mutmut results --all true > tmp/mutmut-results-all.txt 2>/dev/null || true
+          # Keep its exit status and its error: a crash must not read as an empty run
+          # (endavis/pyproject-template#1518).
+          results_status=0
+          uv run mutmut results --all true > tmp/mutmut-results-all.txt 2> tmp/mutmut-results.err || results_status=$?
           # In a shard, mutmut lists the other shards' mutants as `not checked`.
           # Keep the lines whose key matches this shard's patterns, so the shard's
           # own untested mutants stay in the table and out of the score (#1786).
@@ -142,6 +151,7 @@ jobs:
           unchecked=$(grep -c ': not checked$' tmp/mutmut-results.txt || true)
           # The score as docs/development/ci-cd-testing.md defines it: killed
           # mutants as a percentage of the mutants that were tested.
+          listed=$total
           total=$((total - unchecked))
           if [ "$total" -gt 0 ]; then
             score="$(awk -v k="$killed" -v t="$total" 'BEGIN { printf "%.1f%%", 100 * k / t }') (${killed} of ${total} mutants killed)"
@@ -167,6 +177,25 @@ jobs:
               done
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+          # The log, the summary and the results file are written, so a failure
+          # below loses nothing. When the run step already failed, that step has
+          # failed the job with its own error; saying more here would double it.
+          if [ "${MUTMUT_OUTCOME:-success}" != "success" ]; then
+            exit 0
+          fi
+          if [ "$results_status" -ne 0 ]; then
+            echo "=== Errors from mutmut results ==="
+            cat tmp/mutmut-results.err
+            echo "::error::mutmut results failed with exit status ${results_status}, so the run's mutants are unknown."
+            exit 1
+          fi
+          # Only these statuses prove a test ran against the mutant and gave a
+          # verdict. "suspicious" and "segfault" do not: a crash is no verdict.
+          judged=$(grep -cE ': (killed|survived|timeout)$' tmp/mutmut-results.txt || true)
+          if [ "$judged" -eq 0 ]; then
+            echo "::error::No mutant was checked: this shard lists ${listed} mutants and none is killed, survived or timeout."
+            exit 1
+          fi
 
       # The diff of each of this shard's mutants not killed, for
       # tools/mutation_issue.py to match against .config/mutation-accepted.toml
@@ -282,6 +311,7 @@ jobs:
     needs: [mutate, merge]
     if: ${{ needs.mutate.result == 'success' && needs.merge.result == 'success' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       issues: write

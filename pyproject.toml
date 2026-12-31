@@ -30,36 +30,37 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "codespell>=2.4.3",
-    "commitizen>=4.20.1",
+    "commitizen>=4.21.1",
     "coverage-badge>=1.1.0",
     "doit>=0.36.0",
-    "hypothesis>=6.170.33",
-    "mkdocs-material>=9.8.2",
+    "griffe>=2.4.0",
+    "hypothesis>=6.177.3",
+    "mkdocs-material>=9.8.3",
     "mkdocstrings[python]>=1.0.8",
     "mutmut>=3.10.0",
-    "mypy>=2.4.1",
+    "mypy>=2.5.0",
     "pre-commit>=4.7.0",
-    "pymdown-extensions>=13.1.2",
-    "pyproject-fmt>=2.31.4",
+    "pymdown-extensions>=14.0.1",
+    "pyproject-fmt>=2.31.6",
     "pyright>=1.1.414",
     "pytest>=9.2.0",
     "pytest-benchmark>=5.3.1",
     "pytest-cov>=5.0",
-    "pytest-xdist>=3.5",
-    "pyyaml>=6.0.4",
+    "pytest-xdist>=3.9.0",
+    "pyyaml>=6.0.5",
     "radon>=6.0",
-    "ruff>=0.17.6",
+    "ruff>=0.17.8",
     "types-defusedxml>=0.7.0.20260504",
-    "types-PyYAML>=6.0.12.20261206",
+    "types-PyYAML>=6.0.12.20261223",
     "types-requests>=2.33.0.20260712",
     "vulture>=2.11",
 ]
 security = [
     "bandit>=1.7",
     "cyclonedx-bom>=9.0.2",
-    "pip>=26.3",
+    "pip>=26.3.1",
     "pip-audit>=2.10.1",
-    "pip-licenses>=6.0.1",
+    "pip-licenses>=6.0.2",
 ]
 # Optional SOCKS proxy support for the OPNsense provider's `proxy` setting
 # (httpx requires the `socksio` package to handle `socks5://` proxy URLs).
@@ -118,9 +119,21 @@ override-dependencies = ["paramiko>=5.1"]
 [tool.hatch.build.targets.wheel]
 packages = ["src/infrafoundry"]
 
+# Anchored paths: a bare "README.md" would also match one nested elsewhere (#1525).
+# Add a path here for any other file your project's source distribution needs.
+# The generated src/infrafoundry/_version.py is added by [tool.hatch.build.hooks.vcs].
+[tool.hatch.build.targets.sdist]
+include = [
+  "/src/infrafoundry",
+  "/README.md",
+  "/LICENSE",
+  "/CHANGELOG.md",
+  "/pyproject.toml",
+]
+
 [tool.hatch.version]
 source = "vcs"
-tag-pattern = "^(?:v|d)(?P<version>.+)$"
+tag-pattern = "^v(?P<version>.+)$"
 fallback-version = "0.0.0"
 
 [tool.hatch.build.hooks.vcs]
@@ -286,6 +299,12 @@ merge_prerelease = true
 # BREAKING CHANGE in commit message triggers MAJOR bump
 change_type_order = ["BREAKING CHANGE", "feat", "fix", "refactor", "perf"]
 
+# The gate over the package alone (#1527), run by tools/package_coverage.py after the
+# combined run above. Its own table: coverage warns about unknown keys under
+# [tool.coverage.*]. A project that sets none gets 80.
+[tool.package_coverage]
+fail_under = 90
+
 # Anchored `<name>/*`: bandit also substring-matches entries, so a bare `docs` skipped
 # tools/doit/docs.py. Guarded by tests/test_security_triage_skill.py (#1249).
 [tool.bandit]
@@ -413,6 +432,8 @@ do_not_mutate = ["src/infrafoundry/core/protocols.py"]
 # something mutmut does not copy; a data file it needs goes in also_copy as the narrowest
 # directory that holds it. A file entry under a subdirectory crashes mutmut 3.8, which
 # does not create its parent directory (a top-level file works) (#1275).
+# .github/workflows/mutation-start.yml runs tools/mutation_start_check.py on a pull request, and
+# its paths: filter lists the paths of this table: add one there when you add one here (#1547).
 pytest_add_cli_args_test_selection = [
     "tests/unit/cli/",
     "tests/unit/collectors/",

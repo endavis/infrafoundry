@@ -623,6 +623,7 @@ from infrafoundry.core.result_types import DestroyResult, DriftInfo
 
 Add your runner to the package exports:
 
+<!-- doc-check: hypothetical -->
 ```python
 # src/infrafoundry/core/runners/__init__.py
 
@@ -640,6 +641,7 @@ Runners are automatically registered via `ProviderRegistryService`. For custom r
 
 **Option A: Modify ProviderRegistryService (for built-in runners)**
 
+<!-- doc-check: hypothetical -->
 ```python
 # src/infrafoundry/core/provider_registry_service.py
 
@@ -682,6 +684,7 @@ def _register_default_runners(self) -> None:
 
 Create comprehensive unit tests:
 
+<!-- doc-check: hypothetical -->
 ```python
 # tests/unit/test_mycustom_runner.py
 """Unit tests for MyCustomRunner."""
@@ -790,6 +793,7 @@ class TestMyCustomRunner:
 
 Verify your runner implements the expected protocols:
 
+<!-- doc-check: hypothetical -->
 ```python
 # tests/unit/test_runner_interfaces.py (add to existing file)
 
@@ -845,6 +849,7 @@ class TestMyCustomRunnerInterfaces:
 
 Test your runner with actual tool execution:
 
+<!-- doc-check: hypothetical -->
 ```python
 # tests/integration/test_mycustom_runner_integration.py
 """Integration tests for MyCustomRunner."""

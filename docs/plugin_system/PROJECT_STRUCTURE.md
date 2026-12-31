@@ -566,6 +566,7 @@ uv run mypy packages/infrafoundry-core/src
 
 ### Local Development
 
+<!-- doc-check: hypothetical -->
 ```bash
 # Make changes to any package
 vim packages/infrafoundry-core/src/infrafoundry/core/plugin_system/discovery.py
