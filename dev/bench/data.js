@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798665845121,
+  "lastUpdate": 1798717808069,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -15698,6 +15698,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000010444016616877852",
             "extra": "mean: 87.6119276749894 usec\nrounds: 12430"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ab13543b0aec1f48b08f1088ce0f5a095289bc6c",
+          "message": "chore: raise minimum python to 3.15 (merges PR #2157, addresses #2156)\n\npynetappfoundry 0.5.0 requires Python 3.15, so the netapp extra cannot\nrequire it while the minimum is 3.13.\n\n- Move all seven Python version settings to 3.15.\n- Require pynetappfoundry>=0.5.0 and raise the override to paramiko>=5.1.\n- Upgrade the locked packages that had no 3.15 wheel, and pip-api, whose\n  0.0.34 release imports a module Python 3.15 no longer has.\n- Apply the ruff rewrites for the new target version.\n- Keep scripts run by the system python3 (blueprints, hooks, template\n  tools) on syntax Python 3.13 can parse, checked by a new test.\n\nAddresses #2156\n\nBREAKING CHANGE: Python 3.13 and 3.14 are no longer supported. Install\nPython 3.15 and recreate the virtual environment with\n`uv sync --all-extras --dev`.\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T11:49:10Z",
+          "tree_id": "a538f0e62b94b47021f126f60f50012c11f33a84",
+          "url": "https://github.com/endavis/infrafoundry/commit/ab13543b0aec1f48b08f1088ce0f5a095289bc6c"
+        },
+        "date": 1798717806526,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 85.71457524518965,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0006019755996276465",
+            "extra": "mean: 11.666627258426747 msec\nrounds: 89"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 11204.039036448847,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000033209272980296927",
+            "extra": "mean: 89.25352694209757 usec\nrounds: 11933"
           }
         ]
       }
