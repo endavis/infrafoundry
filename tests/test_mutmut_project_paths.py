@@ -15,7 +15,11 @@ every mutant went unchecked:
   (#1722). A deselect naming a test that no longer exists hides nothing, but
   it is checked here so the list stays true.
 
-These are structural asserts on the parsed TOML and the source. They do not run mutmut.
+The selected suite also runs close to the default memory limit of
+``tests/conftest.py``, so both mutation workflows raise it, to the same value
+(#2167).
+
+These are structural asserts on the parsed TOML, YAML and source. They do not run mutmut.
 """
 
 from __future__ import annotations
@@ -26,10 +30,15 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 REPO_ROOT = Path(__file__).parent.parent
 
 # Repository directories that tests read data from (not import).
 DATA_DIRS = ("blueprints", "docs", "example-config")
+MEMORY_LIMIT_ENV = "MUTATION_MEMORY_LIMIT_MB"
+# The jobs that run mutmut, as (workflow file, job id).
+MUTMUT_JOBS = (("mutation.yml", "mutate"), ("mutation-start.yml", "start"))
 
 
 def _mutmut_config() -> dict[str, Any]:
@@ -157,6 +166,50 @@ def test_runtime_protocol_modules_are_not_mutated() -> None:
         f"which breaks isinstance() for real implementations: {unprotected}. "
         "Add them to do_not_mutate in [tool.mutmut]."
     )
+
+
+def _job(workflow: str, job: str) -> dict[str, Any]:
+    path = REPO_ROOT / ".github" / "workflows" / workflow
+    definition: dict[str, Any] = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"][job]
+    return definition
+
+
+def _default_memory_limit_mb() -> int:
+    """Return the default limit that ``tests/conftest.py`` assigns, without importing it."""
+    source = (REPO_ROOT / "tests" / "conftest.py").read_text(encoding="utf-8")
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "MUTATION_MEMORY_LIMIT_DEFAULT_MB"
+            for t in node.targets
+        ):
+            value: int = ast.literal_eval(node.value)
+            return value
+    raise AssertionError("tests/conftest.py assigns no MUTATION_MEMORY_LIMIT_DEFAULT_MB")
+
+
+def test_mutation_workflows_raise_the_memory_limit_alike() -> None:
+    limits = {
+        workflow: _job(workflow, job).get("env", {}).get(MEMORY_LIMIT_ENV)
+        for workflow, job in MUTMUT_JOBS
+    }
+
+    assert None not in limits.values(), f"{MEMORY_LIMIT_ENV} is not set in the job env: {limits}"
+    assert len(set(limits.values())) == 1, f"{MEMORY_LIMIT_ENV} differs: {limits}"
+    default = _default_memory_limit_mb()
+    assert all(int(v) > default for v in limits.values()), (
+        f"{MEMORY_LIMIT_ENV} is not above the default of {default}: {limits}"
+    )
+
+
+def test_no_step_overrides_the_memory_limit() -> None:
+    overrides = [
+        f"{workflow}: {step.get('name') or step.get('uses')}"
+        for workflow, job in MUTMUT_JOBS
+        for step in _job(workflow, job)["steps"]
+        if MEMORY_LIMIT_ENV in step.get("env", {})
+    ]
+
+    assert not overrides, f"these steps override the job's {MEMORY_LIMIT_ENV}: {overrides}"
 
 
 def test_the_scanners_see_what_they_look_for() -> None:

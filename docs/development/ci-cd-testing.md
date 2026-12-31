@@ -832,8 +832,9 @@ A mutant can turn a loop into one that allocates without end. mutmut limits the 
 - The limit acts only when `mutmut` is in `sys.modules` while `conftest.py` loads, which holds in each process mutmut tests a mutant in, whichever `process_isolation` it uses. A plain `pytest` run is never limited.
 - It never loosens a stricter limit already set, and it does nothing where the `resource` module is missing (Windows) or the system refuses the limit (macOS may).
 - `MUTATION_MEMORY_LIMIT_MB` sets it in whole megabytes; `0` switches it off. An empty variable means the default. Any other value stops the run with an error naming the variable.
-- The limit counts reserved address space, not memory in use. A project that uses numpy or many threads may need a higher value. Set the variable in the environment of `doit code_mutate` and of the `Run mutmut` step of `mutation.yml`. A project merges `tests/conftest.py` by hand, so a sync does not bring the block in (see [Consumer Notes](../template/consumer-notes.md)).
+- The limit counts reserved address space, not memory in use. A project that uses numpy or many threads may need a higher value. Set the variable in the environment of `doit code_mutate` and in the `env:` of the `mutate` job of `mutation.yml`. A project merges `tests/conftest.py` by hand, so a sync does not bring the block in (see [Consumer Notes](../template/consumer-notes.md)).
 - It also applies to mutmut's stats run, so a suite that needs more than the limit stops there, before any mutant is checked.
+- Here `mutation.yml` and `mutation-start.yml` both set `MUTATION_MEMORY_LIMIT_MB: "4096"` in the job's `env:` (#2167): the selected suite runs close to 2 GB, and the run stopped before it checked a mutant. CI memory use was not measured; the cause is inferred from matching errors. `tests/test_mutmut_project_paths.py` keeps the two values equal and above the default. A local `doit code_mutate` still uses the 2 GB default unless you set the variable.
 
 `tests/test_mutation_memory_limit.py` proves the limit stops an allocation in a child process under a 512 MB limit, with an upper bound of 1 GB on what it allocates.
 
