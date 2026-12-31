@@ -464,7 +464,7 @@ class AcmeClientCertsManager(_AcmeListManager):
                     continue
                 try:
                     parsed = configs_from_resources(ref_spec, [row])
-                except (ValueError, InfraFoundryError):
+                except ValueError, InfraFoundryError:
                     continue
                 wire_by_handle[row.name] = parsed[0].wire_name
             uuid_by_wire = {x.diff_key: x.uuid for x in ref_service.search()}

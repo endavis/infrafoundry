@@ -193,7 +193,7 @@ class GlinetRpcClient:
         ).hexdigest()
         try:
             result = self._post("login", {"username": settings.username, "hash": digest})
-        except (GlinetUnreachableError, GlinetTlsPinError, GlinetApiDriftError):
+        except GlinetUnreachableError, GlinetTlsPinError, GlinetApiDriftError:
             raise
         except GlinetRpcError as exc:
             raise GlinetAuthError(

@@ -148,7 +148,7 @@ def generate_key_file(key_file: Path, run: Run = subprocess.run) -> str:
     try:
         os.chmod(key_file, 0o600)
         keys = public_keys(key_file, run)
-    except (OSError, SecretError):
+    except OSError, SecretError:
         key_file.unlink(missing_ok=True)
         raise
     return keys[0]

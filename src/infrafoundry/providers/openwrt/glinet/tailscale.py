@@ -142,7 +142,7 @@ class SubprocessSsh:
                 )
         except FileNotFoundError:
             raise TailscaleError("the ssh program was not found on this host") from None
-        except (subprocess.TimeoutExpired, OSError):
+        except subprocess.TimeoutExpired, OSError:
             return SshOutput(255, "", "ssh did not complete")
         stderr = done.stderr.decode("utf-8", errors="replace")
         if settings.ssh_host_key and is_host_key_failure(stderr):

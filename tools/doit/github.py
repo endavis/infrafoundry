@@ -425,7 +425,7 @@ def _parse_markdown_sections(content: str) -> dict[str, str]:
 def _validate_issue_content(
     sections: dict[str, str],
     issue_type: str,
-    console: "ConsoleType",
+    console: ConsoleType,
     required_sections: list[str] | None = None,
 ) -> bool:
     """Validate that required sections have content.
@@ -475,7 +475,7 @@ def _validate_issue_content(
     return True
 
 
-def _read_body_file(file_path: str, console: "ConsoleType") -> str | None:
+def _read_body_file(file_path: str, console: ConsoleType) -> str | None:
     """Read body content from a file.
 
     Args:
@@ -499,7 +499,7 @@ def _read_body_file(file_path: str, console: "ConsoleType") -> str | None:
         return None
 
 
-def _fetch_upstream_issue_template(issue_type: str, console: "ConsoleType") -> IssueTemplate:
+def _fetch_upstream_issue_template(issue_type: str, console: ConsoleType) -> IssueTemplate:
     """Fetch and parse the template repository's issue template from its ``main``.
 
     Exits 1 with a clear message when the type is unknown, the fetch fails or the YAML is
@@ -546,7 +546,7 @@ def _fetch_upstream_issue_template(issue_type: str, console: "ConsoleType") -> I
         sys.exit(1)
 
 
-def _refuse_if_template_repo(console: "ConsoleType") -> None:
+def _refuse_if_template_repo(console: ConsoleType) -> None:
     """Exit 1 when ``gh`` would file against the template repository itself, or cannot say."""
     try:
         slug = _gh_repo_slug()
@@ -569,7 +569,7 @@ def _refuse_if_template_repo(console: "ConsoleType") -> None:
         sys.exit(1)
 
 
-def _refuse_security_content(title: str, body: str, console: "ConsoleType") -> None:
+def _refuse_security_content(title: str, body: str, console: ConsoleType) -> None:
     """Exit 1 when the title or body reads as a security finding."""
     term = security_match(title, body)
     if term is None:
@@ -586,7 +586,7 @@ def _refuse_security_content(title: str, body: str, console: "ConsoleType") -> N
     sys.exit(1)
 
 
-def _validate_issue_title(title: str, issue_type: str, console: "ConsoleType") -> None:
+def _validate_issue_title(title: str, issue_type: str, console: ConsoleType) -> None:
     """Exit 1 unless the title is `<issue_type>: <subject>` or `<issue_type>(<scope>): <subj>`."""
     if _issue_title_pattern(issue_type).match(title):
         return
@@ -606,7 +606,7 @@ def _validate_issue_title(title: str, issue_type: str, console: "ConsoleType") -
     sys.exit(1)
 
 
-def _prompt_title(console: "ConsoleType", issue_type: str) -> str:
+def _prompt_title(console: ConsoleType, issue_type: str) -> str:
     """Ask for the issue title; exit 1 when it is empty or has the wrong type prefix."""
     console.print("[cyan]Issue title:[/cyan]")
     title = input("> ").strip()
@@ -1047,7 +1047,7 @@ def task_pr_create() -> dict[str, Any]:
     }
 
 
-def _fetch_issue_context(number: str, out_dir: Path, console: "ConsoleType") -> None:
+def _fetch_issue_context(number: str, out_dir: Path, console: ConsoleType) -> None:
     """Fetch an issue's metadata and comments and write them as JSON files.
 
     Writes ``issue.json`` (``number``/``title``/``body``/``labels``/``assignees``) and
@@ -1095,7 +1095,7 @@ def _fetch_issue_context(number: str, out_dir: Path, console: "ConsoleType") -> 
     )
 
 
-def _fetch_pr_context(number: str, out_dir: Path, console: "ConsoleType") -> None:
+def _fetch_pr_context(number: str, out_dir: Path, console: ConsoleType) -> None:
     """Fetch a PR's metadata and diff and write them to files.
 
     Writes ``pr.json`` (``number``/``title``/``body``/``baseRefName``/``headRefName``) and
@@ -1222,7 +1222,7 @@ def task_agent_context() -> dict[str, Any]:
     }
 
 
-def _get_pr_info(pr_number: str | None, console: "ConsoleType") -> dict[str, Any] | None:
+def _get_pr_info(pr_number: str | None, console: ConsoleType) -> dict[str, Any] | None:
     """Get PR information from GitHub API.
 
     Args:
@@ -1256,7 +1256,7 @@ def _get_pr_info(pr_number: str | None, console: "ConsoleType") -> dict[str, Any
         return None
 
 
-def _get_default_branch(console: "ConsoleType") -> str:
+def _get_default_branch(console: ConsoleType) -> str:
     """Return the repository's default branch, or ``main`` if GitHub can't say.
 
     Args:
@@ -1370,7 +1370,7 @@ def _worktree_holding(pr_info: dict[str, Any]) -> Path | None:
         return None
     try:
         return worktree_for_branch(branch)
-    except (subprocess.CalledProcessError, OSError):
+    except subprocess.CalledProcessError, OSError:
         return None
 
 
@@ -1463,7 +1463,7 @@ def _current_branch() -> str | None:
             text=True,
             check=True,
         )
-    except (subprocess.CalledProcessError, OSError):
+    except subprocess.CalledProcessError, OSError:
         return None
     return result.stdout.strip() or None
 

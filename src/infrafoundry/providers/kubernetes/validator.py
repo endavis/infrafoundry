@@ -275,7 +275,7 @@ class KubernetesValidator:
             for key, value in data.items():
                 try:
                     base64.b64decode(str(value), validate=True)
-                except (binascii.Error, ValueError):
+                except binascii.Error, ValueError:
                     self.report.add_check(
                         check_name=f"kubernetes_secret_{resource.name}_data_{key}_base64",
                         passed=False,
@@ -339,7 +339,7 @@ class KubernetesValidator:
                     continue
                 try:
                     base64.b64decode(value, validate=True)
-                except (binascii.Error, ValueError):
+                except binascii.Error, ValueError:
                     self.report.add_check(
                         check_name=f"kubernetes_secret_{resource.name}_data_secrets_{key}_base64",
                         passed=False,

@@ -159,7 +159,7 @@ class PluginDiscovery:
     def discover_and_register(
         self,
         plugin_type: PluginType,
-        registry: "PluginRegistry",
+        registry: PluginRegistry,
     ) -> int:
         """Discover plugins and register them in the registry.
 
@@ -196,7 +196,7 @@ class PluginDiscovery:
     def discover_all_and_register(
         self,
         plugin_types: list[PluginType],
-        registry: "PluginRegistry",
+        registry: PluginRegistry,
     ) -> dict[str, int]:
         """Discover all plugins and register them in the registry.
 

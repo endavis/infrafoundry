@@ -340,7 +340,7 @@ def current_versions(client: UpdateClient) -> str:
     try:
         installed = _read_update(client).installed_version
         rb = read_routerboard(client)
-    except (InfraFoundryError, OSError):
+    except InfraFoundryError, OSError:
         return "the device is unreachable, so its versions could not be read"
     text = f"RouterOS {installed}"
     if rb.present:
@@ -396,7 +396,7 @@ class RouterOSUpgrader:
     def _uptime(self) -> int | None:
         try:
             rows = self._client.get("system/resource")
-        except (RouterOSAPIError, RouterOSConnectionError):
+        except RouterOSAPIError, RouterOSConnectionError:
             return None
         return uptime_seconds(rows[0].get("uptime")) if rows else None
 
@@ -524,7 +524,7 @@ class RouterOSUpgrader:
         while True:
             try:
                 self._client.get("system/resource")
-            except (RouterOSConnectionError, RouterOSAPIError):
+            except RouterOSConnectionError, RouterOSAPIError:
                 if self._clock() >= deadline:
                     raise RouterOSUpgradeError(
                         step, "timed out waiting for the device to come back"

@@ -122,7 +122,7 @@ def resolve_connect_addresses(
         raise click.UsageError(f"--connect-address: {exc}") from exc
     try:
         settings = orchestrator.config_manager.load_environment(env).provider_settings
-    except (AttributeError, FileNotFoundError):
+    except AttributeError, FileNotFoundError:
         settings = {}
     for provider_id in mapping:
         base, instance = split_provider_id(provider_id)
@@ -213,7 +213,7 @@ def _expand(
     spec = INSTANCE_SPECS[base]
     try:
         settings = orchestrator.config_manager.load_environment(env).provider_settings
-    except (AttributeError, FileNotFoundError):
+    except AttributeError, FileNotFoundError:
         # Settings unreadable here: treat the environment as having no instance map and
         # let the orchestrator report a missing environment itself.
         settings = {}

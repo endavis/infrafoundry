@@ -2,12 +2,11 @@
 name = "infrafoundry"
 description = "Infrastructure automation framework with pluggable providers (Proxmox, OPNsense, Kubernetes)"
 readme = "README.md"
-requires-python = ">=3.13"
+requires-python = ">=3.15"
 dynamic = ["version"]
 classifiers = [
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.13",
-    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
 ]
 dependencies = [
     "click>=8.5.1",
@@ -69,7 +68,7 @@ socks = [
     "socksio>=1.0.0",
 ]
 netapp = [
-    "pynetappfoundry>=0.2.0",
+    "pynetappfoundry>=0.5.0",
 ]
 # Optional PostgreSQL driver (psycopg 3) for the state database. Install with
 # `infrafoundry[postgres]` and use `postgresql+psycopg://` connection URLs; see
@@ -107,12 +106,14 @@ build-backend = "hatchling.build"
 
 [tool.uv]
 # Override pyinfra 3.8.0's precautionary `paramiko<5` cap so we can pick up
-# paramiko 5.x (which contains the CVE-2026-44405 fix at commit a4489456).
+# paramiko 5.x (which contains the CVE-2026-44405 fix at commit a4489456). An
+# override replaces every other bound, so it also carries pynetappfoundry's
+# `paramiko>=5.1.0`.
 # Probe (2026-05-18) confirmed pyinfra's SSH connector references only
 # `paramiko.SSHClient` and none of the APIs removed in paramiko 5
 # (DSAKey, GSSAPI, SHA-1 KEX names). Drop this override when pyinfra
 # releases a version that lifts the cap natively.
-override-dependencies = ["paramiko>=5"]
+override-dependencies = ["paramiko>=5.1"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/infrafoundry"]
@@ -128,8 +129,18 @@ version-file = "src/infrafoundry/_version.py"
 [tool.ruff]
 cache-dir = "tmp/.ruff_cache"
 line-length = 100
-target-version = "py313"
+target-version = "py315"
 extend-exclude = ["**/_version.py"]
+
+# These run under the machine's own `python3`, not this project's venv, so they
+# keep syntax an older interpreter can parse. Without this, the 3.15 target
+# rewrites `except (A, B):` to `except A, B:`, a syntax error before 3.14.
+# tests/test_system_python_syntax.py checks the files.
+[tool.ruff.per-file-target-version]
+"blueprints/**/*.py" = "py313"
+"bootstrap.py" = "py313"
+"tools/hooks/**/*.py" = "py313"
+"tools/pyproject_template/**/*.py" = "py313"
 
 [tool.ruff.lint]
 # Enable preview mode but require rules to be listed by exact code so we can
@@ -185,7 +196,7 @@ line-ending = "lf"
 
 [tool.mypy]
 cache_dir = "tmp/.mypy_cache"
-python_version = "3.13"
+python_version = "3.15"
 # Strict type checking
 disallow_untyped_defs = true
 warn_return_any = true
@@ -637,7 +648,7 @@ exclude = [
 extraPaths = ["tests"]
 venvPath = "."
 venv = ".venv"
-pythonVersion = "3.13"
+pythonVersion = "3.15"
 typeCheckingMode = "basic"
 useLibraryCodeForTypes = true
 reportMissingImports = true

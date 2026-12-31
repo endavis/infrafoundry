@@ -362,7 +362,7 @@ class SecretsRotator:
         for pattern in patterns:
             try:
                 matches = [m.resolve() for m in self.secrets_dir.glob(pattern)]
-            except (NotImplementedError, ValueError):
+            except NotImplementedError, ValueError:
                 raise SecretError(
                     f"--files '{pattern}' must be relative to the environment directory"
                 ) from None

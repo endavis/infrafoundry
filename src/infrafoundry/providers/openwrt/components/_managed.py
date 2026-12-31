@@ -56,7 +56,7 @@ def managed_index(
         for row in rows:
             try:
                 parsed = desired_from_resources([row])
-            except (ValueError, TypeError, KeyError):
+            except ValueError, TypeError, KeyError:
                 logger.warning(
                     "openwrt %s: managed row %r could not be parsed; it will not be released",
                     type_name,

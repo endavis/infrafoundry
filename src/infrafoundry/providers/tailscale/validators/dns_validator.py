@@ -39,7 +39,7 @@ class DnsValidator(SpecializedValidator[TailscaleConfigContext]):
         for server in servers:
             try:
                 address = ipaddress.ip_address(server)
-            except (ValueError, TypeError):
+            except ValueError, TypeError:
                 fail(self.report, check, f"'{name}': nameserver {server!r} is not an IP address")
                 continue
             if unique and str(address) in seen:

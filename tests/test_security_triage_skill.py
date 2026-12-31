@@ -230,7 +230,7 @@ def _nosec_comments(source: str) -> list[tuple[int, str]]:
             match = _NOSEC_TOKEN.search(token.string)
             if match:
                 found.append((token.start[0], match.group(1)))
-    except (tokenize.TokenError, IndentationError, SyntaxError):
+    except tokenize.TokenError, IndentationError, SyntaxError:
         return found
     return found
 

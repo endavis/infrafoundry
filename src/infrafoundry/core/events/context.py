@@ -41,7 +41,7 @@ class EventContext:
     deployment_id: int | None = None
     plan_output: dict[str, Any] | None = None
     target_resources: list[str] | None = None
-    previous_results: list["EventResult"] = field(default_factory=list)
+    previous_results: list[EventResult] = field(default_factory=list)
     package_variables: dict[str, Any] = field(default_factory=dict)
     package_filter: str | None = None
     provider_filter: list[str] | None = None

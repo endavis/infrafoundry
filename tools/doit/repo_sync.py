@@ -387,7 +387,7 @@ def _send(
     *,
     dry_run: bool,
     console: Console,
-) -> "subprocess.CompletedProcess[str] | None":
+) -> subprocess.CompletedProcess[str] | None:
     """Send one write request. The only function in this module that writes.
 
     In a dry run it prints ``would send: <METHOD> <endpoint> <json>`` and returns
@@ -408,16 +408,16 @@ def _send(
     return _run_gh_with_retry(cmd, **kwargs)
 
 
-def _failed(result: "subprocess.CompletedProcess[str] | None") -> bool:
+def _failed(result: subprocess.CompletedProcess[str] | None) -> bool:
     return result is not None and result.returncode != 0
 
 
-def _stderr(result: "subprocess.CompletedProcess[str] | None") -> str:
+def _stderr(result: subprocess.CompletedProcess[str] | None) -> str:
     return ((result.stderr if result is not None else "") or "").strip()
 
 
 def _report_failure(
-    what: str, result: "subprocess.CompletedProcess[str] | None", console: Console
+    what: str, result: subprocess.CompletedProcess[str] | None, console: Console
 ) -> None:
     console.print(verbatim(f"{what} failed: {_stderr(result)}", "red"))
 
@@ -448,7 +448,7 @@ def _sync_repository(settings: RepoSettings, *, dry_run: bool, console: Console)
 
 
 def _warn_unavailable(
-    what: str, result: "subprocess.CompletedProcess[str] | None", console: Console
+    what: str, result: subprocess.CompletedProcess[str] | None, console: Console
 ) -> bool:
     """Warn when *result* is a 403, 404 or 422; return True when it was one of them."""
     stderr = _stderr(result)
@@ -524,7 +524,7 @@ def _sync_code_scanning(settings: RepoSettings, *, dry_run: bool, console: Conso
         return False
     try:
         state = (json.loads(live.stdout or "null") or {}).get("state")
-    except (json.JSONDecodeError, AttributeError):
+    except json.JSONDecodeError, AttributeError:
         _report_failure(f"GET {endpoint}", live, console)
         return False
     if state != "configured":

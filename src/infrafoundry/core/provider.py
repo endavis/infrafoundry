@@ -146,7 +146,7 @@ class ProviderBase(ABC):
         """
         return
 
-    def ansible_collection_requirements(self) -> "tuple[CollectionRequirement, ...]":
+    def ansible_collection_requirements(self) -> tuple[CollectionRequirement, ...]:
         """Return the Ansible collections this provider's runner needs.
 
         ``foundry deps check`` and the pre-run requirement check include them for
@@ -224,7 +224,7 @@ class ProviderBase(ABC):
 
     def restart_dhcp_guests(
         self, macs: Collection[str], env_config: EnvironmentConfig | None
-    ) -> "DhcpGuestRestart":
+    ) -> DhcpGuestRestart:
         """Reboot the running guests whose NIC MAC is in ``macs`` (#2000, ADR-0058).
 
         Optional hook for a provider that runs guests. Called once after an apply

@@ -101,8 +101,8 @@ class HasResourceGrouper(Protocol):
     """
 
     def group_resources_by_type(
-        self, resources: list["ResourceConfig"]
-    ) -> dict[str, list["ResourceConfig"]]:
+        self, resources: list[ResourceConfig]
+    ) -> dict[str, list[ResourceConfig]]:
         """Group resources by their type field.
 
         Args:
@@ -128,7 +128,7 @@ class Plannable(Protocol):
         ...     return runner.plan(provider)
     """
 
-    def plan(self, provider: "ProviderBase", **kwargs: Any) -> PlanResult:
+    def plan(self, provider: ProviderBase, **kwargs: Any) -> PlanResult:
         """Generate an execution plan.
 
         Args:
@@ -153,7 +153,7 @@ class Applyable(Protocol):
     """
 
     def apply(
-        self, provider: "ProviderBase", auto_approve: bool = True, **kwargs: Any
+        self, provider: ProviderBase, auto_approve: bool = True, **kwargs: Any
     ) -> ApplyResult:
         """Apply infrastructure changes.
 
@@ -181,7 +181,7 @@ class Destroyable(Protocol):
     """
 
     def destroy(
-        self, provider: "ProviderBase", auto_approve: bool = True, **kwargs: Any
+        self, provider: ProviderBase, auto_approve: bool = True, **kwargs: Any
     ) -> DestroyResult:
         """Destroy infrastructure resources.
 
@@ -205,7 +205,7 @@ class VerifiesDestroy(Protocol):
     """
 
     def verify_destroyed(
-        self, provider: "ProviderBase", expected_destroyed_names: list[str]
+        self, provider: ProviderBase, expected_destroyed_names: list[str]
     ) -> list[str]:
         """Return the names of expected-destroyed resources still present in state.
 
@@ -229,7 +229,7 @@ class DispatchesManagedSet(Protocol):
     """
 
     def needs_managed_dispatch(
-        self, provider: "ProviderBase", managed_resources: "ManagedResources"
+        self, provider: ProviderBase, managed_resources: ManagedResources
     ) -> bool:
         """Return True if the runner must run for ``provider`` with no YAML resources.
 
@@ -251,7 +251,7 @@ class ChecksFilteredDestroy(Protocol):
     """
 
     def check_filtered_destroy(
-        self, provider: "ProviderBase", resources: "list[ResourceConfig]"
+        self, provider: ProviderBase, resources: list[ResourceConfig]
     ) -> None:
         """Raise if destroying ``resources`` with a filter would cascade.
 
@@ -273,7 +273,7 @@ class ForgetsKeptOnDestroy(Protocol):
     """
 
     def forget_kept_on_destroy(
-        self, provider: "ProviderBase", resources: "list[ResourceConfig]"
+        self, provider: ProviderBase, resources: list[ResourceConfig]
     ) -> list[str]:
         """Remove the resources the provider keeps on destroy from state.
 
@@ -307,7 +307,7 @@ class SpecializedValidator(Protocol[ContextT_contra]):
     mark ``validate`` with ``@override`` so mypy rejects a drifting signature.
     """
 
-    report: "ValidationReport"
+    report: ValidationReport
 
     def validate(self, context: ContextT_contra, /) -> None:
         """Validate ``context`` and add results to ``report``."""
@@ -328,10 +328,10 @@ class ValidatesReferencesInContext(Protocol):
 
     def validate_references_in_context(
         self,
-        resources: list["ResourceConfig"],
-        reference_resources: list["ResourceConfig"],
-        env_config: "EnvironmentConfig",
-        report: "ValidationReport",
+        resources: list[ResourceConfig],
+        reference_resources: list[ResourceConfig],
+        env_config: EnvironmentConfig,
+        report: ValidationReport,
     ) -> None:
         """Validate *resources*, resolving references against *reference_resources*.
 
@@ -355,9 +355,9 @@ class ValidatesConnectivityForResources(Protocol):
 
     def validate_connectivity_for_resources(
         self,
-        resources: list["ResourceConfig"],
-        env_config: "EnvironmentConfig",
-        report: "ValidationReport",
+        resources: list[ResourceConfig],
+        env_config: EnvironmentConfig,
+        report: ValidationReport,
     ) -> None:
         """Validate connectivity, scoped to *resources*.
 
@@ -380,10 +380,10 @@ class ValidatesOffline(Protocol):
 
     def validate_offline(
         self,
-        resources: list["ResourceConfig"],
-        reference_resources: list["ResourceConfig"],
-        env_config: "EnvironmentConfig",
-        report: "ValidationReport",
+        resources: list[ResourceConfig],
+        reference_resources: list[ResourceConfig],
+        env_config: EnvironmentConfig,
+        report: ValidationReport,
     ) -> None:
         """Validate *resources* offline, resolving names against *reference_resources*.
 
@@ -407,7 +407,7 @@ class InstallsCertificate(Protocol):
 
     def install_certificate(
         self,
-        target: "CertificateTarget",
+        target: CertificateTarget,
         cert_pem: str,
         chain_pem: str,
         key_pem: str,
@@ -435,7 +435,7 @@ class ChecksServedCertificate(Protocol):
     another one (for example after a firmware upgrade replaced the files).
     """
 
-    def serves_certificate(self, target: "CertificateTarget", expected_sha256: str) -> bool:
+    def serves_certificate(self, target: CertificateTarget, expected_sha256: str) -> bool:
         """Return whether the device serves the certificate with this SHA-256.
 
         Args:
@@ -483,7 +483,7 @@ class StateAware(Protocol):
         ...     return runner.get_resource_ids(provider)
     """
 
-    def get_resource_ids(self, provider: "ProviderBase") -> dict[str, str]:
+    def get_resource_ids(self, provider: ProviderBase) -> dict[str, str]:
         """Get mapping of resource names to their IDs from state.
 
         Args:

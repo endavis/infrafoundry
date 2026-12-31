@@ -151,7 +151,7 @@ def count_live_xdist_runs(platform: str = sys.platform) -> int:
             argvs = _macos_argvs(os.getuid(), os.getpid())
         else:
             return 0
-    except (OSError, ValueError, subprocess.SubprocessError):
+    except OSError, ValueError, subprocess.SubprocessError:
         return 0
     return sum(1 for argv in argvs if _is_xdist_main(argv))
 

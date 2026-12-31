@@ -210,7 +210,7 @@ def test_fetch_served_der_reads_a_self_signed_loopback_server(tmp_path: Path) ->
         try:
             with context.wrap_socket(conn, server_side=True) as tls:
                 tls.recv(1)
-        except (ssl.SSLError, OSError):
+        except ssl.SSLError, OSError:
             pass
 
     thread = threading.Thread(target=serve, daemon=True)

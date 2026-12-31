@@ -380,7 +380,7 @@ class KubeconfigValidator(SpecializedValidator[KubeconfigContext]):
         if data:
             try:
                 return self._write_secret_file(name, base64.b64decode(str(data), validate=True))
-            except (binascii.Error, ValueError, OSError):
+            except binascii.Error, ValueError, OSError:
                 return None
         path = user_info.get(path_key)
         if path and Path(str(path)).expanduser().is_file():
@@ -444,7 +444,7 @@ class KubeconfigValidator(SpecializedValidator[KubeconfigContext]):
                 return self._write_secret_file(
                     "ca.crt", base64.b64decode(str(ca_data), validate=True)
                 )
-            except (binascii.Error, ValueError, OSError):
+            except binascii.Error, ValueError, OSError:
                 return None
         return None
 

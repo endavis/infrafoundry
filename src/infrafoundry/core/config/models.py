@@ -82,7 +82,7 @@ class CollectorsConfig(BaseModel):
     devices: list[CollectorDeviceConfig] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def _unique_names(self) -> "CollectorsConfig":
+    def _unique_names(self) -> CollectorsConfig:
         names = [d.name for d in self.devices]
         dupes = sorted({n for n in names if names.count(n) > 1})
         if dupes:
@@ -275,7 +275,7 @@ class HealthNotifierConfig(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def _token_only_for_ntfy(self) -> "HealthNotifierConfig":
+    def _token_only_for_ntfy(self) -> HealthNotifierConfig:
         if self.token is not None and self.type != "ntfy":
             raise ValueError("token is only valid for an ntfy notifier")
         return self
@@ -310,7 +310,7 @@ class HealthMuteConfig(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def _needs_a_limit(self) -> "HealthMuteConfig":
+    def _needs_a_limit(self) -> HealthMuteConfig:
         if self.until is None and self.daily is None:
             raise ValueError("a mute rule needs until or daily; there is no permanent silence")
         return self
@@ -324,7 +324,7 @@ class HealthConfig(BaseModel):
     mute: list[HealthMuteConfig] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def _unique_notifier_names(self) -> "HealthConfig":
+    def _unique_notifier_names(self) -> HealthConfig:
         names = [n.name for n in self.notify]
         dupes = sorted({n for n in names if names.count(n) > 1})
         if dupes:
@@ -386,7 +386,7 @@ class EnvironmentConfig(BaseModel):
     secrets: dict[str, Any] | None = None
 
     @model_validator(mode="after")
-    def _secret_store_needs_backend(self) -> "EnvironmentConfig":
+    def _secret_store_needs_backend(self) -> EnvironmentConfig:
         store = self.secret_store
         if store is None or store.backend != "bitwarden":
             return self

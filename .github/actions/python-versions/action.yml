@@ -7,10 +7,10 @@ name: Python Versions
 description: Read oldest and newest supported Python versions from .github/python-versions.json
 outputs:
   oldest:
-    description: Oldest supported Python version (e.g., "3.13")
+    description: Oldest supported Python version (e.g., "3.15")
     value: ${{ steps.read.outputs.oldest }}
   newest:
-    description: Newest supported Python version (e.g., "3.14")
+    description: Newest supported Python version (e.g., "3.15")
     value: ${{ steps.read.outputs.newest }}
 runs:
   using: composite

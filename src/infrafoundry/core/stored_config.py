@@ -204,7 +204,7 @@ def _decoded_texts(leaf: str, squashed: str) -> list[str]:
         padded += "=" * (-len(padded) % 4)
         try:
             raw = base64.b64decode(padded)
-        except (binascii.Error, ValueError):
+        except binascii.Error, ValueError:
             continue
         texts.append(_squash(raw.decode("utf-8", errors="ignore")))
     return texts

@@ -64,7 +64,7 @@ def query_nameserver(
             response = query_txt(
                 address, name, secrets.randbelow(1 << 16), timeout, udp=udp, tcp=tcp
             )
-        except (OSError, ValueError):
+        except OSError, ValueError:
             continue
         if not response.authoritative:
             continue
@@ -163,7 +163,7 @@ def wait_for_txt(
             try:
                 if not want <= resolve(name):
                     missing += 1
-            except (OSError, ValueError, KeyError):
+            except OSError, ValueError, KeyError:
                 missing += 1
         if missing == 0:
             return

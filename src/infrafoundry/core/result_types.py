@@ -315,7 +315,7 @@ def drift_info_from_counts_plan(plan_result: Mapping[str, Any]) -> DriftInfo:
         if not isinstance(counts, dict):
             raise ValueError("plan output is not a JSON object")
         add, change, destroy = (int(counts.get(k, 0)) for k in ("create", "update", "delete"))
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         return failed_drift_info("Unable to parse plan output", output)
     return DriftInfo(
         has_changes=bool(add or change or destroy),

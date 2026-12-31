@@ -2427,7 +2427,7 @@ def _pid_gone(pid: int) -> bool:
     """Return True if ``pid`` no longer exists or is only a zombie."""
     try:
         stat_text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
-    except (FileNotFoundError, ProcessLookupError):
+    except FileNotFoundError, ProcessLookupError:
         return True
     # State is the field after the ``)`` that closes the command name.
     return stat_text.rsplit(")", 1)[1].split()[0] == "Z"

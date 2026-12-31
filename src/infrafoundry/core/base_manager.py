@@ -143,7 +143,7 @@ class BaseManager(ABC):
         """
         pass
 
-    def __enter__(self) -> "BaseManager":
+    def __enter__(self) -> BaseManager:
         """Context manager entry.
 
         Returns:

@@ -1209,7 +1209,7 @@ class TestTaskEnvCreate:
     """Tests for the ``repo_env_create`` doit task."""
 
     @staticmethod
-    def _action() -> "Callable[..., None]":
+    def _action() -> Callable[..., None]:
         action = task_repo_env_create()["actions"][0]
         return action  # type: ignore[no-any-return]
 
@@ -1290,7 +1290,7 @@ class TestTaskEnvList:
     """Tests for the ``repo_env_list`` doit task."""
 
     @staticmethod
-    def _action() -> "Callable[..., None]":
+    def _action() -> Callable[..., None]:
         action = task_repo_env_list()["actions"][0]
         return action  # type: ignore[no-any-return]
 
@@ -1350,7 +1350,7 @@ class TestTaskPublishSetup:
     """Tests for the ``repo_publish_setup`` doit task."""
 
     @staticmethod
-    def _action() -> "Callable[..., None]":
+    def _action() -> Callable[..., None]:
         action = task_repo_publish_setup()["actions"][0]
         return action  # type: ignore[no-any-return]
 
@@ -2741,7 +2741,7 @@ class TestDelegationContext:
     """
 
     @staticmethod
-    def _action() -> "Callable[..., None]":
+    def _action() -> Callable[..., None]:
         action = task_agent_context()["actions"][0]
         return action  # type: ignore[no-any-return]
 

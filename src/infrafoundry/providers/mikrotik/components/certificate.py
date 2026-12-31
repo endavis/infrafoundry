@@ -138,7 +138,7 @@ class RouterOSCertificateInstaller:
         imported: list[str] = []
         try:
             imported = self._name_rows(base, sha, chain_pem, existing)
-        except (CertificateInstallError, InfraFoundryError):
+        except CertificateInstallError, InfraFoundryError:
             self._delete_rows(self._new_ids(existing))
             self._remove_files(files, strict=False)
             raise
@@ -180,7 +180,7 @@ class RouterOSCertificateInstaller:
             for name, _ in uploads:
                 # Unencrypted PEM: the passphrase argument is optional and omitted.
                 self._client.post("certificate/import", {"file-name": name})
-        except (CertificateInstallError, InfraFoundryError):
+        except CertificateInstallError, InfraFoundryError:
             self._remove_files(names, strict=False)
             raise
         return names

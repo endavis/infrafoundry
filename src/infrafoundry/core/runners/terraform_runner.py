@@ -517,7 +517,7 @@ class TerraformRunner(BaseRunner):
             )
             data = json.loads(result.stdout)
             return cast(str | None, data.get("terraform_version"))
-        except (subprocess.CalledProcessError, json.JSONDecodeError, KeyError):
+        except subprocess.CalledProcessError, json.JSONDecodeError, KeyError:
             return None
 
     @override
@@ -1276,7 +1276,7 @@ class TerraformRunner(BaseRunner):
             changes = terraform_guest_addresses.guest_address_changes(
                 declared, terraform_guest_addresses.state_vm_ip_tags(json.loads(result.stdout))
             )
-        except (OSError, subprocess.CalledProcessError, json.JSONDecodeError, AttributeError):
+        except OSError, subprocess.CalledProcessError, json.JSONDecodeError, AttributeError:
             logger.debug("Could not compare guest addresses in %s", tf_dir)
             return
         if changes:
@@ -1299,7 +1299,7 @@ class TerraformRunner(BaseRunner):
                 env=env_vars,
             )
             return terraform_orphans.state_vm_ids(json.loads(result.stdout))
-        except (subprocess.CalledProcessError, json.JSONDecodeError, AttributeError):
+        except subprocess.CalledProcessError, json.JSONDecodeError, AttributeError:
             logger.warning("Could not read VM ids from terraform state in %s", tf_dir)
             return {}
 
@@ -1872,7 +1872,7 @@ class TerraformRunner(BaseRunner):
         try:
             material = self._plan_material(json.loads(shown.stdout))
             result["fingerprint"] = plan_fingerprint(key, material)
-        except (ValueError, TypeError, AttributeError):
+        except ValueError, TypeError, AttributeError:
             result.update({"success": False, "error": fail})
             return
         # A plan made with placeholders for unreadable outputs is never applied as it is.

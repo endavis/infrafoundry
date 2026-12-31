@@ -176,7 +176,7 @@ class SecretManager(PathBasedManager):
         data = self.decrypt_file(DEFAULT_SECRETS_FILENAME)
         return self.flatten_dict(data)
 
-    def populate_environment_config(self, env_config: "EnvironmentConfig") -> None:
+    def populate_environment_config(self, env_config: EnvironmentConfig) -> None:
         """Decrypt the env's secrets file and attach it to the env config.
 
         Reads ``envs/{env}/secrets.yaml`` (if present), decrypts it via the

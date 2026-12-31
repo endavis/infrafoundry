@@ -606,7 +606,7 @@ def _row_pem(row: dict[str, Any], key: str) -> str:
         return ""
     try:
         return base64.b64decode(encoded, validate=False).decode("utf-8")
-    except (binascii.Error, UnicodeDecodeError):
+    except binascii.Error, UnicodeDecodeError:
         return ""
 
 

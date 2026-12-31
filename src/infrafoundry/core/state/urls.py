@@ -21,5 +21,5 @@ def display_url(connection: str | URL) -> str:
     try:
         url = connection if isinstance(connection, URL) else make_url(connection)
         return url.render_as_string(hide_password=True)
-    except (ArgumentError, ValueError, TypeError):
+    except ArgumentError, ValueError, TypeError:
         return UNPARSABLE_PLACEHOLDER

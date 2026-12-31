@@ -3,7 +3,7 @@
 from pyinfra.operations import apt, server
 
 
-def setup_webserver():
+def setup_webserver() -> None:
     """Install and configure Nginx using PyInfra."""
 
     apt.packages(
@@ -26,7 +26,7 @@ def setup_webserver():
     #     ...
 
 
-def setup_monitoring():
+def setup_monitoring() -> None:
     """Install monitoring agent."""
     apt.packages(
         name="Install htop",

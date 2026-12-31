@@ -309,7 +309,7 @@ class AcmeClientValidator(SpecializedValidator[OPNsenseValidationContext]):
                 if context.index is not None
                 else None
             )
-        except (ValueError, InvalidConfigurationError):
+        except ValueError, InvalidConfigurationError:
             found = None
         if found is None or found.type != expected:
             self._fail(

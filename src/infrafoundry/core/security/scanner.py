@@ -151,7 +151,7 @@ class SecurityScanner(BaseManager):
                 timeout=30,
             )
             return result.stdout.strip() if result.returncode == 0 else None
-        except (FileNotFoundError, subprocess.TimeoutExpired):
+        except FileNotFoundError, subprocess.TimeoutExpired:
             return None
 
     def scan(self, directory: Path, timeout: int = 300) -> ScanResult:
