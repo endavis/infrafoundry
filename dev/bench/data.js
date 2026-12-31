@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798719789127,
+  "lastUpdate": 1798739751654,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -15774,6 +15774,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00001971748852475237",
             "extra": "mean: 110.32474061563067 usec\nrounds: 10363"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "22dab5ea032ba7100eafbe7a3ec7eb100fec5115",
+          "message": "chore: synchronize with pyproject-template 7accfe9 (merges PR #2162, addresses #2160)\n\n* chore: synchronize with pyproject-template 7accfe9\n\nSyncs the following template improvements:\n- endavis/pyproject-template#1512,\n  endavis/pyproject-template#1561,\n  endavis/pyproject-template#1562,\n  endavis/pyproject-template#1563\n  (raised dependency floors)\n- endavis/pyproject-template#1535 (security, hook and coverage guidance)\n- endavis/pyproject-template#1536,\n  endavis/pyproject-template#1542,\n  endavis/pyproject-template#1546,\n  endavis/pyproject-template#1558\n  (command hook argument parsing)\n- endavis/pyproject-template#1537 (griffe declared in the dev extra)\n- endavis/pyproject-template#1538 (sync-exclude patterns in the check)\n- endavis/pyproject-template#1540 (skipped coverage job in ci-complete)\n- endavis/pyproject-template#1541 (one CI lane per pull request number)\n- endavis/pyproject-template#1543 (annotations without ANN401 noqa)\n- endavis/pyproject-template#1544 (only v tags are version tags)\n- endavis/pyproject-template#1545 (time limit on every workflow job)\n- endavis/pyproject-template#1548 (no mutant checked fails the run)\n- endavis/pyproject-template#1549 (source distribution contents)\n- endavis/pyproject-template#1550 (wheel version and data file checks)\n- endavis/pyproject-template#1552 (package-only coverage gate, 90 here)\n- endavis/pyproject-template#1554,\n  endavis/pyproject-template#1573\n  (commands and imports in doc code blocks)\n- endavis/pyproject-template#1555 (memory limit in mutation runs)\n- endavis/pyproject-template#1556,\n  endavis/pyproject-template#1572,\n  endavis/pyproject-template#1575\n  (mutation start check on pull requests)\n- endavis/pyproject-template#1560 (sonnet alias for subagents)\n- endavis/pyproject-template#1567 (merge-pr from a worktree)\n- endavis/pyproject-template#1577 (dependabot auto-merge author check)\n- endavis/pyproject-template#1580 (fork pull request approval policy)\n- endavis/pyproject-template#1581 (handling outside pull requests)\n\nKept local: 8 mutation shards with a 330-minute job limit, Linux-only CI,\nand closing package advisories without publishing them. The differences are\nrecorded in docs/development/pyproject-template-divergences.md.\n\nAddresses #2160\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n* fix: write coverage data where the package gate reads it\n\nThe project set `data_file = \"tmp/.coverage\"` in pyproject.toml, which the\ntemplate does not. tools/package_coverage.py reads COVERAGE_FILE or\n`.coverage`, so the gate found no data in CI. Locally `.envrc` exports\nCOVERAGE_FILE, which hid it. Drop the setting: CI uses `.coverage`, and\n`.envrc` still keeps the local file under tmp/.\n\nAddresses #2160\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n* test: leave the second endpoint guard test out of mutation runs\n\ntest_no_path_literals_outside_the_registry parses the OPNsense package\nsource. Under mutmut that is a much larger generated copy, and the parse\nran out of memory at the 2 GB limit, which stops a mutation run before it\nchecks a mutant. Deselect it there, as its sibling already is. It still\nruns in the normal test suite.\n\nAddresses #2160\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T17:54:58Z",
+          "tree_id": "32aa228d83df4afdc50a6993f120e83cd9b5b434",
+          "url": "https://github.com/endavis/infrafoundry/commit/22dab5ea032ba7100eafbe7a3ec7eb100fec5115"
+        },
+        "date": 1798739750662,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 67.48924682750611,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00035959200186371046",
+            "extra": "mean: 14.817175283580688 msec\nrounds: 67"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 9591.957910945366,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000007171561170042843",
+            "extra": "mean: 104.25400208010731 usec\nrounds: 10096"
           }
         ]
       }
