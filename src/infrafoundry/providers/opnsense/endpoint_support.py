@@ -14,7 +14,9 @@ import logging
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from opnsense_openapi import endpoint_exists, is_version_covered, newest_spec_version
+# Lazy: opnsense_openapi pulls in the heavy client, jsonschema and rfc3987 at import time;
+# the names are only used inside functions, so load them on first use (#2158).
+lazy from opnsense_openapi import endpoint_exists, is_version_covered, newest_spec_version
 
 from infrafoundry.core.exceptions import APIError
 

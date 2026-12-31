@@ -6,8 +6,11 @@ from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import quote, unquote
 
 import httpx
-from opnsense_openapi import APIResponseError
-from opnsense_openapi import OPNsenseClient as OpenAPIOPNsenseClient
+
+# Lazy: opnsense_openapi pulls in the heavy client, jsonschema and rfc3987 at import time;
+# the names are only used inside functions, so load them on first use (#2158).
+lazy from opnsense_openapi import APIResponseError
+lazy from opnsense_openapi import OPNsenseClient as OpenAPIOPNsenseClient
 
 if TYPE_CHECKING:  # pragma: no cover
     # opnsense-openapi lacks stubs; this keeps mypy satisfied without affecting runtime.

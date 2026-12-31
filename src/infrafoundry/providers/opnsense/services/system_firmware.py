@@ -76,7 +76,10 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
-from opnsense_openapi import APIResponseError
+
+# Lazy: opnsense_openapi pulls in the heavy client, jsonschema and rfc3987 at import time;
+# the names are only used inside functions, so load them on first use (#2158).
+lazy from opnsense_openapi import APIResponseError
 
 from infrafoundry.core.exceptions import APIError, AuthenticationError
 from infrafoundry.core.provider import ResourceConfig
