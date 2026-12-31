@@ -337,7 +337,6 @@ ignore-words-list = "applyable,permisssion,indexs"  # permisssion: OPNsense moni
 
 [tool.coverage.run]
 branch = true
-data_file = "tmp/.coverage"
 # `tools/` is the code that runs releases, creates PRs and blocks dangerous
 # commands, so it is gated alongside the package (pyproject-template #709).
 source = ["infrafoundry", "tools"]
