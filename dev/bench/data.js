@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798739751654,
+  "lastUpdate": 1798752799624,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -15812,6 +15812,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000007171561170042843",
             "extra": "mean: 104.25400208010731 usec\nrounds: 10096"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cfc71b9bf8693bb26c8e54d959de2a51cc54d043",
+          "message": "fix: raise the memory limit of the mutation run (merges PR #2168, addresses #2167)\n\nThe selected test suite runs close to the 2 GB limit that tests/conftest.py\nsets under mutmut, so the run stopped before it checked a mutant. Both\nmutation workflows now set 4096 MB, and a test keeps the two values equal\nand above the default.\n\nThat memory is the cause in CI is inferred from matching errors in a local\nrun with little memory left; CI memory use was not measured.\n\nAddresses #2167\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T21:32:28Z",
+          "tree_id": "437406e4050d7b312d6aa75325453c0490ea21cd",
+          "url": "https://github.com/endavis/infrafoundry/commit/cfc71b9bf8693bb26c8e54d959de2a51cc54d043"
+        },
+        "date": 1798752798344,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 57.473833662311534,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0003202004798830676",
+            "extra": "mean: 17.399222155172676 msec\nrounds: 58"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 8150.301940725962,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000006319650200289826",
+            "extra": "mean: 122.69484091173783 usec\nrounds: 8467"
           }
         ]
       }
