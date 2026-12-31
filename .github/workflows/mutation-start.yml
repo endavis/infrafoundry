@@ -41,6 +41,11 @@ jobs:
       # As in ci.yml and mutation.yml: no per-example deadline, so a slow runner
       # cannot fail a property test on timing.
       HYPOTHESIS_PROFILE: ci
+      # The selected suite runs close to the 2 GB default of tests/conftest.py,
+      # so the run stopped before checking a mutant (#2167). CI memory use was
+      # not measured; the cause is inferred from matching errors. Keep the value
+      # equal to the one in mutation.yml.
+      MUTATION_MEMORY_LIMIT_MB: "4096"
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
