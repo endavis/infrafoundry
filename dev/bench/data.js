@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798717808069,
+  "lastUpdate": 1798719789127,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -15736,6 +15736,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.0000033209272980296927",
             "extra": "mean: 89.25352694209757 usec\nrounds: 11933"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6136f7d466957b4f33cfde07a5b82cf201381384",
+          "message": "refactor: import opnsense_openapi lazily (merges PR #2159, addresses #2158)\n\nImporting the CLI loaded opnsense_openapi, and through it jsonschema and\nrfc3987_syntax, even for commands that never contact OPNsense. Use Python\n3.15 lazy imports in the three modules that import it, so the package loads\nwhen one of its names is first used.\n\nA missing or broken opnsense_openapi now raises at first use instead of at\nstartup.\n\nAddresses #2158\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T12:22:18Z",
+          "tree_id": "36031f502e47a32adbba6842da9d540dab61ca1d",
+          "url": "https://github.com/endavis/infrafoundry/commit/6136f7d466957b4f33cfde07a5b82cf201381384"
+        },
+        "date": 1798719787208,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 64.9550757947178,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0009312287213398404",
+            "extra": "mean: 15.395255686566696 msec\nrounds: 67"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 9064.15002129016,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00001971748852475237",
+            "extra": "mean: 110.32474061563067 usec\nrounds: 10363"
           }
         ]
       }
