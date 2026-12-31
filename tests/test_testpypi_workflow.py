@@ -129,3 +129,26 @@ class TestWheelCheckOrdering:
         assert wheel_check_index < dist_upload_index, (
             "package_wheel_check must run before the dist artifact is uploaded"
         )
+
+
+class TestWheelCheckExpectsTheTag:
+    """A tag run compares the wheel's version with the tag; a branch run cannot (#1531)."""
+
+    def _step(self) -> dict[Any, Any]:
+        steps = _steps_for_job("build")
+        return next(s for s in steps if "doit package_wheel_check" in str(s.get("run", "")))
+
+    def test_tag_runs_pass_the_tag_through_env(self) -> None:
+        step = self._step()
+        assert step["env"]["REF_TYPE"] == "${{ github.ref_type }}"
+        assert step["env"]["REF_NAME"] == "${{ github.ref_name }}"
+        assert '--expect-version="$REF_NAME"' in step["run"]
+
+    def test_tag_is_not_interpolated_into_the_script(self) -> None:
+        assert "${{" not in self._step()["run"]
+
+    def test_a_run_without_a_tag_still_checks_the_wheel(self) -> None:
+        run = self._step()["run"]
+        assert '"$REF_TYPE" == "tag"' in run
+        assert "else" in run
+        assert run.count("doit package_wheel_check --dist=dist") == 2

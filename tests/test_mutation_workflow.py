@@ -234,9 +234,11 @@ def test_the_run_page_shows_the_score_and_the_counts(tmp_path: Path) -> None:
 @needs_bash
 def test_no_mutants_gives_no_score(tmp_path: Path) -> None:
     """A run that lists no mutants must neither divide by zero nor report a percentage."""
-    summary = _summary(_run_results_step(tmp_path, []))
+    result = _run_results_step(tmp_path, [])
 
-    assert "%" not in summary
+    assert result.returncode != 0
+    assert "::error::No mutant was checked" in result.stdout
+    assert "%" not in result.stdout.partition("=== Summary ===")[2]
 
 
 def test_the_run_has_time_to_check_every_mutant() -> None:
@@ -510,3 +512,119 @@ def test_report_installs_nothing_and_pins_setup_uv_like_mutate() -> None:
     assert "--diffs tmp/mutmut-diffs.txt" in run["run"]
     assert "--accepted .config/mutation-accepted.toml" in run["run"]
     assert not any("uv sync" in s.get("run", "") for s in steps)
+
+
+# `uv run mutmut results --all true` that lists $STUB_RESULTS, writes
+# $STUB_STDERR to stderr and exits with $STUB_STATUS (#1518).
+_FAILING_RESULTS_STUB = """\
+#!/bin/bash
+cat "$STUB_RESULTS"
+cat "$STUB_STDERR" >&2
+exit "$STUB_STATUS"
+"""
+
+
+def _run_results_with(
+    tmp_path: Path,
+    lines: list[str],
+    *,
+    status: int = 0,
+    stderr: str = "",
+    mutmut_outcome: str | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run the results step with a mutmut that lists *lines*, then exits *status* after *stderr*."""
+    (tmp_path / "listing.txt").write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+    (tmp_path / "stderr.txt").write_text(stderr, encoding="utf-8")
+    env = {
+        "STUB_RESULTS": str(tmp_path / "listing.txt"),
+        "STUB_STDERR": str(tmp_path / "stderr.txt"),
+        "STUB_STATUS": str(status),
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "step-summary.md"),
+    }
+    if mutmut_outcome is not None:
+        env["MUTMUT_OUTCOME"] = mutmut_outcome
+    return _run_script(tmp_path, _step_index("mutmut results"), _FAILING_RESULTS_STUB, env)
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    "counts",
+    [
+        pytest.param({}, id="nothing-listed"),
+        pytest.param({"not checked": 10}, id="all-not-checked"),
+        pytest.param({"no tests": 3, "skipped": 2}, id="no-test-ran"),
+        pytest.param({"suspicious": 2, "segfault": 1, "not checked": 4}, id="no-verdict"),
+    ],
+)
+def test_a_run_that_checked_no_mutant_fails_the_step(
+    tmp_path: Path, counts: dict[str, int]
+) -> None:
+    """The step fails after it wrote the log and the summary, and says why (#1518)."""
+    result = _run_results_with(tmp_path, _results_lines(counts))
+
+    assert result.returncode != 0
+    assert "::error::No mutant was checked" in result.stdout
+    assert "Mutation score:" in result.stdout
+    assert "Mutation score:" in (tmp_path / "step-summary.md").read_text(encoding="utf-8")
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    "counts",
+    [
+        pytest.param({"killed": 10}, id="every-mutant-killed"),
+        pytest.param({"killed": 1, "not checked": 9}, id="cut-short"),
+        pytest.param({"survived": 1, "not checked": 9}, id="one-survived"),
+        pytest.param({"timeout": 1, "not checked": 9}, id="one-timed-out"),
+    ],
+)
+def test_a_run_that_checked_some_mutant_passes_the_step(
+    tmp_path: Path, counts: dict[str, int]
+) -> None:
+    result = _run_results_with(tmp_path, _results_lines(counts))
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "::error::" not in result.stdout
+
+
+@needs_bash
+def test_a_crash_of_mutmut_results_fails_the_step_and_shows_its_error(tmp_path: Path) -> None:
+    """Its exit status and error are kept, not thrown away with `|| true`."""
+    result = _run_results_with(
+        tmp_path, [], status=1, stderr="Traceback: cannot read mutants/mutmut-stats.json\n"
+    )
+
+    assert result.returncode != 0
+    assert "::error::mutmut results failed with exit status 1" in result.stdout
+    assert "cannot read mutants/mutmut-stats.json" in result.stdout
+    assert "No mutant was checked" not in result.stdout
+
+
+@needs_bash
+def test_a_crash_after_a_partial_listing_still_fails_the_step(tmp_path: Path) -> None:
+    result = _run_results_with(tmp_path, _results_lines({"killed": 5}), status=1, stderr="boom\n")
+
+    assert result.returncode != 0
+    assert "mutmut results failed" in result.stdout
+
+
+@needs_bash
+@pytest.mark.parametrize("outcome", ["failure", "cancelled", "skipped"])
+def test_the_step_adds_no_error_when_the_run_step_did_not_succeed(
+    tmp_path: Path, outcome: str
+) -> None:
+    """The run step has failed the job already; this step still prints the log and summary."""
+    result = _run_results_with(tmp_path, [], mutmut_outcome=outcome)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "::error::" not in result.stdout
+    assert "=== Summary ===" in result.stdout
+
+
+def test_the_results_step_is_told_the_outcome_of_the_run_step() -> None:
+    run = _steps()[_mutmut_run_index()]
+    results = _steps()[_step_index("mutmut results")]
+
+    assert run["id"] == "mutmut"
+    assert results["env"]["MUTMUT_OUTCOME"] == "${{ steps.mutmut.outcome }}"
+    assert results["if"] == "always()"

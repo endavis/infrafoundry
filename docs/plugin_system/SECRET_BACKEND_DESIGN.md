@@ -48,6 +48,8 @@ The secret backend plugin type provides a **pluggable secret management system**
 ### Use Cases
 
 **Development:**
+
+<!-- doc-check: hypothetical -->
 ```bash
 export PROXMOX_TOKEN="dev-token-123"
 foundry proxmox vm list
@@ -263,6 +265,7 @@ class SecretBackendWithMetadata(SecretBackend):
 
 **File**: `src/infrafoundry/secrets/plugin_type.py`
 
+<!-- doc-check: hypothetical -->
 ```python
 """Secret backend plugin type implementation."""
 
@@ -434,6 +437,7 @@ InfraFoundry ships with two built-in secret backends (the shipped set has since 
 
 **File**: `src/infrafoundry/secrets/env_backend.py`
 
+<!-- doc-check: hypothetical -->
 ```python
 """Environment variable secret backend."""
 
@@ -554,6 +558,7 @@ Removed in #1883; never selectable from configuration.
 
 **File**: `src/infrafoundry/secrets/file_backend.py`
 
+<!-- doc-check: hypothetical -->
 ```python
 """File-based secret backend."""
 
@@ -891,6 +896,8 @@ logger.info(f"Secret accessed: {key} by {provider}")
 With secret backends, rotation is simple:
 
 **Environment Backend:**
+
+<!-- doc-check: hypothetical -->
 ```bash
 # Update env var
 export PROXMOX_TOKEN="new-token-456"
@@ -900,6 +907,8 @@ foundry proxmox vm list
 ```
 
 **Vault Backend:**
+
+<!-- doc-check: hypothetical -->
 ```bash
 # Rotate in Vault
 vault kv put secret/proxmox/token value="new-token-456"

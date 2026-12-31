@@ -550,6 +550,7 @@ class CloudFormationRunner(BaseRunner):
 
 ### Step 2: Export the Runner
 
+<!-- doc-check: hypothetical -->
 ```python
 # src/infrafoundry/core/runners/__init__.py (add to existing file)
 
@@ -563,6 +564,7 @@ __all__ = [
 
 ### Step 3: Register the Runner
 
+<!-- doc-check: hypothetical -->
 ```python
 # src/infrafoundry/core/provider_registry_service.py (update existing file)
 
@@ -588,6 +590,7 @@ class ProviderRegistryService:
 
 ### Step 4: Unit Tests
 
+<!-- doc-check: hypothetical -->
 ```python
 # tests/unit/test_cloudformation_runner.py
 """Unit tests for CloudFormationRunner."""
@@ -804,6 +807,8 @@ foundry infra destroy --env dev --auto-approve
    ```
 
 3. **Test the runner:**
+
+   <!-- doc-check: hypothetical -->
    ```python
    from infrafoundry.core.runners.cloudformation_runner import CloudFormationRunner
    from unittest.mock import MagicMock

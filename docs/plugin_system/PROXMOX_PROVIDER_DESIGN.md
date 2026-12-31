@@ -140,6 +140,7 @@ packages/infrafoundry-proxmox/
 
 **File**: `src/infrafoundry_proxmox/__init__.py`
 
+<!-- doc-check: hypothetical -->
 ```python
 """Proxmox provider plugin for InfraFoundry."""
 
@@ -205,6 +206,7 @@ proxmox = "infrafoundry_proxmox:register"
 
 **File**: `src/infrafoundry_proxmox/provider.py`
 
+<!-- doc-check: hypothetical -->
 ```python
 """Proxmox provider implementation."""
 
@@ -333,6 +335,7 @@ class ProxmoxProvider(BaseProvider):
 
 **File**: `src/infrafoundry_proxmox/resources/base.py`
 
+<!-- doc-check: hypothetical -->
 ```python
 """Base resource handler."""
 
@@ -385,6 +388,7 @@ class BaseResourceHandler(ABC):
 
 **File**: `src/infrafoundry_proxmox/resources/vm.py`
 
+<!-- doc-check: hypothetical -->
 ```python
 """VM resource handler."""
 
@@ -634,6 +638,7 @@ class VMResource(BaseResourceHandler):
 
 **File**: `src/infrafoundry_proxmox/cli.py`
 
+<!-- doc-check: hypothetical -->
 ```python
 """Proxmox provider CLI commands."""
 
@@ -749,6 +754,7 @@ def register_cli(group: click.Group) -> None:
 
 ### Resulting CLI Structure
 
+<!-- doc-check: hypothetical -->
 ```
 foundry proxmox vm create --vmid 100 --node node1 --name web-server
 foundry proxmox vm status --vmid 100
@@ -980,6 +986,7 @@ class ProxmoxClient:
 
 **File**: `src/infrafoundry_proxmox/exceptions.py`
 
+<!-- doc-check: hypothetical -->
 ```python
 """Proxmox provider exceptions."""
 
@@ -1162,6 +1169,7 @@ def test_vm_list_command():
 
 ### Contract Tests
 
+<!-- doc-check: hypothetical -->
 ```python
 """Verify provider implements required protocol."""
 

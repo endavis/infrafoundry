@@ -58,6 +58,7 @@ tags:
 
 ### Core Plugin Commands
 
+<!-- doc-check: hypothetical -->
 ```bash
 # List all plugin types
 foundry plugins types
@@ -84,6 +85,8 @@ foundry proxmox info
 **Purpose**: Show all registered plugin types
 
 **Output:**
+
+<!-- doc-check: hypothetical -->
 ```
 Plugin Types:
   provider         Infrastructure providers (2 installed)
@@ -133,6 +136,8 @@ Secret Backends (2):
 ```
 
 **With `--type` filter:**
+
+<!-- doc-check: hypothetical -->
 ```bash
 $ foundry plugins list --type provider
 
@@ -147,6 +152,8 @@ Providers (2):
 ```
 
 **With `--verbose` flag:**
+
+<!-- doc-check: hypothetical -->
 ```bash
 $ foundry plugins list --verbose
 
@@ -211,6 +218,8 @@ def list(plugin_type: Optional[str], verbose: bool):
 **Purpose**: Search for plugins on PyPI
 
 **Output:**
+
+<!-- doc-check: hypothetical -->
 ```bash
 $ foundry plugins search proxmox
 
@@ -229,6 +238,8 @@ No results in other plugin types.
 ```
 
 **With `--type` filter:**
+
+<!-- doc-check: hypothetical -->
 ```bash
 $ foundry plugins search vault --type secret_backend
 
@@ -242,6 +253,8 @@ Secret Backends:
 ```
 
 **Not found:**
+
+<!-- doc-check: hypothetical -->
 ```bash
 $ foundry plugins search nonexistent
 
@@ -277,6 +290,8 @@ def search(query: str, plugin_type: Optional[str]):
 **Purpose**: Show detailed information about a specific plugin
 
 **Example:**
+
+<!-- doc-check: hypothetical -->
 ```bash
 $ foundry proxmox info
 
@@ -345,6 +360,7 @@ Error: <What went wrong>
 
 **Scenario**: User tries to use a plugin that isn't installed
 
+<!-- doc-check: hypothetical -->
 ```bash
 $ foundry proxmox vm list
 Error: Command 'proxmox' not found.
@@ -402,6 +418,7 @@ def handle_unknown_command(ctx, cmd_name):
 
 **Scenario**: Secret reference can't be resolved
 
+<!-- doc-check: hypothetical -->
 ```bash
 $ foundry proxmox vm list
 Error: Secret 'proxmox/token' not found in env backend.
@@ -458,6 +475,8 @@ Set this variable:
 **Scenario**: Plugin requires different core version
 
 **At Discovery Time:**
+
+<!-- doc-check: hypothetical -->
 ```bash
 $ foundry plugins list
 
@@ -479,6 +498,8 @@ Installed Plugins:
 ```
 
 **At Runtime:**
+
+<!-- doc-check: hypothetical -->
 ```bash
 $ foundry proxmox vm list
 Error: Provider 'proxmox' is not available.
@@ -524,6 +545,7 @@ def check_version_compatibility(metadata: PluginMetadata) -> VersionCheckResult:
 
 **Scenario**: Plugin installed but fails to load (import error, etc.)
 
+<!-- doc-check: hypothetical -->
 ```bash
 $ foundry plugins list
 
@@ -590,6 +612,7 @@ def discover_plugins(self, plugin_type: PluginType) -> Tuple[List[PluginMetadata
 
 Every command has consistent help output:
 
+<!-- doc-check: hypothetical -->
 ```bash
 $ foundry proxmox vm create --help
 
@@ -622,6 +645,7 @@ See also:
 
 ### Top-Level Help
 
+<!-- doc-check: hypothetical -->
 ```bash
 $ foundry --help
 
@@ -665,6 +689,7 @@ Getting Started:
 
 Each provider should implement an `info` command:
 
+<!-- doc-check: hypothetical -->
 ```bash
 $ foundry proxmox info
 
@@ -761,6 +786,7 @@ Maintain a curated list of verified plugins:
 
 Host this on GitHub and fetch at runtime:
 
+<!-- doc-check: hypothetical -->
 ```bash
 $ foundry plugins browse
 
@@ -829,6 +855,7 @@ Commands:
 
 ### Scenario 1: New User Setup
 
+<!-- doc-check: hypothetical -->
 ```bash
 # User installs InfraFoundry
 $ uv pip install infrafoundry
@@ -848,6 +875,7 @@ $ foundry proxmox vm list
 
 ### Scenario 2: Installing New Plugin
 
+<!-- doc-check: hypothetical -->
 ```bash
 # User hears about Vault secrets
 $ foundry plugins search vault
@@ -865,6 +893,7 @@ $ foundry secrets --help
 
 ### Scenario 3: Troubleshooting
 
+<!-- doc-check: hypothetical -->
 ```bash
 # Command fails
 $ foundry proxmox vm list
@@ -880,6 +909,7 @@ $ foundry proxmox vm list
 
 ### Scenario 4: Version Conflict
 
+<!-- doc-check: hypothetical -->
 ```bash
 # User upgrades plugin
 $ uv pip install --upgrade infrafoundry-proxmox

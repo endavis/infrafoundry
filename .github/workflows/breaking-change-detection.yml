@@ -13,6 +13,7 @@ jobs:
   detect-breaking-changes:
     name: Detect API Breaking Changes
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,19 +42,15 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
 
-      # griffe is installed from uv.lock (a dependency of mkdocstrings[python] in
-      # the dev extra), so its version is fixed and dependabot's uv updates move
-      # it with the lock file (#1459). --no-install-project installs the locked
-      # tools only: the pull request's own code is read by griffe from src/, and
-      # is never built or run in this job.
+      # griffe is installed from uv.lock, where the dev extra declares it
+      # directly (mkdocstrings-python 2.0.3 and later depend on griffelib, which
+      # has no `griffe` command, #1513), so its version is fixed and
+      # dependabot's uv updates move it with the lock file (#1459).
+      # --no-install-project installs the locked tools only: the pull request's
+      # own code is read by griffe from src/, and is never built or run in this
+      # job.
       - name: Install dependencies
         run: uv sync --frozen --extra dev --no-install-project
-
-      # LOCAL STOPGAP, drop on the next template sync that fixes
-      # endavis/pyproject-template#1513: mkdocstrings-python 2.0.3 depends on
-      # griffelib, which ships no `griffe` command, so install the CLI here.
-      - name: Install griffe
-        run: uv pip install griffe
 
       # Fails the job when uv runs another Python than the one requested
       # above (#1261). Assumes the requested version is in X.Y form.

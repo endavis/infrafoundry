@@ -546,6 +546,7 @@ The registry stores plugins of **any type**:
 
 **File**: `src/infrafoundry/core/plugin_system/registry.py`
 
+<!-- doc-check: hypothetical -->
 ```python
 """Generic plugin registry."""
 
