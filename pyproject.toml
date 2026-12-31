@@ -631,9 +631,11 @@ pytest_add_cli_args_test_selection = [
 # which mutmut has no use for: it reads only whether the tests pass.
 # The endpoint-literal guard parses the package source, which inside mutants/
 # holds mutmut's generated variants with mutated path strings, so it fails on
-# every stats run and can kill no mutant (#1722).
+# every stats run and can kill no mutant (#1722). Its other source-parsing test runs out of
+# memory there under the limit in tests/conftest.py (#2160).
 pytest_add_cli_args = [
     "--assert=plain",
+    "--deselect=tests/unit/providers/opnsense/test_endpoint_literal_guard.py::test_no_path_literals_outside_the_registry",
     "--deselect=tests/unit/providers/opnsense/test_endpoint_literal_guard.py::test_requests_take_registry_paths",
 ]
 
