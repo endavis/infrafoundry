@@ -5,16 +5,18 @@ for CARP VIPs only:
 
 * **VHID reuse** (WARNING): the same VHID on more than one interface. CARP advertisements
   for one VHID share a multicast group per broadcast domain, so a reused VHID on different
-  interfaces is a likely copy-paste mistake. The same VHID on one interface (several
-  addresses, IPv4 plus IPv6) is legitimate and not reported.
+  interfaces is a likely copy-paste mistake.
+* **Duplicate VHID on one interface** (ERROR): OPNsense accepts one ``carp`` entry per VHID
+  and interface. Further addresses (a second IPv4, or IPv6 next to IPv4) join that VHID as
+  ``mode: ipalias`` with the same ``vhid``.
 * **Subnet membership** (ERROR): the CARP address must lie inside the network of the
   interface's static address in config, or inside the network of an ``ipalias`` VIP on the
   same interface (CARP on an alias subnet is a known pattern).
 
 ipalias and proxyarp are excluded on purpose: OPNsense accepts IP aliases outside the
 interface subnet (hence the ipalias-only ``gateway`` field), and proxyarp is commonly used
-for routed blocks that are not on the interface. An ERROR blocks plan, so it runs only in
-this narrow case.
+for routed blocks that are not on the interface. An ERROR blocks plan, so the subnet check
+runs only in this narrow case.
 
 The interface address comes from the ``interfaces.assignments`` resource whose name equals
 the VIP's ``interface``. The subnet check is skipped, with no check emitted, when the
@@ -73,7 +75,7 @@ def resolve_vip_interface(vip: ResourceConfig, index: XRefIndex | None) -> str |
 
 
 class VirtualIPTopologyValidator(SpecializedValidator[OPNsenseValidationContext]):
-    """Checks CARP VHID reuse and CARP address membership in the interface subnet."""
+    """Checks CARP VHID use and CARP address membership in the interface subnet."""
 
     def __init__(self, report: ValidationReport) -> None:
         """Initialize the validator.
@@ -85,7 +87,7 @@ class VirtualIPTopologyValidator(SpecializedValidator[OPNsenseValidationContext]
 
     @override
     def validate(self, context: OPNsenseValidationContext) -> None:
-        """Run both checks over the CARP VIPs in ``context.virtual_ips``.
+        """Run the checks over the CARP VIPs in ``context.virtual_ips``.
 
         Args:
             context: Context whose ``virtual_ips`` hold the VIPs and whose ``index`` holds
@@ -99,6 +101,7 @@ class VirtualIPTopologyValidator(SpecializedValidator[OPNsenseValidationContext]
         if not carp:
             return
         self._check_vhid_reuse(carp, context.index)
+        self._check_vhid_duplicate(carp, context.index)
         for vip in carp:
             self._check_subnet_membership(vip, context.index)
 
@@ -199,6 +202,31 @@ class VirtualIPTopologyValidator(SpecializedValidator[OPNsenseValidationContext]
                 message=(
                     f"CARP vhid {vhid} is used on more than one interface: {listing}. "
                     "Use a distinct vhid per interface unless the reuse is intended."
+                ),
+            )
+
+    def _check_vhid_duplicate(self, carp: list[ResourceConfig], index: XRefIndex | None) -> None:
+        """Fail once per interface and VHID that has more than one CARP entry."""
+        groups: dict[tuple[str, int], list[str]] = {}
+        for vip in carp:
+            vhid = self._parse_vhid(vip.config.get("vhid"))
+            interface = self._resolve_interface(vip, index)
+            address = self._parse_address(vip.config.get("address"))
+            if vhid is None or interface is None or address is None:
+                continue
+            groups.setdefault((interface, vhid), []).append(vip.name)
+        for (interface, vhid), names in sorted(groups.items()):
+            if len(names) < 2:
+                continue
+            listing = ", ".join(f"'{name}'" for name in names)
+            self.report.add_check(
+                check_name=f"virtual_ip_vhid_{vhid}_{interface}_duplicate",
+                passed=False,
+                level=ValidationLevel.ERROR,
+                message=(
+                    f"CARP vhid {vhid} is declared by more than one carp virtual_ip on "
+                    f"interface '{interface}': {listing}. Only one may be 'mode: carp'; the "
+                    f"further addresses join it with 'mode: ipalias' and the same vhid."
                 ),
             )
 
