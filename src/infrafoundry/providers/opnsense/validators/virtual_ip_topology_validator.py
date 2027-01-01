@@ -29,6 +29,7 @@ VIPs whose fields are malformed are skipped silently; ``VirtualIPValidator`` rep
 from __future__ import annotations
 
 import ipaddress
+from collections.abc import Iterable
 from typing import Any, override
 
 from infrafoundry.core.protocols import SpecializedValidator
@@ -72,6 +73,32 @@ def resolve_vip_interface(vip: ResourceConfig, index: XRefIndex | None) -> str |
         current_plugin=current_plugin,
     )
     return resolved.name if resolved is not None else interface
+
+
+def declared_carp_vips(
+    vips: Iterable[ResourceConfig], index: XRefIndex | None
+) -> set[tuple[str, int]]:
+    """Return ``(interface, vhid)`` of every well-formed CARP virtual IP declared.
+
+    Args:
+        vips: Virtual-IP resources, any mode.
+        index: Cross-reference index used to resolve a dotted interface.
+
+    Returns:
+        The keys. Other modes and malformed entries are left out.
+    """
+    keys: set[tuple[str, int]] = set()
+    for vip in vips:
+        if not isinstance(vip.config, dict) or vip.config.get("mode") != "carp":
+            continue
+        vhid = VirtualIPTopologyValidator._parse_vhid(vip.config.get("vhid"))
+        try:
+            interface = resolve_vip_interface(vip, index)
+        except ValueError:
+            continue
+        if vhid is not None and interface is not None:
+            keys.add((interface, vhid))
+    return keys
 
 
 class VirtualIPTopologyValidator(SpecializedValidator[OPNsenseValidationContext]):

@@ -29,6 +29,7 @@ from infrafoundry.core.protocols import (
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.runners.opnsense_direct_runner import OPNsenseDirectRunner
 from infrafoundry.core.types import ResourceOutcome
+from infrafoundry.providers.opnsense.components.openvpn_instances import OpenVpnInstanceManager
 from infrafoundry.providers.opnsense.services.vlan import Diff, VlanConfig
 
 # ---------------------------------------------------------------------------
@@ -2773,6 +2774,7 @@ class TestAddressCutoverOrder:
         assignments: dict[str, Any] | None = None,
         extra_resources: list[ResourceConfig] | None = None,
         vips_after: bool = True,
+        with_openvpn: bool = False,
     ) -> Any:
         ifa_cls, _ = _cutover_manager(log, "ifa", cutover=True, **(assignments or {}))
         vip_cls, _ = _cutover_manager(log, "vip", after=vips_after, hook_key="vip_hook")
@@ -2780,6 +2782,12 @@ class TestAddressCutoverOrder:
             "interfaces.assignments": ifa_cls,
             "interfaces.virtual_ips": vip_cls,
         }
+        if with_openvpn:
+            ovpn_cls, _ = _cutover_manager(
+                log, "ovpn", after=OpenVpnInstanceManager.AFTER_ADDRESS_CUTOVER
+            )
+            provider.get_direct_api_resource_types.return_value["openvpn.instances"] = ovpn_cls
+            extra_resources = [*(extra_resources or []), _yaml("openvpn.instances", "vpn")]
         provider.get_finalization_hooks.return_value = {
             "vip_hook": lambda _env: log.append("finalization")
         }
@@ -2812,6 +2820,15 @@ class TestAddressCutoverOrder:
             "finalization",
             "post",
         ]
+
+    def test_openvpn_instances_follow_vips_after_the_cutover(
+        self, provider_with_env: MagicMock
+    ) -> None:
+        log: list[str] = []
+        result = self._run(provider_with_env, log, with_openvpn=True)
+        assert result["success"] is True
+        assert log.index("ifa.apply_cutover") < log.index("vip.apply(fwd)")
+        assert log.index("vip.apply(fwd)") < log.index("ovpn.apply(fwd)")
 
     def test_without_pending_cutover_vips_keep_table_position(
         self, provider_with_env: MagicMock

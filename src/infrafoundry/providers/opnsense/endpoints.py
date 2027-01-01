@@ -699,6 +699,7 @@ RESOURCE_TYPE_ENDPOINTS: dict[str, tuple[Endpoint, ...]] = {
         TRUST_CA.search,
         TRUST_CERT.search,
         OPENVPN_STATIC_KEY.search,
+        VIP.search,
     ),
     "hostdiscovery": (
         HOSTDISCOVERY_SETTINGS_GET,

@@ -246,7 +246,7 @@ With the option, `apply` runs in this order:
 2. The controller is installed over SSH, still at the old address, and `setAddress` is sent with a detached reconfigure so the reply goes out before the address moves. A lost reply is expected and logged.
 3. The override is released, so every later call uses `api_url`.
 4. The run polls the configured address for up to 180 seconds until the interface shows the new address.
-5. Virtual IPs, the finalization hooks and the HA sync run last, at the new address.
+5. Virtual IPs, then OpenVPN instances, then the finalization hooks and the HA sync run last, at the new address.
 
 If the new address does not answer in time, the run fails and says so, naming both addresses. Check from the console (option 2, "Set interface IP address") or the GUI at the old address; once the firewall answers at the new address, rerun without `--connect-address`, or with it set to the old address if the firewall never moved.
 
@@ -593,6 +593,38 @@ A `synchronize_to_ip` on a firewall without `ha_backup` is a warning when the en
 
 **CARP pair check.** With `ha_backup: fw-b` on `fw-a`, `infra doctor` also reads the CARP state on `fw-b` through its own credentials and compares every VIP by `vhid` and subnet. MASTER on `fw-a` and BACKUP on `fw-b` passes. A VIP missing on `fw-b`, MASTER on both nodes, or any other state is an error. If `fw-b` cannot be read the result is a warning. The per-node CARP health check still runs for each firewall. A firewall that another entry names as its `ha_backup` is checked as a backup: every VIP is expected BACKUP, a MASTER VIP is an error, and there is no role warning or split check. See [ADR-0024](../decisions/0024-opnsense-firewalls-are-provider-instances-several-per-environment.md).
 
+### OpenVPN client on a failover pair
+
+An OpenVPN client must run on one node only. Declare the instance on both firewalls with [`carp_depend_on`](../development/opnsense-resource-coverage.md#openvpn-carp-dependency-2182). This example is for a pair where `fw-a` syncs `virtualip`, but not `openvpn` or `certs`. The virtual IP is declared on `fw-a` only, and `fw-b` gets it from the sync. If `openvpn` is synced, declare the instance on `fw-a` only.
+
+```yaml
+# envs/<env>/opnsense/fw-a-vpn.yaml
+opnsense:
+  trust:
+    cas:
+      - name: vpn-ca
+        config:
+          crt: |
+            <PEM certificate>
+  openvpn:
+    instances:
+      - name: office-vpn
+        config:
+          remote:
+            - vpn.example.com
+          ca_ref: vpn-ca
+          carp_depend_on:
+            interface: opt1
+            vhid: "30"
+```
+
+The file for `fw-b` is the same, with `firewall: fw-b` at the top. Apply the primary first, so that the sync has put the virtual IP on the backup:
+
+```bash
+foundry infra apply --env <env> --firewall fw-a
+foundry infra apply --env <env> --firewall fw-b
+```
+
 ## Firmware Updates
 
 `system.firmware` can update the box to the latest minor release before it installs plugins. Set `update: true`; `update_timeout` (seconds, default `1800`) covers the update job and the reboot wait. Without `update`, nothing changes and no update endpoint is called.
@@ -662,6 +694,8 @@ The check tests connectivity to the API (`validate_connectivity`), that referenc
 `infra doctor` also warns when a `kea.dhcp4.subnets` entry sets `auto_collect: false` and no `routers`: applying it clears the router the box has (see [Reading the plan](#reading-the-plan)). It also warns when an entry sets `auto_collect: true` together with `routers`, `dns_servers` or `ntp_servers`. Saving the Kea DHCPv4 settings re-runs auto-collect and overwrites those values; set `auto_collect: false` to keep them. A subnet with `auto_collect: true` and no `routers` or `dns_servers` gets the interface address, see [Kea DHCPv4 subnet options](#kea-dhcpv4-subnet-options). See [Kea DHCPv4 high availability](../development/opnsense-resource-coverage.md#kea-dhcpv4-high-availability-1392).
 
 `infra plan`, `infra apply` and `infra doctor` warn when a CARP `vhid` is reused on more than one interface. They fail when two `mode: carp` entries on one interface share a `vhid`, which OPNsense rejects during the apply, and when a CARP virtual IP lies outside the static subnet of its interface in config (or outside the subnet of an `ipalias` virtual IP on that interface). The subnet check is skipped when the interface address is not static in config, and for `ipalias` and `proxyarp` virtual IPs.
+
+`infra plan`, `infra apply` and `infra doctor` check the [`carp_depend_on`](../development/opnsense-resource-coverage.md#openvpn-carp-dependency-2182) of an OpenVPN instance. It needs `interface` and `vhid`. When CARP virtual IPs are declared for the firewall, or synced from its HA primary, the pair must match one of them.
 
 An `ipalias` virtual IP may set `vhid` to bind the alias to a CARP VHID, so on an HA pair it is active only on the CARP master. To share an IPv4 and an IPv6 address on one interface, declare one as `mode: carp` and the other as `mode: ipalias` with the same `vhid`. `infra plan`, `infra apply` and `infra doctor` fail when that `vhid` is not an integer from 1 to 255 or names no CARP virtual IP on the same interface in config. Changing or removing it updates the alias in place. `vhid` on a `proxyarp` virtual IP warns.
 

@@ -158,6 +158,18 @@ def _scope_from_settings(config: dict[str, Any] | None) -> tuple[dict[str, str],
     return synced, unknown
 
 
+def ha_primary_provider_ids(env_config: Any, primary: str) -> set[str]:
+    """Return the provider ids the resources of the firewall ``primary`` may carry.
+
+    Args:
+        env_config: Environment configuration declaring the firewalls.
+        primary: Firewall name.
+    """
+    settings = getattr(env_config, "provider_settings", None)
+    primary_id = instance_provider_id(BASE_PROVIDER, primary, dict(settings) if settings else None)
+    return {primary_id, f"{BASE_PROVIDER}@{primary}"}
+
+
 def ha_sync_scope(
     env_config: Any, resources: list[ResourceConfig], provider_name: str
 ) -> HaSyncScope | None:
@@ -177,9 +189,7 @@ def ha_sync_scope(
     primary = ha_primary_name(env_config, provider_name)
     if primary is None:
         return None
-    settings = getattr(env_config, "provider_settings", None)
-    primary_id = instance_provider_id(BASE_PROVIDER, primary, dict(settings) if settings else None)
-    ids = {primary_id, f"{BASE_PROVIDER}@{primary}"}
+    ids = ha_primary_provider_ids(env_config, primary)
     config: dict[str, Any] | None = None
     for resource in resources:
         if resource.type == HASYNC_TYPE and resource.provider in ids:

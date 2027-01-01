@@ -307,3 +307,98 @@ def test_syncs_item_needs_a_listed_item_and_a_declared_target() -> None:
     assert not syncs_item({"sync_items": ["kea"]}, "kea")
     assert not syncs_item({**good, "synchronize_to_ip": " "}, "kea")
     assert not syncs_item({**good, "reset": True}, "kea")
+
+
+def _instance(**depend: Any) -> ResourceConfig:
+    config: dict[str, Any] = {"remote": ["vpn.example.com"], "ca_ref": "ca"}
+    if depend:
+        config["carp_depend_on"] = depend
+    return ResourceConfig(
+        name="vpn", type="openvpn.instances", provider="opnsense@fw-b", config=config
+    )
+
+
+def _primary_vip(interface: str = "opt1") -> ResourceConfig:
+    return ResourceConfig(
+        name="vip",
+        type="interfaces.virtual_ips",
+        provider="opnsense",
+        config={"mode": "carp", "interface": interface, "vhid": 30},
+    )
+
+
+def _backup_carp_errors(
+    tmp_path: Path, method: str, primary: list[ResourceConfig], vhid: int
+) -> list[str]:
+    instance = _instance(interface="opt1", vhid=vhid)
+    provider = OPNsenseProvider(tmp_path, tmp_path, firewall="fw-b")
+    report = ValidationReport()
+    with (
+        patch(
+            "infrafoundry.core.config.ConfigManager.get_all_resources_all_providers",
+            return_value=[*primary, instance],
+        ),
+        patch(
+            "infrafoundry.providers.opnsense.resolved_env_or_report",
+            side_effect=lambda env, _name, _report: env,
+        ),
+        patch.object(OPNsenseValidator, "validate_ha_health"),
+        patch.object(OPNsenseValidator, "validate_endpoint_support"),
+        patch.object(OPNsenseValidator, "_get_existing_aliases", return_value={}),
+        patch.object(OPNsenseValidator, "_get_existing_interfaces", return_value={}),
+        patch.object(OPNsenseValidator, "_get_existing_gateways", return_value=set()),
+        patch.object(OPNsenseValidator, "_get_existing_unbound_host_overrides", return_value=set()),
+    ):
+        if method == "validate_offline":
+            provider.validate_offline([instance], [instance], _env(), report)
+        elif method == "validate_references":
+            provider.validate_references([instance], _env(), report)
+        else:
+            provider.validate_references_in_context([instance], [instance], _env(), report)
+    return [m for m in _failed(report, ValidationLevel.ERROR) if "carp_depend_on" in m]
+
+
+_SYNCED = [_hasync(sync_items=["virtualip"]), _primary_vip()]
+
+
+@pytest.mark.parametrize(
+    "method", ["validate_offline", "validate_references", "validate_references_in_context"]
+)
+def test_backup_checks_the_primary_synced_carp_addresses(tmp_path: Path, method: str) -> None:
+    assert _backup_carp_errors(tmp_path, method, _SYNCED, 30) == []
+    assert len(_backup_carp_errors(tmp_path, method, _SYNCED, 31)) == 1
+
+
+@pytest.mark.parametrize(
+    ("primary", "errors"),
+    [
+        ([_hasync(sync_items=["rules"]), _primary_vip()], 0),
+        ([_primary_vip()], 1),
+        (
+            [
+                _hasync(sync_items=["virtualip"]),
+                _primary_vip("interfaces.assignments.opt1"),
+                ResourceConfig(
+                    name="opt1", type="interfaces.assignments", provider="opnsense", config={}
+                ),
+            ],
+            1,
+        ),
+    ],
+    ids=["virtualip-not-synced", "unknown-scope", "dotted-interface"],
+)
+def test_backup_primary_address_scope(
+    tmp_path: Path, primary: list[ResourceConfig], errors: int
+) -> None:
+    assert len(_backup_carp_errors(tmp_path, "validate_offline", primary, 31)) == errors
+    assert _backup_carp_errors(tmp_path, "validate_offline", primary, 30) == []
+
+
+def test_primary_carp_addresses_are_not_loaded_without_the_key(tmp_path: Path) -> None:
+    provider = OPNsenseProvider(tmp_path, tmp_path, firewall="fw-b")
+    unpaired = OPNsenseProvider(tmp_path, tmp_path)
+    with patch("infrafoundry.core.config.ConfigManager.get_all_resources_all_providers") as loader:
+        assert provider._ha_primary_carp_vips(_env(), [_instance()]) == {}
+        keyed = [_instance(interface="opt1", vhid=30)]
+        assert unpaired._ha_primary_carp_vips(_env(backup=False), keyed) == {}
+    loader.assert_not_called()

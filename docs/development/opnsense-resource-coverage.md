@@ -310,6 +310,9 @@ opnsense:
           data_ciphers:
             - AES-256-GCM
           remote_cert_tls: true
+          carp_depend_on:        # optional; for an HA pair
+            interface: opt1
+            vhid: "30"
           route:
             - 192.0.2.0/24
 ```
@@ -326,6 +329,7 @@ opnsense:
 | `ca_ref` | Required. Name of the `trust.cas` resource; resolved to the live CA `refid` (sent as wire `ca`). |
 | `cert_ref` | Optional. Name of the `trust.certs` resource; resolved to the live certificate `refid` (sent as wire `cert`). Omitted: `cert` is neither sent nor compared, so a certificate set by hand is never cleared. Certificate-only, username/password-only and combined authentication all work. |
 | `tls_key_ref` | Optional. Name of the `openvpn.static_keys` resource ([#1319](#openvpn-static-keys-1319)); resolved to the live static key `uuid` (sent as wire `tls_key`). Omitted: `tls_key` is neither sent nor compared, so a key set by hand is never cleared. |
+| `carp_depend_on` | Optional. `interface` and `vhid` (1-255) of a CARP virtual IP, "Depend on (CARP)" in the GUI ([#2182](#openvpn-carp-dependency-2182)). The client runs only while that address is MASTER. Sent as the virtual IP's uuid. Omitted or `null`: neither sent nor compared. |
 | `username`, `password` | `secret://sops/<path>` URIs; a literal is a validation error. `password` is write-only: never compared, sent on add and on update only with `update_password: true`. |
 | `update_password` | Boolean; send `password` on update too. |
 | `auth` | Auth digest name. |
@@ -360,6 +364,22 @@ Fields are sparse: only the ones you set are written and compared. `uuid` is ass
 - a re-plan is idempotent;
 - pointing `cert_ref` at the second certificate is one update, and `cert` then selects that certificate;
 - removing the config deletes the instance, then both certificates, then the CA, and none of them is left on the box.
+
+### OpenVPN CARP dependency (#2182)
+
+On a failover pair, `carp_depend_on` keeps the client stopped on the firewall that is not CARP master.
+
+- `interface` is the interface identifier, such as `opt1`, or `interfaces.assignments.<name>`. With `vhid` it names one `mode: carp` virtual IP. An `ipalias` with the same VHID is not used.
+- The live virtual IPs are searched, not the YAML. So an HA backup can use a virtual IP that it gets from the primary's config sync. The search runs only when an instance sets the key.
+- Virtual IPs are applied before instances, so both can be created in one apply. This also holds in a [management address cutover](../providers/opnsense.md#changing-the-management-address).
+- When the virtual IP is not on the box yet, the plan shows a change and the warning `CARP virtual IP '<interface>' vhid <n> is not on the box yet; it must be applied first`. If it is still missing at apply, the apply fails before any OpenVPN write and names the interface and VHID.
+- `infra plan` also checks the pair against the CARP virtual IPs declared for the firewall. On an HA backup it includes the primary's, when `virtualip` is synced or the sync items are unknown. A pair that matches none of them is an error. With none declared, only the live lookup decides.
+- The plan shows the values as `opt1 vhid 20 -> opt1 vhid 30`.
+- **To remove the dependency**, deleting the key is not enough, because the live value is then left alone. Set "Depend on (CARP)" to none in the GUI. Or apply once without the instance, then once with it and without the key.
+- Changing the address of a CARP virtual IP deletes it and adds a new one, with a new uuid. The plan may show no OpenVPN change, but the apply looks up the new uuid and updates the instance.
+- On an HA pair, apply the primary first.
+- **Verified** on a pair of test firewalls (OPNsense 26.7.11), with a client that points at a documentation address: the apply succeeds on the CARP backup, a re-plan is idempotent, and the client process runs only on the master. On a failover it stops on one firewall and starts on the other, and moves back afterwards.
+- **Not verified:** whether OPNsense refuses to delete a virtual IP that an instance still uses.
 
 ## OpenVPN static keys (#1319)
 

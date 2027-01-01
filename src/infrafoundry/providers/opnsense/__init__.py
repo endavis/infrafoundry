@@ -6,7 +6,7 @@ import time
 import warnings
 from collections.abc import Callable, Collection, Iterable
 from pathlib import Path
-from typing import Any, ClassVar, Self, override
+from typing import Any, ClassVar, Self, TypedDict, override
 
 from infrafoundry.core.config.models import EnvironmentConfig
 from infrafoundry.core.provider import ProviderBase, ResourceConfig
@@ -26,10 +26,18 @@ from .firewalls import (
     firewall_settings,
     ha_primary_name,
 )
-from .ha_sync_scope import HaSyncScope, ha_sync_scope
+from .ha_sync_scope import HaSyncScope, ha_primary_provider_ids, ha_sync_scope
 from .validator import OPNsenseValidator
+from .validators._xref import build_xref_index
+from .validators.virtual_ip_topology_validator import declared_carp_vips
 
 logger = logging.getLogger(__name__)
+
+
+class _CarpVipKwargs(TypedDict, total=False):
+    """Optional validator argument (#2182)."""
+
+    ha_primary_carp_vips: set[tuple[str, int]]
 
 
 class _ExtractorAdapter:
@@ -199,6 +207,38 @@ class OPNsenseProvider(
 
         resources = ConfigManager(self.config_dir).get_all_resources_all_providers(env_config.name)
         return ha_sync_scope(env_config, resources, self.name)
+
+    def _ha_primary_carp_vips(
+        self, env_config: EnvironmentConfig, resources: list[ResourceConfig]
+    ) -> _CarpVipKwargs:
+        """Return the validator argument naming the primary's synced CARP virtual IPs.
+
+        Empty, without loading anything, unless an instance in scope sets
+        ``carp_depend_on`` and this firewall is an HA backup; also empty when the
+        primary does not sync its virtual IPs.
+        """
+        if not any(
+            r.type == "openvpn.instances"
+            and isinstance(r.config, dict)
+            and r.config.get("carp_depend_on") is not None
+            for r in resources
+        ):
+            return {}
+        if ha_primary_name(env_config, self.name) is None:
+            return {}
+        from infrafoundry.core.config import ConfigManager
+
+        everything = ConfigManager(self.config_dir).get_all_resources_all_providers(env_config.name)
+        scope = ha_sync_scope(env_config, everything, self.name)
+        vip_type = "interfaces.virtual_ips"
+        if scope is None or (vip_type not in scope["synced"] and vip_type not in scope["unknown"]):
+            return {}
+        ids = ha_primary_provider_ids(env_config, scope["primary"])
+        primary = [r for r in everything if r.provider in ids]
+        vips = declared_carp_vips(
+            [r for r in primary if r.type == vip_type], build_xref_index(primary)
+        )
+        return {"ha_primary_carp_vips": vips} if vips else {}
 
     def ha_sync_scope(self, env_name: str) -> HaSyncScope | None:
         """Return the types an HA primary's config sync owns on this firewall (#2152).
@@ -1182,9 +1222,10 @@ class OPNsenseProvider(
         """Validate that referenced OPNsense resources exist."""
 
         self._check_ha_scope(env_config, report, resources)
+        carp = self._ha_primary_carp_vips(env_config, resources)
 
         def checks(validator: OPNsenseValidator) -> None:
-            validator.validate_references(resources)
+            validator.validate_references(resources, **carp)
             validator.validate_endpoint_support(resources)
             validator.validate_ha_health()  # #1393
 
@@ -1200,9 +1241,10 @@ class OPNsenseProvider(
         """Validate *resources*, resolving names against *reference_resources* (#1133)."""
 
         self._check_ha_scope(env_config, report, resources)
+        carp = self._ha_primary_carp_vips(env_config, resources)
 
         def checks(validator: OPNsenseValidator) -> None:
-            validator.validate_references(resources, reference_resources)
+            validator.validate_references(resources, reference_resources, **carp)
             validator.validate_endpoint_support(resources)
             validator.validate_ha_health()  # #1393
 
@@ -1220,10 +1262,11 @@ class OPNsenseProvider(
         Endpoint support is not checked here: the direct runner's plan already does.
         """
         self._check_ha_scope(env_config, report, resources)
+        carp = self._ha_primary_carp_vips(env_config, resources)
         self._run_labelled(
             env_config,
             report,
-            lambda v: v.validate_offline(resources, reference_resources),
+            lambda v: v.validate_offline(resources, reference_resources, **carp),
             resolve=False,
         )
 

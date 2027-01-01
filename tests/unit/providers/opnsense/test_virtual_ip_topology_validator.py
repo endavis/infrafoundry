@@ -17,6 +17,7 @@ from infrafoundry.providers.opnsense.validators._xref import build_xref_index
 from infrafoundry.providers.opnsense.validators.context import OPNsenseValidationContext
 from infrafoundry.providers.opnsense.validators.virtual_ip_topology_validator import (
     VirtualIPTopologyValidator,
+    declared_carp_vips,
     resolve_vip_interface,
 )
 
@@ -301,3 +302,15 @@ class TestResolveVipInterface:
         vip = _ipalias("a")
         vip.config.pop("interface")
         assert resolve_vip_interface(vip, None) is None
+
+
+def test_declared_carp_vips_skips_other_modes_and_malformed_entries() -> None:
+    vips = [
+        _carp("a", vhid=5),
+        _carp("b", vhid="6", interface="interfaces.assignments.lan"),
+        _carp("c", vhid=0),
+        _carp("d", interface=""),
+        _carp("e", interface="..lan"),
+        _ipalias("f", vhid=7),
+    ]
+    assert declared_carp_vips(vips, build_xref_index([*vips, _LAN])) == {("lan", 5), ("lan", 6)}

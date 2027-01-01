@@ -82,6 +82,8 @@ class OPNsenseValidationContext(ValidationContext):
         peer_label: Firewall name of the ``ha_backup`` node.
         ha_primary_label: Firewall whose ``ha_backup`` is this node (#1470), or an empty
             string when this node is not a declared backup.
+        ha_primary_carp_vips: ``(interface, vhid)`` of the CARP virtual IPs the HA
+            primary's config sync brings to this backup (#2182).
     """
 
     aliases: list[ResourceConfig] = field(default_factory=list)
@@ -123,3 +125,4 @@ class OPNsenseValidationContext(ValidationContext):
     node_label: str = ""
     peer_label: str = ""
     ha_primary_label: str = ""
+    ha_primary_carp_vips: set[tuple[str, int]] = field(default_factory=set)

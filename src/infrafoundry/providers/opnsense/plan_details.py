@@ -759,6 +759,7 @@ SAFE_FIELDS: dict[str, frozenset[str]] = {
             "fragment",
             "mssfix",
             "verb",
+            "carp_depend_on",
         }
     ),
     "hostdiscovery": frozenset(

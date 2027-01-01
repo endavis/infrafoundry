@@ -450,6 +450,8 @@ class OPNsenseValidator:
         self,
         resources: list[ResourceConfig],
         reference_resources: list[ResourceConfig] | None = None,
+        *,
+        ha_primary_carp_vips: set[tuple[str, int]] | None = None,
     ) -> None:
         """Validate that referenced OPNsense resources exist.
 
@@ -466,6 +468,7 @@ class OPNsenseValidator:
                 Defaults to ``resources``. A filtered run passes every
                 OPNsense resource in the environment, so a reservation in
                 one package can name a subnet managed by another (#1133).
+            ha_primary_carp_vips: CARP virtual IPs synced from the HA primary (#2182).
         """
         env_map = self._credential_env_map()
         credentials = self.api_validator.get_credentials(
@@ -525,6 +528,7 @@ class OPNsenseValidator:
                 existing_hasync_interfaces=hasync_interfaces,
                 existing_hasync_sync_items=hasync_items,
                 existing_net_keywords=net_keywords,
+                ha_primary_carp_vips=ha_primary_carp_vips,
             )
             self._run_live_validators(context, resource_refs)
             self._run_offline_validators(context, resource_refs)
@@ -552,6 +556,7 @@ class OPNsenseValidator:
         existing_hasync_interfaces: set[str] | None = None,
         existing_hasync_sync_items: set[str] | None = None,
         existing_net_keywords: set[str] | None = None,
+        ha_primary_carp_vips: set[tuple[str, int]] | None = None,
     ) -> OPNsenseValidationContext:
         """Build the validation context; the ``existing_*`` fields stay empty offline."""
         # The Kea HA checks look at the whole firewall, so a package filter cannot hide
@@ -595,6 +600,7 @@ class OPNsenseValidator:
             managed_vlans=reference_refs["vlans"],
             managed_kea=managed_kea,
             managed_hasync=managed_hasync,
+            ha_primary_carp_vips=ha_primary_carp_vips or set(),
             index=xref_index,
         )
 
@@ -766,12 +772,15 @@ class OPNsenseValidator:
         self,
         resources: list[ResourceConfig],
         reference_resources: list[ResourceConfig] | None = None,
+        *,
+        ha_primary_carp_vips: set[tuple[str, int]] | None = None,
     ) -> None:
         """Run the checks that need no credentials or network (#1433).
 
         Args:
             resources: Resources to validate
             reference_resources: Resources that references may resolve to.
+            ha_primary_carp_vips: CARP virtual IPs synced from the HA primary (#2182).
         """
         if self.provider_name == "opnsense":
             for message in validate_firewalls_settings(
@@ -788,7 +797,13 @@ class OPNsenseValidator:
             resources, reference_resources
         )
         try:
-            context = self._build_context(resources, resource_refs, reference_refs, xref_index)
+            context = self._build_context(
+                resources,
+                resource_refs,
+                reference_refs,
+                xref_index,
+                ha_primary_carp_vips=ha_primary_carp_vips,
+            )
             self._run_offline_validators(context, resource_refs)
         except Exception as exc:
             check_name = "opnsense_validation"
