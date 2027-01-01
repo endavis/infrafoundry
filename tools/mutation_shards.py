@@ -29,8 +29,8 @@ made for another number of shards, the index is out of range or the shard is
 empty.
 
 Usage:
-    python tools/mutation_shards.py --shards 8 --write
-    python tools/mutation_shards.py --shard 0 --shards 8
+    python tools/mutation_shards.py --shards 10 --write
+    python tools/mutation_shards.py --shard 0 --shards 10
 """
 
 from __future__ import annotations

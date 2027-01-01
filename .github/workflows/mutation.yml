@@ -73,7 +73,7 @@ jobs:
 
       # --shards is the length of the matrix of `mutate`.
       - name: Split the mutants
-        run: uv run python tools/mutation_shards.py --shards 8 --write
+        run: uv run python tools/mutation_shards.py --shards 10 --write
 
       - name: Pack the mutants
         run: |
@@ -97,10 +97,11 @@ jobs:
     runs-on: ubuntu-latest
     # One job per shard: a single run over every mutant outgrew the job time
     # limit (#1786). tools/mutation_shards.py says which mutants a shard owns.
+    # With 8 shards the slowest runner needed 162 of the 180 minutes (#2164).
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     # 180 minutes for `Run mutmut`, the rest for setup, the results and the
     # survivor diffs (#2164).
     timeout-minutes: 210
