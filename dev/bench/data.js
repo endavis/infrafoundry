@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798828225534,
+  "lastUpdate": 1798837561578,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -16116,6 +16116,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000009811264993948874",
             "extra": "mean: 103.32854676893797 usec\nrounds: 10167"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a18d4c39e8ac3ba4772c9587217bb214240f8a9a",
+          "message": "fix: reject a second carp address with the same vhid at plan time (merges PR #2181, addresses #2180)\n\nOPNsense accepts one carp entry per VHID and interface. A second one passed\nthe plan and failed halfway through the apply, after the interface address\nhad changed, which left the network without its gateway address.\n\nThe topology validator now reports an error for it and names the entries.\nFurther addresses join the VHID as ipalias entries with the same vhid.\n\nAddresses #2180\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1scd4eRDZprcEwGguAg\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T21:04:56Z",
+          "tree_id": "a76c542ce8dce753a0e4757bb6b15ce42dbfb192",
+          "url": "https://github.com/endavis/infrafoundry/commit/a18d4c39e8ac3ba4772c9587217bb214240f8a9a"
+        },
+        "date": 1798837560152,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 84.91183739782619,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00015892501141761514",
+            "extra": "mean: 11.77692098823433 msec\nrounds: 85"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12112.100623676482,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000009907679552710204",
+            "extra": "mean: 82.56206178185316 usec\nrounds: 13402"
           }
         ]
       }
