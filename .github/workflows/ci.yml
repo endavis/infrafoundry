@@ -49,6 +49,7 @@ jobs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
       oldest: ${{ steps.pv.outputs.oldest }}
       newest: ${{ steps.pv.outputs.newest }}
+      has_tests: ${{ steps.set-matrix.outputs.has_tests }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,6 +68,7 @@ jobs:
           NEWEST: ${{ steps.pv.outputs.newest }}
           FULL_MATRIX: ${{ inputs.full_matrix }}
           ALL_OS: ${{ inputs.all_os }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           oldest="$OLDEST"
           newest="$NEWEST"
@@ -99,6 +101,21 @@ jobs:
             exit 1
           fi
 
+          # On a pull request the coverage-part jobs are the newest version's test
+          # run (#2165), so test leaves it out. A full matrix skips them and keeps it.
+          if [[ "$EVENT_NAME" == "pull_request" && "$FULL_MATRIX" != "true" ]]; then
+            kept=()
+            for v in "${versions[@]}"; do
+              [[ "$v" == "$newest" ]] || kept+=("$v")
+            done
+            versions=("${kept[@]}")
+          fi
+
+          has_tests=true
+          if [[ ${#versions[@]} -eq 0 ]]; then
+            has_tests=false
+          fi
+
           # Linux only (ADR-0001): every version runs on ubuntu-latest, and
           # all_os adds no Windows or macOS entries.
           include=""
@@ -107,9 +124,13 @@ jobs:
           done
           echo "Matrix: $include"
           echo "matrix={\"include\":[$include]}" >> $GITHUB_OUTPUT
+          echo "has_tests=$has_tests" >> $GITHUB_OUTPUT
 
+  # Skipped when no version is left for it: on a pull request the coverage-part
+  # jobs run the newest Python (#2165).
   test:
     needs: setup
+    if: ${{ needs.setup.outputs.has_tests == 'true' }}
     # Linux only (ADR-0001): every matrix entry is ubuntu-latest.
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -194,19 +215,21 @@ jobs:
           retention-days: 14
           overwrite: true
 
-  # Coverage runs in its own job so the slower measured run does not make one
-  # matrix entry the slowest Linux job (#1260). Skipped on full_matrix runs: it
-  # measures the newest Python, which the PR's own CI run already covers.
-  coverage:
+  # Coverage runs in its own jobs so the slower measured run does not make one
+  # matrix entry the slowest Linux job (#1260). It is split into parts that run in
+  # parallel (#2165); tools/coverage_parts.py lists each part's test files, and on
+  # a pull request these parts are the newest Python's only test run. Skipped on
+  # full_matrix runs: they measure the newest Python, which the PR's own CI run
+  # already covers.
+  coverage-part:
     needs: setup
     if: ${{ !inputs.full_matrix }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # id-token: write lets the Codecov upload authenticate with OIDC. The
-    # calling workflow must grant it too, or GitHub rejects the call.
-    permissions:
-      contents: read
-      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     env:
       INFRAFOUNDRY_SKIP_SOPS_CHECK: '1'
       HYPOTHESIS_PROFILE: ci
@@ -264,21 +287,20 @@ jobs:
         uses: ./.github/actions/install-age-sops
 
       # --durations stay on (#1321): -v lists every test, so the table adds only the tests
-      # over 0.05s, and a later slowdown shows in the log.
+      # over 0.05s, and a later slowdown shows in the log. No report and no threshold here:
+      # the coverage job applies both to the combined data.
       - name: Run tests with coverage
         env:
           # Logs which coverage core (sysmon or ctrace) ran.
           COVERAGE_DEBUG: core
           COVERAGE_DEBUG_FILE: tmp/coverage-debug.txt
+          PART: ${{ matrix.part }}
+          PARTS: ${{ strategy.job-total }}
+        # The list is written by its own command, so a failure of the script fails the step.
         run: |
           mkdir -p tmp
-          uv run pytest -n auto --cov --cov-report=xml:tmp/coverage.xml --cov-report=term -v --durations=0 --durations-min=0.05 --junitxml=tmp/junit.xml --ignore=tests/benchmarks/
-
-      # Reads the data the step above left; no second test run (#1527). Runs even when the
-      # combined gate failed, so a run reports both. Fails the job, and so ci-complete.
-      - name: Check the package coverage
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uv run python tools/package_coverage.py
+          uv run python tools/coverage_parts.py --part "$PART" --parts "$PARTS" > tmp/part.txt
+          uv run pytest -n auto --cov --cov-report= --cov-fail-under=0 -v --durations=0 --durations-min=0.05 --junitxml=tmp/junit.xml @tmp/part.txt
 
       - name: Show the coverage core
         if: always()
@@ -286,17 +308,110 @@ jobs:
 
       - name: Summarize the test results
         if: ${{ always() && steps.install.outcome == 'success' }}
-        run: uv run python tools/junit_summary.py tmp/junit.xml --title "Coverage run"
+        env:
+          TITLE: Coverage run, part ${{ matrix.part }}
+        run: uv run python tools/junit_summary.py tmp/junit.xml --title "$TITLE"
 
       - name: Upload the JUnit report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: junit-coverage
+          name: junit-coverage-part-${{ matrix.part }}
           path: tmp/junit.xml
           if-no-files-found: warn
           retention-days: 14
           overwrite: true
+
+      - name: Upload the coverage data
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-data-${{ matrix.part }}
+          path: .coverage
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  # Combines the parts' data, applies both gates and uploads to Codecov. It runs no
+  # tests, and is skipped when a part failed.
+  coverage:
+    needs: [setup, coverage-part]
+    if: ${{ !inputs.full_matrix }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # id-token: write lets the Codecov upload authenticate with OIDC. The
+    # calling workflow must grant it too, or GitHub rejects the call.
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      # uv builds .venv from .python-version unless told otherwise (#1261).
+      UV_PYTHON: ${{ needs.setup.outputs.newest }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ needs.setup.outputs.newest }}
+
+      - id: setup-uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "latest"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      # Logs whether the uv cache was restored, so a slow install can be told from a cold cache
+      # (#1329). No `uv run` here: the Python check below must be the first one.
+      - name: Log the uv cache result
+        shell: bash
+        env:
+          CACHE_HIT: ${{ steps.setup-uv.outputs.cache-hit }}
+        run: 'echo "uv cache hit: ${CACHE_HIT:-unknown}"'
+
+      - name: Install dependencies
+        id: install
+        run: uv sync --all-extras --dev
+
+      # Fails the job when uv runs another Python than the one requested
+      # above (#1261). Assumes the requested version is in X.Y form.
+      - name: Check the Python version
+        shell: bash
+        run: >-
+          uv run python -c 'import os, sys;
+          v = "%d.%d" % sys.version_info[:2];
+          want = os.environ["UV_PYTHON"];
+          print("uv runs Python " + v + ", requested " + want);
+          sys.exit(0 if v == want else 1)'
+
+      - name: Download the coverage data
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-data-*
+          path: tmp/coverage-parts
+
+      # Each part is named: a missing file fails the step, a directory argument would not.
+      - name: Combine the coverage data
+        id: combine
+        run: >-
+          uv run coverage combine
+          tmp/coverage-parts/coverage-data-1/.coverage
+          tmp/coverage-parts/coverage-data-2/.coverage
+          tmp/coverage-parts/coverage-data-3/.coverage
+
+      # The threshold is applied by the next step, which also prints the table.
+      - name: Write the coverage XML report
+        run: uv run coverage xml --fail-under=0 -o tmp/coverage.xml
+
+      - name: Check the combined coverage
+        run: uv run coverage report
+
+      # Reads the combined data; no test run (#1527). Runs even when the combined gate
+      # failed, so a run reports both. Fails the job, and so ci-complete.
+      - name: Check the package coverage
+        if: ${{ !cancelled() && steps.combine.outcome == 'success' }}
+        run: uv run python tools/package_coverage.py
 
       - name: Upload coverage to Codecov
         if: vars.CODECOV_ENABLED == 'true'
@@ -404,6 +519,14 @@ jobs:
 
       # Each check runs whether or not the one before it failed, so a PR shows
       # every failing check at once instead of one per push (#952).
+      # Guards the split of the coverage run from outside it: this runs even if a part
+      # list dropped the file (#2165).
+      - name: Check the coverage parts
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        env:
+          INFRAFOUNDRY_SKIP_SOPS_CHECK: '1'
+        run: uv run pytest tests/test_coverage_parts.py
+
       - name: Check environment drift
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: uv run doit deps_check
@@ -446,22 +569,25 @@ jobs:
 
   ci-complete:
     if: always()
-    needs: [setup, test, coverage, lint, docs]
+    needs: [setup, test, coverage-part, coverage, lint, docs]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Check CI status
         env:
           FULL_MATRIX: ${{ inputs.full_matrix }}
+          HAS_TESTS: ${{ needs.setup.outputs.has_tests }}
         run: |
           setup_result="${{ needs.setup.result }}"
           test_result="${{ needs.test.result }}"
+          coverage_part_result="${{ needs.coverage-part.result }}"
           coverage_result="${{ needs.coverage.result }}"
           lint_result="${{ needs.lint.result }}"
           docs_result="${{ needs.docs.result }}"
 
           echo "Setup result: $setup_result"
           echo "Test result: $test_result"
+          echo "Coverage part result: $coverage_part_result"
           echo "Coverage result: $coverage_result"
           echo "Lint result: $lint_result"
           echo "Docs result: $docs_result"
@@ -472,18 +598,42 @@ jobs:
             exit 1
           fi
 
-          # Test must succeed. A skip means setup failed, reported above.
+          # Test must succeed. It may be skipped only when setup left it no version
+          # (has_tests=false) and the coverage jobs, which then run the tests, passed.
           if [[ "$test_result" != "success" ]]; then
-            echo "Test job failed"
-            exit 1
+            if [[ "$test_result" != "skipped" ]]; then
+              echo "Test job failed"
+              exit 1
+            fi
+            if [[ "$HAS_TESTS" != "false" || "$coverage_part_result" != "success" || "$coverage_result" != "success" ]]; then
+              echo "Test job was skipped without the coverage jobs running the tests instead"
+              exit 1
+            fi
+          fi
+
+          # Every coverage part must succeed. The parts are skipped only on a
+          # full_matrix run, together with coverage.
+          if [[ "$coverage_part_result" != "success" ]]; then
+            if [[ "$coverage_part_result" != "skipped" ]]; then
+              echo "Coverage part job failed"
+              exit 1
+            fi
+            if [[ "$FULL_MATRIX" != "true" || "$coverage_result" != "skipped" ]]; then
+              echo "Coverage part job was skipped"
+              exit 1
+            fi
           fi
 
           # Coverage must succeed. It is skipped only on a full_matrix run, where
           # the PR's own CI run already measured it. FULL_MATRIX is empty on
           # push and pull_request events, so a skip there is a failure.
           if [[ "$coverage_result" != "success" ]]; then
-            if [[ "$coverage_result" != "skipped" || "$FULL_MATRIX" != "true" ]]; then
+            if [[ "$coverage_result" != "skipped" ]]; then
               echo "Coverage job failed"
+              exit 1
+            fi
+            if [[ "$FULL_MATRIX" != "true" ]]; then
+              echo "Coverage job was skipped"
               exit 1
             fi
           fi

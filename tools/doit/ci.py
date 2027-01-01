@@ -9,6 +9,7 @@ uploads (#1329). The ``ci-triage`` skill drives it to measure a slowdown instead
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess  # nosec B404  # subprocess is required for doit tasks
 import sys
@@ -30,6 +31,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 JOBS_PER_PAGE = 100
 TOP_TESTS = 25
+# The artifact of one part of a split run, such as junit-coverage-part-2 (#2165).
+_PART_SUFFIX = re.compile(r"-part-\d+$")
 
 
 class GhUnavailableError(RuntimeError):
@@ -183,6 +186,9 @@ def list_junit_artifacts(run_id: str) -> list[str]:
 def download_junit(run_id: str, names: list[str], dest: Path) -> dict[str, dict[str, float]]:
     """Download artifacts *names* of run *run_id* under *dest*; return ``{name: {test: seconds}}``.
 
+    A trailing ``-part-<n>`` is dropped from the name and the parts of a split run are merged,
+    so a test that moves between parts, or a run from before the split, still compares.
+
     Raises:
         subprocess.CalledProcessError: a download failed.
         JunitParseError: a report in an artifact is unreadable or malformed XML.
@@ -196,7 +202,7 @@ def download_junit(run_id: str, names: list[str], dest: Path) -> dict[str, dict[
             text=True,
             check=True,
         )
-        tests: dict[str, float] = {}
+        tests = out.setdefault(_PART_SUFFIX.sub("", name), {})
         for report in sorted(target.rglob("*.xml")):
             try:
                 results = parse_junit(report)
@@ -207,7 +213,6 @@ def download_junit(run_id: str, names: list[str], dest: Path) -> dict[str, dict[
                 ) from exc
             for result in results:
                 tests[result.node_id] = result.seconds
-        out[name] = tests
     return out
 
 

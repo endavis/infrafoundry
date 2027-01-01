@@ -326,8 +326,8 @@ printed by `doit repo_publish_setup` and the
 ### Codecov opt-in
 
 The `Upload coverage to Codecov` step in `ci.yml` is off by default. The coverage floor
-(`fail_under` in `[tool.coverage.report]`) is enforced by pytest-cov and does not depend on
-Codecov; opting in adds the Codecov PR comment, history and badge.
+(`fail_under` in `[tool.coverage.report]`) is enforced by `coverage report` on the data combined
+from the test parts and does not depend on Codecov; opting in adds the Codecov PR comment, history and badge.
 
 1. Sign up at [codecov.io](https://codecov.io) and install the Codecov GitHub app on the repository.
 2. Set the repository variable: `gh variable set CODECOV_ENABLED --body true`.

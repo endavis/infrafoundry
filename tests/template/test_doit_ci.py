@@ -200,6 +200,21 @@ def test_download_junit_parses_reports(tmp_path: Path) -> None:
     assert run.call_args.args[0][:6] == ["gh", "run", "download", "9", "-n", "junit-a"]
 
 
+def test_download_junit_merges_the_parts_of_a_split_run(tmp_path: Path) -> None:
+    reports = {
+        "junit-coverage-part-1": {"x": 1.0},
+        "junit-coverage-part-2": {"y": 2.0},
+        "junit-coverage-part-3": {"z": 3.0},
+        "junit-test-ubuntu-latest-3.15": {"x": 4.0},
+    }
+    with patch(RUN_GH, side_effect=_fake_download(reports)):
+        out = download_junit("9", list(reports), tmp_path)
+    assert out == {
+        "junit-coverage": {"t::x": 1.0, "t::y": 2.0, "t::z": 3.0},
+        "junit-test-ubuntu-latest-3.15": {"t::x": 4.0},
+    }
+
+
 def _fake_download_malformed(cmd: list[str], **_: object) -> MagicMock:
     target = Path(cmd[cmd.index("-D") + 1])
     target.mkdir(parents=True)

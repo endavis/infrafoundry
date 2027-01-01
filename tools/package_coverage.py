@@ -12,8 +12,9 @@ The package is the ``packages`` entry of ``[tool.hatch.build.targets.wheel]``, s
 package is found without a second setting.
 
 ``doit code_coverage`` runs this after its combined run, and the ``coverage`` job in
-``.github/workflows/ci.yml`` runs it right after the tests. Neither runs the tests twice:
-this only reads the ``.coverage`` data file.
+``.github/workflows/ci.yml`` runs it right after the combined gate, on the data combined from
+the ``coverage-part`` jobs. Neither runs the tests twice: this only reads the ``.coverage``
+data file.
 
 Usage:
     python tools/package_coverage.py [--pyproject pyproject.toml]

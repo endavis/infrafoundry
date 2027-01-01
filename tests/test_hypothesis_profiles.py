@@ -53,13 +53,14 @@ def test_ci_workflow_actually_loads_the_ci_profile() -> None:
     quietly ran the local one.
     """
     workflow = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
-    test_job = workflow["jobs"]["test"]
-    env = test_job.get("env", {})
+    # coverage-part is a pull request's only test run on the newest Python (#2165).
+    for name in ("test", "coverage-part"):
+        env = workflow["jobs"][name].get("env", {})
 
-    assert env.get("HYPOTHESIS_PROFILE") == CI_PROFILE, (
-        f"ci.yml's test job must set HYPOTHESIS_PROFILE: {CI_PROFILE}; "
-        f"found {env.get('HYPOTHESIS_PROFILE')!r}"
-    )
+        assert env.get("HYPOTHESIS_PROFILE") == CI_PROFILE, (
+            f"ci.yml's {name} job must set HYPOTHESIS_PROFILE: {CI_PROFILE}; "
+            f"found {env.get('HYPOTHESIS_PROFILE')!r}"
+        )
 
 
 def test_conftest_reads_the_profile_from_the_environment() -> None:

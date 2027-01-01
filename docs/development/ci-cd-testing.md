@@ -48,7 +48,8 @@ Only the **last 3 major Python versions** are actively supported. This means:
 
 This is an exception to the "last 3 major versions" rule: `pynetappfoundry` requires Python 3.15, so
 3.13 and 3.14 are no longer supported. With one supported version the oldest and newest bookends are
-the same, so CI runs a single job per PR instead of the two shown below.
+the same. On a PR that version is tested by the [coverage parts](#how-the-coverage-run-is-split),
+and the `test` job is skipped.
 
 ### Passive Compatibility
 
@@ -71,7 +72,7 @@ To balance test coverage with CI efficiency:
 
 | PR State | Python Versions Tested | Jobs |
 |----------|----------------------|------|
-| Default | Bookends only (oldest + newest) on Linux | 2 |
+| Default | Bookends only (oldest + newest) on Linux; on a PR the newest runs in the coverage parts | `test`: the oldest only, skipped when it is also the newest |
 | `full-matrix` label | Every supported version, oldest through newest, on Linux | 1 per version |
 
 CI is Linux-only ([ADR-0001](../decisions/0001-linux-only-ci-testing.md)), so no run adds Windows or macOS entries.
@@ -93,7 +94,8 @@ Python versions are configured in `.github/python-versions.json`:
 ```
 
 The CI workflow automatically derives:
-- **Bookends**: oldest + newest (tested on every PR)
+- **Bookends**: oldest + newest (tested on every PR, the newest by the `coverage-part` jobs; other
+  runs of `ci.yml` without `full_matrix` put both in the `test` matrix)
 - **Every version**: oldest through newest (tested when the `full-matrix` label is added, which passes `full_matrix: true` and `all_os: true`; `full_matrix` alone tests only the middle versions, and fails setup when there are none)
 
 When updating supported versions, edit this config file - no workflow changes needed.
@@ -136,22 +138,38 @@ versions, raw `pytest` instead of `doit`, and mutable action tags this project's
 
 | Job | What it runs |
 | :--- | :--- |
-| `setup` | Builds the test matrix from `.github/python-versions.json` |
-| `test` | `pytest`, called directly, on each Python version in the matrix on `ubuntu-latest` (Linux only, [ADR-0001](../decisions/0001-linux-only-ci-testing.md)), after installing Terraform, OpenTofu, age and sops. It does not measure coverage. It prints the duration of each test over 0.05s (`--durations-min=0.05`), writes a JUnit report and uploads it as the `junit-test-<os>-<python>` artifact (see [Run diagnostics](#run-diagnostics)). |
-| `coverage` | `pytest --cov` on the newest Python on `ubuntu-latest`, in parallel with `test`, after the same tool installs, plus the opt-in Codecov upload (the only job holding `id-token: write`). Right after the tests it runs `tools/package_coverage.py`, the gate over the package alone (see [What the gate measures, and why](#what-the-gate-measures-and-why)); it runs even when the combined gate failed, and a failure fails the job. It logs which coverage core ran (`COVERAGE_DEBUG=core`) and prints the duration of each test over 0.05s (`--durations-min=0.05`), and uploads its JUnit report as the `junit-coverage` artifact. Skipped on `full_matrix` runs. |
-| `lint` | `doit deps_check`, `doit code_format_check`, `doit code_lint`, `doit code_lint_blueprints`, `doit code_type_check`, `doit code_deadcode`, `doit code_security`, `doit code_spell_check`, `doit deps_audit` and `doit package_wheel_check`, on `ubuntu-latest`. Each runs even when one before it failed, so CI reports every failing check at once. A failure in any of them fails CI. |
+| `setup` | Builds the test matrix from `.github/python-versions.json`. On a `pull_request` run without `full_matrix` it leaves out the newest version, and sets `has_tests` to `false` when no version is left. |
+| `test` | `pytest`, called directly, on each Python version in the matrix on `ubuntu-latest` (Linux only, [ADR-0001](../decisions/0001-linux-only-ci-testing.md)), after installing Terraform, OpenTofu, age and sops. Skipped when `has_tests` is `false`. It does not measure coverage. It prints the duration of each test over 0.05s (`--durations-min=0.05`), writes a JUnit report and uploads it as the `junit-test-<os>-<python>` artifact (see [Run diagnostics](#run-diagnostics)). |
+| `coverage-part` | `pytest --cov` on the newest Python on `ubuntu-latest`, as parallel jobs that each run one part of the test files (see [How the coverage run is split](#how-the-coverage-run-is-split)), after the same tool installs as `test`. It applies no threshold. It logs which coverage core ran (`COVERAGE_DEBUG=core`), prints the duration of each test over 0.05s (`--durations-min=0.05`), and uploads its JUnit report as the `junit-coverage-part-<n>` artifact and its coverage data as `coverage-data-<n>`. Skipped on `full_matrix` runs. |
+| `coverage` | Runs no tests. Combines the parts' coverage data, then applies the combined gate (`coverage report`) and `tools/package_coverage.py`, the gate over the package alone (see [What the gate measures, and why](#what-the-gate-measures-and-why)); the package gate runs even when the combined gate failed, and a failure fails the job. Holds the opt-in Codecov upload (the only job holding `id-token: write`). Skipped on `full_matrix` runs, and when a part failed. |
+| `lint` | `doit deps_check`, `doit code_format_check`, `doit code_lint`, `doit code_lint_blueprints`, `doit code_type_check`, `doit code_deadcode`, `doit code_security`, `doit code_spell_check`, `doit deps_audit` and `doit package_wheel_check`, on `ubuntu-latest`. Each runs even when one before it failed, so CI reports every failing check at once. It also runs `tests/test_coverage_parts.py`, the guard over the coverage split. A failure in any of them fails CI. |
 | `docs` | `doit docs_build`, described below |
-| `ci-complete` | Fails if `setup`, `test`, `coverage`, `lint` or `docs` failed or was skipped. The one exception is `coverage`, whose skip passes only on a `full_matrix` run. It gives the run one result to require ([ADR-9013](../decisions/9013-python-version-support-policy.md)). |
+| `ci-complete` | Fails if `setup`, `test`, `coverage-part`, `coverage`, `lint` or `docs` failed or was skipped, with two exceptions. `test` may be skipped when `has_tests` is `false` and both coverage jobs passed. The two coverage jobs may be skipped together on a `full_matrix` run. It gives the run one result to require ([ADR-9013](../decisions/9013-python-version-support-policy.md)). |
 
 `tests/test_ci_jobs_doc.py` checks this table against `ci.yml`: the same jobs, and the same `doit` tasks in each.
 
+#### How the coverage run is split
+
+`tools/coverage_parts.py --part <n> --parts <total>` lists the test files of one part, and pytest
+reads the list as `@tmp/part.txt`. It takes every `tests/**/test_*.py` except `tests/benchmarks/`,
+largest file first, and gives each to the part with the fewest bytes so far. There is no list to
+maintain: a new test file is picked up by itself, and all jobs of a run check out the same commit,
+so they compute the same split. Whole files are assigned, so module and class fixtures stay together.
+
+`tests/test_coverage_parts.py` checks that the parts are disjoint and together equal what pytest
+collects. The `lint` job runs it too, so it still runs if a split drops it. The `coverage` job names
+each part's data file, so a missing one fails the combine; `tests/test_ci_workflow.py` keeps those
+names equal to the part matrix. To change the number of parts, change the matrix and the combine step.
+
+If a part fails, `coverage` is skipped and neither percentage is reported.
+
 #### Run diagnostics
 
-Each job sets `timeout-minutes` (5 for `setup` and `ci-complete`, 10 for `lint` and `docs`, 20 for `test` and `coverage`), at least 8 times the slowest normal run, so a hung job fails in minutes instead of the 6-hour default (endavis/pyproject-template#1329).
+Each job sets `timeout-minutes` (5 for `setup` and `ci-complete`, 10 for `coverage`, `lint` and `docs`, 20 for `test` and `coverage-part`), at least 8 times the slowest normal run, so a hung job fails in minutes instead of the 6-hour default (endavis/pyproject-template#1329).
 
 Every other workflow job that runs steps sets it too (endavis/pyproject-template#1520), and `tests/test_workflow_timeouts.py` fails on a job that sets none (a job that calls a reusable workflow with `uses` cannot take the key). The limits are well above each job's usual time: 5 to 15 minutes for jobs that only call the GitHub API or build a package, 30 for `daily-check` and the release `build`, 60 for `benchmark` and the CodeQL `analyze`, and 330 for each shard of the mutation `mutate` job, whose `Run mutmut` step keeps its own 180 (the template has 240 and 120). A project whose mutation, benchmark, CodeQL or daily-check runs take longer raises the value in its own workflow, and for mutation raises the step's limit and the job's together. A job that waits for an environment approval, as the publish jobs do, does not use its `timeout-minutes` while it waits.
 
-- `test` and `coverage` pass `--junitxml=tmp/junit.xml`. `tools/junit_summary.py` writes the failed tests and the 10 slowest to the run's step summary, and the report is uploaded as an artifact kept 14 days, even when the job fails.
+- `test` and `coverage-part` pass `--junitxml=tmp/junit.xml`. `tools/junit_summary.py` writes the failed tests and the 10 slowest to the run's step summary, and the report is uploaded as an artifact kept 14 days, even when the job fails.
 - Each job that installs dependencies logs `uv cache hit: true|false|unknown` after `setup-uv`, so a slow install can be told from a cold cache.
 
 `doit ci_timings --run=<id> [--compare=<id>] [--tests]` turns a run's jobs and these JUnit artifacts into step and test duration tables, and the `ci-triage` skill uses it to triage a failure or a slowdown.
@@ -248,7 +266,7 @@ both properties.
   `pyproject.toml`
 - **Measured scope**: `infrafoundry` **and** `tools/` for the first, `infrafoundry` for the second
 - **Artifacts**: Upload HTML coverage reports for review
-- **Integration**: the `test` job uploads `tmp/coverage.xml` to Codecov
+- **Integration**: the `coverage` job uploads `tmp/coverage.xml` to Codecov
 
 #### What the gate measures, and why
 
@@ -272,8 +290,9 @@ The combined number is dominated by `tools/`, so it can pass with no package cov
   sets none gets the script's default. It lives outside `[tool.coverage.*]` because coverage
   warns about keys it does not know. A value that is not a number from 0 to 100 fails the check.
 - **Where it runs**: `doit code_coverage` runs it after the combined run, and the `coverage` job in
-  `ci.yml` runs it right after the tests. Neither runs the tests a second time. In CI it runs even
-  when the combined gate failed, so one run reports both.
+  `ci.yml` runs it right after the combined gate, on the data combined from the `coverage-part` jobs.
+  Neither runs the tests a second time. In CI it runs even when the combined gate failed, so one run
+  reports both.
 - **It cannot pass on nothing**: it fails when there is no coverage data, or when no package file
   was measured.
 

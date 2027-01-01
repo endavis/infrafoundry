@@ -239,21 +239,25 @@ def _ci_complete_script() -> str:
     return str(next(s for s in steps if s["name"] == "Check CI status")["run"])
 
 
-def _run_ci_complete(*, full_matrix: str, **results: str) -> int:
+def _run_ci_complete(*, full_matrix: str, has_tests: str | None = "", **results: str) -> int:
     """Run the ci-complete script with each job's result and return its exit code."""
     script = _ci_complete_script()
     for job, result in results.items():
         script = script.replace(f'"${{{{ needs.{job}.result }}}}"', f'"{result}"')
+    env = {**os.environ, "FULL_MATRIX": full_matrix}
+    env.pop("HAS_TESTS", None)
+    if has_tests is not None:
+        env["HAS_TESTS"] = has_tests
     return subprocess.run(
         ["bash", "-e", "-c", script],
-        env={**os.environ, "FULL_MATRIX": full_matrix},
+        env=env,
         check=False,
         capture_output=True,
         text=True,
     ).returncode
 
 
-_JOBS = ("setup", "test", "coverage", "lint", "docs")
+_JOBS = ("setup", "test", "coverage-part", "coverage", "lint", "docs")
 
 
 def _ci_complete_code(job: str, result: str, full_matrix: str) -> int:
@@ -277,7 +281,7 @@ class TestCiCompleteScript:
         assert _ci_complete_code(job, result, full_matrix) != 0
 
     @pytest.mark.parametrize("full_matrix", ["true", "false", ""])
-    @pytest.mark.parametrize("job", ["setup", "test", "lint", "docs"])
+    @pytest.mark.parametrize("job", ["setup", "test", "coverage-part", "lint", "docs"])
     def test_skipped_job_other_than_coverage_fails(self, job: str, full_matrix: str) -> None:
         assert _ci_complete_code(job, "skipped", full_matrix) != 0
 
@@ -287,6 +291,40 @@ class TestCiCompleteScript:
     @pytest.mark.parametrize("full_matrix", ["false", ""])
     def test_skipped_coverage_fails_otherwise(self, full_matrix: str) -> None:
         assert _ci_complete_code("coverage", "skipped", full_matrix) != 0
+
+    @staticmethod
+    def _code(full_matrix: str, has_tests: str | None, **changed: str) -> int:
+        results = {**dict.fromkeys(_JOBS, "success"), **changed}
+        return _run_ci_complete(full_matrix=full_matrix, has_tests=has_tests, **results)
+
+    @pytest.mark.parametrize("full_matrix", ["false", ""])
+    def test_skipped_test_passes_when_the_coverage_jobs_ran_the_tests(
+        self, full_matrix: str
+    ) -> None:
+        assert self._code(full_matrix, "false", test="skipped") == 0
+
+    @pytest.mark.parametrize("has_tests", ["true", "", None])
+    def test_skipped_test_fails_unless_setup_left_it_no_version(
+        self, has_tests: str | None
+    ) -> None:
+        assert self._code("", has_tests, test="skipped") != 0
+
+    @pytest.mark.parametrize("full_matrix", ["true", ""])
+    @pytest.mark.parametrize("job", ["coverage-part", "coverage"])
+    @pytest.mark.parametrize("result", ["skipped", "failure", "cancelled"])
+    def test_skipped_test_fails_without_both_coverage_jobs(
+        self, job: str, result: str, full_matrix: str
+    ) -> None:
+        assert self._code(full_matrix, "false", test="skipped", **{job: result}) != 0
+
+    def test_skipped_coverage_jobs_pass_on_full_matrix(self) -> None:
+        skipped = {"coverage-part": "skipped", "coverage": "skipped"}
+        assert self._code("true", "true", **skipped) == 0
+
+    @pytest.mark.parametrize("full_matrix", ["false", ""])
+    def test_skipped_coverage_jobs_fail_otherwise(self, full_matrix: str) -> None:
+        skipped = {"coverage-part": "skipped", "coverage": "skipped"}
+        assert self._code(full_matrix, "true", **skipped) != 0
 
 
 class TestCodecovOptIn:
@@ -373,8 +411,9 @@ class TestCoverageJob:
         assert "if" not in runs[0]
         assert runs[0]["run"].startswith("uv run pytest")
 
-    def test_coverage_job_runs_on_newest_linux(self) -> None:
-        job = self._jobs()["coverage"]
+    @pytest.mark.parametrize("name", ["coverage-part", "coverage"])
+    def test_coverage_job_runs_on_newest_linux(self, name: str) -> None:
+        job = self._jobs()[name]
         assert job["runs-on"] == "ubuntu-latest"
         assert "setup" in _needs(job)
         assert job["env"]["UV_PYTHON"] == "${{ needs.setup.outputs.newest }}"
@@ -382,9 +421,11 @@ class TestCoverageJob:
         assert setup_py["with"]["python-version"] == "${{ needs.setup.outputs.newest }}"
 
     def test_coverage_job_measures_coverage_and_reports_core(self) -> None:
-        job = self._jobs()["coverage"]
+        job = self._jobs()["coverage-part"]
         measured = next(s for s in job["steps"] if s.get("name") == "Run tests with coverage")
         assert "--cov" in measured["run"]
+        # Without the explicit 0 pytest-cov would apply fail_under to one part's data.
+        assert "--cov-fail-under=0" in measured["run"]
         assert measured["env"]["COVERAGE_DEBUG"] == "core"
         assert measured["env"]["COVERAGE_DEBUG_FILE"].startswith("tmp/")
         show = next(s for s in job["steps"] if s.get("name") == "Show the coverage core")
@@ -396,14 +437,46 @@ class TestCoverageJob:
         coverage_name = "Run tests with coverage"
         steps = [
             next(s for s in jobs["test"]["steps"] if s.get("name") == "Run tests"),
-            next(s for s in jobs["coverage"]["steps"] if s.get("name") == coverage_name),
+            next(s for s in jobs["coverage-part"]["steps"] if s.get("name") == coverage_name),
         ]
         for step in steps:
             assert "--durations=0" in step["run"], step["name"]
             assert "--durations-min=0.05" in step["run"], step["name"]
 
-    def test_coverage_job_skipped_on_full_matrix(self) -> None:
-        assert "inputs.full_matrix" in self._jobs()["coverage"]["if"]
+    @pytest.mark.parametrize("name", ["coverage-part", "coverage"])
+    def test_coverage_job_skipped_on_full_matrix(self, name: str) -> None:
+        assert "inputs.full_matrix" in self._jobs()[name]["if"]
+
+    def test_coverage_needs_the_parts(self) -> None:
+        assert "coverage-part" in _needs(self._jobs()["coverage"])
+
+    def test_test_is_gated_on_has_tests(self) -> None:
+        jobs = self._jobs()
+        assert jobs["test"]["if"] == "${{ needs.setup.outputs.has_tests == 'true' }}"
+        has_tests = jobs["setup"]["outputs"]["has_tests"]
+        assert has_tests == "${{ steps.set-matrix.outputs.has_tests }}"
+
+    def test_lint_runs_the_parts_guard(self) -> None:
+        guard = next(s for s in _lint_steps() if s.get("name") == "Check the coverage parts")
+        assert guard["run"] == "uv run pytest tests/test_coverage_parts.py"
+        assert "!cancelled()" in guard["if"]
+
+    def test_combine_names_exactly_the_matrix_parts(self) -> None:
+        jobs = self._jobs()
+        parts = jobs["coverage-part"]["strategy"]["matrix"]["part"]
+        combine = next(
+            s for s in jobs["coverage"]["steps"] if s.get("name") == "Combine the coverage data"
+        )
+        files = [f"tmp/coverage-parts/coverage-data-{part}/.coverage" for part in parts]
+        assert combine["run"].split() == ["uv", "run", "coverage", "combine", *files]
+
+    def test_coverage_data_upload_includes_the_hidden_file_and_requires_it(self) -> None:
+        steps = self._jobs()["coverage-part"]["steps"]
+        upload = next(s for s in steps if s.get("name") == "Upload the coverage data")
+        assert upload["with"]["name"] == "coverage-data-${{ matrix.part }}"
+        assert upload["with"]["path"] == ".coverage"
+        assert upload["with"]["include-hidden-files"] is True
+        assert upload["with"]["if-no-files-found"] == "error"
 
     def test_ci_complete_needs_coverage_and_accepts_skipped(self) -> None:
         job = self._jobs()["ci-complete"]
@@ -451,7 +524,7 @@ class TestRunDiagnostics:
             assert 1 <= job["timeout-minutes"] <= 60, name
 
     def test_junit_path_matches_across_steps(self) -> None:
-        for name in ("test", "coverage"):
+        for name in ("test", "coverage-part"):
             steps = self._jobs()[name]["steps"]
             pytest_step = steps[self._index(steps, "uv run pytest")]
             summary = steps[self._index(steps, "junit_summary.py")]
@@ -461,7 +534,7 @@ class TestRunDiagnostics:
             assert upload["with"]["path"] == "tmp/junit.xml", name
 
     def test_upload_runs_after_failure_and_expires(self) -> None:
-        for name in ("test", "coverage"):
+        for name in ("test", "coverage-part"):
             steps = self._jobs()[name]["steps"]
             upload = steps[self._index(steps, "upload-artifact")]
             assert upload["if"] == "always()", name
