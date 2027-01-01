@@ -263,6 +263,8 @@ class OPNsenseProvider(
         from .components.kea_dhcp import KeaDHCPManager
         from .components.kea_dhcp4_ha import KeaDHCPv4HAManager  # #1392
         from .components.kea_dhcp4_ha_peers import KeaDHCPv4HAPeerManager  # #1392
+        from .components.kea_dhcp6_ha import KeaDHCPv6HAManager  # #2176
+        from .components.kea_dhcp6_ha_peers import KeaDHCPv6HAPeerManager  # #2176
         from .components.monit import (
             MonitAlertsManager,
             MonitServicesManager,
@@ -308,6 +310,8 @@ class OPNsenseProvider(
             # #1392
             ("kea.dhcp4.ha", KeaDHCPv4HAManager),
             ("kea.dhcp4.ha_peers", KeaDHCPv4HAPeerManager),
+            ("kea.dhcp6.ha", KeaDHCPv6HAManager),
+            ("kea.dhcp6.ha_peers", KeaDHCPv6HAPeerManager),
             ("isc_to_kea", ISCToKeaMigrationManager),
             ("cron.jobs", CronJobsManager),
             ("hostdiscovery", HostDiscoveryManager),
@@ -438,6 +442,8 @@ class OPNsenseProvider(
         from .components.kea_dhcp4_ha_peers import KeaDHCPv4HAPeerManager  # #1392
         from .components.kea_dhcp4_reservation import KeaDHCPv4ReservationManager
         from .components.kea_dhcp4_subnet import KeaDHCPv4SubnetManager
+        from .components.kea_dhcp6_ha import KeaDHCPv6HAManager  # #2176
+        from .components.kea_dhcp6_ha_peers import KeaDHCPv6HAPeerManager  # #2176
         from .components.kea_dhcp6_reservation import KeaDHCPv6ReservationManager
         from .components.kea_dhcp6_subnet import KeaDHCPv6SubnetManager
         from .components.monit import (
@@ -539,6 +545,9 @@ class OPNsenseProvider(
             "kea.dhcp4.ha": KeaDHCPv4HAManager,
             "kea.dhcp4.subnets": KeaDHCPv4SubnetManager,
             "kea.dhcp4.reservations": KeaDHCPv4ReservationManager,
+            # #2176: DHCPv6 HA before its subnets, in the same order as DHCPv4.
+            "kea.dhcp6.ha_peers": KeaDHCPv6HAPeerManager,
+            "kea.dhcp6.ha": KeaDHCPv6HAManager,
             "kea.dhcp6.subnets": KeaDHCPv6SubnetManager,
             "kea.dhcp6.reservations": KeaDHCPv6ReservationManager,
             "radvd": RadvdManager,
@@ -1044,6 +1053,8 @@ class OPNsenseProvider(
             "kea.dhcp4.reservations": ["kea.dhcp4.subnets"],
             "kea.dhcp4.ha_peers": [],
             "kea.dhcp4.ha": ["kea.dhcp4.ha_peers"],
+            "kea.dhcp6.ha_peers": [],
+            "kea.dhcp6.ha": ["kea.dhcp6.ha_peers"],
             "kea.dhcp6.subnets": ["interfaces.vlans"],
             "kea.dhcp6.reservations": ["kea.dhcp6.subnets"],
             "unbound.host_overrides": [],

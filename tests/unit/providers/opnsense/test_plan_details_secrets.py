@@ -53,6 +53,7 @@ from infrafoundry.providers.opnsense.services import (
     interface_assignment,
     interfaces_settings,
     kea_dhcp4_ha,
+    kea_dhcp6_ha,
     monit,
     monit_settings,
     nat_rule,
@@ -505,6 +506,7 @@ _TYPE_OF: dict[Any, str] = {
     hostdiscovery.HostDiscoveryService: "hostdiscovery",
     acmeclient_settings.AcmeClientSettingsService: "acmeclient.settings",
     kea_dhcp4_ha.KeaHASettingsService: "kea.dhcp4.ha",
+    kea_dhcp6_ha.KeaHASettingsV6Service: "kea.dhcp6.ha",
     tailscale_settings.TailscaleSettingsService: "tailscale.settings",
     unbound_advanced.UnboundAdvancedService: "unbound.advanced",
     unbound_settings.UnboundSettingsService: "unbound.settings",
@@ -553,6 +555,10 @@ _CASES: dict[str, Builder] = {
     ),
     "kea.dhcp4.ha_peers": _ha_peers,
     "kea.dhcp4.ha": _singleton(kea_dhcp4_ha.KeaHASettingsService, list(kea_dhcp4_ha.HA_FIELD_MAP)),
+    "kea.dhcp6.ha_peers": _ha_peers,
+    "kea.dhcp6.ha": _singleton(
+        kea_dhcp6_ha.KeaHASettingsV6Service, list(kea_dhcp4_ha.HA_FIELD_MAP)
+    ),
     "kea.dhcp4.subnets": _kea(Kea4SubnetDiff, "kea.dhcp4.subnets"),
     "kea.dhcp4.reservations": _kea(Kea4ReservationDiff, "kea.dhcp4.reservations"),
     "kea.dhcp6.subnets": _kea(Kea6SubnetDiff, "kea.dhcp6.subnets"),
@@ -599,6 +605,7 @@ _ALL_FIELDS_SAFE = frozenset(
         "interfaces.vlans",
         "interfaces.assignments",
         "kea.dhcp4.ha_peers",
+        "kea.dhcp6.ha_peers",
         "tailscale.subnets",
         "system.firmware",
         "interfaces.virtual_ips",
@@ -658,6 +665,7 @@ _CREDENTIAL_CAPABLE = {
     "system.users": {"comment"},
     "openvpn.instances": {"remote", "various_flags", "route"},
     "kea.dhcp4.ha_peers": {"url"},
+    "kea.dhcp6.ha_peers": {"url"},
 }
 
 

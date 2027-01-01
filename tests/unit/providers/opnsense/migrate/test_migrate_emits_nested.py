@@ -1254,6 +1254,7 @@ class TestDottedTypeRegistrySanity:
         "acmeclient.certs",
         "tailscale.subnets",
         "kea.dhcp4.ha_peers",
+        "kea.dhcp6.ha_peers",
     )
 
     def test_each_phase_1_dotted_type_registered_as_list(self) -> None:
@@ -1330,6 +1331,70 @@ class TestMigrateKeaHAEmitsNested:
         }
         parsed = _round_trip(yaml_text, "kea_dhcp4_ha_peers.yaml")
         assert {(r.name, r.type) for r in parsed} == {("fw-a", "kea.dhcp4.ha_peers")}
+
+
+class TestMigrateKeaDHCPv6HAEmitsNested:
+    """Migrate emits the Kea DHCPv6 HA types at their nested paths (#2176)."""
+
+    def test_settings_emit_nested(self, tmp_path: Path) -> None:
+        from infrafoundry.providers.opnsense.components.kea_dhcp6_ha import KeaDHCPv6HAManager
+        from infrafoundry.providers.opnsense.services.kea_dhcp6_ha import KeaHASettingsV6Service
+
+        response = {
+            "dhcpv6": {"ha": {"enabled": "1", "this_server_name": "", "max_unacked_clients": "2"}}
+        }
+        yaml_text = TestMigrateKeaHAEmitsNested()._migrate(
+            tmp_path, "kea_dhcp6_ha", KeaDHCPv6HAManager, KeaHASettingsV6Service, [response]
+        )
+        leaf = _assert_nested_path_present(yaml_text, "kea.dhcp6.ha", expected_shape="dict")
+        assert leaf == {"enabled": True, "this_server_name": "", "max_unacked_clients": 2}
+        parsed = _round_trip(yaml_text, "kea_dhcp6_ha.yaml")
+        assert {(r.name, r.type) for r in parsed} == {("kea.dhcp6.ha", "kea.dhcp6.ha")}
+
+    def test_peers_emit_handles_that_load_beside_dhcp4(self, tmp_path: Path) -> None:
+        from infrafoundry.providers.opnsense.components._migrate_names import (
+            env_provider_resources,
+        )
+        from infrafoundry.providers.opnsense.components.kea_dhcp4_ha_peers import (
+            KeaDHCPv4HAPeerManager,
+        )
+        from infrafoundry.providers.opnsense.components.kea_dhcp6_ha_peers import (
+            KeaDHCPv6HAPeerManager,
+        )
+        from infrafoundry.providers.opnsense.services.kea_dhcp4_ha import KeaHAPeerService
+        from infrafoundry.providers.opnsense.services.kea_dhcp6_ha import KeaHAPeerV6Service
+
+        resources_dir = tmp_path / "test-env" / "resources"
+        resources_dir.mkdir(parents=True)
+        texts: dict[str, str] = {}
+        for module, manager, service, port in (
+            ("kea_dhcp4_ha_peers", KeaDHCPv4HAPeerManager, KeaHAPeerService, 8001),
+            ("kea_dhcp6_ha_peers", KeaDHCPv6HAPeerManager, KeaHAPeerV6Service, 8002),
+        ):
+            responses: list[Any] = [
+                {"rows": [{"uuid": "u1", "name": "fw-a"}]},
+                {
+                    "peer": {
+                        "name": "fw-a",
+                        "role": "primary",
+                        "url": f"http://192.0.2.1:{port}/",
+                    }
+                },
+            ]
+            texts[module] = TestMigrateKeaHAEmitsNested()._migrate(
+                tmp_path, module, manager, service, responses
+            )
+            (resources_dir / f"{module}.yaml").write_text(texts[module], encoding="utf-8")
+
+        leaf = _assert_nested_path_present(
+            texts["kea_dhcp6_ha_peers"], "kea.dhcp6.ha_peers", expected_shape="list"
+        )
+        assert [(e["name"], e["config"]["name"]) for e in leaf] == [("fw-a-v6", "fw-a")]
+        loaded = env_provider_resources(tmp_path, "test-env", "opnsense")
+        assert sorted((r.type, r.name) for r in loaded) == [
+            ("kea.dhcp4.ha_peers", "fw-a"),
+            ("kea.dhcp6.ha_peers", "fw-a-v6"),
+        ]
 
 
 class TestMigrateHasyncEmitsNested:

@@ -672,6 +672,8 @@ SAFE_FIELDS: dict[str, frozenset[str]] = {
     ),
     "kea.dhcp4.ha_peers": frozenset({"role"}),
     "kea.dhcp4.ha": frozenset({"enabled", "this_server_name", "max_unacked_clients"}),
+    "kea.dhcp6.ha_peers": frozenset({"role"}),
+    "kea.dhcp6.ha": frozenset({"enabled", "this_server_name", "max_unacked_clients"}),
     "kea.dhcp4.subnets": frozenset(
         {
             "subnet",

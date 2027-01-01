@@ -29,6 +29,7 @@ Source of truth for "supported": `OPNsenseProvider.get_resource_types()` in `src
 | `<OPNsense>/Kea` (DHCPv6 subnets) | `kea_dhcp6_subnet` | Supported (direct-API; #758) |
 | `<OPNsense>/Kea` (DHCPv6 reservations) | `kea_dhcp6_reservation` | Supported (direct-API; #758, #802). Identity is the `(duid, subnet_uuid)` tuple. Operator-facing schema accepts `subnet_ref: <managed kea.dhcp6.subnets name>` (preferred, added in #802 for symmetry with DHCPv4) and the legacy `subnet: <CIDR>` literal form (still supported — DHCPv6 fixtures predating #802 use this form unchanged); both fields may be present and must agree. Resolution mirrors DHCPv4: `subnet_ref` → CIDR via sibling `kea.dhcp6.subnets`, then CIDR → live subnet UUID via `service.search_dhcpv6_subnets()`. Same `KeaReservationValidator` covers v4 and v6 in a single pass for wrong-version cross detection. |
 | `<OPNsense>/Kea` (DHCPv4 high availability) | `kea.dhcp4.ha`, `kea.dhcp4.ha_peers` | Supported (direct-API; #1392). `ha` is a singleton over the `dhcpv4.ha` section (`enabled`, `this_server_name`, `max_unacked_clients`); `ha_peers` is a managed-set list keyed by the peer `name` (`role`, `url`). Peers apply before the settings, both before the subnets, and one `kea/service/reconfigure` fires per apply through the shared `kea_reconfigure` hook. A `config migrate` extractor exists for each. See [Kea DHCPv4 high availability (#1392)](#kea-dhcpv4-high-availability-1392). |
+| `<OPNsense>/Kea` (DHCPv6 high availability) | `kea.dhcp6.ha`, `kea.dhcp6.ha_peers` | Supported (direct-API; #2176). The same keys, order and managed-set rules as DHCPv4, on the `dhcpv6.ha` section and peer grid. See [Kea DHCPv6 high availability](#kea-dhcpv6-high-availability-2176). |
 | `<OPNsense>/unboundplus/hosts/host` | `unbound_host_override` | Supported (direct-API; #776; config-migrate extractor added in #748). Identity is the natural-key tuple `(hostname, domain, rr)` — including `rr` lets an A and an AAAA record on the same `(hostname, domain)` coexist as distinct identities (a common dual-stack setup). Wire field names are OPNsense's own (`rr` / `mxprio` / `mx`); the operator-facing YAML field names are the same. YAML schema covers the base fields (`hostname`, `domain`, `enabled`, `server`, `description`) plus record-type-specific `rr` (`A` / `AAAA` / `MX`), `mxprio` (MX priority, preserved as a string to match `updatefreq`), and `mx` (MX target). The extended fields are emitted only when the live record carries a non-default value, so existing 5-field operator YAML round-trips unchanged. The extractor synthesizes the operator-facing `name` as `<hostname>-<dot-replaced-domain>` (lowercased; e.g., `web.example.com` → `web-example-com`); when `rr` is non-default, the record type is appended as a suffix (e.g., `web-example-com-aaaa`, `mail-example-com-mx`) so an A and an AAAA record on the same hostname don't collide on the same key. A synthesized name already used by another opnsense resource in the environment, or by an earlier host override in the same run, gets a `-2`, `-3` ... suffix (#1337). No system-internal filter is needed — host overrides are entirely operator-defined. The `unbound_reconfigure` finalization hook is shared across all three Unbound managers (#776), so a multi-unbound apply produces exactly one `unbound/service/reconfigure` call. The legacy terraform write path (`browningluke/opnsense` + `unbound_host_override.tf.j2`) was retired in #776 — no `kind: legacy` shim. |
 | `<dhcpd>` (legacy ISC) | — | **Retired (#782).** The `dhcp_static_maps` resource type was deleted in #782; the legacy terraform path referenced `opnsense_dhcpv4_static_map`, which never existed in `browningluke/opnsense`. New deployments use `kea_reservation` (DHCPv4) instead — Kea is OPNsense's modern DHCP daemon and `kea_reservation` direct-API supersedes `dhcp_static_maps` for every operational use case (MAC-bound static IP, hostname, description). |
 | `<interfaces>` | `interface_assignments` | Supported (direct-API; #711 read-only ship, #716 forked PHP controller, #717 ADR-0014 amendment, #720 production conversion). Write-path mechanism per [ADR-0014 §"Per-component decisions"](../decisions/0014-opnsense-direct-api-apply-mechanism.md#per-component-decisions): server-side-validated REST via the in-tree `AssignSettingsController.php` fork. Production conversion of `OPNsenseDirectRunner.apply()` completed in #720 (2026-05-03); logical-to-physical interface mapping is now applied automatically by `foundry infra apply`. The live list is read from `config.xml` through the controller's `searchItem`, merged with `interfacesInfo`, so an assignment whose device is absent (a stopped Tailscale, OpenVPN or WireGuard tunnel) is seen by plan and destroy (#1499); without the controller it falls back to `interfacesInfo` alone. Addresses are read from each row's `config` node; an absent or empty `ipv4`/`ipv6` block is unmanaged and sent as `keep`, and `setItem` updates the node in place so unmodelled children survive (#1902). |
@@ -987,7 +988,7 @@ opnsense:
 
 ## Kea DHCPv4 high availability (#1392)
 
-Kea DHCPv4 high availability is managed through two direct-API types on the `kea/dhcpv4` controller: `kea.dhcp4.ha` (a singleton dict for the `dhcpv4.ha` section) and `kea.dhcp4.ha_peers` (a managed-set list for the peer grid, [ADR-0018](../decisions/0018-opnsense-direct-api-deletes-are-limited-to-the-managed-set.md)). With the `kea` sync item on the primary, declare the peers and settings on the primary only (#2152). Kea is part of core OPNsense, so every endpoint is stock: the offline conformance test and the plan-time version check cover them. DHCPv6 HA is not covered.
+Kea DHCPv4 high availability is managed through two direct-API types on the `kea/dhcpv4` controller: `kea.dhcp4.ha` (a singleton dict for the `dhcpv4.ha` section) and `kea.dhcp4.ha_peers` (a managed-set list for the peer grid, [ADR-0018](../decisions/0018-opnsense-direct-api-deletes-are-limited-to-the-managed-set.md)). With the `kea` sync item on the primary, declare the peers and settings on the primary only (#2152). Kea is part of core OPNsense, so every endpoint is stock: the offline conformance test and the plan-time version check cover them. DHCPv6 is managed the same way: see [Kea DHCPv6 high availability](#kea-dhcpv6-high-availability-2176).
 
 ```yaml
 opnsense:
@@ -1041,6 +1042,11 @@ The write envelope is `{"peer": {"name", "role", "url"}}`. Field comparison read
 
 With `enabled` false or absent the per-row peer checks still run but the peer count is not enforced.
 
+The same rules apply to `kea.dhcp6.ha` and `kea.dhcp6.ha_peers`, each family on its own (#2176). Two more checks look at every Kea and `hasync.settings` resource of the firewall, whatever the package filter, and run only when one of them is in scope:
+
+- A DHCPv4 peer URL and a DHCPv6 peer URL with the same host and port are an ERROR, whatever the peers are called and whether or not HA is enabled.
+- A WARNING per family when `hasync.settings` lists `kea` in `sync_items` with a non-empty `synchronize_to_ip` and no `reset: true`, the family has subnets, and no `ha` resource of that family has `enabled: true`.
+
 ### Order and disabling
 
 Dispatch order is `kea.dhcp4.ha_peers`, then `kea.dhcp4.ha`, then `kea.dhcp4.subnets` and `kea.dhcp4.reservations`. Peers come before the settings, so on enable the peers exist before `enabled` and `this_server_name` are written. The HA settings come before the subnets because of auto-collect: writing the Kea DHCPv4 settings (`kea/dhcpv4/set`) makes OPNsense re-run option-data auto-collect on every subnet with `auto_collect` on, which overwrites option data set explicitly on such a subnet (for example a DNS server replaced by the interface address). A subnet write itself does not trigger it. Because a subnet write does not run auto-collect either, InfraFoundry fills `routers` and `dns_servers` of an `auto_collect` subnet with the interface address itself (#2001). Applying the HA settings first lets the subnet write restore the explicit option data in the same apply, so one apply converges. The plan-time validator `KeaSubnetAutoCollectValidator` (#1432) warns about the conflicting combination, a subnet with `auto_collect: true` and explicit `routers`, `dns_servers` or `ntp_servers`. That key list is assumed, not verified against OPNsense source. `config migrate` can produce such entries, since it exports `auto_collect: true` together with the values read from an auto-collect subnet. The order is not declared in the provider's dependency table: a subnet dependency on `kea.dhcp4.ha` would force the subnet and reservation types to split their deletes.
@@ -1049,7 +1055,9 @@ Peers do not split their deletes: nothing references a peer by UUID, so a remove
 
 ### CARP pair usage
 
-Configure the pair on the primary only. Leave `this_server_name` empty so each node uses its own hostname, and name the peers after the nodes' hostnames. An explicit `this_server_name` set on the primary would be synced to the backup by XMLRPC and name the wrong peer there. The backup receives the settings through XMLRPC sync. The hostname fallback was verified on a single firewall; the XMLRPC sync to the backup is expected from the OPNsense design and is **not verified** by InfraFoundry.
+Configure the pair on the primary only. Leave `this_server_name` empty so each node uses its own hostname, and name the peers after the nodes' hostnames. An explicit `this_server_name` set on the primary would be synced to the backup by XMLRPC and name the wrong peer there. The backup receives the settings through XMLRPC sync. Both the hostname fallback and the sync were verified on a pair (#2176).
+
+With a CARP address as the gateway, set `auto_collect: false` on the DHCPv4 subnet and declare `routers` and `dns_servers` with the CARP address. Auto-collect hands out the first interface address in the subnet, which is the node's own, so clients would lose their gateway on failover.
 
 ### Migrate
 
@@ -1065,7 +1073,57 @@ Configure the pair on the primary only. Leave `this_server_name` empty so each n
   - Enabling HA and re-planning showed no changes.
   - The one-step disable (`enabled: false` and the peers removed in one apply) was accepted and re-planned clean.
   - Writing the HA settings re-runs option-data auto-collect on `auto_collect` subnets (see above), which is why the HA types dispatch first.
-- Not verified: XMLRPC sync of the settings to a backup node (only one test firewall was available), so the CARP-pair behaviour above remains an expectation.
+- Sync of the settings to a backup node and failover were verified on a pair in the [#2176 live test](#kea-dhcpv6-high-availability-2176).
+
+## Kea DHCPv6 high availability (#2176)
+
+`kea.dhcp6.ha` (a singleton dict for the `dhcpv6.ha` section) and `kea.dhcp6.ha_peers` (a managed-set list for the peer grid) work like the [DHCPv4 types](#kea-dhcpv4-high-availability-1392) on the `kea/dhcpv6` controller: the same keys, write envelopes, [validator rules](#validator-rules), order (peers, settings, then subnets), shared `kea/service/reconfigure` and CARP pair usage. Declare them on the primary only when `kea` is synced.
+
+```yaml
+opnsense:
+  kea:
+    dhcp4:
+      ha:
+        enabled: true
+      ha_peers:
+        - name: fw-a
+          config:
+            role: primary
+            url: http://192.0.2.1:8001/
+        - name: fw-b
+          config:
+            role: standby
+            url: http://192.0.2.2:8001/
+    dhcp6:
+      ha:
+        enabled: true
+      ha_peers:
+        - name: fw-a-v6
+          config:
+            name: fw-a
+            role: primary
+            url: http://192.0.2.1:8002/
+        - name: fw-b-v6
+          config:
+            name: fw-b
+            role: standby
+            url: http://192.0.2.2:8002/
+```
+
+- **Handles must differ.** A resource name is unique across every type of a provider, and both families must use the node hostname as the Kea peer name. Give the DHCPv6 resource its own handle and set `config.name`. Plan outcomes and state rows use the handle.
+- **Ports must differ.** The DHCPv4 and DHCPv6 daemons each listen on their peer URL, so the two cannot share a host and port.
+- **Migrate.** `foundry config migrate --provider opnsense --component kea.dhcp6.ha` and `--component kea.dhcp6.ha_peers` export the live values. An exported peer handle is a slug of the name plus `-v6`, with `config.name` holding the peer name.
+- **IPv6 URLs.** A bracketed IPv6 host (`http://[2001:db8::1]:8002/`) is not accepted in either family; use an IPv4 address or a host name.
+
+### Verified and not verified
+
+- Live-verified on a pair of 26.7.11 test firewalls with `kea` in `sync_items` and `max_unacked_clients: 0`, both families at once:
+  - Adding the peers, enabling HA and adding a subnet on the primary; the config sync carried them to the backup.
+  - Both families reached `hot-standby`, with only the primary serving.
+  - With Kea stopped on the primary, the standby went to `partner-down` within about a minute and gave a new client an IPv4 and an IPv6 address.
+  - After Kea started again the primary took over within about 25 seconds and had the leases the standby gave out.
+- Not verified: deleting a DHCPv6 peer and disabling DHCPv6 HA on a live box.
+- **First enable.** OPNsense's "Synchronize and reconfigure all" lists the backup's services before it copies the config, so a backup that did not run Kea yet receives the settings but does not start it. The next sync starts it.
 
 ## HA sync settings (#1389)
 
@@ -1271,9 +1329,9 @@ opnsense:
 
 **Two kinds of type.**
 
-- **Managed-set types** delete a live object only if it matches a managed entry: `interfaces.vlans`, `interfaces.assignments`, `firewall.aliases`, `routing.gateways`, `routing.static`, `interfaces.virtual_ips`, `unbound.host_overrides`, `unbound.host_aliases`, `unbound.forwards`, `kea.dhcp4.subnets`, `kea.dhcp4.reservations`, `kea.dhcp4.ha_peers`, `kea.dhcp6.subnets`, `kea.dhcp6.reservations`, `trust.cas`, `trust.certs`, `openvpn.static_keys`, `openvpn.instances`, `firewall.categories`, `acmeclient.accounts`, `acmeclient.validations`, `acmeclient.actions`, `acmeclient.certs`, `tailscale.subnets`, `monit.alerts`, `monit.tests` and `monit.services`.
+- **Managed-set types** delete a live object only if it matches a managed entry: `interfaces.vlans`, `interfaces.assignments`, `firewall.aliases`, `routing.gateways`, `routing.static`, `interfaces.virtual_ips`, `unbound.host_overrides`, `unbound.host_aliases`, `unbound.forwards`, `kea.dhcp4.subnets`, `kea.dhcp4.reservations`, `kea.dhcp4.ha_peers`, `kea.dhcp6.ha_peers`, `kea.dhcp6.subnets`, `kea.dhcp6.reservations`, `trust.cas`, `trust.certs`, `openvpn.static_keys`, `openvpn.instances`, `firewall.categories`, `acmeclient.accounts`, `acmeclient.validations`, `acmeclient.actions`, `acmeclient.certs`, `tailscale.subnets`, `monit.alerts`, `monit.tests` and `monit.services`.
 - **Marker types** (`firewall.rules`, `firewall.nat`, `cron.jobs`) already delete only objects carrying InfraFoundry's marker. They use the same dispatch and release rules but need no managed set.
-- **Singletons** (`system.*`, `unbound.advanced`, `unbound.settings`, `interfaces.settings`, `syslog.settings`, `hasync.settings`, `hostdiscovery`, `firewall.source_nat`, `kea.dhcp4.ha`, `acmeclient.settings`, `tailscale.settings`, `tailscale.auth`, `monit.settings`, `radvd`) are unaffected, except `system.watchdog`, which is removed together with its YAML (it declares a managed-set delete scope, [ADR-0061](../decisions/0061-opnsense-runs-the-freebsd-software-watchdog-installed-over-ssh.md)).
+- **Singletons** (`system.*`, `unbound.advanced`, `unbound.settings`, `interfaces.settings`, `syslog.settings`, `hasync.settings`, `hostdiscovery`, `firewall.source_nat`, `kea.dhcp4.ha`, `kea.dhcp6.ha`, `acmeclient.settings`, `tailscale.settings`, `tailscale.auth`, `monit.settings`, `radvd`) are unaffected, except `system.watchdog`, which is removed together with its YAML (it declares a managed-set delete scope, [ADR-0061](../decisions/0061-opnsense-runs-the-freebsd-software-watchdog-installed-over-ssh.md)).
 
 **Upgrading.** There is no migration. The first `infra plan` after upgrading can show deletes you have not seen before: any object InfraFoundry applied for a type whose YAML entries were all removed was previously left on the box and is now deleted. Hand-added objects next to managed ones, which the old full reconcile deleted, are now kept and shown as unmanaged. Review the first plan before applying.
 

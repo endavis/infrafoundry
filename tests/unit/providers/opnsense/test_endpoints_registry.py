@@ -319,6 +319,24 @@ def test_kea_ha_types_register_their_endpoints() -> None:
     }
 
 
+def test_kea_dhcp6_ha_types_register_their_endpoints() -> None:
+    types = endpoints.RESOURCE_TYPE_ENDPOINTS
+    peer = endpoints.KEA_CRUD[("dhcpv6", "Peer")]
+    assert types["kea.dhcp6.ha"] == (
+        endpoints.KEA_DHCPV6_GET,
+        endpoints.KEA_DHCPV6_SET,
+        endpoints.KEA_RECONFIGURE,
+    )
+    assert types["kea.dhcp6.ha_peers"] == (*peer.all(), endpoints.KEA_RECONFIGURE)
+    assert {e.template for e in peer.all()} == {
+        "kea/dhcpv6/searchPeer",
+        "kea/dhcpv6/getPeer/{uuid}",
+        "kea/dhcpv6/addPeer",
+        "kea/dhcpv6/setPeer/{uuid}",
+        "kea/dhcpv6/delPeer/{uuid}",
+    }
+
+
 def test_monit_types_register_their_endpoints() -> None:
     types = endpoints.RESOURCE_TYPE_ENDPOINTS
     assert types["monit.settings"] == (

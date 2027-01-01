@@ -27,6 +27,8 @@ EXPECTED_RESOURCE_TYPES = [
     "kea_dhcp",
     "kea.dhcp4.ha",
     "kea.dhcp4.ha_peers",
+    "kea.dhcp6.ha",
+    "kea.dhcp6.ha_peers",
     "firewall.nat",
     "routing.static",
     "unbound.forwards",

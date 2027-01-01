@@ -554,6 +554,17 @@ class OPNsenseValidator:
         existing_net_keywords: set[str] | None = None,
     ) -> OPNsenseValidationContext:
         """Build the validation context; the ``existing_*`` fields stay empty offline."""
+        # The Kea HA checks look at the whole firewall, so a package filter cannot hide
+        # the other half of a pair; they run only when a related resource is in scope.
+        kea_in_scope = any(
+            r.type.startswith("kea.") or r.type == "hasync.settings" for r in resources
+        )
+        managed_kea: list[ResourceConfig] = []
+        managed_hasync: list[ResourceConfig] = []
+        if kea_in_scope:
+            for key in ("kea_ha", "kea_dhcp4_subnets", "kea_dhcp6_subnets"):
+                managed_kea += reference_refs[key]
+            managed_hasync = reference_refs["hasync"]
         return OPNsenseValidationContext(
             resources=resources,
             firewall_rules=resource_refs["firewall_rules"],
@@ -582,6 +593,8 @@ class OPNsenseValidator:
             existing_net_keywords=existing_net_keywords or set(),
             managed_gateways=reference_refs["gateways"],
             managed_vlans=reference_refs["vlans"],
+            managed_kea=managed_kea,
+            managed_hasync=managed_hasync,
             index=xref_index,
         )
 
@@ -826,7 +839,12 @@ class OPNsenseValidator:
         firewall_categories = [r for r in resources if r.type == "firewall.categories"]
         acmeclient = [r for r in resources if r.type.startswith("acmeclient.")]
         tailscale = [r for r in resources if r.type.startswith("tailscale.")]
-        kea_ha = [r for r in resources if r.type in ("kea.dhcp4.ha", "kea.dhcp4.ha_peers")]
+        kea_ha = [
+            r
+            for r in resources
+            if r.type
+            in ("kea.dhcp4.ha", "kea.dhcp4.ha_peers", "kea.dhcp6.ha", "kea.dhcp6.ha_peers")
+        ]
         monit = [r for r in resources if r.type.startswith("monit.")]
         system_firmware = [r for r in resources if r.type == "system.firmware"]
         system_tuning = [r for r in resources if r.type == "system.tuning"]

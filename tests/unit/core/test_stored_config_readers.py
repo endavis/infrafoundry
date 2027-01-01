@@ -16,6 +16,7 @@ import importlib
 import inspect
 import pkgutil
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 import pytest
@@ -153,6 +154,16 @@ OPNSENSE: dict[str, list[Case]] = {
             "kea.dhcp4.ha_peers",
             {"name": "peer1", "role": "primary", "url": "http://192.0.2.2:8001"},
             _diff_keys(kea_dhcp4_ha.peer_configs_from_resources),
+        )
+    ],
+    "KeaDHCPv6HAPeerManager": [
+        (
+            "ha6_peer",
+            "kea.dhcp6.ha_peers",
+            {"name": "peer1", "role": "primary", "url": "http://192.0.2.2:8002"},
+            _diff_keys(
+                partial(kea_dhcp4_ha.peer_configs_from_resources, family=kea_dhcp4_ha.DHCPV6)
+            ),
         )
     ],
     "KeaDHCPv4ReservationManager": [

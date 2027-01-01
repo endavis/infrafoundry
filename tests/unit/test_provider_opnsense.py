@@ -26,6 +26,7 @@ _RETIRED_SYSTEM_TYPES = [
 _DELETE_PHASE_EXEMPT: dict[str, str] = {
     "unbound.host_aliases": "OPNsense cascades a host override delete to its aliases",
     "kea.dhcp4.ha": "a singleton: destroy is a no-op, so it never deletes anything (#1392)",
+    "kea.dhcp6.ha": "a singleton: destroy is a no-op, so it never deletes anything (#2176)",
 }
 
 
@@ -690,6 +691,36 @@ class TestKeaHATypes:
     def test_shared_hook_and_no_split_delete(self, provider: OPNsenseProvider) -> None:
         managers = provider.get_direct_api_resource_types()
         for t in ("kea.dhcp4.ha", "kea.dhcp4.ha_peers"):
+            assert managers[t].FINALIZATION_HOOK == "kea_reconfigure"
+            assert not getattr(managers[t], "SPLIT_DELETE_PHASE", False)
+
+
+class TestKeaDHCPv6HATypes:
+    """The Kea DHCPv6 HA types are wired like the DHCPv4 ones (#2176)."""
+
+    @pytest.fixture
+    def provider(self, tmp_path: Path) -> OPNsenseProvider:
+        return OPNsenseProvider(config_dir=tmp_path, output_dir=tmp_path)
+
+    def test_dispatch_order(self, provider: OPNsenseProvider) -> None:
+        types = list(provider.get_direct_api_resource_types())
+        assert (
+            types.index("kea.dhcp6.ha_peers")
+            < types.index("kea.dhcp6.ha")
+            < types.index("kea.dhcp6.subnets")
+        )
+        assert "kea.dhcp6.ha" in provider.get_resource_types()
+        assert "kea.dhcp6.ha_peers" in provider.get_resource_types()
+
+    def test_dependencies(self, provider: OPNsenseProvider) -> None:
+        deps = provider.get_dependencies()
+        assert deps["kea.dhcp6.ha_peers"] == []
+        assert deps["kea.dhcp6.ha"] == ["kea.dhcp6.ha_peers"]
+        assert "kea.dhcp6.ha" not in deps["kea.dhcp6.subnets"]
+
+    def test_shared_hook_and_no_split_delete(self, provider: OPNsenseProvider) -> None:
+        managers = provider.get_direct_api_resource_types()
+        for t in ("kea.dhcp6.ha", "kea.dhcp6.ha_peers"):
             assert managers[t].FINALIZATION_HOOK == "kea_reconfigure"
             assert not getattr(managers[t], "SPLIT_DELETE_PHASE", False)
 
