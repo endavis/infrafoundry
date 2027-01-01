@@ -877,7 +877,7 @@ while frame.f_code.co_filename == skip and frame.f_back is not None:
     frame = frame.f_back
 ```
 
-For the names of a module, ignore the names mutmut adds: `MutantDict`, `mutants_<function>__mutmut`, `x_<function>__mutmut_<N>` and `x_<function>__mutmut_orig` (measured on mutmut 3.10.0 with `dir()` of a rewritten module; the `_mutmut_*` ones are private). Or leave the test out of `pytest_add_cli_args_test_selection` when it checks nothing about the code mutmut mutates. The [pull request check](#pull-request-check) shows such a failure before the merge, not only in the weekly run.
+For the names of a module, ignore the names mutmut adds: `MutantDict`, `mutants_<function>__mutmut`, `x_<function>__mutmut_<N>` and `x_<function>__mutmut_orig` (measured on mutmut 3.10.0 with `dir()` of a rewritten module; the `_mutmut_*` ones are private). Or leave the test out of `pytest_add_cli_args_test_selection` when it checks nothing about the code mutmut mutates. When a pull request starts the [pull request check](#pull-request-check), such a failure shows before the merge, not only in the weekly run.
 
 ### Interpreting Results
 
@@ -930,7 +930,11 @@ After a successful run on `main`, the `report` job runs `tools/mutation_issue.py
 
 ### Pull Request Check
 
-`.github/workflows/mutation-start.yml` runs `tools/mutation_start_check.py` on a pull request (endavis/pyproject-template#1547), so a selected test that fails on mutmut's rewritten code shows there and not in the weekly run. It runs only when the change can matter: its `paths:` filter lists `src/`, the tests in `pytest_add_cli_args_test_selection`, the `also_copy` paths, `tests/conftest.py`, `pyproject.toml`, `uv.lock` and the check itself. `tests/test_mutation_start_workflow.py` fails when a path of `[tool.mutmut]` is missing from the filter, so add a path to both when you add one to `[tool.mutmut]`. A selected directory is listed as `<dir>/**`, not as the bare directory; a broader `<dir>/**` that covers an entry is accepted too, unless the filter has a `!` pattern.
+`.github/workflows/mutation-start.yml` runs `tools/mutation_start_check.py` on a pull request (endavis/pyproject-template#1547), so a selected test that fails on mutmut's rewritten code can show there before the weekly run. Its `paths:` filter starts it only for a change to `src/`, `pyproject.toml`, `uv.lock`, `tools/mutation_start_check.py` or the workflow file.
+
+A change only under `tests/`, `blueprints/`, `docs/` or `example-config/` does not start it (#2166), so such pull requests do not wait for the check. The trade-off: a change to only a selected test, or to a data file it reads, can break the mutation run without showing in its own pull request. It shows in the next pull request that starts the check, since the check runs every selected test, or in the weekly run.
+
+`tests/test_mutation_start_workflow.py` names the directories left out. It fails when a path of `[tool.mutmut]` outside them is missing from the filter, so add a path to both when you add one there. A directory is listed as `<dir>/**`, not as the bare directory; a broader `<dir>/**` that covers an entry is accepted too, unless the filter has a `!` pattern.
 
 The script uses only the mutmut command line, so it does not depend on the package's name and works after configuration renames the package. It runs `mutmut run` with a name that matches no mutant. mutmut generates the mutants, runs every selected test on the rewritten code, saves its stats and stops at the name having checked no mutant, so seeing that name in the output proves the selected tests passed. The script then runs one covered mutant to prove the run can check one.
 

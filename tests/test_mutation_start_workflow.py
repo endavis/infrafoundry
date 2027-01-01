@@ -1,8 +1,9 @@
 """Tests for the mutation start check workflow (#1547).
 
 The ``paths:`` filter decides when the check runs. A path of ``[tool.mutmut]`` that is missing
-from it lets a pull request change what mutmut runs without running the check. The helpers take
-the configuration as an argument, so other values can be tested as well as this project's.
+from it lets a pull request change what mutmut runs without running the check. This project
+leaves some directories out on purpose (``LEFT_OUT``). The helpers take the configuration as an
+argument, so other values can be tested as well as this project's.
 """
 
 from __future__ import annotations
@@ -25,6 +26,10 @@ ALWAYS = (
     SCRIPT,
     ".github/workflows/mutation-start.yml",
 )
+# Left out of the filter on purpose, so that a change only to tests, docs or blueprints does not
+# wait for the check. It then shows in the next pull request that touches src/, or in the weekly
+# run (#2166).
+LEFT_OUT = ("tests/", "blueprints/", "docs/", "example-config/")
 
 
 def _workflow() -> dict[Any, Any]:
@@ -87,8 +92,26 @@ def missing_paths(config: dict[str, Any], filter_paths: list[str], root: Path = 
     return [p for p in wanted if not _is_listed(p, filter_paths)]
 
 
+def _not_left_out(paths: list[str]) -> list[str]:
+    """Return the *paths* that are not under a directory of ``LEFT_OUT``."""
+    return [p for p in paths if not p.startswith(LEFT_OUT)]
+
+
 def test_filter_covers_this_projects_mutmut_config() -> None:
-    assert missing_paths(_mutmut_config(), _filter()) == []
+    assert _not_left_out(missing_paths(_mutmut_config(), _filter())) == []
+
+
+def test_filter_lists_the_package_and_no_left_out_directory() -> None:
+    paths = _filter()
+    own = {"src/**", "pyproject.toml", "uv.lock", SCRIPT, ".github/workflows/mutation-start.yml"}
+    assert own <= set(paths)
+    assert _not_left_out(paths) == paths
+
+
+def test_a_missing_path_outside_the_left_out_directories_counts() -> None:
+    config = {"also_copy": ["blueprints/", "data/", "docs/", "top.txt"]}
+    missing = missing_paths(config, [*ALWAYS])
+    assert _not_left_out(missing) == ["data/**", "top.txt"]
 
 
 def test_each_missing_entry_is_reported() -> None:

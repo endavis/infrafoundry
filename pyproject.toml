@@ -431,8 +431,9 @@ do_not_mutate = ["src/infrafoundry/core/protocols.py"]
 # something mutmut does not copy; a data file it needs goes in also_copy as the narrowest
 # directory that holds it. A file entry under a subdirectory crashes mutmut 3.8, which
 # does not create its parent directory (a top-level file works) (#1275).
-# .github/workflows/mutation-start.yml runs tools/mutation_start_check.py on a pull request, and
-# its paths: filter lists the paths of this table: add one there when you add one here (#1547).
+# .github/workflows/mutation-start.yml runs tools/mutation_start_check.py on a pull request. Its
+# paths: filter leaves out tests/, blueprints/, docs/ and example-config/ (#2166): add a path there
+# when you add one here outside those directories (#1547).
 pytest_add_cli_args_test_selection = [
     "tests/unit/cli/",
     "tests/unit/collectors/",
