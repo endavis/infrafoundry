@@ -453,7 +453,7 @@ Every reload that did not run or failed is recorded in the state database as a `
 
 ## HA Sync After Apply
 
-When the firewall is the primary of an HA pair, an apply also has to push the config to the backup. After every component has applied and the finalization hooks have run, the provider reads `synchronize_to_ip` from the live `core/hasync/get`. If a backup is set, it calls `core/hasync_status/version` as a preflight and then `core/hasync_status/restartAll`, the action behind the GUI's "Synchronize and reconfigure all". It runs after a successful `apply` and after a successful `destroy` (#1442), where `changed` is true when something was deleted, so the backup loses the removed resources too. It does not run on `plan` or after a failed component; after a failed apply that wrote something it stays owed and runs on the next apply (see [When an apply fails](#when-an-apply-fails-2033)). It runs after the `hasync.settings` reconfigure, so an apply that sets `synchronize_to_ip` for the first time syncs to the new target.
+When the firewall is the primary of an HA pair, an apply also has to push the config to the backup. After every component has applied and the finalization hooks have run, the provider reads `synchronize_to_ip` from the live `core/hasync/get`. If a backup is set, it calls `core/hasync_status/version` as a preflight and then `core/hasync_status/restartAll`, the action behind the GUI's "Synchronize and reconfigure all". `restartAll` does not start a service that this sync enables on the backup for the first time, so the provider also does that (see [Newly enabled services](#newly-enabled-services)). It runs after a successful `apply` and after a successful `destroy` (#1442), where `changed` is true when something was deleted, so the backup loses the removed resources too. It does not run on `plan` or after a failed component; after a failed apply that wrote something it stays owed and runs on the next apply (see [When an apply fails](#when-an-apply-fails-2033)). It runs after the `hasync.settings` reconfigure, so an apply that sets `synchronize_to_ip` for the first time syncs to the new target.
 
 `ha_sync_after_apply` controls it:
 
@@ -463,7 +463,7 @@ When the firewall is the primary of an HA pair, an apply also has to push the co
 | `"always"` | Sync even when nothing changed. |
 | `false` | Never sync. |
 
-`ha_sync_timeout` (default `300` seconds) applies to all three calls. An unreachable backup makes the preflight answer only after about 60 seconds, so the 30 second client default would hide the endpoint's message. With `true`, a no-op apply on a node that sets `ha_backup` (see the firewalls table below) makes one more check. It reads the CARP VIPs of this node and of the `ha_backup` firewall, using `ha_sync_timeout` for both reads, and matches them on `(vhid, subnet)`. If the backup lacks any VIP the primary has, for example because the backup was rebuilt, the apply syncs as if something had changed. A VIP only the backup has does not trigger a sync. Without `ha_backup` the check does not run, and `"always"`, `false` and an apply that changed something behave as before. A bad value for either key fails `infra plan` and `infra apply` before anything is written.
+`ha_sync_timeout` (default `300` seconds) applies to every one of these calls. An unreachable backup makes the preflight answer only after about 60 seconds, so the 30 second client default would hide the endpoint's message. With `true`, a no-op apply on a node that sets `ha_backup` (see the firewalls table below) makes one more check. It reads the CARP VIPs of this node and of the `ha_backup` firewall, using `ha_sync_timeout` for both reads, and matches them on `(vhid, subnet)`. If the backup lacks any VIP the primary has, for example because the backup was rebuilt, the apply syncs as if something had changed. A VIP only the backup has does not trigger a sync. Without `ha_backup` the check does not run, and `"always"`, `false` and an apply that changed something behave as before. A bad value for either key fails `infra plan` and `infra apply` before anything is written.
 
 The apply prints one status line, or one of these skips:
 
@@ -475,6 +475,18 @@ The apply prints one status line, or one of these skips:
 - `HA sync skipped: nothing changed, could not read CARP state of ha_backup firewall '<name>': <error>`
 
 When the check finds missing VIPs, the status line reads `HA sync to backup <ip>: backup <name> missing M of N CARP VIP(s), synchronized and reconfigured K service(s)`.
+
+### Newly enabled services
+
+The provider reads the backup's services with `core/hasync_status/services` before and after `restartAll`, and restarts each service that is only in the second list (`core/hasync_status/restart/{name}` or `.../{name}/{id}`). The status line names them, for example `..., synchronized and reconfigured 15 service(s), started kea-dhcp`.
+
+- OPNsense caches the list for 5 seconds, so the provider waits between two reads when less time than that has passed. While a restarted service is not running yet, it reads the list again for about 30 seconds.
+- A newly enabled service that still does not run fails the apply with an error that names it. Check that service on the backup: the next sync sees it as already enabled and does not check it again.
+- `openvpn` does not fail the apply. A client instance that depends on a CARP address stays stopped on the backup, so the status line ends with `; not running on the backup: openvpn (<id>)`.
+- A service that the sync disables keeps running on the backup until the backup restarts or the service is stopped there. OPNsense offers no remote action for it.
+- If the list cannot be read, the sync still counts. The provider logs a warning and the status line ends with `; newly enabled services were not checked`.
+
+### Sync failures
 
 When the preflight or the sync fails, the apply fails with an error that names the backup address and the endpoint and quotes the endpoint's message, for example `HA sync to backup 192.0.2.2 failed at core/hasync_status/version: <message>`. A timeout or connection error names the backup, the endpoint and `ha_sync_timeout`.
 

@@ -422,6 +422,11 @@ HASYNC_RECONFIGURE = Endpoint("POST", "core/hasync/reconfigure")
 # --- HA config sync after apply (#1390) ---
 HASYNC_STATUS_VERSION = Endpoint("POST", "core/hasync_status/version")
 HASYNC_STATUS_RESTART_ALL = Endpoint("POST", "core/hasync_status/restartAll")
+# #2178: the backup's services, and the restart of one that the sync has just enabled. A
+# service with an ``id`` (one per instance) takes the second restart form.
+HASYNC_STATUS_SERVICES = Endpoint("POST", "core/hasync_status/services")
+HASYNC_STATUS_RESTART = Endpoint("POST", "core/hasync_status/restart/{name}")
+HASYNC_STATUS_RESTART_INSTANCE = Endpoint("POST", "core/hasync_status/restart/{name}/{id}")
 # --- CARP pair health (#1393) ---
 # Read-only. Never register ``diagnostics/interface/carpStatus/*``: it is a write.
 DIAGNOSTICS_VIP_STATUS = Endpoint("GET", "diagnostics/interface/getVipStatus")
@@ -800,6 +805,9 @@ POST_APPLY_ENDPOINTS: tuple[Endpoint, ...] = (
     HASYNC_GET,
     HASYNC_STATUS_VERSION,
     HASYNC_STATUS_RESTART_ALL,
+    HASYNC_STATUS_SERVICES,
+    HASYNC_STATUS_RESTART,
+    HASYNC_STATUS_RESTART_INSTANCE,
 )
 
 #: Release series (``major.minor``) whose bundled specs the conformance test enforces.
