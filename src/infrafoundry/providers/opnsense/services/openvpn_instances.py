@@ -51,6 +51,14 @@ resolves to that key's live ``uuid``, sent as ``tls_key``. Omitted, ``tls_key`` 
 neither sent nor compared, so a key set by hand is never cleared. ``tls_key`` is
 keyed by the static key's uuid (verified on a test firewall).
 
+CARP dependency
+---------------
+
+``carp_depend_on`` is optional: ``{interface, vhid}`` of a CARP virtual IP (#2182).
+The live virtual IPs are searched for the ``carp`` entry on that interface with that
+VHID, and its uuid is sent as ``carp_depend_on``. Omitted, the field is neither sent
+nor compared. Set but not resolved, it always counts as a changed field.
+
 Secrets
 -------
 
@@ -86,6 +94,7 @@ from .. import endpoints
 from ..plan_details import Delta, DescribesChanges, make_delta
 from ._identity import OpnsenseDriftError
 from .base import BaseService, raise_on_failed_write
+from .virtual_ip import LiveVirtualIP
 
 logger = logging.getLogger(__name__)
 
@@ -97,6 +106,12 @@ _PROTOS: tuple[str, ...] = ("udp", "udp4", "udp6", "tcp", "tcp4", "tcp6")
 _TOPOLOGIES: tuple[str, ...] = ("net30", "p2p", "subnet")
 VERB_MIN = 0
 VERB_MAX = 11
+_VHID_MIN = 1
+_VHID_MAX = 255
+_ASSIGNMENT_PREFIX = "interfaces.assignments."
+
+#: ``(interface, vhid)``: OPNsense allows one ``carp`` virtual IP per pair (#2180).
+CarpKey = tuple[str, str]
 
 # kind -> how a value is parsed, serialized and compared.
 _BOOL = "bool"
@@ -168,6 +183,7 @@ ALLOWED_KEYS: frozenset[str] = frozenset(
         "ca_ref",
         "cert_ref",
         "tls_key_ref",
+        "carp_depend_on",
         "update_password",
         "lock",
         *SECRET_FIELDS,
@@ -203,6 +219,69 @@ def description_of(name: str, config: Mapping[str, Any]) -> str:
     if isinstance(description, str) and description:
         return description
     return name
+
+
+def parse_carp_depend_on(label: str, value: Any) -> CarpKey:
+    """Parse a ``carp_depend_on`` mapping into its ``(interface, vhid)`` key.
+
+    Args:
+        label: Resource label for error messages.
+        value: The YAML value.
+
+    Returns:
+        The interface identifier (an ``interfaces.assignments.<name>`` reference
+        becomes ``<name>``) and the VHID as a decimal string.
+
+    Raises:
+        ValueError: On a value that is not a mapping with exactly ``interface`` and
+            ``vhid``, an empty or otherwise dotted interface, or a VHID that is not
+            a number from 1 to 255.
+    """
+    if not isinstance(value, dict) or set(value) != {"interface", "vhid"}:
+        raise ValueError(
+            f"{label} carp_depend_on must be a mapping with exactly 'interface' and 'vhid'"
+        )
+    interface = value["interface"]
+    if not isinstance(interface, str) or not interface:
+        raise ValueError(f"{label} carp_depend_on interface must be a non-empty string")
+    name = interface.removeprefix(_ASSIGNMENT_PREFIX)
+    if not name or "." in name:
+        raise ValueError(
+            f"{label} carp_depend_on interface must be an interface identifier or "
+            f"'{_ASSIGNMENT_PREFIX}<name>'"
+        )
+    raw = value["vhid"]
+    number = 0
+    if _is_int(raw):
+        number = raw
+    elif isinstance(raw, str) and raw.isdecimal():
+        number = int(raw)
+    if not _VHID_MIN <= number <= _VHID_MAX:
+        raise ValueError(
+            f"{label} carp_depend_on vhid must be a number from {_VHID_MIN} to {_VHID_MAX}"
+        )
+    return name, str(number)
+
+
+def carp_vip_uuids(live: list[LiveVirtualIP]) -> dict[CarpKey, str]:
+    """Map the live CARP virtual IPs to their uuids.
+
+    Args:
+        live: Every live virtual IP.
+
+    Returns:
+        ``{(interface, vhid): uuid}`` for ``carp`` rows that have both a uuid and a
+        VHID. Aliases bound to a VHID are left out.
+    """
+    return {
+        (vip.interface, vip.vhid): vip.uuid
+        for vip in live
+        if vip.mode == "carp" and vip.uuid and vip.vhid
+    }
+
+
+def _carp_label(key: CarpKey) -> str:
+    return f"{key[0]} vhid {key[1]}"
 
 
 def flatten_option(value: Any) -> str:
@@ -261,6 +340,9 @@ class OpenVpnInstanceConfig:
         tls_key_ref: Optional name of the ``openvpn.static_keys`` resource, resolved
             to the static key uuid at apply and sent as ``tls_key``. Empty:
             ``tls_key`` is neither sent nor compared.
+        carp_depend_on: Optional ``(interface, vhid)`` of the CARP virtual IP the
+            instance depends on, resolved to its uuid at apply. ``None``: the field
+            is neither sent nor compared.
         username: Plaintext username (never logged or shown in ``repr``), or empty.
         password: Plaintext password (never compared, logged or shown in ``repr``).
         update_password: Send ``password`` on update too.
@@ -277,6 +359,7 @@ class OpenVpnInstanceConfig:
     password: str = field(default="", repr=False)
     update_password: bool = False
     lock: bool = False
+    carp_depend_on: CarpKey | None = None
 
     @property
     def diff_key(self) -> str:
@@ -291,6 +374,7 @@ class OpenVpnInstanceConfig:
         default_vpnid: str = "",
         cert_refid: str = "",
         tls_key_uuid: str = "",
+        carp_uuid: str = "",
     ) -> dict[str, Any]:
         """Serialize to the ``add``/``set`` envelope.
 
@@ -299,6 +383,8 @@ class OpenVpnInstanceConfig:
             cert_refid: Resolved certificate refid; omitted when empty.
             tls_key_uuid: Resolved static key uuid, sent as ``tls_key``; omitted
                 when empty.
+            carp_uuid: Resolved CARP virtual IP uuid, sent as ``carp_depend_on``;
+                omitted when empty.
             include_password: Add ``password`` (when set). True on add; on update
                 only with ``update_password``.
             default_vpnid: ``vpnid`` to send when the config sets none (allocated on
@@ -317,6 +403,8 @@ class OpenVpnInstanceConfig:
             body["cert"] = cert_refid
         if tls_key_uuid:
             body["tls_key"] = tls_key_uuid
+        if carp_uuid:
+            body["carp_depend_on"] = carp_uuid
         if self.username:
             body["username"] = self.username
         if include_password and self.password:
@@ -372,6 +460,7 @@ class Diff(DescribesChanges):
     ca_refids: Mapping[str, str] = field(default_factory=dict, repr=False)
     cert_refids: Mapping[str, str] = field(default_factory=dict, repr=False)
     static_key_uuids: Mapping[str, str] = field(default_factory=dict, repr=False)
+    carp_vips: Mapping[CarpKey, str] = field(default_factory=dict, repr=False)
 
     @property
     def is_empty(self) -> bool:
@@ -387,6 +476,7 @@ class Diff(DescribesChanges):
             self.ca_refids.get(want.ca_ref, "") if want.ca_ref else "",
             self.cert_refids.get(want.cert_ref, "") if want.cert_ref else "",
             self.static_key_uuids.get(want.tls_key_ref, "") if want.tls_key_ref else "",
+            carp_vips=self.carp_vips,
         )
 
     @override
@@ -419,6 +509,8 @@ def field_deltas(
     ca_refid: str = "",
     cert_refid: str = "",
     tls_key_uuid: str = "",
+    *,
+    carp_vips: Mapping[CarpKey, str] | None = None,
 ) -> list[Delta]:
     """Return the fields whose live value differs from the desired one.
 
@@ -430,6 +522,8 @@ def field_deltas(
             comparison.
         tls_key_uuid: Resolved uuid of ``want.tls_key_ref``; empty skips the static
             key comparison.
+        carp_vips: Live CARP virtual IPs. A ``want.carp_depend_on`` missing from it
+            always counts as changed.
 
     Returns:
         One delta per differing wire key. The reference fields and ``password`` carry no
@@ -454,6 +548,18 @@ def field_deltas(
         deltas.append(make_delta("cert", None, None))
     if tls_key_uuid and flatten_option(have.raw.get("tls_key")).strip() != tls_key_uuid:
         deltas.append(make_delta("tls_key", None, None))
+    if want.carp_depend_on is not None:
+        vips = carp_vips or {}
+        wanted = vips.get(want.carp_depend_on)
+        current = flatten_option(have.raw.get("carp_depend_on")).strip()
+        if wanted is None or current != wanted:
+            old = "none"
+            if current:
+                old = next(
+                    (_carp_label(k) for k, uuid in vips.items() if uuid == current),
+                    "unknown virtual IP",
+                )
+            deltas.append(make_delta("carp_depend_on", old, _carp_label(want.carp_depend_on)))
     if want.username and flatten_option(have.raw.get("username")).strip() != want.username:
         deltas.append(make_delta("username", None, None))
     if want.update_password and want.password:
@@ -467,6 +573,8 @@ def changed_fields(
     ca_refid: str = "",
     cert_refid: str = "",
     tls_key_uuid: str = "",
+    *,
+    carp_vips: Mapping[CarpKey, str] | None = None,
 ) -> list[str]:
     """Return the wire keys whose live value differs from the desired one.
 
@@ -478,11 +586,13 @@ def changed_fields(
             comparison.
         tls_key_uuid: Resolved uuid of ``want.tls_key_ref``; empty skips the static
             key comparison.
+        carp_vips: Live CARP virtual IPs, as for :func:`field_deltas`.
 
     Returns:
         Field names only, never values (some are secrets).
     """
-    return [d.field for d in field_deltas(have, want, ca_refid, cert_refid, tls_key_uuid)]
+    deltas = field_deltas(have, want, ca_refid, cert_refid, tls_key_uuid, carp_vips=carp_vips)
+    return [d.field for d in deltas]
 
 
 def compute_diff(
@@ -494,6 +604,7 @@ def compute_diff(
     ca_refids: Mapping[str, str] | None = None,
     cert_refids: Mapping[str, str] | None = None,
     static_key_uuids: Mapping[str, str] | None = None,
+    carp_vips: Mapping[CarpKey, str] | None = None,
 ) -> Diff:
     """Compare desired client instances to live instances, keyed by description.
 
@@ -511,6 +622,8 @@ def compute_diff(
             missing from it is not compared.
         static_key_uuids: ``tls_key_ref`` name to live static key uuid. A
             ``tls_key_ref`` missing from it is not compared.
+        carp_vips: Live CARP virtual IPs. A ``carp_depend_on`` missing from it
+            always counts as changed.
 
     Returns:
         The diff.
@@ -522,6 +635,7 @@ def compute_diff(
     refids = ca_refids or {}
     cert_ids = cert_refids or {}
     key_uuids = static_key_uuids or {}
+    vips = carp_vips or {}
     clients: dict[str, LiveOpenVpnInstance] = {}
     server_keys: set[str] = set()
     for live in current:
@@ -548,6 +662,7 @@ def compute_diff(
         ca_refids=refids,
         cert_refids=cert_ids,
         static_key_uuids=key_uuids,
+        carp_vips=vips,
     )
     for key, want in desired_by_key.items():
         have = clients.get(key)
@@ -561,6 +676,7 @@ def compute_diff(
             refids.get(want.ca_ref, "") if want.ca_ref else "",
             cert_ids.get(want.cert_ref, "") if want.cert_ref else "",
             key_uuids.get(want.tls_key_ref, "") if want.tls_key_ref else "",
+            carp_vips=vips,
         ):
             diff.updates.append((have, want))
 
@@ -677,6 +793,9 @@ def _build_config(name: str, config: dict[str, Any]) -> OpenVpnInstanceConfig:
         tls_key_ref = ""
     elif not isinstance(tls_key_ref, str) or not tls_key_ref:
         raise ValueError(f"{label} 'tls_key_ref' must be a non-empty string")
+    carp_depend_on = config.get("carp_depend_on")
+    if carp_depend_on is not None:
+        carp_depend_on = parse_carp_depend_on(label, carp_depend_on)
     if not config.get("remote"):
         raise ValueError(f"{label} requires a non-empty 'remote' list")
 
@@ -700,6 +819,7 @@ def _build_config(name: str, config: dict[str, Any]) -> OpenVpnInstanceConfig:
         ca_ref=ca_ref,
         cert_ref=cert_ref,
         tls_key_ref=tls_key_ref,
+        carp_depend_on=carp_depend_on,
         username=secrets["username"],
         password=secrets["password"],
         update_password=bool(config.get("update_password", False)),
@@ -757,6 +877,7 @@ class OpenVpnInstanceService(BaseService):
         *,
         cert_refid: str = "",
         tls_key_uuid: str = "",
+        carp_uuid: str = "",
     ) -> dict[str, Any]:
         """Create a client instance; raises when OPNsense rejects it.
 
@@ -766,6 +887,7 @@ class OpenVpnInstanceService(BaseService):
             vpnid: Allocated ``vpnid``, used when the config sets none.
             cert_refid: Resolved certificate refid, when ``cert_ref`` is set.
             tls_key_uuid: Resolved static key uuid, when ``tls_key_ref`` is set.
+            carp_uuid: Resolved CARP virtual IP uuid, when ``carp_depend_on`` is set.
         """
         ep = endpoints.OPENVPN_INSTANCE.add
         response = self.client.request(
@@ -777,6 +899,7 @@ class OpenVpnInstanceService(BaseService):
                 default_vpnid=vpnid,
                 cert_refid=cert_refid,
                 tls_key_uuid=tls_key_uuid,
+                carp_uuid=carp_uuid,
             ),
         )
         raise_on_failed_write(response, f"add openvpn instance {config.name!r}")
@@ -791,6 +914,7 @@ class OpenVpnInstanceService(BaseService):
         *,
         cert_refid: str = "",
         tls_key_uuid: str = "",
+        carp_uuid: str = "",
     ) -> dict[str, Any]:
         """Update a client instance by UUID; raises when OPNsense rejects it.
 
@@ -801,6 +925,7 @@ class OpenVpnInstanceService(BaseService):
             vpnid: Live ``vpnid``, sent when the config sets none.
             cert_refid: Resolved certificate refid, when ``cert_ref`` is set.
             tls_key_uuid: Resolved static key uuid, when ``tls_key_ref`` is set.
+            carp_uuid: Resolved CARP virtual IP uuid, when ``carp_depend_on`` is set.
         """
         ep = endpoints.OPENVPN_INSTANCE.update
         response = self.client.request(
@@ -812,6 +937,7 @@ class OpenVpnInstanceService(BaseService):
                 default_vpnid=vpnid,
                 cert_refid=cert_refid,
                 tls_key_uuid=tls_key_uuid,
+                carp_uuid=carp_uuid,
             ),
         )
         raise_on_failed_write(response, f"update openvpn instance {config.name!r}")
@@ -851,6 +977,7 @@ class OpenVpnInstanceService(BaseService):
         ca_refids: Mapping[str, str] | None = None,
         cert_refids: Mapping[str, str] | None = None,
         static_key_uuids: Mapping[str, str] | None = None,
+        carp_vips: Mapping[CarpKey, str] | None = None,
     ) -> Diff:
         """Service-method form of :func:`compute_diff`."""
         return compute_diff(
@@ -861,6 +988,7 @@ class OpenVpnInstanceService(BaseService):
             ca_refids=ca_refids,
             cert_refids=cert_refids,
             static_key_uuids=static_key_uuids,
+            carp_vips=carp_vips,
         )
 
     def apply_diff(
@@ -871,6 +999,8 @@ class OpenVpnInstanceService(BaseService):
         static_key_uuids: Mapping[str, str] | None = None,
     ) -> dict[str, int]:
         """Dispatch the diff. The caller reconfigures through the finalization hook.
+
+        ``carp_depend_on`` is resolved with ``diff.carp_vips``.
 
         Args:
             diff: The diff to apply.
@@ -884,13 +1014,15 @@ class OpenVpnInstanceService(BaseService):
         Raises:
             ReferenceValidationError: If an added or updated instance's ``ca_ref``
                 has no live CA, or its ``cert_ref`` has no live certificate, or its
-                ``tls_key_ref`` has no live static key. Checked before any write.
+                ``tls_key_ref`` has no live static key, or its ``carp_depend_on`` no
+                live CARP virtual IP. Checked before any write.
         """
         refids = ca_refids or {}
         cert_ids = cert_refids or {}
         resolved: dict[str, str] = {}
         resolved_certs: dict[str, str] = {}
         resolved_keys: dict[str, str] = {}
+        resolved_vips: dict[str, str] = {}
         key_ids = static_key_uuids or {}
         for config in [*diff.adds, *(want for _, want in diff.updates)]:
             if config.ca_ref not in refids:
@@ -914,6 +1046,15 @@ class OpenVpnInstanceService(BaseService):
                         f"resource first"
                     )
                 resolved_keys[config.name] = key_ids[config.tls_key_ref]
+            if config.carp_depend_on is not None:
+                if config.carp_depend_on not in diff.carp_vips:
+                    interface, vhid = config.carp_depend_on
+                    raise ReferenceValidationError(
+                        f"openvpn instance '{config.name}' carp_depend_on: no live CARP "
+                        f"virtual IP on interface '{interface}' with vhid {vhid}; apply the "
+                        f"interfaces.virtual_ips resource first"
+                    )
+                resolved_vips[config.name] = diff.carp_vips[config.carp_depend_on]
 
         taken = [*diff.live_vpnids]
         desired = [*diff.adds, *(want for _, want in diff.updates), *(w for w, _ in diff.locked)]
@@ -935,6 +1076,7 @@ class OpenVpnInstanceService(BaseService):
                 allocated,
                 cert_refid=resolved_certs.get(config.name, ""),
                 tls_key_uuid=resolved_keys.get(config.name, ""),
+                carp_uuid=resolved_vips.get(config.name, ""),
             )
             created += 1
         for live, want in diff.updates:
@@ -947,6 +1089,7 @@ class OpenVpnInstanceService(BaseService):
                     resolved[want.name],
                     resolved_certs.get(want.name, ""),
                     resolved_keys.get(want.name, ""),
+                    carp_vips=diff.carp_vips,
                 ),
             )
             self.update(
@@ -956,6 +1099,7 @@ class OpenVpnInstanceService(BaseService):
                 live.vpnid,
                 cert_refid=resolved_certs.get(want.name, ""),
                 tls_key_uuid=resolved_keys.get(want.name, ""),
+                carp_uuid=resolved_vips.get(want.name, ""),
             )
             updated += 1
         for live in diff.deletes:

@@ -10,6 +10,11 @@ search runs only when some instance sets it. A reference whose object is not on 
 box yet is planned with a warning; at apply an unresolved ``ca_ref``, ``cert_ref``
 or ``tls_key_ref`` raises :class:`ReferenceValidationError` before any write.
 
+The optional ``carp_depend_on`` (#2182) is resolved against the live virtual IPs, not
+against resources: an HA backup gets them from the primary's config sync. The search
+runs only when some instance sets the key. The apply searches again after the virtual
+IPs of the same run are written.
+
 Deletes run in the runner's delete phase (``SPLIT_DELETE_PHASE``), before CAs are
 touched. Reconfigure is deferred to the ``openvpn_reconfigure`` finalization hook on
 apply; destroy reconfigures directly. Secrets are resolved here and never logged.
@@ -27,12 +32,14 @@ from ..services.openvpn_instances import (
     Diff,
     OpenVpnInstanceConfig,
     OpenVpnInstanceService,
+    carp_vip_uuids,
     compute_diff,
     description_of,
     openvpn_instance_configs_from_resources,
 )
 from ..services.openvpn_static_keys import OpenVpnStaticKeyService, static_key_uuids_by_name
 from ..services.trust import TrustService, ca_refids_by_name, cert_refids_by_name
+from ..services.virtual_ip import VirtualIPService
 from ._managed import managed_keys as derive_managed_keys
 from ._secrets import resolve_resource_secrets
 from .base import BaseComponentManager
@@ -58,6 +65,10 @@ class OpenVpnInstanceManager(BaseComponentManager):
 
     #: Instances are deleted before their CAs.
     SPLIT_DELETE_PHASE: ClassVar[bool] = True
+
+    #: An instance may depend on a virtual IP that the runner writes only after the
+    #: management address cutover (ADR-0056), so instances follow it too.
+    AFTER_ADDRESS_CUTOVER: ClassVar[bool] = True
 
     #: One ``openvpn/service/reconfigure`` per apply that changed an instance.
     FINALIZATION_HOOK: ClassVar[str] = "openvpn_reconfigure"
@@ -90,6 +101,9 @@ class OpenVpnInstanceManager(BaseComponentManager):
             key_uuids = static_key_uuids_by_name(
                 siblings, OpenVpnStaticKeyService(service.client).search()
             )
+        carp_vips: dict[tuple[str, str], str] = {}
+        if any(c.carp_depend_on for c in desired):
+            carp_vips = carp_vip_uuids(VirtualIPService(service.client).search())
         keys = derive_managed_keys(
             managed_resources,
             openvpn_instance_configs_from_resources,
@@ -104,6 +118,7 @@ class OpenVpnInstanceManager(BaseComponentManager):
             ca_refids=ca_refids,
             cert_refids=cert_refids,
             static_key_uuids=key_uuids,
+            carp_vips=carp_vips,
         )
         for want in [*diff.adds, *(w for _, w in diff.updates)]:
             if want.ca_ref not in ca_refids:
@@ -120,6 +135,12 @@ class OpenVpnInstanceManager(BaseComponentManager):
                 diff.warnings.append(
                     f"openvpn instance '{want.name}': static key '{want.tls_key_ref}' is not "
                     f"on the box yet; it must be applied first"
+                )
+            if want.carp_depend_on and want.carp_depend_on not in carp_vips:
+                interface, vhid = want.carp_depend_on
+                diff.warnings.append(
+                    f"openvpn instance '{want.name}': CARP virtual IP '{interface}' vhid "
+                    f"{vhid} is not on the box yet; it must be applied first"
                 )
         return diff, ca_refids, cert_refids, key_uuids
 
@@ -194,8 +215,9 @@ class OpenVpnInstanceManager(BaseComponentManager):
 
         Raises:
             ReferenceValidationError: If an added or updated instance's ``ca_ref``
-                matches no live CA, its ``cert_ref`` no live certificate, or its
-                ``tls_key_ref`` no live static key.
+                matches no live CA, its ``cert_ref`` no live certificate, its
+                ``tls_key_ref`` no live static key, or its ``carp_depend_on`` no live
+                CARP virtual IP.
         """
         del auto_approve
         service = OpenVpnInstanceService.from_environment(env_name, provider_name, self.config_dir)

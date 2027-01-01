@@ -8,6 +8,9 @@ resource and the field, never a value: ``username`` and ``password`` are secrets
 - ``remote`` and ``ca_ref`` are required; ``ca_ref`` must name a ``trust.cas`` resource.
 - ``cert_ref`` is optional; set, it must name a ``trust.certs`` resource (#1320).
 - ``tls_key_ref`` is optional; set, it must name an ``openvpn.static_keys`` resource (#1319).
+- ``carp_depend_on`` is optional; set, it needs ``interface`` and ``vhid`` (1-255) (#2182).
+  When the firewall, or its HA primary's config sync, declares CARP virtual IPs, the
+  pair must match one. With none declared the live lookup decides.
 - ``username`` and ``password`` must be ``secret://`` URIs; a literal is an ERROR.
 - Enums, integer ranges and list shapes are checked with the parser's own rules.
 - Duplicate descriptions and duplicate explicit ``vpnid`` values within the type.
@@ -24,6 +27,9 @@ from infrafoundry.core.validation import ValidationLevel, ValidationReport
 from infrafoundry.providers.opnsense.services import openvpn_instances as svc
 from infrafoundry.providers.opnsense.validators._xref import resolve_xref
 from infrafoundry.providers.opnsense.validators.context import OPNsenseValidationContext
+from infrafoundry.providers.opnsense.validators.virtual_ip_topology_validator import (
+    declared_carp_vips,
+)
 
 _SECRET_URI = re.compile(r"^secret://[^/]+/.+$")
 
@@ -96,6 +102,7 @@ class OpenVpnInstanceValidator(SpecializedValidator[OPNsenseValidationContext]):
         self._check_ca_ref(prefix, label, config, context)
         self._check_cert_ref(prefix, label, config, context)
         self._check_tls_key_ref(prefix, label, config, context)
+        self._check_carp_depend_on(prefix, label, config, context)
         if not config.get("remote"):
             self._error(f"{prefix}_remote_required", f"{label} requires a non-empty 'remote' list")
         for key in ("lock", "update_password"):
@@ -186,6 +193,38 @@ class OpenVpnInstanceValidator(SpecializedValidator[OPNsenseValidationContext]):
                 f"{prefix}_tls_key_ref",
                 f"{label} tls_key_ref '{tls_key_ref}' does not match any "
                 f"openvpn.static_keys resource",
+            )
+
+    def _check_carp_depend_on(
+        self, prefix: str, label: str, config: dict[str, Any], context: OPNsenseValidationContext
+    ) -> None:
+        value = config.get("carp_depend_on")
+        if value is None:
+            return
+        try:
+            interface, vhid = svc.parse_carp_depend_on(label, value)
+        except ValueError as exc:
+            self._error(f"{prefix}_carp_depend_on", str(exc))
+            return
+        index = context.index or {}
+        written = value["interface"]
+        if "." in written:
+            found = resolve_xref(written, "interfaces.assignments", index)
+            if found is None:
+                self._error(
+                    f"{prefix}_carp_depend_on_interface",
+                    f"{label} carp_depend_on interface '{written}' does not match any "
+                    f"interfaces.assignments resource",
+                )
+                return
+        # The index holds the whole firewall, so a package filter cannot hide a VIP.
+        declared = declared_carp_vips(index.get("interfaces.virtual_ips", {}).values(), index)
+        candidates = declared | context.ha_primary_carp_vips
+        if candidates and (interface, int(vhid)) not in candidates:
+            self._error(
+                f"{prefix}_carp_depend_on",
+                f"{label} carp_depend_on (interface '{interface}', vhid {vhid}) does not "
+                f"match any declared CARP virtual IP",
             )
 
     def _check_ca_ref(

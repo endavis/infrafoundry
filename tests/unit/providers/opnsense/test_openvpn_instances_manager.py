@@ -11,6 +11,7 @@ import pytest
 
 from infrafoundry.core.exceptions import ReferenceValidationError
 from infrafoundry.core.provider import ResourceConfig
+from infrafoundry.providers.opnsense import endpoints
 from infrafoundry.providers.opnsense.components.openvpn_instances import OpenVpnInstanceManager
 from infrafoundry.providers.opnsense.services.openvpn_instances import OpenVpnInstanceService
 
@@ -63,11 +64,14 @@ def _set_live(
     certs: list[dict[str, Any]] | None = None,
     instances: dict[str, dict[str, Any]] | None = None,
     static_keys: dict[str, dict[str, Any]] | None = None,
+    vips: list[dict[str, Any]] | None = None,
 ) -> None:
     instances = instances or {}
     static_keys = static_keys or {}
 
     def fake(method: str, path: str, data: Any = None) -> dict[str, Any]:
+        if path == "interfaces/vip_settings/searchItem":
+            return {"rows": vips or []}
         if path == "trust/ca/search":
             return {"rows": cas or []}
         if path == "trust/cert/search":
@@ -411,3 +415,87 @@ def test_no_static_key_search_without_tls_key_ref(
     _set_live(client, cas=[_ca_row()])
     manager.apply("env", [_inst("a")], sibling_resources=[_ca(), _key()])
     assert not _searched(client, "openvpn/instances/searchStaticKey")
+
+
+_VIP_SEARCH = endpoints.VIP.search.path()
+_DEPEND = {"interface": "opt1", "vhid": 30}
+_VIP_ROW = {"uuid": "vip-30", "interface": "opt1", "mode": "carp", "vhid": "30"}
+
+
+def _instance_writes(client: MagicMock) -> list[str]:
+    """Writes to OpenVPN; the CA search is a POST too, so ``_writes`` lists it."""
+    return [p for p in _writes(client) if p.startswith("openvpn/") and "search" not in p]
+
+
+def _sent(client: MagicMock, path: str) -> dict[str, Any]:
+    call = next(c for c in client.request.call_args_list if c.args[1] == path)
+    instance: dict[str, Any] = call.kwargs["data"]["instance"]
+    return instance
+
+
+def test_apply_add_sends_carp_uuid(manager: OpenVpnInstanceManager, client: MagicMock) -> None:
+    """No virtual IP is declared: an HA backup gets it from the primary's sync."""
+    _set_live(client, cas=[_ca_row()], vips=[_VIP_ROW])
+    manager.apply("env", [_inst("a", carp_depend_on=_DEPEND)], sibling_resources=[_ca()])
+    assert _sent(client, "openvpn/instances/add")["carp_depend_on"] == "vip-30"
+
+
+def test_apply_update_sends_carp_uuid(manager: OpenVpnInstanceManager, client: MagicMock) -> None:
+    row = _client_row("a", remote="vpn.example.com", ca="ref-1", vpnid="1")
+    _set_live(client, cas=[_ca_row()], instances={"u1": row}, vips=[_VIP_ROW])
+    result = manager.apply("env", [_inst("a", carp_depend_on=_DEPEND)], sibling_resources=[_ca()])
+    assert result["resources_updated"] == 1
+    assert _sent(client, "openvpn/instances/set/u1")["carp_depend_on"] == "vip-30"
+
+
+def test_address_missing_at_plan_and_present_at_apply(
+    manager: OpenVpnInstanceManager, client: MagicMock
+) -> None:
+    resources = [_inst("a", carp_depend_on=_DEPEND)]
+    _set_live(client, cas=[_ca_row()])
+    diff = manager.plan("env", resources, sibling_resources=[_ca()])
+    assert diff.warnings == [
+        "openvpn instance 'a': CARP virtual IP 'opt1' vhid 30 is not on the box yet; "
+        "it must be applied first"
+    ]
+    _set_live(client, cas=[_ca_row()], vips=[_VIP_ROW])
+    result = manager.apply("env", resources, sibling_resources=[_ca()])
+    assert result["resources_created"] == 1
+    assert result["warnings"] == []
+
+
+def test_address_missing_at_apply_raises_without_writes(
+    manager: OpenVpnInstanceManager, client: MagicMock
+) -> None:
+    _set_live(client, cas=[_ca_row()], vips=[{**_VIP_ROW, "mode": "ipalias"}])
+    with pytest.raises(ReferenceValidationError, match="'opt1' with vhid 30"):
+        manager.apply(
+            "env",
+            [_inst("b"), _inst("a", carp_depend_on=_DEPEND)],
+            sibling_resources=[_ca()],
+        )
+    assert _instance_writes(client) == []
+
+
+def test_delete_phase_ignores_missing_address(
+    manager: OpenVpnInstanceManager, client: MagicMock
+) -> None:
+    _set_live(client, cas=[_ca_row()])
+    result = manager.apply(
+        "env",
+        [_inst("a", carp_depend_on=_DEPEND)],
+        sibling_resources=[_ca()],
+        deletes_only=True,
+    )
+    assert result["warnings"] == []
+    assert _instance_writes(client) == []
+
+
+def test_no_vip_search_without_the_key(manager: OpenVpnInstanceManager, client: MagicMock) -> None:
+    _set_live(client, cas=[_ca_row()])
+    manager.plan("env", [_inst("a")], sibling_resources=[_ca()])
+    assert not _searched(client, _VIP_SEARCH)
+
+
+def test_follows_the_address_cutover() -> None:
+    assert OpenVpnInstanceManager.AFTER_ADDRESS_CUTOVER is True

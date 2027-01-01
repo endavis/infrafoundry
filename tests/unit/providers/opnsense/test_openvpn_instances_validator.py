@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.validation import ValidationReport
 from infrafoundry.providers.opnsense.validators import build_xref_index
@@ -180,3 +182,81 @@ def test_tls_key_ref_type_errors() -> None:
 def test_tls_key_ref_absent_adds_no_check() -> None:
     assert _failed(_run([_ca(), _inst()])) == []
     assert _failed(_run([_ca(), _inst(tls_key_ref=None)])) == []
+
+
+def _carp_vip(name: str = "vip", interface: str = "opt1", vhid: int = 30) -> ResourceConfig:
+    return ResourceConfig(
+        name=name,
+        type="interfaces.virtual_ips",
+        provider="opnsense",
+        config={"mode": "carp", "interface": interface, "vhid": vhid},
+    )
+
+
+def _depend(interface: str = "opt1", vhid: Any = 30) -> dict[str, Any]:
+    return {"interface": interface, "vhid": vhid}
+
+
+def _run_carp(
+    resources: list[ResourceConfig],
+    *,
+    others: list[ResourceConfig] | None = None,
+    primary: set[tuple[str, int]] | None = None,
+) -> ValidationReport:
+    """``others`` are in the index only, as after a package filter."""
+    report = ValidationReport()
+    OpenVpnInstanceValidator(report).validate(
+        OPNsenseValidationContext(
+            resources=resources,
+            index=build_xref_index([*resources, *(others or [])]),
+            ha_primary_carp_vips=primary or set(),
+        )
+    )
+    return report
+
+
+_CHECK = "openvpn_instance_vpn-a_carp_depend_on"
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["opt1", {}, {"interface": "opt1"}, _depend(vhid=0), _depend(vhid=256), _depend(interface="")],
+)
+def test_carp_depend_on_shape(value: Any) -> None:
+    assert _fails(_run([_ca(), _inst(carp_depend_on=value)]), _CHECK)
+
+
+def test_carp_depend_on_matches_own_address() -> None:
+    report = _run([_ca(), _inst(carp_depend_on=_depend(vhid="30")), _carp_vip()])
+    assert _failed(report) == []
+
+
+def test_carp_depend_on_mismatch_is_an_error() -> None:
+    report = _run([_ca(), _inst(carp_depend_on=_depend()), _carp_vip(vhid=31)])
+    assert _fails(report, _CHECK)
+
+
+def test_carp_depend_on_without_declared_addresses_is_silent() -> None:
+    assert _failed(_run([_ca(), _inst(carp_depend_on=_depend())])) == []
+
+
+def test_carp_depend_on_sees_addresses_outside_the_package() -> None:
+    resources = [_ca(), _inst(carp_depend_on=_depend())]
+    assert _failed(_run_carp(resources, others=[_carp_vip()])) == []
+    assert _fails(_run_carp(resources, others=[_carp_vip(vhid=31)]), _CHECK)
+
+
+def test_carp_depend_on_primary_addresses() -> None:
+    resources = [_ca(), _inst(carp_depend_on=_depend())]
+    assert _failed(_run_carp(resources, primary={("opt1", 30)})) == []
+    assert _fails(_run_carp(resources, primary={("opt1", 31)}), _CHECK)
+
+
+def test_carp_depend_on_dotted_interface() -> None:
+    assignment = ResourceConfig(
+        name="opt1", type="interfaces.assignments", provider="opnsense", config={}
+    )
+    resources = [_ca(), _inst(carp_depend_on=_depend("interfaces.assignments.opt1"))]
+    assert _failed(_run_carp(resources, others=[assignment, _carp_vip()])) == []
+    report = _run_carp(resources)
+    assert _fails(report, "openvpn_instance_vpn-a_carp_depend_on_interface")

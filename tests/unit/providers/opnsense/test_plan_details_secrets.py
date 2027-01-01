@@ -764,3 +764,11 @@ def test_a_describe_changes_that_raises_leaks_nothing(caplog: pytest.LogCaptureF
     assert result["success"] is True
     assert "SeNtInEl" not in text + caplog.text
     assert "RuntimeError" in caplog.text
+
+
+def test_openvpn_carp_dependency_values_are_shown() -> None:
+    change = safe_change(
+        "openvpn.instances", Delta("carp_depend_on", "opt1 vhid 20", "opt1 vhid 30")
+    )
+    assert not change.hidden
+    assert (change.old, change.new) == ("opt1 vhid 20", "opt1 vhid 30")

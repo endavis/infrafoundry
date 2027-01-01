@@ -15,11 +15,15 @@ from infrafoundry.providers.opnsense.services.openvpn_instances import (
     LiveOpenVpnInstance,
     OpenVpnInstanceConfig,
     OpenVpnInstanceService,
+    carp_vip_uuids,
     changed_fields,
     compute_diff,
+    field_deltas,
     flatten_option,
     openvpn_instance_configs_from_resources,
+    parse_carp_depend_on,
 )
+from infrafoundry.providers.opnsense.services.virtual_ip import LiveVirtualIP
 from tests.helpers.mocks import opnsense_client_mock
 
 SECRET_PW = "hunter2-not-real"  # test fixture
@@ -617,3 +621,111 @@ class TestTlsKeyRef:
             OpenVpnInstanceService(client).apply_diff(diff, {"vpn-ca": "r1"}, {}, {})
         client.request.assert_not_called()
         assert SECRET_PW not in str(exc.value)
+
+
+_DEPEND = {"interface": "opt1", "vhid": "30"}
+_VIPS = {("opt1", "30"): "vip-30", ("opt1", "20"): "vip-20"}
+
+
+def _vip_row(uuid: str, interface: str, mode: str, vhid: str) -> LiveVirtualIP:
+    return LiveVirtualIP(uuid=uuid, interface=interface, mode=mode, address="192.0.2.5", vhid=vhid)
+
+
+class TestCarpDependOn:
+    @pytest.mark.parametrize(
+        "value",
+        [
+            {"interface": "opt1", "vhid": 30},
+            {"interface": "opt1", "vhid": "30"},
+            {"interface": "interfaces.assignments.opt1", "vhid": "030"},
+        ],
+    )
+    def test_parse(self, value: dict[str, Any]) -> None:
+        assert parse_carp_depend_on("x", value) == ("opt1", "30")
+        assert _cfg(carp_depend_on=value).carp_depend_on == ("opt1", "30")
+
+    def test_unset(self) -> None:
+        assert _cfg().carp_depend_on is None
+        assert _cfg(carp_depend_on=None).carp_depend_on is None
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "opt1",
+            {},
+            {"interface": "opt1"},
+            {"vhid": 30},
+            {"interface": "opt1", "vhid": 30, "mode": "carp"},
+            {"interface": "", "vhid": 30},
+            {"interface": 1, "vhid": 30},
+            {"interface": "interfaces.vlans.opt1", "vhid": 30},
+            {"interface": "interfaces.assignments.", "vhid": 30},
+            {"interface": "opt1", "vhid": 0},
+            {"interface": "opt1", "vhid": 256},
+            {"interface": "opt1", "vhid": True},
+            {"interface": "opt1", "vhid": "x"},
+            {"interface": "opt1", "vhid": None},
+        ],
+    )
+    def test_parse_rejects(self, value: Any) -> None:
+        with pytest.raises(ValueError, match="carp_depend_on"):
+            _cfg(carp_depend_on=value)
+
+    def test_payload_only_when_resolved(self) -> None:
+        cfg = _cfg(carp_depend_on=_DEPEND)
+        assert "carp_depend_on" not in cfg.to_payload("r")["instance"]
+        assert cfg.to_payload("r", carp_uuid="vip-30")["instance"]["carp_depend_on"] == "vip-30"
+
+    def test_lookup_keeps_only_carp_rows(self) -> None:
+        live = [
+            _vip_row("alias", "opt1", "ipalias", "30"),
+            _vip_row("carp", "opt1", "carp", "30"),
+            _vip_row("other", "lan", "carp", "30"),
+            _vip_row("", "opt2", "carp", "30"),
+            _vip_row("novhid", "opt3", "carp", ""),
+        ]
+        assert carp_vip_uuids(live) == {("opt1", "30"): "carp", ("lan", "30"): "other"}
+
+    @pytest.mark.parametrize(
+        ("live_value", "old"),
+        [
+            (_opt("vip-30", "vip-20"), None),
+            (_opt("vip-20", "vip-30"), "opt1 vhid 20"),
+            (_opt("gone"), "unknown virtual IP"),
+            ({"": {"value": "None", "selected": 1}}, "none"),
+        ],
+    )
+    def test_comparison(self, live_value: dict[str, Any], old: str | None) -> None:
+        want = _cfg(carp_depend_on=_DEPEND)
+        have = _live(remote="vpn.example.com", carp_depend_on=live_value)
+        deltas = field_deltas(have, want, carp_vips=_VIPS)
+        if old is None:
+            assert deltas == []
+        else:
+            assert [(d.field, d.old, d.new) for d in deltas] == [
+                ("carp_depend_on", old, "opt1 vhid 30")
+            ]
+
+    def test_absent_key_ignores_live_value(self) -> None:
+        have = _live(remote="vpn.example.com", carp_depend_on=_opt("vip-20"))
+        assert changed_fields(have, _cfg(), carp_vips=_VIPS) == []
+
+    def test_unresolved_is_a_change(self) -> None:
+        want = _cfg(carp_depend_on=_DEPEND)
+        have = _live(remote="vpn.example.com")
+        assert changed_fields(have, want) == ["carp_depend_on"]
+        assert compute_diff([want], [have]).updates == [(have, want)]
+
+    def test_plan_output_names_interface_and_vhid(self) -> None:
+        want = _cfg(carp_depend_on=_DEPEND)
+        have = _live(remote="vpn.example.com", carp_depend_on=_opt("vip-20"))
+        diff = compute_diff([want], [have], carp_vips=_VIPS)
+        deltas = diff._update_deltas(have, want)
+        assert [(d.old, d.new) for d in deltas] == [("opt1 vhid 20", "opt1 vhid 30")]
+
+    def test_unresolved_raises_before_any_write(self) -> None:
+        client = MagicMock()
+        diff = compute_diff([_cfg(), _cfg("vpn-b", carp_depend_on=_DEPEND)], [])
+        with pytest.raises(ReferenceValidationError, match="'opt1' with vhid 30"):
+            OpenVpnInstanceService(client).apply_diff(diff, {"vpn-ca": "r"})
+        client.request.assert_not_called()

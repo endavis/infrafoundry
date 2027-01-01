@@ -137,6 +137,7 @@ def test_openvpn_instances_register_their_endpoints() -> None:
         "trust/ca/search",
         "trust/cert/search",
         "openvpn/instances/searchStaticKey",
+        "interfaces/vip_settings/searchItem",
     }
     assert endpoints.OPENVPN_INSTANCE.search.method == "GET"
 

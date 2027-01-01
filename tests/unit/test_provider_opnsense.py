@@ -501,6 +501,11 @@ class TestOPNsenseResourceTypes:
                         f"{dependency} must be dispatched before {type_name}"
                     )
 
+    def test_virtual_ips_precede_openvpn_instances(self, provider: OPNsenseProvider) -> None:
+        """An instance may depend on a CARP address applied in the same run (#2182)."""
+        order = list(provider.get_direct_api_resource_types())
+        assert order.index("interfaces.virtual_ips") < order.index("openvpn.instances")
+
     def test_dependent_types_split_deletes(self, provider: OPNsenseProvider) -> None:
         """A type with an in-table dependency deletes in the delete phase (#1269)."""
         table = provider.get_direct_api_resource_types()
