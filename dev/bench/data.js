@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798819979765,
+  "lastUpdate": 1798826968286,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -16040,6 +16040,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000008520730547897626",
             "extra": "mean: 102.62744792885074 usec\nrounds: 10236"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "eefba661a1fd4de211eb51ba2eb37321200738b9",
+          "message": "feat: manage kea dhcpv6 high availability on opnsense (merges PR #2177, addresses #2176)\n\nAdd kea.dhcp6.ha and kea.dhcp6.ha_peers by parametrizing the DHCPv4\nservices, managers and validator by address family.\n\nThe validator rejects a URL shared by both families and warns when the kea\nsync item carries DHCP subnets without high availability enabled. Stored\nids and outcomes of a peer now use its resource handle, because both\nfamilies need the same peer name.\n\nAddresses #2176\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1scd4eRDZprcEwGguAg\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T18:08:38Z",
+          "tree_id": "2146978982fcebd744e7d1751490f01592a95c55",
+          "url": "https://github.com/endavis/infrafoundry/commit/eefba661a1fd4de211eb51ba2eb37321200738b9"
+        },
+        "date": 1798826967156,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 47.02350121734297,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0003245826636995762",
+            "extra": "mean: 21.265962212766603 msec\nrounds: 47"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 5817.584683972716,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000010851082384578492",
+            "extra": "mean: 171.89264176161836 usec\nrounds: 6130"
           }
         ]
       }
