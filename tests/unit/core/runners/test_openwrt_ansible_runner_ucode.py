@@ -204,9 +204,14 @@ def test_an_unreadable_or_clean_probe_runs_the_playbook_as_before(
     assert len(fake.calls) == 1
 
 
-def test_a_run_without_the_generic_block_is_never_probed(tmp_path: Path, device: Device) -> None:
+def test_a_run_without_the_generic_block_is_never_probed(
+    tmp_path: Path, device: Device, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from infrafoundry.core.runners.openwrt_ansible_runner import OpenWrtAnsibleRunner
     from tests.unit.providers.openwrt.conftest import res
 
+    # The Tailscale version probe is a separate one, and would wait on a real ssh connection.
+    monkeypatch.setattr(OpenWrtAnsibleRunner, "_tailscale_plan", lambda *_args: ([], 0))
     only_tailscale = [res("glinet.tailscale", "ts", version="1.2.3")]
     _go("plan", _provider(tmp_path), FakeAnsible(), only_tailscale, settings=OFF)
     assert device.commands == []

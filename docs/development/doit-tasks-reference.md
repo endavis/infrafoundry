@@ -1120,7 +1120,9 @@ doit ci_timings --run=45602796691 --compare=45600000000 --tests
 - `--compare=<id>` adds the baseline run's durations and a signed delta, largest increase first.
 - `--tests` (requires `--compare`) downloads the `junit-*` artifacts of both runs with
   `gh run download` into a temporary directory under `tmp/` (removed afterwards) and lists the 25
-  tests whose duration changed most, per artifact.
+  tests whose duration changed most, per artifact. The artifacts of a split run, whose names end in
+  `-part-<n>`, are merged under the name without that ending, so a test that moves between parts, or
+  a run from before the split, still compares.
 - Run IDs must be digits only. A missing or unauthenticated `gh`, a failed `gh` call, or a run
   without `junit-*` artifacts (kept 14 days, uploaded since #1329) exits 1 with a message.
 

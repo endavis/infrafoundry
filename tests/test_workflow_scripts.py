@@ -82,7 +82,12 @@ def _git(repo: Path, *args: str) -> None:
 
 
 def _matrix(
-    tmp_path: Path, oldest: str, newest: str, full: str = "false", all_os: str = "false"
+    tmp_path: Path,
+    oldest: str,
+    newest: str,
+    full: str = "false",
+    all_os: str = "false",
+    event: str = "",
 ) -> tuple[int, list[dict[str, str]], str]:
     script = _step("ci.yml", "setup", "Set matrix based on config and label")["run"]
     out = tmp_path / "github_output"
@@ -95,6 +100,7 @@ def _matrix(
             "NEWEST": newest,
             "FULL_MATRIX": full,
             "ALL_OS": all_os,
+            "EVENT_NAME": event,
             "GITHUB_OUTPUT": str(out),
         },
     )
@@ -144,6 +150,43 @@ def test_matrix_for_a_single_version_with_all_os_adds_no_other_os(tmp_path: Path
     code, include, _ = _matrix(tmp_path, "3.12", "3.12", full="true", all_os="true")
     assert code == 0
     assert include == [{"os": "ubuntu-latest", "python-version": "3.12"}]
+
+
+def _has_tests(tmp_path: Path) -> str:
+    lines = (tmp_path / "github_output").read_text(encoding="utf-8").splitlines()
+    return next(line for line in lines if line.startswith("has_tests=")).partition("=")[2]
+
+
+@posix_only
+@pytest.mark.parametrize(
+    ("newest", "expected", "has_tests"),
+    [("3.12", [], "false"), ("3.13", ["3.12"], "true")],
+)
+def test_matrix_on_a_pull_request_leaves_the_newest_version_to_coverage(
+    tmp_path: Path, newest: str, expected: list[str], has_tests: str
+) -> None:
+    code, include, _ = _matrix(tmp_path, "3.12", newest, event="pull_request")
+    assert code == 0
+    assert [entry["python-version"] for entry in include] == expected
+    assert _has_tests(tmp_path) == has_tests
+
+
+@posix_only
+@pytest.mark.parametrize(
+    ("event", "full", "all_os"),
+    [
+        ("push", "false", "false"),
+        ("workflow_dispatch", "false", "false"),
+        ("pull_request", "true", "true"),
+    ],
+)
+def test_matrix_otherwise_keeps_the_newest_version(
+    tmp_path: Path, event: str, full: str, all_os: str
+) -> None:
+    code, include, _ = _matrix(tmp_path, "3.12", "3.13", full, all_os, event)
+    assert code == 0
+    assert [entry["python-version"] for entry in include] == ["3.12", "3.13"]
+    assert _has_tests(tmp_path) == "true"
 
 
 # --- dependabot-blocked-label.yml -----------------------------------------

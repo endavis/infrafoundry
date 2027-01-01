@@ -538,8 +538,10 @@ def test_the_validating_mode_overrides_the_pin_the_bundle_and_the_opt_out(
 
 
 def test_a_validated_tls_failure_names_the_console_recovery(
-    spec_file: Path, session: FakeSession
+    spec_file: Path, session: FakeSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The retries still happen, without their backoff.
+    monkeypatch.setattr("tenacity.nap.time.sleep", lambda _seconds: None)
     service = _certs(_params(spec_file, tls_server_name="cluster1.example.com"), session=session)
 
     def bad(*_a: Any, **_k: Any) -> Any:

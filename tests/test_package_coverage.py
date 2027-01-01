@@ -151,10 +151,14 @@ def test_doit_code_coverage_runs_the_package_check() -> None:
 
 
 def test_ci_coverage_job_runs_the_package_check_after_the_tests() -> None:
-    steps = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["coverage"]["steps"]
+    jobs = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]
+    measured = [str(s.get("run", "")) for s in jobs["coverage-part"]["steps"]]
+    steps = jobs["coverage"]["steps"]
     runs = [str(s.get("run", "")) for s in steps]
-    tests = [i for i, r in enumerate(runs) if "pytest" in r]
+    assert sum("pytest" in r for r in measured) == 1, "each part runs its tests once"
+    assert not any("pytest" in r for r in runs), "the coverage job runs no tests"
+    gate = [i for i, r in enumerate(runs) if r == "uv run coverage report"]
     check = [i for i, r in enumerate(runs) if SCRIPT in r]
-    assert len(tests) == 1, "the coverage job runs the tests once"
-    assert check == [tests[0] + 1], "the package check follows the tests directly"
+    assert len(gate) == 1, "the combined gate runs once"
+    assert check == [gate[0] + 1], "the package check follows the combined gate directly"
     assert "always()" in steps[check[0]]["if"] or "!cancelled()" in steps[check[0]]["if"]

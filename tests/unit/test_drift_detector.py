@@ -728,6 +728,7 @@ class TestOpenWrtDrift:
         from infrafoundry.core.runners.openwrt_ansible_runner import OpenWrtAnsibleRunner
         from infrafoundry.providers.openwrt import OpenWrtProvider
         from infrafoundry.providers.openwrt.settings import OpenWrtSettings
+        from tests.unit.core.runners.conftest import HealthyUcodeSsh
 
         resource = SimpleNamespace(
             name="printer",
@@ -765,6 +766,8 @@ class TestOpenWrtDrift:
                 "infrafoundry.core.runners.openwrt_ansible_runner.shutil.which",
                 return_value="/usr/bin/ansible-playbook",
             ),
+            # Without this the ucode module probe waits on a real ssh connection.
+            patch.object(OpenWrtProvider, "_ucode_ssh", return_value=HealthyUcodeSsh()),
         ):
             results = detector.detect("lab")
 
