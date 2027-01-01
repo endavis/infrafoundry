@@ -38,7 +38,11 @@ REPO_ROOT = Path(__file__).parent.parent
 DATA_DIRS = ("blueprints", "docs", "example-config")
 MEMORY_LIMIT_ENV = "MUTATION_MEMORY_LIMIT_MB"
 # The jobs that run mutmut, as (workflow file, job id).
-MUTMUT_JOBS = (("mutation.yml", "mutate"), ("mutation-start.yml", "start"))
+MUTMUT_JOBS = (
+    ("mutation.yml", "prepare"),
+    ("mutation.yml", "mutate"),
+    ("mutation-start.yml", "start"),
+)
 
 
 def _mutmut_config() -> dict[str, Any]:
@@ -189,7 +193,7 @@ def _default_memory_limit_mb() -> int:
 
 def test_mutation_workflows_raise_the_memory_limit_alike() -> None:
     limits = {
-        workflow: _job(workflow, job).get("env", {}).get(MEMORY_LIMIT_ENV)
+        f"{workflow}:{job}": _job(workflow, job).get("env", {}).get(MEMORY_LIMIT_ENV)
         for workflow, job in MUTMUT_JOBS
     }
 
