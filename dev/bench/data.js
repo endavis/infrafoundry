@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798752799624,
+  "lastUpdate": 1798767610989,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -15850,6 +15850,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000006319650200289826",
             "extra": "mean: 122.69484091173783 usec\nrounds: 8467"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "bb5917544202d09a5d12f497649c62131a68d4a6",
+          "message": "chore: split the coverage run into parallel jobs (merges PR #2169, addresses #2165)\n\nThree coverage-part jobs each run one part of the test files, and the\ncoverage job combines their data and applies both gates.\ntools/coverage_parts.py assigns whole files by size, so there is no list to\nmaintain, and a test checks that every collected file is in exactly one part.\n\nOn a pull request the parts are now the only test run on the newest Python:\nthe test job ran the same suite on the same version. It still runs for other\nversions, and in full-matrix, testpypi, release and manual runs. ci-complete\naccepts a skipped test job only when setup left it no version and both\ncoverage jobs passed.\n\nFour test cases no longer wait on real ssh timeouts or retry backoff that\nthey do not check. doit ci_timings merges the JUnit reports of the parts.\n\nAddresses #2165\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T01:39:02Z",
+          "tree_id": "a075e194c1a0e08660eedeb44b94c3a547def8aa",
+          "url": "https://github.com/endavis/infrafoundry/commit/bb5917544202d09a5d12f497649c62131a68d4a6"
+        },
+        "date": 1798767609456,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 84.86792097397473,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00012154271352435882",
+            "extra": "mean: 11.783015166668877 msec\nrounds: 84"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12604.640619200321,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00000835267845378322",
+            "extra": "mean: 79.33585972111938 usec\nrounds: 13409"
           }
         ]
       }
