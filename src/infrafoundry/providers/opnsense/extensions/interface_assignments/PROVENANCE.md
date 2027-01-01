@@ -27,7 +27,7 @@ the InfraFoundry contributors (2026).
 | In-place `setItem` + `keep` stack type | `setItemAction`, `ipv4Type`/`ipv6Type` = `keep` | An update must not destroy config it does not model (gateway, mtu, dhcp client options, track6 prefix id); `keep` leaves an unmanaged address stack alone (#1902). |
 | `setAddressAction($identifier)`     | Change only `ipaddr`/`subnet` or only `ipaddrv6`/`subnetv6`, any interface, optional detached reconfigure | Management-address cutover: an address-only change that writes nothing else (#1903, #1908). |
 | Removed legacy `sessionClose()` x2  | Two call sites                       | Modern OPNsense rejects the call (Paradoxis comment 2026-02-25 on the gist).         |
-| DHCPv6 stored as `dhcp6`            | `ipaddrv6` in add/set, `stackModeChanged`, get/search reader | The payload type stays `dhcp`; `config.xml` names DHCPv6 `dhcp6`. The reader also accepts the `dhcp` earlier versions wrote. Not verified on a live firewall (#2148). |
+| DHCPv6 stored as `dhcp6`            | `ipaddrv6` in add/set, `stackModeChanged`, get/search reader | The payload type stays `dhcp`; `config.xml` names DHCPv6 `dhcp6`. The reader also accepts the `dhcp` earlier versions wrote. Write and read of `dhcp6` verified on a test firewall; the old `dhcp` value was not (#2148). |
 
 LoC delta vs. upstream: ~265 net-new (additions + minor refactor for shared
 validation helpers).
