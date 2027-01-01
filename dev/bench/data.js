@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798812174395,
+  "lastUpdate": 1798819695124,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -15964,6 +15964,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000003472318727844851",
             "extra": "mean: 85.08578596026015 usec\nrounds: 12194"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7c5c8eabbb984fd42ca7f9edbb7d5f46d3e893ae",
+          "message": "docs: fix nested code fences in the custom runner example (merges PR #2173, addresses #2163)\n\nThe Step 5 sample page has its own three-backtick blocks, so its first\ninner closing fence ended the outer block early. Use a four-backtick\nouter fence.\n\nAddresses #2163\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T16:07:27Z",
+          "tree_id": "15948fc22a2f9fb630f6b7dc09770e76e719b09d",
+          "url": "https://github.com/endavis/infrafoundry/commit/7c5c8eabbb984fd42ca7f9edbb7d5f46d3e893ae"
+        },
+        "date": 1798819693798,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 45.591356429020856,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0009273321936920609",
+            "extra": "mean: 21.933982191489637 msec\nrounds: 47"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 5812.180452817096,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000009950632584243866",
+            "extra": "mean: 172.0524694850642 usec\nrounds: 6079"
           }
         ]
       }
