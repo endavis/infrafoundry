@@ -1,7 +1,7 @@
 """Unit tests for ``VirtualIPTopologyValidator`` (#1391).
 
 Coverage:
-    - VHID reuse across interfaces (WARNING), same-interface reuse allowed.
+    - VHID reuse across interfaces (WARNING), a second CARP entry on one interface (ERROR).
     - CARP address outside the interface's static network (ERROR), inside passes.
     - Skips: non-static, missing assignment, no index, link-local, family mismatch.
     - ipalias network allowance, dotted interface refs, malformed VIPs.
@@ -121,6 +121,68 @@ class TestVhidReuse:
             ]
         )
         assert report.results == []
+
+
+class TestVhidDuplicate:
+    def test_ipv4_and_ipv6_on_one_interface_error(self) -> None:
+        report = _run(
+            [_carp("a", vhid=40), _carp("b", vhid=40, address="2001:db8::10", network="64")]
+        )
+        errors = _failures(report, ValidationLevel.ERROR)
+        assert len(errors) == 1
+        assert errors[0].check_name == "virtual_ip_vhid_40_lan_duplicate"
+        for text in ("'a'", "'b'", "'lan'", "vhid 40", "mode: ipalias", "same vhid"):
+            assert text in errors[0].message
+
+    def test_string_and_int_vhid_match(self) -> None:
+        report = _run([_carp("a", vhid="40"), _carp("b", vhid=40, address="192.0.2.11")])
+        assert len(_failures(report, ValidationLevel.ERROR)) == 1
+
+    def test_three_entries_single_error(self) -> None:
+        report = _run(
+            [
+                _carp("a", vhid=40),
+                _carp("b", vhid=40, address="192.0.2.11"),
+                _carp("c", vhid=40, address="192.0.2.12"),
+            ]
+        )
+        errors = _failures(report, ValidationLevel.ERROR)
+        assert len(errors) == 1
+        for name in ("'a'", "'b'", "'c'"):
+            assert name in errors[0].message
+
+    def test_dotted_interface_ref_matches_bare_name(self) -> None:
+        report = _run(
+            [
+                _carp("a", vhid=40),
+                _carp("b", vhid=40, address="192.0.2.11", interface="interfaces.assignments.lan"),
+            ],
+            [_LAN],
+        )
+        errors = _failures(report, ValidationLevel.ERROR)
+        assert [e.check_name for e in errors] == ["virtual_ip_vhid_40_lan_duplicate"]
+
+    def test_different_vhids_on_one_interface_pass(self) -> None:
+        report = _run([_carp("a", vhid=40), _carp("b", vhid=41, address="192.0.2.11")])
+        assert _failures(report, ValidationLevel.ERROR) == []
+
+    def test_same_vhid_on_two_interfaces_is_not_an_error(self) -> None:
+        report = _run([_carp("a", vhid=40), _carp("b", vhid=40, interface="opt1")])
+        assert _failures(report, ValidationLevel.ERROR) == []
+
+    def test_carp_plus_ipalias_with_same_vhid_pass(self) -> None:
+        report = _run(
+            [
+                _carp("a", vhid=40),
+                _ipalias("b", vhid=40, address="192.0.2.11"),
+                _ipalias("c", vhid=40, address="2001:db8::10", network="64"),
+            ]
+        )
+        assert report.results == []
+
+    def test_malformed_address_entry_not_counted(self) -> None:
+        report = _run([_carp("a", vhid=40), _carp("b", vhid=40, address="not-an-ip")])
+        assert _failures(report, ValidationLevel.ERROR) == []
 
 
 class TestSubnetMembership:
