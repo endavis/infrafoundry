@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798767610989,
+  "lastUpdate": 1798807078396,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -15888,6 +15888,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00000835267845378322",
             "extra": "mean: 79.33585972111938 usec\nrounds: 13409"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "21e95b09986eb10e01b2ebfca3d917d86ddc8498",
+          "message": "chore: shorten the weekly mutation run (merges PR #2170, addresses #2164)\n\n* chore: shorten the weekly mutation run\n\nA prepare job now generates the mutants and runs mutmut's stats once, splits\nthe mutants by the test times in those stats, and hands mutants/ to the\nshards. Before, each shard repeated that setup, and the split went by line\ncount, which left some shards with twice the work per mutant of others. The\nsplit is checked: every function must match exactly one shard.\n\nThe survivor diffs are written by one process, tools/mutation_diffs.py,\ninstead of one `mutmut show` per mutant.\n\nThe job limit drops from 330 to 210 minutes. Only a run on main updates the\ntracking issue, so the workflow can be measured on a branch.\n\nAddresses #2164\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n* chore: split the mutation run into 10 shards\n\nA full run with 8 shards finished, but the slowest shard spent 162 of its\n180 minutes in `Run mutmut`. The shard times followed the speed of the\nrunner more than the estimated cost, so more shards give a slow runner\nmore room.\n\nAddresses #2164\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T12:37:12Z",
+          "tree_id": "f47d0efe61ae147b2fd9e66a0cff5d329642fb1a",
+          "url": "https://github.com/endavis/infrafoundry/commit/21e95b09986eb10e01b2ebfca3d917d86ddc8498"
+        },
+        "date": 1798807076807,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 91.42033470043734,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00010528515573046244",
+            "extra": "mean: 10.938485439555233 msec\nrounds: 91"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12901.420737259765,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000010392795904548556",
+            "extra": "mean: 77.51084321372174 usec\nrounds: 14338"
           }
         ]
       }
