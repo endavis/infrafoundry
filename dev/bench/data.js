@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798826968286,
+  "lastUpdate": 1798828225534,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -16078,6 +16078,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000010851082384578492",
             "extra": "mean: 171.89264176161836 usec\nrounds: 6130"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c659f50bdfd0365664022ff8b8991fa42d6d52cb",
+          "message": "fix: start services the opnsense ha sync enables on the backup (merges PR #2179, addresses #2178)\n\nOPNsense lists the backup's services before it copies the config, so a\nservice the sync enables there for the first time was never started, while\nthe apply reported success.\n\nRead the service list before and after the sync and restart the new ones.\nThe apply fails when such a service does not run, except for openvpn,\nwhose clients can wait on the backup on purpose.\n\nAddresses #2178\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1scd4eRDZprcEwGguAg\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T18:29:34Z",
+          "tree_id": "4cbcc777e74c3c4e3ccc7a0d8b74f3bcb7dbedd0",
+          "url": "https://github.com/endavis/infrafoundry/commit/c659f50bdfd0365664022ff8b8991fa42d6d52cb"
+        },
+        "date": 1798828224193,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 66.72392986284653,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0005114940745815078",
+            "extra": "mean: 14.987126838235346 msec\nrounds: 68"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 9677.867649064956,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000009811264993948874",
+            "extra": "mean: 103.32854676893797 usec\nrounds: 10167"
           }
         ]
       }
