@@ -1123,7 +1123,7 @@ opnsense:
   - With Kea stopped on the primary, the standby went to `partner-down` within about a minute and gave a new client an IPv4 and an IPv6 address.
   - After Kea started again the primary took over within about 25 seconds and had the leases the standby gave out.
 - Not verified: deleting a DHCPv6 peer and disabling DHCPv6 HA on a live box.
-- **First enable.** OPNsense's "Synchronize and reconfigure all" lists the backup's services before it copies the config, so a backup that did not run Kea yet receives the settings but does not start it. The next sync starts it.
+- **First enable.** OPNsense's "Synchronize and reconfigure all" lists the backup's services before it copies the config, so a backup that did not run Kea yet receives the settings and that action does not start it. The HA sync after an apply then starts it (#2178, see [Sync after apply](#sync-after-apply-1390)). A sync run from the GUI does not.
 
 ## HA sync settings (#1389)
 
@@ -1198,10 +1198,15 @@ opnsense:
 
 ### Sync after apply (#1390)
 
-After a successful apply or destroy (#1442) the provider calls `core/hasync_status/version` and then `core/hasync_status/restartAll` when the live `synchronizetoip` is set. User-facing behaviour is in [HA Sync After Apply](../providers/opnsense.md#ha-sync-after-apply).
+After a successful apply or destroy (#1442) the provider calls `core/hasync_status/version` and then `core/hasync_status/restartAll` when the live `synchronizetoip` is set, and starts the services the sync enables on the backup (#2178). User-facing behaviour is in [HA Sync After Apply](../providers/opnsense.md#ha-sync-after-apply).
 
-- The bundled specs list the `hasync_status` actions `version`, `services`, `stop`, `start`, `restart` and `restartAll`, all POST. Only `version` and `restartAll` are used.
+- The bundled specs list the `hasync_status` actions `version`, `services`, `stop`, `start`, `restart` and `restartAll`, all POST. `version`, `services`, `restart` and `restartAll` are used.
 - Source: `HasyncStatusController` (`restartAll`) runs `exec_sync` and `reload_templates` through `ha_xmlrpc_exec.php`, then restarts each service on the backup. `exec_sync` always echoes `{"status": "done"}`, so errors while pushing the config are not reported.
+- Services the sync enables (#2178), read from OPNsense 26.7.11 and observed on a pair of test firewalls:
+  - `restartAll` asks the backup for its services before it pushes the config, so a service that the sync enables for the first time is not restarted.
+  - `services` returns a search grid (`total`, `rowCount`, `current`, `rows`) of the enabled services, each with `name`, `status` (running), `uid` and for some an `id`. Kea is one row, `kea-dhcp` without an `id`, for DHCPv4 and DHCPv6; its `status` is true only when every enabled Kea daemon runs. The reply is cached for 5 seconds.
+  - `restart/{name}` and `restart/{name}/{id}` run the sync and the template reload first. The reply carries a text message, not a reliable result.
+  - An OpenVPN client instance with `carp_depend_on` is listed with `status` false while the firewall is not CARP master.
 - Probed on a single test firewall (26.1.11):
   - With no target set, `version` answers `{"response": false}`.
   - With an unreachable target (`192.0.2.2`), `version` returns an error only after about 60 seconds and `restartAll` times out. The sync client therefore uses `ha_sync_timeout` (default 300 seconds) for all calls.
@@ -1210,7 +1215,8 @@ After a successful apply or destroy (#1442) the provider calls `core/hasync_stat
   - A no-op apply printed `HA sync skipped: apply changed nothing` and exited 0.
   - With `ha_sync_after_apply: false`, an apply with a change printed the disabled line and exited 0. With `"always"`, a no-op apply still ran the sync and failed the same way.
   - Clearing `synchronize_to_ip` through `hasync.settings` printed `HA sync skipped: no synchronize_to_ip on this node`.
-- Not verified: a successful sync to a real backup node.
+- Live-verified on a pair of 26.7.11 test firewalls (#2178): one apply that enabled Monit on the primary, with `monit` in `sync_items`, also started it on the backup, and the status line ended with `started monit`. A later sync that enabled nothing printed the usual line.
+- The same test disabled Monit again: it stopped on the primary and kept running on the backup. OPNsense finds a service by its enabled entry, so no `hasync_status` action reaches it after the sync.
 
 ## CARP pair health (#1393)
 
