@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798837561578,
+  "lastUpdate": 1798844268499,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -16154,6 +16154,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000009907679552710204",
             "extra": "mean: 82.56206178185316 usec\nrounds: 13402"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4880b03d942d2369e6d13fd0631376ca4a9f6c8f",
+          "message": "feat: let an opnsense openvpn client depend on a carp address (merges PR #2183, addresses #2182)\n\nOn a failover pair an OpenVPN client must run on the CARP master only, or\nboth firewalls connect with the same credentials. OPNsense has a setting for\nthis, but openvpn.instances did not accept it.\n\ncarp_depend_on names the CARP virtual IP by interface and VHID. It is looked\nup among the live virtual IPs, because an HA backup gets them from the\nprimary's config sync and does not declare them. A missing one is a warning\nat plan time and fails the apply before any OpenVPN write.\n\nInstances now follow virtual IPs in a management address cutover too.\n\nAddresses #2182\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1scd4eRDZprcEwGguAg\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T22:56:59Z",
+          "tree_id": "d3c91b1f0a46c13bd61016a6154dde68a7300534",
+          "url": "https://github.com/endavis/infrafoundry/commit/4880b03d942d2369e6d13fd0631376ca4a9f6c8f"
+        },
+        "date": 1798844266742,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 69.78415902902572,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0006972100436049847",
+            "extra": "mean: 14.329899706666442 msec\nrounds: 75"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 10099.203806166593,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000009918096128536011",
+            "extra": "mean: 99.01770666212303 usec\nrounds: 11693"
           }
         ]
       }
