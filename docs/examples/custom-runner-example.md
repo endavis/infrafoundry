@@ -714,7 +714,7 @@ class TestCloudFormationRunnerInterfaces:
 
 ### Step 5: Runner Documentation
 
-```markdown
+````markdown
 # docs/runners/cloudformation.md
 # CloudFormation Runner
 
@@ -780,7 +780,7 @@ foundry infra destroy --env dev --auto-approve
 - [AWS CloudFormation Documentation](https://docs.aws.amazon.com/cloudformation/)
 - [Implementing Runners](../development/implementing-runners.md)
 - [Runner Overview](overview.md)
-```
+````
 
 ## Testing the Runner
 
