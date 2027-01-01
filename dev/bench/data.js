@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798819695124,
+  "lastUpdate": 1798819979765,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -16002,6 +16002,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000009950632584243866",
             "extra": "mean: 172.0524694850642 usec\nrounds: 6079"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "50ecdf9fa93e71c9302bb758317c62e4348d4634",
+          "message": "docs: fix contact details and credit in the security policy (merges PR #2174, addresses #2172)\n\nReports now go only through private vulnerability reporting, with this\nrepository's form link and no email address. Reporters are credited in the\nHall of Fame, since advisories are closed without publishing. Supported\nversions now name the latest main. The divergence from the template is\nrecorded.\n\nAddresses #2172\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T16:12:10Z",
+          "tree_id": "6a7ebe6f1bd4528f00bda3327ff81765e3c209ad",
+          "url": "https://github.com/endavis/infrafoundry/commit/50ecdf9fa93e71c9302bb758317c62e4348d4634"
+        },
+        "date": 1798819978500,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 65.12154768804953,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0011709529348401596",
+            "extra": "mean: 15.355900397058749 msec\nrounds: 68"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 9743.98194811662,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000008520730547897626",
+            "extra": "mean: 102.62744792885074 usec\nrounds: 10236"
           }
         ]
       }
