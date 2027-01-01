@@ -140,7 +140,7 @@ The check names are job ids, not workflow names. `ci-complete` runs with
 `require-label` is the Merge Gate. Both workflows run on `pull_request` to
 `main` with no path filter, so the checks always report (#1403).
 
-`mutation-start.yml` (job id `start`) has a path filter on the package and project files, so it does not always report, and it is not a required status check: do not add it to `required_status_checks`, or a pull request that leaves its paths alone would wait for a check that never runs. See [Pull Request Check](ci-cd-testing.md#pull-request-check).
+`mutation-start.yml` (job id `start`) runs on a schedule and by hand, and on a pull request only when that changes the check itself. It does not report on other pull requests, and it is not a required status check: do not add it to `required_status_checks`, or those pull requests would wait for a check that never runs. See [Daily Start Check](ci-cd-testing.md#daily-start-check).
 
 **Automated:** Yes, `doit repo_settings_sync` sends it last.
 The wizard applies it after its last push to `main`, because the rules require
@@ -231,7 +231,7 @@ each workflow, its trigger, and required permissions.
 | **Breaking Change Detection** | `breaking-change-detection.yml` | PR (opened, synchronize, edited) | `contents: read`, `issues: write`, `pull-requests: write` |
 | **Benchmark** | `benchmark.yml` | Push to `main`, PR to `main`, `workflow_dispatch` | `contents: read` (per job: `contents: write` on `store`) |
 | **Mutation Testing** | `mutation.yml` | Scheduled (Sunday midnight UTC), `workflow_dispatch` | `contents: read` (per job: `issues: write` on `report`) |
-| **Mutation Start Check** | `mutation-start.yml` | PR to `main` (opened, synchronize, reopened) that changes `src/`, `pyproject.toml`, `uv.lock`, `tools/mutation_start_check.py` or the workflow itself | `contents: read` |
+| **Mutation Start Check** | `mutation-start.yml` | Scheduled (daily 04:43 UTC), `workflow_dispatch`, PR to `main` (opened, synchronize, reopened) that changes `tools/mutation_start_check.py` or the workflow itself | `contents: read` (per job: `issues: write` on `report`) |
 | **Release** | `release.yml` | Tag push (`vX.Y.Z`), `workflow_dispatch` (fails unless run for a `vX.Y.Z` tag) | `contents: read`, `id-token: write` (per job: `contents: write`) |
 | **TestPyPI** | `testpypi.yml` | Tag push (PEP 440 prerelease tags: `v*a[0-9]*`, `v*b[0-9]*`, `v*rc[0-9]*`, `v*.dev[0-9]*`), `workflow_dispatch` | `contents: read`, `id-token: write` |
 | **Repository Settings Check** | `repo-settings-check.yml` | Scheduled (Monday 05:31 UTC), `workflow_dispatch` | `contents: read`, `issues: write` |

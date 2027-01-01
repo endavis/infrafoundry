@@ -877,7 +877,7 @@ while frame.f_code.co_filename == skip and frame.f_back is not None:
     frame = frame.f_back
 ```
 
-For the names of a module, ignore the names mutmut adds: `MutantDict`, `mutants_<function>__mutmut`, `x_<function>__mutmut_<N>` and `x_<function>__mutmut_orig` (measured on mutmut 3.10.0 with `dir()` of a rewritten module; the `_mutmut_*` ones are private). Or leave the test out of `pytest_add_cli_args_test_selection` when it checks nothing about the code mutmut mutates. When a pull request starts the [pull request check](#pull-request-check), such a failure shows before the merge, not only in the weekly run.
+For the names of a module, ignore the names mutmut adds: `MutantDict`, `mutants_<function>__mutmut`, `x_<function>__mutmut_<N>` and `x_<function>__mutmut_orig` (measured on mutmut 3.10.0 with `dir()` of a rewritten module; the `_mutmut_*` ones are private). Or leave the test out of `pytest_add_cli_args_test_selection` when it checks nothing about the code mutmut mutates. The [daily start check](#daily-start-check) shows such a failure in its next run after the merge, not only in the weekly run.
 
 ### Interpreting Results
 
@@ -928,13 +928,11 @@ Each shard uploads its results as the `mutation-results-<n>` artifact, and the `
 
 After a successful run on `main`, the `report` job runs `tools/mutation_issue.py` on the downloaded artifact (#1352). It keeps one open issue titled `🧬 Surviving mutants from the weekly mutation run`, labeled `automated` and `needs-triage`, that lists the mutants with status `survived` or `no tests`, with the score, the run URL and the date. Later runs update that issue and comment on it. The `report` job runs the script with `uv run --no-project`, so it installs no dependency and runs no project code. A survivor listed in `.config/mutation-accepted.toml` does not count as such a mutant (see [Accepting Equivalent Mutants](#accepting-equivalent-mutants)). A run whose only survivors are accepted ones comments on the issue and closes it, as does a run with no survivor, and both do nothing when no issue is open. An empty or missing results file changes nothing. A listing in which no mutant is `killed`, `survived` or `timeout`, such as all `not checked`, changes nothing either, unless it lists unaccepted survivors. A run whose `mutate` job failed skips `report`, and so does a run started on another branch. Triage the listed mutants with the `mutation-triage` skill. `issues: write` is granted to `report` only.
 
-### Pull Request Check
+### Daily Start Check
 
-`.github/workflows/mutation-start.yml` runs `tools/mutation_start_check.py` on a pull request (endavis/pyproject-template#1547), so a selected test that fails on mutmut's rewritten code can show there before the weekly run. Its `paths:` filter starts it only for a change to `src/`, `pyproject.toml`, `uv.lock`, `tools/mutation_start_check.py` or the workflow file.
+`.github/workflows/mutation-start.yml` runs `tools/mutation_start_check.py` (endavis/pyproject-template#1547), so a selected test that fails on mutmut's rewritten code shows within about a day, not only in the weekly run. It runs on `main` daily at 04:43 UTC, and can be started by hand with the `workflow_dispatch` event. On a pull request it runs only when that changes `tools/mutation_start_check.py` or the workflow file, so other pull requests do not wait for it (#2166). The trade-off: a change that stops the mutation run shows up to a day after its merge, not before it.
 
-A change only under `tests/`, `blueprints/`, `docs/` or `example-config/` does not start it (#2166), so such pull requests do not wait for the check. The trade-off: a change to only a selected test, or to a data file it reads, can break the mutation run without showing in its own pull request. It shows in the next pull request that starts the check, since the check runs every selected test, or in the weekly run.
-
-`tests/test_mutation_start_workflow.py` names the directories left out. It fails when a path of `[tool.mutmut]` outside them is missing from the filter, so add a path to both when you add one there. A directory is listed as `<dir>/**`, not as the bare directory; a broader `<dir>/**` that covers an entry is accepted too, unless the filter has a `!` pattern.
+When the check fails or is cancelled on `main`, outside a pull request, the `report` job opens an issue titled `🚨 Mutation run cannot start on main`, labeled `automated` and `needs-triage` and assigned to the repository owner. While that issue is open, later failures comment on it. Close it once the check passes again. `issues: write` is granted to `report` only, which checks out nothing and runs no project code.
 
 The script uses only the mutmut command line, so it does not depend on the package's name and works after configuration renames the package. It runs `mutmut run` with a name that matches no mutant. mutmut generates the mutants, runs every selected test on the rewritten code, saves its stats and stops at the name having checked no mutant, so seeing that name in the output proves the selected tests passed. The script then runs one covered mutant to prove the run can check one.
 
@@ -947,7 +945,7 @@ The script uses only the mutmut command line, so it does not depend on the packa
 
 Run it locally with `uv run python tools/mutation_start_check.py`. It stops without deleting anything when a `mutants/` directory exists, because mutmut would reuse its old stats: remove the directory first.
 
-The check is not a required status check. `ci-complete` and `require-label` are the only required ones in `.github/repo-settings.toml`, and `ci-complete` waits for `ci.yml` jobs only, so a failing check shows on the pull request without blocking the [merge gate](#merge-gate-workflow). Like the weekly run, it is informational.
+The check is not a required status check. `ci-complete` and `require-label` are the only required ones in `.github/repo-settings.toml`, and `ci-complete` waits for `ci.yml` jobs only, so on a pull request that changes the check, a failure shows without blocking the [merge gate](#merge-gate-workflow). Like the weekly run, it is informational.
 
 ## Benchmark Tracking
 
