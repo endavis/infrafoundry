@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798807078396,
+  "lastUpdate": 1798812174395,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -15926,6 +15926,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000010392795904548556",
             "extra": "mean: 77.51084321372174 usec\nrounds: 14338"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1cf6b2306df1b8edbbdb04c4e588755eaea2f101",
+          "message": "chore: run the mutation start check daily instead of on pull requests (merges PR #2171, addresses #2166)\n\n* chore: run the mutation start check for package changes only\n\nThe check takes about 18 minutes and started on almost every pull\nrequest. Its path filter now lists only src/, pyproject.toml, uv.lock\nand the check's own two files, so a pull request with only tests, docs\nor blueprints no longer waits for it.\n\nA change to only a selected test can therefore break the mutation run\nwithout showing in its own pull request. It shows in the next one that\nstarts the check, or in the weekly run.\n\nAddresses #2166\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n* chore: run the mutation start check daily on main\n\nThe check was still by far the slowest on every pull request that touches\nsrc/. It now runs daily on main, and on a pull request only when that\nchanges the check itself. A failure on main opens an issue, or comments on\nthe open one.\n\nA change that stops the mutation run therefore shows up to a day after its\nmerge, not before it.\n\nAddresses #2166\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sfYBHs9w8iDPBygBPb\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T14:02:13Z",
+          "tree_id": "ca49e1296b784f759448f259a51d6bb8bf8b998f",
+          "url": "https://github.com/endavis/infrafoundry/commit/1cf6b2306df1b8edbbdb04c4e588755eaea2f101"
+        },
+        "date": 1798812173090,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 91.67671860436644,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00022236135508423772",
+            "extra": "mean: 10.907894776595672 msec\nrounds: 94"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 11752.844364240302,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000003472318727844851",
+            "extra": "mean: 85.08578596026015 usec\nrounds: 12194"
           }
         ]
       }
