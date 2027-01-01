@@ -165,7 +165,7 @@ customization a reviewer must verify survived the merge.
 | File | Spot-check |
 | :--- | :--- |
 | `AGENTS.md` | Preserves InfraFoundry-specific CLI command tables, architecture sections, and the `foundry` CLI reference. In "Security Review Findings", an advisory for a package (`src/`) finding is closed after the release without publishing it; upstream publishes it (#2160). |
-| `.github/SECURITY.md` | Upstream's text, except that an advisory for a package (`src/`) finding is closed after the release without publishing it: step 5 of "The package" and the matching line of the disclosure policy (#2160). |
+| `.github/SECURITY.md` | Upstream's text with these changes. Unlike upstream, an advisory for a package (`src/`) finding is closed after the release without publishing it: step 5 of "The package" and the matching line of the disclosure policy (#2160). Reports go only through private vulnerability reporting, with this repository's form link and no email address; reporters are credited in "Hall of Fame", not in published advisories; "Supported Versions" names the latest `main` instead of a version table (#2172). |
 | `.claude/CLAUDE.md` | Preserves InfraFoundry TodoWrite rules, workflow mandates, and the `@../AGENTS.md` import. |
 | `.claude/settings.json` | Preserves project-specific permissions, hooks, and environment variables. Matches upstream since #1169, which dropped the committed `bash-ban-raw-tools` wiring along with the hook (endavis/pyproject-template#1038). |
 | `.github/CONTRIBUTING.md` | Preserves InfraFoundry branching/commit conventions and the issue-driven workflow description. |

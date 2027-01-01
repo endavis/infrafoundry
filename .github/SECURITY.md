@@ -2,27 +2,17 @@
 
 ## Supported Versions
 
-We release patches for security vulnerabilities for the following versions:
-
-| Version | Supported          |
-| ------- | ------------------ |
-| 0.1.x   | :white_check_mark: |
+Security fixes are made on `main`. Until the first release, the latest `main` is the only
+supported version.
 
 ## Reporting a Vulnerability
 
 **Please do not report security vulnerabilities through public GitHub issues.**
 
-Instead, please report them via one of the following methods:
+Instead, please report them through GitHub's private vulnerability reporting:
 
-### Preferred Method: Private Security Advisory
-
-1. Go to the [Security tab](https://github.com/username/package_name/security)
-2. Click "Report a vulnerability"
-3. Fill out the form with details
-
-### Alternative: Email
-
-Send an email to: security@example.com
+1. Open the [private vulnerability report form](https://github.com/endavis/infrafoundry/security/advisories/new)
+2. Fill out the form with details
 
 Include as much information as possible:
 - Type of vulnerability
@@ -37,7 +27,7 @@ Include as much information as possible:
 - **Assessment:** We will assess the vulnerability and determine severity
 - **Updates:** We will keep you informed of progress every 7 days
 - **Resolution:** We aim to release a fix within 90 days for high-severity issues
-- **Credit:** We will credit you in the security advisory (unless you prefer to remain anonymous)
+- **Credit:** We will credit you in the [Hall of Fame](#hall-of-fame) (unless you prefer to remain anonymous)
 
 ## Security Update Process
 
@@ -76,7 +66,7 @@ Projects created from the template pick up these fixes by syncing with it. The s
 - We follow coordinated disclosure
 - Security advisories are closed without publishing them: for the package after a fix is released, for development tooling after the fix is merged
 - We request a 90-day embargo period for critical vulnerabilities
-- Reporters are credited in published security advisories
+- Reporters are credited in the [Hall of Fame](#hall-of-fame), unless they prefer to stay anonymous. The credit names the person, not the finding.
 
 ## Security Best Practices
 
@@ -149,8 +139,8 @@ We recognize security researchers who help us keep this project secure:
 
 ## Questions?
 
-If you have questions about this security policy, please open a GitHub issue with the "security" label or contact us at security@example.com.
+If you have questions about this security policy, please open a GitHub issue with the "security" label. Issues are public, so never report a vulnerability in one: use the [private vulnerability report form](https://github.com/endavis/infrafoundry/security/advisories/new).
 
 ---
 
-Last updated: 2025-12-05
+Last updated: 2027-01-01
