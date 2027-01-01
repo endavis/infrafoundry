@@ -43,6 +43,9 @@ class OPNsenseValidationContext(ValidationContext):
         firewall_rules: ``firewall_rule`` resources.
         vlans: ``vlan`` resources.
         managed_vlans: Every ``vlan`` resource of the firewall, before any package filter.
+        managed_kea: Kea HA and subnet resources of the firewall, before any package
+            filter; empty when no Kea or HA sync resource is in scope.
+        managed_hasync: ``hasync.settings`` resources of the firewall, likewise.
         assignments: ``interface_assignment`` resources.
         nat_rules: ``nat_rule`` resources.
         gateways: ``gateway`` resources.
@@ -85,6 +88,8 @@ class OPNsenseValidationContext(ValidationContext):
     firewall_rules: list[ResourceConfig] = field(default_factory=list)
     vlans: list[ResourceConfig] = field(default_factory=list)
     managed_vlans: list[ResourceConfig] = field(default_factory=list)
+    managed_kea: list[ResourceConfig] = field(default_factory=list)
+    managed_hasync: list[ResourceConfig] = field(default_factory=list)
     assignments: list[ResourceConfig] = field(default_factory=list)
     nat_rules: list[ResourceConfig] = field(default_factory=list)
     gateways: list[ResourceConfig] = field(default_factory=list)

@@ -26,6 +26,8 @@ _KEA = (
     "kea.dhcp4.ha",
     "kea.dhcp4.subnets",
     "kea.dhcp4.reservations",
+    "kea.dhcp6.ha_peers",
+    "kea.dhcp6.ha",
     "kea.dhcp6.subnets",
     "kea.dhcp6.reservations",
 )
@@ -106,6 +108,26 @@ class HaSyncScope(TypedDict):
     primary: str
     synced: dict[str, str]  # resource type -> sync item that covers it
     unknown: list[str]  # syncable types whose ownership cannot be told offline
+
+
+def syncs_item(config: dict[str, Any], item: str) -> bool:
+    """Return True when this ``hasync.settings`` config pushes ``item`` to a real target.
+
+    An undeclared ``synchronize_to_ip`` does not count, unlike in :func:`ha_sync_scope`.
+
+    Args:
+        config: Config of a ``hasync.settings`` resource.
+        item: Sync item, for example ``kea``.
+    """
+    target = config.get("synchronize_to_ip")
+    items = config.get("sync_items")
+    return (
+        config.get("reset") is not True
+        and isinstance(target, str)
+        and bool(target.strip())
+        and isinstance(items, list)
+        and item in items
+    )
 
 
 def _scope_from_settings(config: dict[str, Any] | None) -> tuple[dict[str, str], list[str]]:

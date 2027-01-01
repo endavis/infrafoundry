@@ -130,3 +130,33 @@ def test_migrate_excludes_own_type_from_reserved(tmp_path: Path) -> None:
     ):
         assert _call("migrate", tmp_path, service) == "yaml"
     service.export_to_yaml.assert_called_once_with(reserved=set())
+
+
+def _named(
+    handle: str, name: str, role: str = "primary", url: str = "http://192.0.2.1:8001/"
+) -> ResourceConfig:
+    return ResourceConfig(
+        name=handle,
+        type="kea.dhcp4.ha_peers",
+        provider="opnsense",
+        config={"name": name, "role": role, "url": url},
+    )
+
+
+def test_handle_differing_from_name_is_reported(tmp_path: Path) -> None:
+    """Ids and outcomes go to the resource handle, addresses keep the peer name (#2176)."""
+    service = _service([_live("u1", "fw-a", "standby"), _live("u2", "gone")])
+    resources = [
+        _named("node-a", "fw-a"),
+        _named("node-b", "fw-b", "standby", "http://192.0.2.2:8001/"),
+    ]
+    ids = _call("get_resource_ids", tmp_path, service, resources)
+    assert ids == {"node-a": "u1"}
+    result = _call(
+        "apply", tmp_path, service, resources, managed_resources=[_named("node-gone", "gone")]
+    )
+    assert {(o.action, o.resource_name, o.address) for o in result["resource_outcomes"]} == {
+        ("add", "node-b", "opnsense_kea_ha_peer.fw-b"),
+        ("update", "node-a", "opnsense_kea_ha_peer.fw-a"),
+        ("delete", "node-gone", "opnsense_kea_ha_peer.gone"),
+    }

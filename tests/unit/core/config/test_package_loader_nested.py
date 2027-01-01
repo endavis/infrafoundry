@@ -243,6 +243,27 @@ class TestParseNestedList:
             assert resource.type == "firewall.aliases"
             assert resource.provider == "opnsense"
 
+    def test_kea_ha_both_families_load_together(self, temp_dir: Path) -> None:
+        """The DHCPv6 shapes are registered and load beside DHCPv4 (#2176)."""
+        assert DOTTED_RESOURCE_SHAPES["kea.dhcp6.ha_peers"] == "list"
+        assert DOTTED_RESOURCE_SHAPES["kea.dhcp6.ha"] == "dict"
+        peer = {"role": "primary", "url": "http://192.0.2.1:8001/"}
+        data = {
+            "opnsense": {
+                "kea": {
+                    "dhcp4": {"ha": {}, "ha_peers": [{"name": "fw-a", "config": peer}]},
+                    "dhcp6": {"ha": {}, "ha_peers": [{"name": "fw-a-v6", "config": peer}]},
+                }
+            }
+        }
+        resources = PackageLoader(temp_dir)._parse_resources_from_data(data, "k.yaml", "opnsense")
+        assert sorted((r.type, r.name) for r in resources) == [
+            ("kea.dhcp4.ha", "kea.dhcp4.ha"),
+            ("kea.dhcp4.ha_peers", "fw-a"),
+            ("kea.dhcp6.ha", "kea.dhcp6.ha"),
+            ("kea.dhcp6.ha_peers", "fw-a-v6"),
+        ]
+
     def test_kea_dhcp4_ha_beside_subnets(self, temp_dir: Path) -> None:
         """``subnets`` (list), ``ha`` (dict) and ``ha_peers`` (list) coexist (#1392)."""
         loader = PackageLoader(temp_dir)

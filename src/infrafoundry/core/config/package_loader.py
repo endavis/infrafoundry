@@ -99,6 +99,8 @@ DOTTED_RESOURCE_SHAPES: dict[str, str] = {
     "kea.dhcp4.reservations": "list",
     "kea.dhcp4.ha": "dict",  # #1392
     "kea.dhcp4.ha_peers": "list",  # #1392
+    "kea.dhcp6.ha": "dict",  # #2176
+    "kea.dhcp6.ha_peers": "list",  # #2176
     "kea.dhcp6.subnets": "list",
     "kea.dhcp6.reservations": "list",
     # #807 trust store (CAs and certificates, list)

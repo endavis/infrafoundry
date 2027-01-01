@@ -17,6 +17,7 @@ from infrafoundry.providers.opnsense.ha_sync_scope import (
     SYNC_ITEM_TYPES,
     SYNCABLE_TYPES,
     ha_sync_scope,
+    syncs_item,
 )
 from infrafoundry.providers.opnsense.validator import OPNsenseValidator
 
@@ -284,3 +285,25 @@ def test_hook_raises_when_an_existing_environment_does_not_load(tmp_path: Path) 
         pytest.raises(FileNotFoundError, match="missing include"),
     ):
         OPNsenseProvider(tmp_path, tmp_path).ha_sync_scope("dev")
+
+
+def test_kea_item_covers_dhcp6_ha() -> None:
+    assert {"kea.dhcp6.ha", "kea.dhcp6.ha_peers"} <= set(SYNC_ITEM_TYPES["kea"])
+
+
+@pytest.mark.parametrize("type_name", ["kea.dhcp6.ha", "kea.dhcp6.ha_peers"])
+def test_dhcp6_ha_on_the_backup_is_an_error(type_name: str) -> None:
+    scope = _scope(_hasync(sync_items=["kea"]))
+    resource = ResourceConfig(name="x", type=type_name, provider="opnsense@fw-b", config={})
+    errors = _failed(_report(_env(), [resource], scope), ValidationLevel.ERROR)
+    assert len(errors) == 1
+    assert type_name in errors[0]
+
+
+def test_syncs_item_needs_a_listed_item_and_a_declared_target() -> None:
+    good = {"sync_items": ["kea"], "synchronize_to_ip": "192.0.2.2"}
+    assert syncs_item(good, "kea")
+    assert not syncs_item(good, "rules")
+    assert not syncs_item({"sync_items": ["kea"]}, "kea")
+    assert not syncs_item({**good, "synchronize_to_ip": " "}, "kea")
+    assert not syncs_item({**good, "reset": True}, "kea")

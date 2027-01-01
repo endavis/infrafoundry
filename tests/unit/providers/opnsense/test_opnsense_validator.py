@@ -328,6 +328,44 @@ class TestValidateReferences:
 
         assert validator.kea_ha_validator.validate.call_args.args[0].resources == [ha, peer]
 
+    def test_dispatches_kea_ha_both_families(self, validator: OPNsenseValidator) -> None:
+        """All four HA types reach the Kea HA validator (#2176)."""
+        validator.kea_ha_validator = MagicMock()
+        resources = [
+            ResourceConfig(name=t, type=t, provider="opnsense", config={})
+            for t in (
+                "kea.dhcp4.ha",
+                "kea.dhcp4.ha_peers",
+                "kea.dhcp6.ha",
+                "kea.dhcp6.ha_peers",
+                "kea.dhcp6.subnets",
+            )
+        ]
+        validator.validate_offline(resources)
+
+        context = validator.kea_ha_validator.validate.call_args.args[0]
+        assert context.resources == resources[:4]
+
+    def test_kea_ha_context_sees_the_whole_firewall(self, validator: OPNsenseValidator) -> None:
+        """A package filter does not hide the other half of the pair (#2176)."""
+        validator.kea_ha_validator = MagicMock()
+        subnet = ResourceConfig(
+            name="lan", type="kea.dhcp6.subnets", provider="opnsense", config={}
+        )
+        ha = ResourceConfig(name="ha", type="kea.dhcp6.ha", provider="opnsense", config={})
+        sync = ResourceConfig(name="h", type="hasync.settings", provider="opnsense", config={})
+        everything = [subnet, ha, sync]
+
+        validator.validate_offline([subnet], reference_resources=everything)
+        context = validator.kea_ha_validator.validate.call_args.args[0]
+        assert context.managed_kea == [ha, subnet]
+        assert context.managed_hasync == [sync]
+
+        other = ResourceConfig(name="r", type="radvd", provider="opnsense", config={})
+        validator.validate_offline([other], reference_resources=[*everything, other])
+        context = validator.kea_ha_validator.validate.call_args.args[0]
+        assert (context.managed_kea, context.managed_hasync) == ([], [])
+
     def test_dispatches_kea_subnet_autocollect(self, validator: OPNsenseValidator) -> None:
         """The auto-collect validator receives only ``kea.dhcp4.subnets`` (#1432)."""
         validator.api_validator.get_credentials = MagicMock(  # type: ignore[method-assign]

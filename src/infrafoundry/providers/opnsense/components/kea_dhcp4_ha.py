@@ -16,27 +16,29 @@ from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.types import ResourceOutcome
 
 from ..plan_details import Delta
-from ..services.kea_dhcp4_ha import KeaHASettingsService
+from ..services.kea_dhcp4_ha import DHCPV4, KeaHAFamily, KeaHASettingsService
 from ._singleton import SingletonDiff, enforce_singleton
 from .base import BaseComponentManager
 
 logger = logging.getLogger(__name__)
-
-_TYPE = "kea.dhcp4.ha"
 
 
 class KeaDHCPv4HAManager(BaseComponentManager):
     """Manager for the Kea DHCPv4 HA settings singleton."""
 
     FINALIZATION_HOOK: ClassVar[str] = "kea_reconfigure"
+    FAMILY: ClassVar[KeaHAFamily] = DHCPV4
+
+    def _service(self, env_name: str, provider_name: str) -> KeaHASettingsService:
+        return KeaHASettingsService.from_environment(env_name, provider_name, self.config_dir)
 
     def _drift(
         self, env_name: str, resources: list[ResourceConfig], provider_name: str
     ) -> tuple[
         KeaHASettingsService, dict[str, Any], dict[str, str], dict[str, str] | None, list[Delta]
     ]:
-        enforce_singleton(resources, _TYPE)
-        service = KeaHASettingsService.from_environment(env_name, provider_name, self.config_dir)
+        enforce_singleton(resources, self.FAMILY.ha_type)
+        service = self._service(env_name, provider_name)
         desired = service.build_desired(resources[0])
         ha = service.live_ha(service.get_settings())
         live_fields = service.extract_live(ha, desired)
@@ -74,11 +76,11 @@ class KeaDHCPv4HAManager(BaseComponentManager):
         service, ha, _, diff, _ = self._drift(env_name, resources, provider_name)
         outcomes: list[ResourceOutcome] = []
         if diff is not None:
-            logger.info("%s: updating fields %s", _TYPE, sorted(diff))
+            logger.info("%s: updating fields %s", self.FAMILY.ha_type, sorted(diff))
             service.set_settings(service.build_set_payload(ha, diff))
             outcomes.append(
                 ResourceOutcome(
-                    address="opnsense_kea_ha.settings",
+                    address=f"{self.FAMILY.address_prefix}.settings",
                     action="update",
                     resource_name=resources[0].name,
                 )
@@ -115,6 +117,5 @@ class KeaDHCPv4HAManager(BaseComponentManager):
         return {resource.name: "global" for resource in resources}
 
     def migrate(self, env_name: str, *, provider_name: str = "opnsense") -> str:
-        """Export the live Kea DHCPv4 HA settings to YAML."""
-        service = KeaHASettingsService.from_environment(env_name, provider_name, self.config_dir)
-        return service.export_to_yaml()
+        """Export the live Kea HA settings to YAML."""
+        return self._service(env_name, provider_name).export_to_yaml()

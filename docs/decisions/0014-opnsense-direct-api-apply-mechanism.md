@@ -64,6 +64,7 @@ tags:
 **Amended:** 2026-11-09 (#1322) — `system.users` passwords verified live: a GUI login succeeds with the InfraFoundry-set password, fails with a wrong one, and a rotation with `update_password` replaces the old password
 **Amended:** 2026-11-11 (#791) — `monit.settings`, `monit.alerts`, `monit.tests` and `monit.services` per-component decision recorded (core, stock-kind direct-REST against `monit/settings/*`; one `settings/get` read serves all four types; secrets never echoed; services delete before tests and a still-referenced row is blocked, not deleted; new shared finalization hook `monit_reconfigure`).
 **Amended:** 2026-11-16 (#1392) — `kea.dhcp4.ha` and `kea.dhcp4.ha_peers` per-component decision recorded (stock direct-REST on `kea/dhcpv4/*`; the `dhcpv4.ha` singleton write omits `general`; peers are a managed-set list keyed by `name`; shared `kea_reconfigure` hook). The peer write envelope and the `delPeer` reply were verified by a live test.
+**Amended:** 2027-01-01 (#2176) — `kea.dhcp6.ha` and `kea.dhcp6.ha_peers` per-component decision recorded (the DHCPv4 design on `kea/dhcpv6/*`, shared code parametrized by address family).
 **Amended:** 2026-11-17 (#1390) — the runner gains a provider-side `post_apply_hook(env_name, changed)`, called once after the finalization hooks on the success path of `apply`; the OPNsense provider uses it to sync the config to the HA backup (see "Finalization hooks").
 
 **Amended:** 2026-11-17 (#1442) — `destroy` also calls `post_apply_hook(env_name, changed)` once, after every component has destroyed, so the HA backup loses the deleted resources too; a hook error fails the destroy.
@@ -634,6 +635,14 @@ The dispatch order is settings, accounts, validations, actions, certs. Certs set
 - **Order:** peers, then the settings, then the subnets. Writing `kea/dhcpv4/set` re-runs option-data auto-collect on `auto_collect` subnets, so the subnet write must follow it to restore explicit option data. No split delete phase. A one-step disable deletes the peers while HA is still enabled; it was accepted in the live test.
 - **Reconfigure:** both managers share the `kea_reconfigure` hook, one `kea/service/reconfigure` per apply. `kea.dhcp4.ha_peers` destroy reconfigures directly.
 - **Verified** by reads and live writes on a single test firewall: the peer write envelope and `delPeer` reply, `general` left untouched by a `dhcpv4.ha`-only `set`, the one-step disable, and the auto-collect re-run. **Not verified:** XMLRPC sync to a backup node.
+
+### `kea.dhcp6.ha*` (#2176, 2027-01-01)
+
+**Mechanism:** the `kea.dhcp4.ha*` one on the core `kea/dhcpv6/*` controller, with the services, managers and validator parametrized by address family. Documented in [Kea DHCPv6 high availability (#2176)](../development/opnsense-resource-coverage.md#kea-dhcpv6-high-availability-2176).
+
+- **Handles:** resource names are unique across types and both families use the node hostname as the peer name, so a DHCPv6 peer has its own handle and an explicit `config.name`. Stored ids and outcomes of both families use the handle.
+- **Validation:** a DHCPv4 and a DHCPv6 peer on the same host and port are an error; syncing `kea` with subnets and no enabled HA is a warning per family.
+- **Verified:** enable, sync to a backup and failover on a pair of test firewalls. Deleting a peer and disabling HA are not verified for DHCPv6.
 
 ### `hasync.settings` (#1389, 2026-11-17)
 
