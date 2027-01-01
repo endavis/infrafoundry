@@ -9,17 +9,12 @@ permissions:
   contents: read
 
 jobs:
-  mutate:
+  # Generates the mutants and runs mutmut's stats once for all shards, splits the
+  # mutants by the times in those stats, and hands mutants/ to the shards (#2164).
+  prepare:
     runs-on: ubuntu-latest
-    # One job per shard: a single run over every mutant outgrew the job time
-    # limit (#1786). tools/mutation_shards.py says which mutants a shard owns.
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
-    # 180 minutes for `Run mutmut`, the rest for setup and the survivor diffs,
-    # which took the longest shard to 272 minutes in all (#2160).
-    timeout-minutes: 330
+    # As the job in mutation-start.yml, which does the same work.
+    timeout-minutes: 60
     env:
       # As in ci.yml: no per-example deadline, so a slow runner cannot fail a
       # property test on timing and stop the run.
@@ -73,6 +68,109 @@ jobs:
           print("uv runs Python " + v + ", requested " + want);
           sys.exit(0 if v == want else 1)'
 
+      - name: Generate the mutants and run the stats
+        run: uv run python tools/mutation_start_check.py
+
+      # --shards is the length of the matrix of `mutate`.
+      - name: Split the mutants
+        run: uv run python tools/mutation_shards.py --shards 8 --write
+
+      - name: Pack the mutants
+        run: |
+          mkdir -p tmp
+          tar -czf tmp/mutants.tar.gz mutants
+
+      # Kept for a week, so "Re-run failed jobs" recovers a lost shard without a
+      # new `prepare`. The name must not match the `mutation-results-*` pattern
+      # of `merge`.
+      - name: Upload the mutants
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-mutants
+          path: tmp/mutants.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  mutate:
+    needs: prepare
+    runs-on: ubuntu-latest
+    # One job per shard: a single run over every mutant outgrew the job time
+    # limit (#1786). tools/mutation_shards.py says which mutants a shard owns.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    # 180 minutes for `Run mutmut`, the rest for setup, the results and the
+    # survivor diffs (#2164).
+    timeout-minutes: 210
+    env:
+      # As in ci.yml: no per-example deadline, so a slow runner cannot fail a
+      # property test on timing and stop the run.
+      HYPOTHESIS_PROFILE: ci
+      # The selected suite runs close to the 2 GB default of tests/conftest.py,
+      # so the run stopped before checking a mutant (#2167). CI memory use was
+      # not measured; the cause is inferred from matching errors. Keep the value
+      # equal to the one in mutation-start.yml.
+      MUTATION_MEMORY_LIMIT_MB: "4096"
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - id: pv
+        uses: ./.github/actions/python-versions
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ steps.pv.outputs.newest }}
+
+      - name: Point uv at the installed Python
+        env:
+          PYTHON_VERSION: ${{ steps.pv.outputs.newest }}
+        run: echo "UV_PYTHON=${PYTHON_VERSION}" >> "$GITHUB_ENV"
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "latest"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+
+      - name: Install age and sops
+        uses: ./.github/actions/install-age-sops
+
+      - name: Install dependencies
+        run: uv sync --all-extras --dev
+
+      # Fails the job when uv runs another Python than the one requested
+      # above (#1261). Assumes the requested version is in X.Y form.
+      - name: Check the Python version
+        shell: bash
+        run: >-
+          uv run python -c 'import os, sys;
+          v = "%d.%d" % sys.version_info[:2];
+          want = os.environ["UV_PYTHON"];
+          print("uv runs Python " + v + ", requested " + want);
+          sys.exit(0 if v == want else 1)'
+
+      - name: Download the mutants
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mutation-mutants
+          path: tmp
+
+      # mutmut regenerates a file's mutants unless the source is older than the
+      # mutated copy. The checkout is newer than `prepare`'s mutants, so age the
+      # sources; the tar keeps the times of mutants/.
+      - name: Unpack the mutants
+        run: |
+          find src -name '*.py' -exec touch -d 2000-01-01 {} +
+          tar -xzf tmp/mutants.tar.gz
+
       - name: Select this shard's mutants
         env:
           SHARD_INDEX: ${{ strategy.job-index }}
@@ -87,7 +185,8 @@ jobs:
         # The first run to test every mutant hit the old 120-minute limit with
         # 273 of 48,611 left (#1116). A single job then outgrew 180 minutes, so
         # the run is split over the matrix and each job gets 180 for its share
-        # (#1786). mutmut already uses every CPU the runner has.
+        # (#1786). mutmut already uses every CPU the runner has. The mutants and
+        # the stats come from `prepare`, so the limit covers testing only (#2164).
         timeout-minutes: 180
         run: |
           mkdir -p tmp
@@ -204,22 +303,13 @@ jobs:
 
       # The diff of each of this shard's mutants not killed, for
       # tools/mutation_issue.py to match against .config/mutation-accepted.toml
-      # (#2003). A failing `mutmut show` leaves that mutant without a diff, so it
-      # is never accepted.
+      # (#2003). One process writes them all (#2164). A failing diff leaves that
+      # mutant without one, so it is never accepted.
       - name: Gather survivor diffs
         if: always()
         run: |
           mkdir -p tmp
-          : > tmp/mutmut-diffs.txt
-          if [ ! -f tmp/mutmut-results.txt ]; then
-            exit 0
-          fi
-          sed -nE 's/^[[:space:]]*(.*): (survived|no tests)$/\1/p' tmp/mutmut-results.txt > tmp/mutmut-survivors.txt
-          while read -r name; do
-            if ! uv run mutmut show "$name" >> tmp/mutmut-diffs.txt; then
-              echo "::warning::mutmut show failed for ${name}"
-            fi
-          done < tmp/mutmut-survivors.txt
+          uv run python tools/mutation_diffs.py tmp/mutmut-results.txt tmp/mutmut-diffs.txt
 
       - name: Upload mutation results
         if: always()
@@ -233,7 +323,8 @@ jobs:
 
   merge:
     needs: mutate
-    if: always()
+    # Skipped when `prepare` failed, so no empty result is published.
+    if: ${{ always() && needs.mutate.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -310,11 +401,12 @@ jobs:
   # tracking issue alone (#1352). It reads the combined artifact the `merge`
   # job uploads, so it needs every shard and the merge to succeed (#1807). It
   # runs the script with `uv run --no-project`, so it installs no dependency
-  # and runs no project code (#2003).
+  # and runs no project code (#2003). Only a run on main updates the issue, so a
+  # run started on a branch leaves it alone (#2164).
   report:
     name: Report surviving mutants
     needs: [mutate, merge]
-    if: ${{ needs.mutate.result == 'success' && needs.merge.result == 'success' }}
+    if: ${{ github.ref == 'refs/heads/main' && needs.mutate.result == 'success' && needs.merge.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
