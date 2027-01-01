@@ -475,7 +475,10 @@ resource with a `restore:` block. Holds the environment lock. A short read-only 
 lists the snapshots; `--dry-run` stops there. Otherwise the command asks once, suspends
 the backup CronJob, scales the workload to 0, **deletes the contents of the target
 directory**, restores the snapshot with a Job and starts everything again. A failure
-leaves the workload and the CronJob stopped and says so. See
+leaves the workload and the CronJob stopped and says so. With `restore.helm_release` the
+live workload, claim and Secrets are checked first, also with `--dry-run`; see
+[Workloads installed by a Helm chart](../providers/kubernetes.md#workloads-installed-by-a-helm-chart).
+See
 [Restoring a restic backup](../providers/kubernetes.md#restoring-a-restic-backup).
 
 ```bash
@@ -495,7 +498,8 @@ Run a backup CronJob once and print the id of the snapshot it made. The backup i
 `cronjobs` resource with a `restore:` block. Holds the environment lock and reads no
 secret store. A short read-only Job lists the snapshots; `--dry-run` stops there.
 Otherwise the command asks once, creates a Job from the CronJob's job template, waits for
-it and reports the new snapshot. The workload keeps running. A failure keeps the Job for
+it and reports the new snapshot. With `restore.helm_release` the live workload, claim and
+Secrets are checked first, also with `--dry-run`. The workload keeps running. A failure keeps the Job for
 inspection and shows the last log lines. See
 [Running a backup now](../providers/kubernetes.md#running-a-backup-now).
 

@@ -164,6 +164,7 @@ def restore(
             try:
                 restorer: Any = _DEPS.restorer(kube, spec, progress=say)
                 try:
+                    restorer.check_references(restoring=True)
                     snapshots = restorer.list_snapshots()
                     chosen = select_snapshot(snapshots, snapshot)
                     check_snapshot_path(chosen, spec.snapshot_path)
@@ -235,6 +236,7 @@ def backup_now(
             try:
                 restorer: Any = _DEPS.restorer(kube, spec, progress=say)
                 try:
+                    restorer.check_references(restoring=False)
                     snapshots: list[Snapshot] = restorer.list_snapshots()
                 except RestoreError as exc:
                     raise _failure(exc, "Backup") from exc
