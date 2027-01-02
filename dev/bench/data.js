@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798848736074,
+  "lastUpdate": 1798849354077,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -16230,6 +16230,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.0000050659229916965806",
             "extra": "mean: 80.15305212279976 usec\nrounds: 13353"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "34ef18f5e1fd7d5c9aed54bb5d736735912ff13c",
+          "message": "fix: write dhcp6 for opnsense dhcpv6 interface assignments (merges PR #2185, addresses #2148)\n\n* fix: write dhcp6 for opnsense dhcpv6 interface assignments\n\nThe bundled interface assignment controller stored the payload type\n'dhcp' in ipaddrv6, but config.xml names DHCPv6 'dhcp6'. The next plan\nthen failed with an unsupported IPv6 mode.\n\nStore 'dhcp6', compare against it when deciding whether the IPv6 mode\nchanged, and report both 'dhcp6' and the old 'dhcp' as type dhcp. The\npayload value stays 'dhcp'. The installer replaces an installed copy by\nchecksum, so no version change is needed.\n\nAn interface already written with 'dhcp' is not repaired by apply; the\ndocs describe the manual step. Not verified on a live firewall.\n\nAddresses #2148\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1scd4eRDZprcEwGguAg\n\n* docs: record the live test of the dhcpv6 keyword fix\n\nOn a test firewall, applying ipv6 type none and then dhcp stored dhcp6,\nthe interface got a DHCPv6 address again and the next plan was empty.\nThe manual repair of an old dhcp value stays marked as not verified.\n\nAddresses #2148\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1scd4eRDZprcEwGguAg\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-02T00:21:45Z",
+          "tree_id": "4d9fc17ee866f3b834f6ba95d946620f31a6f0e8",
+          "url": "https://github.com/endavis/infrafoundry/commit/34ef18f5e1fd7d5c9aed54bb5d736735912ff13c"
+        },
+        "date": 1798849353061,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 66.95991057078673,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00044836158956618194",
+            "extra": "mean: 14.934309073529139 msec\nrounds: 68"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 9543.589076554787,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000009068099364462922",
+            "extra": "mean: 104.78238239077638 usec\nrounds: 10097"
           }
         ]
       }
