@@ -71,6 +71,14 @@ class TestResourceRegistration:
         assert "template" in types
         assert "network" in types
 
+    def test_storage_terraform_types_use_provider_schema(self, provider: ProxmoxProvider) -> None:
+        """Storage type mapping should use the bpg/proxmox resource names."""
+        assert provider.get_terraform_resource_types()["storage"] == [
+            "proxmox_virtual_environment_storage_nfs",
+            "proxmox_virtual_environment_storage_cifs",
+            "proxmox_virtual_environment_storage_directory",
+        ]
+
 
 class TestNFSRendering:
     """Tests for NFS storage template rendering."""
@@ -189,7 +197,8 @@ class TestCIFSRendering:
         ]
         content = _render_storage(provider, storages)
         assert 'domain = "WORKGROUP"' in content
-        assert 'subdir = "proxmox-backups"' in content
+        assert 'subdirectory = "proxmox-backups"' in content
+        assert "subdir =" not in content
 
 
 class TestDirRendering:
@@ -205,10 +214,24 @@ class TestDirRendering:
             )
         ]
         content = _render_storage(provider, storages)
-        assert 'resource "proxmox_virtual_environment_storage_dir"' in content
+        assert 'resource "proxmox_virtual_environment_storage_directory"' in content
         assert '"local_snippets"' in content
         assert 'id     = "local-snippets"' in content
         assert 'path   = "/mnt/snippets"' in content
+
+    def test_dir_output_references_directory_resource(self, provider: ProxmoxProvider) -> None:
+        """Storage outputs should reference the directory resource Terraform renders."""
+        storages = [
+            _make_storage(
+                name="local-snippets",
+                backend="dir",
+                path="/mnt/snippets",
+            )
+        ]
+        content = provider.render_template(
+            "proxmox/outputs.tf.j2", {"resources_by_type": {"storage": storages}}
+        )
+        assert "proxmox_virtual_environment_storage_directory.local_snippets.id" in content
 
     def test_dir_with_shared(self, provider: ProxmoxProvider) -> None:
         """Dir with shared flag should render the shared attribute."""
@@ -307,7 +330,7 @@ class TestIntegration:
         content = _render_storage(provider, storages)
         assert 'resource "proxmox_virtual_environment_storage_nfs"' in content
         assert 'resource "proxmox_virtual_environment_storage_cifs"' in content
-        assert 'resource "proxmox_virtual_environment_storage_dir"' in content
+        assert 'resource "proxmox_virtual_environment_storage_directory"' in content
         assert '"nfs_store"' in content
         assert '"cifs_store"' in content
         assert '"dir_store"' in content

@@ -903,7 +903,7 @@ class ProxmoxProvider(
             "storage": [
                 "proxmox_virtual_environment_storage_nfs",
                 "proxmox_virtual_environment_storage_cifs",
-                "proxmox_virtual_environment_storage_dir",
+                "proxmox_virtual_environment_storage_directory",
             ],
             "trigger": ["terraform_data"],
             "sdn_zone": ["proxmox_sdn_zone_vxlan"],

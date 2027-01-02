@@ -43,7 +43,7 @@ output "storage_ids" {
     {% elif storage.config.backend == 'cifs' %}
     "{{ storage.config.name }}" = proxmox_virtual_environment_storage_cifs.{{ storage.config.name | replace('-', '_') }}.id
     {% elif storage.config.backend == 'dir' %}
-    "{{ storage.config.name }}" = proxmox_virtual_environment_storage_dir.{{ storage.config.name | replace('-', '_') }}.id
+    "{{ storage.config.name }}" = proxmox_virtual_environment_storage_directory.{{ storage.config.name | replace('-', '_') }}.id
     {% endif %}
     {% endfor %}
   }
