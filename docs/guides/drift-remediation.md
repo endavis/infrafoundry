@@ -147,6 +147,8 @@ those. Terraform-based providers ignore `add_only`, so the destroys counted agai
 
 One exception: an OpenMediaVault `nfs_share` whose `client` or `shared_folder` changed counts as one create and one destroy, and remediation deletes the old entry. See [NFS access](../providers/omv.md#nfs-access).
 
+For a Proxmox `node_address`, remediation does the missing steps, which restarts services on the node. See [Node address](../providers/proxmox.md#node-address).
+
 For Proxmox backups, remediation recreates a missing own job, repairs one that was edited by hand and puts a guest with `backup: false` back into the exclude list of a hand-made job. It never deletes a job and never removes an exclusion; `foundry infra apply` does.
 
 ### History Tracking

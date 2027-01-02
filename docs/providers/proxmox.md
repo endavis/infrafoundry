@@ -11,8 +11,8 @@ tags:
 
 The Proxmox provider manages virtual machines, containers, templates and
 storage on a Proxmox Virtual Environment (PVE) cluster, mostly via the
-`bpg/proxmox` Terraform provider. Node VLAN interfaces, corosync links and
-guest backups are managed over the Proxmox API.
+`bpg/proxmox` Terraform provider. Node VLAN interfaces, node addresses, corosync
+links and guest backups are managed over the Proxmox API.
 
 ## Supported Resources
 
@@ -23,6 +23,7 @@ guest backups are managed over the Proxmox API.
 | `template` | VM template from a remote image or clone source |
 | `network` | Accepted, has no effect; validation warns |
 | `node_vlan` | [VLAN interface of a node](#node-vlan-interfaces) (`vmbr0.60`) |
+| `node_address` | [The address a node uses for itself](#node-address) |
 | `storage` | NFS, CIFS, or directory-backed storage pool |
 | `trigger` | Lightweight `terraform_data` marker for script-only packages |
 | `sdn_zone` | Cluster-wide SDN zone (VXLAN) |
@@ -792,9 +793,8 @@ re-address or removal is refused. To repair it, put the old addresses back in
 new addresses with `allow_readdress: true`. Do not restart corosync in that state: the
 restarted node would use the new address while the others keep the old one.
 
-**Moving the cluster to another network** takes three applies: create the new interfaces
-([Node VLAN interfaces](#node-vlan-interfaces)), re-address the link, then remove the old
-interfaces.
+To move the whole cluster, see
+[Moving the cluster to another network](#moving-the-cluster-to-another-network).
 
 This was tested on a throwaway three-node cluster with corosync 3.2.0 (issue #2187),
 including a wrong address, a node that missed the first write, and a link that was down.
@@ -865,9 +865,9 @@ plan is refused because the parent seems to be missing.
 
 **Limits:**
 
-- A new address and a corosync link on it need two applies, because the corosync plan checks
-  the live addresses. Removing the old interface after a re-address is a third, because an
-  interface that holds a ring address is not deleted.
+- A new address and a corosync link or [node address](#node-address) on it need two applies,
+  because those plans check the live addresses. See
+  [Moving the cluster to another network](#moving-the-cluster-to-another-network).
 - Remove an interface in a later apply than the storage that uses it: deletes run before
   storage moves.
 - Moving an address from one node to another needs two applies.
@@ -878,6 +878,94 @@ plan is refused because the parent seems to be missing.
   once managed; keep it declared.
 
 See [ADR-0065](../decisions/0065-proxmox-node-vlan-interfaces-are-managed-by-a-direct-rest-runner-with-one-reload-per-node.md) for the decision.
+
+### Node address
+
+A node finds its own address by looking up its host name in `/etc/hosts`, and the cluster
+publishes that address to the other nodes. A `node_address` resource declares it. A direct
+runner (`proxmox_node_address`) runs after the corosync runner and before Terraform.
+
+```yaml
+node_address:
+  - name: pve1
+    node: pve1
+    fqdn: pve1.example.com     # must already be on the node's line
+    address: 192.0.2.11        # IPv4, without prefix
+    ssh_host: 192.0.2.51       # optional; default: the node name
+```
+
+Only the address on the node's own line changes. Names are never added or changed, and every
+other line and comment stays as it is. IPv4 and clusters only; a standalone node is refused.
+
+**Steps.** The plan compares three things and does only what is missing, node by node in name
+order. A node that matches gives an empty plan, which is how it is adopted.
+
+| Step | Missing when | Action |
+|---|---|---|
+| `hosts` | the node's line has another address | write `/etc/hosts` over the API, with its digest |
+| `publish` | the cluster reports another address | `systemctl restart pve-cluster` over SSH |
+| `certificate` | `pve-ssl.pem` does not name the address | `pvecm updatecerts --force`, then `systemctl restart pveproxy`, over SSH |
+
+The next node starts only after the current one is verified: the cluster publishes the address,
+all nodes are online and quorate, the node answers over the API and SSH, and another node
+completes a TLS handshake with `<address>:8006`.
+
+**Duration.** A node's web server keeps the certificates of the other nodes for up to a minute.
+Until then, requests for a node with a new certificate that go through another node fail with
+error 596. The run waits for that, so expect about a minute, or more with several nodes.
+
+**Refused** before anything is written:
+
+- a node that is not in the cluster, is offline or cannot be read;
+- no line, or several lines, of `/etc/hosts` naming the node or its fqdn; a line that lacks one
+  of the two names, or has a loopback or non-IPv4 address.
+
+For a node that has steps also:
+
+- any offline node, or a cluster that is not quorate;
+- an address that is not on one of the node's interfaces, or that another node publishes;
+- a corosync link that uses the node's name or fqdn, because the change would move it;
+- a cluster with no other node to check from.
+
+Active HA resources, or HA state that cannot be read, give a warning. Before the first write of
+each node, the apply also checks the SSH access, the TLS handshake from the other node with the
+new address, and that `/etc/hosts` is as planned.
+
+**SSH and token.** The service restarts use the SSH settings of the `proxmox` provider, as the
+corosync links do: root, or a user with `sudo -n`, with the host keys already known. A token
+with `Sys.Audit` and `SDN.Audit` was enough for a plan, and with `Sys.Modify` also for an apply
+(Proxmox VE 9.3.1, a role on `/`).
+
+**If a run stops**, nothing is rolled back. The error names the step; apply again to do the rest.
+
+- If `pve-cluster` does not start, put the old address back on the node's line in `/etc/hosts`
+  and run `systemctl restart pve-cluster`.
+- If the certificate step fails, run `systemctl restart pveproxy` on the node. The next plan can
+  be empty while `pveproxy` still serves the old certificate.
+
+**Removal and destroy** change nothing on the node. A full apply releases a resource that left
+the config.
+
+A separate certificate (`pveproxy-ssl.pem`) is not touched.
+
+This was tested on a throwaway three-node cluster (Proxmox VE 9.3.1, issue #2188), also with a
+separate web certificate, an active HA resource and runs that had stopped halfway. Quorum was
+kept, and the containers on the nodes lost no packets.
+
+See [ADR-0066](../decisions/0066-proxmox-node-addresses-are-managed-by-a-direct-runner-that-restarts-cluster-services-over-ssh.md) for the decision.
+
+### Moving the cluster to another network
+
+1. **Apply 1:** create the new interfaces ([Node VLAN interfaces](#node-vlan-interfaces)). The
+   next plans check live addresses, so this cannot be combined with apply 2.
+2. **Apply 2:** re-address the [corosync link](#re-address-or-remove-a-link) and the
+   [node addresses](#node-address). The gateway can move here or in apply 1, if InfraFoundry
+   still reaches the API and SSH afterwards. Link, addresses and gateway were tested
+   together in one apply.
+3. Change what uses the old addresses: `api_url`, `ssh_host`, `known_hosts`, and the `peers` of
+   SDN zones.
+4. **Apply 3:** remove the old interfaces. An interface that holds the node's published address,
+   a corosync ring address or the address of the API URL is not deleted.
 
 ### Guest backups
 

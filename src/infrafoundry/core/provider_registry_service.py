@@ -20,6 +20,7 @@ from infrafoundry.core.runners import (
     OPNsenseDirectRunner,
     ProxmoxBackupRunner,
     ProxmoxCorosyncRunner,
+    ProxmoxNodeAddressRunner,
     ProxmoxNodeNetworkRunner,
     ProxmoxOvaPowerRunner,
     ProxmoxStorageRunner,
@@ -100,6 +101,7 @@ class ProviderRegistryService:
         # Runs first by priority; registered here so that destroy removes node interfaces after
         # the guests and storage mounts that use them (#2186).
         self.runner_registry.register(ProxmoxNodeNetworkRunner)
+        self.runner_registry.register(ProxmoxNodeAddressRunner)
         self.runner_registry.register(AnsibleRunner)
         self.runner_registry.register(PyInfraRunner)
         # Register experimental runners if enabled

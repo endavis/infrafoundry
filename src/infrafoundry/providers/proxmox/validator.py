@@ -23,6 +23,7 @@ from infrafoundry.core.validation_helpers import (
 from infrafoundry.providers.proxmox.api_client import ProxmoxClient
 from infrafoundry.providers.proxmox.validators import (
     NetworkValidator,
+    NodeAddressConfigValidator,
     NodeValidator,
     NodeVlanConfigValidator,
     StorageValidator,
@@ -127,7 +128,7 @@ class ProxmoxValidator:
             )
 
     def validate_offline(self, resources: list[ResourceConfig]) -> None:
-        """Validate tailscale schema, ``terraform_secrets`` and ``node_vlan`` (no network).
+        """Validate tailscale schema, ``terraform_secrets`` and node settings (no network).
 
         Runs on ``infra plan`` as well as in ``validate_references`` (#1433).
 
@@ -136,6 +137,9 @@ class ProxmoxValidator:
         """
         NodeVlanConfigValidator(self.report).validate(
             ProxmoxConfigContext(node_vlans=[r for r in resources if r.type == "node_vlan"])
+        )
+        NodeAddressConfigValidator(self.report).validate(
+            ProxmoxConfigContext(node_addresses=[r for r in resources if r.type == "node_address"])
         )
         # Here because the generation-time validation drops warnings.
         for resource in resources:
@@ -291,10 +295,10 @@ class ProxmoxValidator:
             resource_name = resource.name
 
             # Collect target nodes
-            # A node_vlan names its node in ``node``; it has no default.
+            # node_vlan and node_address name their node in ``node``; there is no default.
             target_node = (
                 config.get("node")
-                if resource.type == "node_vlan"
+                if resource.type in ("node_vlan", "node_address")
                 else config.get("target_node", default_node)
             )
             if target_node:

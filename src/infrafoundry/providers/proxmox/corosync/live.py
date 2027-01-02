@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Iterable
 from typing import Any
 
+from infrafoundry.core.exceptions import APIError
 from infrafoundry.providers.proxmox.api_client import ProxmoxClient
 from infrafoundry.providers.proxmox.corosync.plan import LiveCluster
 from infrafoundry.providers.proxmox.corosync.spec import RING_KEY_RE
 
+logger = logging.getLogger(__name__)
+
+_HA_IDLE = {"disabled", "ignored"}
 _LINK_RE = re.compile(r"^\s*LINK ID\s+(\d+)")
 _PEER_RE = re.compile(r"^\s*nodeid:\s*(\d+):\s*(\S+)")
 _ADDR_RE = re.compile(r"^\s*addr\s*=\s*(\S+)")
@@ -139,3 +144,23 @@ def parse_running_version(text: str) -> int | None:
     """Parse ``corosync-cmapctl -g totem.config_version``; None when it is not there."""
     match = _VERSION_RE.search(text)
     return int(match.group(1)) if match else None
+
+
+def ha_warnings(client: ProxmoxClient) -> list[str]:
+    """Return a warning when HA resources are active, or cannot be read."""
+    fence = "a node that loses quorum fences itself"
+    try:
+        data = client.get_json("cluster/ha/resources").get("data")
+    except APIError as exc:
+        logger.debug("reading HA resources failed: %s", type(exc).__name__)
+        data = None
+    if not isinstance(data, list):
+        return [f"the HA resources could not be read; if any are active, {fence}"]
+    active = [
+        str(r.get("sid"))
+        for r in data
+        if isinstance(r, dict) and str(r.get("state")) not in _HA_IDLE
+    ]
+    if not active:
+        return []
+    return [f"HA resources are active ({', '.join(active)}): {fence}"]
