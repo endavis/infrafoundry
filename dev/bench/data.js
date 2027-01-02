@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798849354077,
+  "lastUpdate": 1798896390241,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -16268,6 +16268,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000009068099364462922",
             "extra": "mean: 104.78238239077638 usec\nrounds: 10097"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b9e99f2ccd0b98351fb30c42704bebf1c91b4a4e",
+          "message": "feat: adopt existing proxmox storages and move them to another server address (merges PR #2193, addresses #2189)\n\nProxmox fixes the server and export of an NFS or CIFS storage at creation, and\ndeleting the entry leaves the mount on every node. Terraform alone therefore\nleft a stacked or stale mount after a change of address.\n\nTwo runners now surround Terraform. The first refuses a storage that guests\nuse or a node that is offline, mounts the new NFS source on trial on every\nnode, then disables and unmounts the old entry. The second checks that every\nnode mounts the declared source once, from the declared server. Removals and\ndestroy unmount too. Nothing is ever force- or lazy-unmounted.\n\nNFS storages accept import_id, and NFS and CIFS storages accept mount options.\n\nAddresses #2189\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1scd4eRDZprcEwGguAg\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-02T13:25:21Z",
+          "tree_id": "4614cc04bb5c740ff8a0d4f0b01cfe0814c5bb9c",
+          "url": "https://github.com/endavis/infrafoundry/commit/b9e99f2ccd0b98351fb30c42704bebf1c91b4a4e"
+        },
+        "date": 1798896389136,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 81.15014249480912,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0004458907261437332",
+            "extra": "mean: 12.322837265060457 msec\nrounds: 83"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12456.865507232269,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000005508427119157148",
+            "extra": "mean: 80.27701667160291 usec\nrounds: 13376"
           }
         ]
       }
