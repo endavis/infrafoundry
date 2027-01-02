@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798903087026,
+  "lastUpdate": 1798904453098,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -16382,6 +16382,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.0000289480879212057",
             "extra": "mean: 183.88233014654386 usec\nrounds: 6067"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2b84adb85598d5cb20f64832f02b885279ab081b",
+          "message": "feat: manage vlan interfaces on proxmox nodes (merges PR #2197, addresses #2186)\n\nA new resource type node_vlan manages the VLAN interfaces of Proxmox nodes\nthrough the Proxmox API. Each node gets all its changes in one reload and is\nverified before the next one is touched. Changes that could cut a node off\nare refused before anything is written.\n\nThe network type never had an effect; validation now says so.\n\nAddresses #2186\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1scd4eRDZprcEwGguAg\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-02T15:39:46Z",
+          "tree_id": "c5b7bbca6a59ef12f65c45ce9409ffb1f1915566",
+          "url": "https://github.com/endavis/infrafoundry/commit/2b84adb85598d5cb20f64832f02b885279ab081b"
+        },
+        "date": 1798904451952,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 76.20461095471583,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00143031382853399",
+            "extra": "mean: 13.122565517646228 msec\nrounds: 85"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12416.439052853328,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000005218685312450031",
+            "extra": "mean: 80.53838912616395 usec\nrounds: 13335"
           }
         ]
       }
