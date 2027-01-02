@@ -785,7 +785,7 @@ def secrets_set(
     key_path: str | None,
     no_commit: bool,
     dry_run: bool,
-    create: bool,
+    create: bool = False,
 ) -> None:
     """Set one secret value in a SOPS-encrypted file, or one field of a backend item.
 
