@@ -15,10 +15,11 @@ _TIMEOUT_SECONDS = 60
 class CorosyncSshError(RuntimeError):
     """An SSH command failed; the message holds at most the last line of stderr."""
 
-    def __init__(self, message: str, returncode: int | None = None) -> None:
-        """Store the message and the remote exit code, if any."""
+    def __init__(self, message: str, returncode: int | None = None, detail: str = "") -> None:
+        """Store the message, the remote exit code and the last line of stderr, if any."""
         super().__init__(message)
         self.returncode = returncode
+        self.detail = detail
 
 
 class NodeSsh:
@@ -83,4 +84,5 @@ class NodeSsh:
             f"{what} on '{host}' failed (exit {result.returncode})"
             + (f": {detail}" if detail else ""),
             result.returncode,
+            detail,
         )

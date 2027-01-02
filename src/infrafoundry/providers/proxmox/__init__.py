@@ -56,7 +56,10 @@ if TYPE_CHECKING:
     from .corosync.manager import CorosyncApplyResult, CorosyncManager
     from .corosync.plan import CorosyncPlan
     from .corosync.spec import CorosyncSpec
+    from .corosync.ssh import NodeSsh
     from .ova_power import OvaPowerApplyResult, OvaPowerPlan
+    from .storage_move.manager import StorageMoveManager, StorageMoveResult
+    from .storage_move.plan import StorageMove, StorageMovePlan
 
 logger = logging.getLogger(__name__)
 
@@ -197,8 +200,10 @@ class ProxmoxProvider(
         # VM name -> address of the template resource it clones (#1617), set by
         # generate_terraform and read by the VM template.
         self._clone_template_deps: dict[str, str] = {}
-        # Use TemplateRendererMixin to set up Jinja2 environment
+        # Storages this run unmounted before Terraform, checked after it (#2189).
+        self._moved_storages: list[StorageMove] = []
         self._certificate_installer = SshCertificateInstaller()
+        # Use TemplateRendererMixin to set up Jinja2 environment
         self._setup_template_environment()
 
     def install_certificate(
@@ -998,6 +1003,12 @@ class ProxmoxProvider(
     def generate_proxmox_backup(self, resources: list[ResourceConfig]) -> None:
         """Dispatch hook for ``ProxmoxBackupRunner``; the runner works from the API (#2103)."""
 
+    def generate_proxmox_storage(self, resources: list[ResourceConfig]) -> None:
+        """Dispatch hook for ``ProxmoxStorageRunner``; the runner works from the API and SSH."""
+
+    def generate_proxmox_storage_verify(self, resources: list[ResourceConfig]) -> None:
+        """Dispatch hook for ``ProxmoxStorageVerifyRunner``, as above."""
+
     @staticmethod
     def _backup_inputs(
         resources: list[ResourceConfig],
@@ -1232,7 +1243,6 @@ class ProxmoxProvider(
             RuntimeError: If the environment config or the API credentials are missing.
         """
         from .corosync.manager import CorosyncManager
-        from .corosync.ssh import NodeSsh
 
         env_config = self._load_environment_config()
         client = self._api_client()
@@ -1240,15 +1250,171 @@ class ProxmoxProvider(
             raise RuntimeError(
                 "no Proxmox API credentials in the environment config; cannot manage corosync links"
             )
+        return CorosyncManager(client, self._node_ssh(env_config))
+
+    @staticmethod
+    def _node_ssh(env_config: EnvironmentConfig) -> NodeSsh:
+        """Build the SSH runner for the cluster nodes from the environment's SSH settings."""
+        from .corosync.ssh import NodeSsh
+
         ssh = env_config.get_ssh_config("proxmox")
         key = ssh.key_path if ssh and ssh.key_path else None
-        return CorosyncManager(
-            client,
-            NodeSsh(
-                user=(ssh.user if ssh and ssh.user else os.getenv("USER", "root")),
-                key_file=os.path.expanduser(key) if key else None,
-                port=ssh.port if ssh else 22,
-            ),
+        return NodeSsh(
+            user=(ssh.user if ssh and ssh.user else os.getenv("USER", "root")),
+            key_file=os.path.expanduser(key) if key else None,
+            port=ssh.port if ssh else 22,
+        )
+
+    def _storage_move_manager(self) -> StorageMoveManager:
+        """Build the storage manager from the environment's API and SSH settings.
+
+        Raises:
+            RuntimeError: If the environment config or the API credentials are missing.
+        """
+        from .storage_move.manager import StorageMoveManager
+
+        env_config = self._load_environment_config()
+        client = self._api_client()
+        if env_config is None or client is None:
+            raise RuntimeError(
+                "no Proxmox API credentials in the environment config; cannot check the "
+                "storages that change"
+            )
+        return StorageMoveManager(client, self._node_ssh(env_config))
+
+    def storage_move_plan(
+        self,
+        env_name: str,
+        resources: list[ResourceConfig],
+        *,
+        target_resources: list[str] | None = None,
+        managed_resources: Mapping[str, list[ResourceConfig]] | None = None,
+    ) -> StorageMovePlan:
+        """Plan storage moves and removals; called by ``ProxmoxStorageRunner``.
+
+        The API is called only for a managed NFS or CIFS storage, or an NFS ``import_id``.
+
+        Args:
+            env_name: Environment name.
+            resources: This provider's resources.
+            target_resources: Restrict to these resource names; removals are then ignored.
+            managed_resources: The resources of the last apply, by type.
+        """
+        from .storage_move.plan import StorageMovePlan, needs_live
+
+        if not needs_live(resources, target_resources, managed_resources):
+            return StorageMovePlan()
+        logger.debug("storage move plan in %s", env_name)
+        return self._storage_move_manager().plan(resources, target_resources, managed_resources)
+
+    def storage_move_apply(
+        self,
+        env_name: str,
+        resources: list[ResourceConfig],
+        *,
+        target_resources: list[str] | None = None,
+        managed_resources: Mapping[str, list[ResourceConfig]] | None = None,
+    ) -> StorageMoveResult:
+        """Disable and unmount storages before Terraform; called by ``ProxmoxStorageRunner``.
+
+        Args:
+            env_name: Environment name.
+            resources: This provider's resources.
+            target_resources: Restrict to these resource names; removals are then ignored.
+            managed_resources: The resources of the last apply, by type.
+        """
+        from .storage_move.manager import StorageMoveResult
+        from .storage_move.plan import needs_live
+
+        self._moved_storages = []
+        if not needs_live(resources, target_resources, managed_resources):
+            return StorageMoveResult()
+        logger.debug("storage move apply in %s", env_name)
+        result = self._storage_move_manager().release(
+            resources, target_resources, managed_resources
+        )
+        self._moved_storages = list(result.moved)
+        return result
+
+    def storage_move_verify(
+        self,
+        env_name: str,
+        resources: list[ResourceConfig],
+        *,
+        target_resources: list[str] | None = None,
+        managed_resources: Mapping[str, list[ResourceConfig]] | None = None,
+    ) -> StorageMoveResult:
+        """Check the mounts after Terraform; called by ``ProxmoxStorageVerifyRunner``.
+
+        Args:
+            env_name: Environment name.
+            resources: This provider's resources.
+            target_resources: Restrict to these resource names.
+            managed_resources: The resources of the last apply, by type.
+        """
+        from .storage_move.manager import StorageMoveResult
+        from .storage_move.plan import unverified
+
+        moved = self._moved_storages
+        if not moved and not unverified(resources, target_resources, managed_resources):
+            return StorageMoveResult()
+        logger.debug("storage move verification in %s", env_name)
+        return self._storage_move_manager().verify(
+            resources, target_resources, managed_resources, moved
+        )
+
+    def storage_move_check_destroy(
+        self,
+        env_name: str,
+        resources: list[ResourceConfig],
+        *,
+        target_resources: list[str] | None = None,
+    ) -> StorageMoveResult:
+        """Refuse an unsafe destroy of storages; called by ``ProxmoxStorageRunner``.
+
+        Args:
+            env_name: Environment name.
+            resources: This provider's resources.
+            target_resources: Restrict to these resource names.
+        """
+        from .storage_move.manager import StorageMoveResult
+
+        if not self._has_mounted_storage(resources, target_resources):
+            return StorageMoveResult()
+        logger.debug("storage destroy check in %s", env_name)
+        return self._storage_move_manager().check_destroy(resources, target_resources)
+
+    def storage_move_unmount_destroyed(
+        self,
+        env_name: str,
+        resources: list[ResourceConfig],
+        *,
+        target_resources: list[str] | None = None,
+    ) -> StorageMoveResult:
+        """Unmount destroyed storages; called by ``ProxmoxStorageVerifyRunner``.
+
+        Args:
+            env_name: Environment name.
+            resources: This provider's resources.
+            target_resources: Restrict to these resource names.
+        """
+        from .storage_move.manager import StorageMoveResult
+
+        if not self._has_mounted_storage(resources, target_resources):
+            return StorageMoveResult()
+        logger.debug("storage unmount after destroy in %s", env_name)
+        return self._storage_move_manager().unmount_destroyed(resources, target_resources)
+
+    @staticmethod
+    def _has_mounted_storage(
+        resources: list[ResourceConfig], target_resources: list[str] | None
+    ) -> bool:
+        """Whether an NFS or CIFS storage is in scope."""
+        return any(
+            r.type == "storage"
+            and r.config.get("backend") in ("nfs", "cifs")
+            and (not target_resources or r.name in target_resources)
+            for r in resources
         )
 
     def corosync_plan(

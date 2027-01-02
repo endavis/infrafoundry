@@ -41,6 +41,7 @@ A direct runner fits a change the Terraform provider cannot express, and keeps t
 ## Related Issues
 
 - Issue #1830: manage proxmox corosync links declaratively
+- Issue #2189: adopt existing proxmox storages and move them to another server address (reuses the SSH helper)
 
 ## Related Documentation
 
