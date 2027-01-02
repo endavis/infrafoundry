@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798904453098,
+  "lastUpdate": 1798908198226,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -16420,6 +16420,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000005218685312450031",
             "extra": "mean: 80.53838912616395 usec\nrounds: 13335"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d7ffadfdb2dfb733fdbb0ad65e96e9c68426e892",
+          "message": "feat: re-address and remove proxmox corosync links (merges PR #2199, addresses #2187)\n\nA corosync link can get new addresses with allow_readdress, and a link\nother than 0 can be removed with remove_links. Without these keys both\nchanges are refused as before.\n\ncorosync ignores an address changed in place, so the link is removed and\nadded again in two writes. Before each write every node must run the\ncurrent file and have every other link connected.\n\nA run that changes anything is now refused while a node is offline, and a\nlink without an interface block is recognized by its addresses.\n\nAddresses #2187\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1scd4eRDZprcEwGguAg\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-02T16:42:29Z",
+          "tree_id": "37a09582f498c1272ee069a238065dbe0bdb39af",
+          "url": "https://github.com/endavis/infrafoundry/commit/d7ffadfdb2dfb733fdbb0ad65e96e9c68426e892"
+        },
+        "date": 1798908196981,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 84.08903158223319,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00034258857488758996",
+            "extra": "mean: 11.892157409638735 msec\nrounds: 83"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 11265.915082540863,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00000526367269196967",
+            "extra": "mean: 88.76331773081895 usec\nrounds: 11793"
           }
         ]
       }
