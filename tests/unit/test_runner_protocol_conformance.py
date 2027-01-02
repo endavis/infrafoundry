@@ -30,6 +30,7 @@ from infrafoundry.core.runners.aiqum_rest_runner import AiqumRestRunner
 from infrafoundry.core.runners.ansible_runner import AnsibleRunner
 from infrafoundry.core.runners.host_runner import HostRunner
 from infrafoundry.core.runners.mikrotik_rest_runner import MikroTikRestRunner
+from infrafoundry.core.runners.omv_rpc_runner import OmvRpcRunner
 from infrafoundry.core.runners.ontap_rest_runner import OntapRestRunner
 from infrafoundry.core.runners.opentofu_runner import OpenTofuRunner
 from infrafoundry.core.runners.openwrt_ansible_runner import OpenWrtAnsibleRunner
@@ -57,6 +58,7 @@ PlanCapable = (
     | MikroTikRestRunner
     | OpenWrtAnsibleRunner
     | QnapRestRunner
+    | OmvRpcRunner
     | OntapRestRunner
     | AiqumRestRunner
     | ProxmoxBackupRunner
@@ -71,6 +73,7 @@ DestroyCapable = (
     | HostRunner
     | OpenWrtAnsibleRunner
     | QnapRestRunner
+    | OmvRpcRunner
     | OntapRestRunner
     | AiqumRestRunner
     | ProxmoxBackupRunner
@@ -110,6 +113,7 @@ def _as_drift_detectable(
     | MikroTikRestRunner
     | OpenWrtAnsibleRunner
     | QnapRestRunner
+    | OmvRpcRunner
     | OntapRestRunner
     | AiqumRestRunner
     | ProxmoxBackupRunner
@@ -130,6 +134,7 @@ ALL_RUNNERS = [
     MikroTikRestRunner,
     OpenWrtAnsibleRunner,
     QnapRestRunner,
+    OmvRpcRunner,
     OntapRestRunner,
     AiqumRestRunner,
     ProxmoxBackupRunner,
@@ -144,6 +149,7 @@ DESTROY_RUNNERS = [
     HostRunner,
     OpenWrtAnsibleRunner,
     QnapRestRunner,
+    OmvRpcRunner,
     OntapRestRunner,
     AiqumRestRunner,
     ProxmoxBackupRunner,
@@ -198,6 +204,13 @@ def test_qnap_rest_runner_dispatches_managed_set_and_is_state_aware() -> None:
     runner = QnapRestRunner()
     assert isinstance(runner, DispatchesManagedSet)
     assert isinstance(runner, StateAware)
+
+
+def test_omv_rpc_runner_dispatches_managed_set_is_state_aware_and_drift_detectable() -> None:
+    runner = OmvRpcRunner()
+    assert isinstance(runner, DispatchesManagedSet)
+    assert isinstance(runner, StateAware)
+    assert isinstance(_as_drift_detectable(runner), DriftDetectable)
 
 
 def test_qnap_rest_runner_is_drift_detectable() -> None:

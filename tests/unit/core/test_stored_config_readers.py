@@ -26,6 +26,7 @@ from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.stored_config import PACKAGE_SECRET_MARKER, stored_config
 from infrafoundry.providers.aiqum import schema as aiqum_schema
 from infrafoundry.providers.mikrotik import schema as mikrotik_schema
+from infrafoundry.providers.omv import schema as omv_schema
 from infrafoundry.providers.ontap import schema as ontap_schema
 from infrafoundry.providers.openwrt import schema as openwrt_schema
 from infrafoundry.providers.opnsense.components import kea_dhcp4_reservation as kea4_res
@@ -578,6 +579,18 @@ PROVIDERS: list[Case] = [
         "glinet.host_allowlist",
         {"hosts": ["host-one.example.com"]},
         _object_keys(openwrt_schema.desired_from_resources),
+    ),
+    (
+        "omv_nfs_share",
+        "nfs_share",
+        {
+            "shared_folder": "data",
+            "client": "192.0.2.0/24",
+            "options": "rw",
+            "extra_options": "sync,no_subtree_check",
+            "comment": _LONG,
+        },
+        _object_keys(omv_schema.desired_from_resources),
     ),
 ]
 

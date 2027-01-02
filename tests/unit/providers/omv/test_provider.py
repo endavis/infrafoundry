@@ -39,15 +39,15 @@ def _provider(tmp_path: Path) -> OmvProvider:
 def test_register_metadata() -> None:
     meta = register()
     assert meta.name == "omv"
-    assert meta.resource_types == []
+    assert meta.resource_types == ["nfs_share"]
     assert meta.provider_class is OmvProvider
     assert meta.cli_registration is None
 
 
-def test_the_provider_declares_no_resources(tmp_path: Path) -> None:
+def test_the_provider_declares_nfs_shares(tmp_path: Path) -> None:
     provider = _provider(tmp_path)
-    assert provider.get_resource_types() == []
-    assert provider.get_terraform_resource_types() == {}
+    assert provider.get_resource_types() == ["nfs_share"]
+    assert provider.get_terraform_resource_types() == {"nfs_share": ["omv_nfs_share"]}
     assert provider.validate_config({}) and not provider.validate_config([])  # type: ignore[arg-type]
 
 
@@ -123,3 +123,14 @@ def test_the_orchestrator_registers_the_provider(tmp_path: Path) -> None:
     provider = orchestrator.providers["omv"]
     assert isinstance(provider, OmvProvider)
     assert isinstance(provider, InstallsCertificate)
+
+
+def test_generate_terraform_writes_the_empty_block(tmp_path: Path) -> None:
+    provider = _provider(tmp_path)
+    provider.generate_terraform([])
+    written = next((tmp_path / "generated").rglob("main.tf"))
+    assert "terraform {}" in written.read_text()
+
+
+def test_only_nfs_shares_are_deletable() -> None:
+    assert OmvProvider.deletable_types() == {"nfs_share"}

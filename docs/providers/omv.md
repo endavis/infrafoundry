@@ -1,6 +1,6 @@
 ---
 title: "OpenMediaVault Provider"
-description: "Install Let's Encrypt certificates on an OpenMediaVault NAS through its web UI's JSON-RPC API"
+description: "Manage NFS access and install Let's Encrypt certificates on an OpenMediaVault NAS through its web UI's JSON-RPC API"
 audience:
   - users
 tags:
@@ -9,7 +9,7 @@ tags:
 
 # OpenMediaVault Provider
 
-The `omv` provider is certificate-only. It declares no resource types, so `infra plan`, `infra apply` and `infra doctor` never touch the NAS. `foundry certs` uses it to install a [Let's Encrypt certificate](acme.md) on an OpenMediaVault NAS through the web UI's JSON-RPC endpoint (`POST /rpc.php`), the same API the web UI uses. The hook is described in [ADR-0040](../decisions/0040-per-device-lets-encrypt-certificates-are-issued-by-infrafoundry-over-acme-with-cloudflare-dns-01-and-installed-through-an-optional-provider-hook.md).
+The `omv` provider manages [NFS access entries](#nfs-access) (`nfs_share` resources) of existing shared folders. An environment without an `nfs_share` resource or managed entry is not contacted by `infra plan` or `infra apply`. `foundry certs` also uses the provider to install a [Let's Encrypt certificate](acme.md) on an OpenMediaVault NAS through the web UI's JSON-RPC endpoint (`POST /rpc.php`), the same API the web UI uses. The hook is described in [ADR-0040](../decisions/0040-per-device-lets-encrypt-certificates-are-issued-by-infrafoundry-over-acme-with-cloudflare-dns-01-and-installed-through-an-optional-provider-hook.md).
 
 ## Settings
 
@@ -37,6 +37,58 @@ provider_settings:
 A fresh OpenMediaVault web UI serves plain HTTP only, so the first install needs `api_url: http://...` with `allow_http: true`. The login and the private key then travel in plaintext: run it on a trusted network segment only. After the install, remove `allow_http` and switch `api_url` to `https://`.
 
 Once the NAS holds an installed, unexpired Let's Encrypt production certificate, the client always uses `https://<host>:<https_port>` and validates the CA chain and the certificate's host name, whatever `api_url` and `verify_ssl` say. The key never travels over HTTP again. After the device is rebuilt, see [Rebuilt target](acme.md#rebuilt-target).
+
+## NFS access
+
+One `nfs_share` resource is one NFS access entry: one client of one shared folder. The shared folder must exist; InfraFoundry does not create it. The design is recorded in [ADR-0064](../decisions/0064-openmediavault-nfs-access-entries-are-managed-by-a-direct-json-rpc-runner.md).
+
+```yaml
+resources:
+  - name: data-lan
+    provider: omv
+    type: nfs_share
+    config:
+      shared_folder: data
+      client: 192.0.2.0/24
+      options: rw
+      extra_options: subtree_check,insecure
+      comment: lab network                   # optional
+```
+
+| Field | Required | Meaning |
+| :--- | :--- | :--- |
+| `shared_folder` | yes | The shared folder's name. |
+| `client` | yes | An IPv4 or IPv6 network or address. |
+| `options` | yes | `ro` or `rw`. |
+| `extra_options` | yes | Comma-separated `exports(5)` options without blanks. OpenMediaVault refuses an entry without any; its own default is `subtree_check,insecure`. An option added by hand shows in the plan. Order does not matter. `ro`, `rw`, `fsid`, a repeated option and contradicting pairs are rejected. |
+| `comment` | no | Left as it is on the NAS when omitted. |
+
+The identity of an entry is (`shared_folder`, `client`).
+
+**Client forms.** The client must be written canonically: no host bits (`192.0.2.0/24`, not `192.0.2.9/24`), no netmask form, no `/32` or `/128`, compressed IPv6. Host names, `*` and netgroups are not supported in the configuration. Such entries on the NAS are listed in the plan as unmanaged and never changed.
+
+**Adopting entries.** Declare an entry that already exists with the same folder, client and options and the plan is empty. An entry that differs is updated in place: it keeps its uuid, and so its `fsid`.
+
+**Deletes.** Only entries InfraFoundry applied before are deleted when they leave the YAML, in a run without `--package` or `--resource`; see [the managed set](../development/opnsense-resource-coverage.md#how-deletes-work-the-managed-set-1256). `infra destroy` deletes the declared entries that exist. Shared folders are never touched.
+
+**Changing `client` or `shared_folder`** creates the new entry and then deletes the old one in the same deploy, also in a `--package`, `--resource` or drift run. A drift run counts it as one create and one destroy. The old entry stays when another resource declares it.
+
+**Renumbering a network** takes two steps: add a second resource for the new network and apply, move the clients and remount on each, then remove the first resource and apply.
+
+**`fsid`.** Two entries of one folder have different `fsid`s, so a client that changes its source network gets another `fsid`. Its mounts then fail with "Stale file handle" (NFSv3 and NFSv4.2) until they are remounted.
+
+**Connected clients.** The NAS does not report them. Every removal prints a warning; check before you apply. A mount that is still in use fails with "Stale file handle" afterwards.
+
+### Deploys and pending changes
+
+OpenMediaVault stores a change as pending until it is applied. A run with writes deploys once with `Config.applyChanges`, and the NFS server restarts, so clients may pause. On a test NAS with OpenMediaVault 8.11, clients that were writing over NFSv3 and NFSv4.2 paused for about 3 seconds and saw no errors.
+
+- `infra plan` warns when the NAS holds pending changes.
+- `infra apply` and `infra destroy` refuse before the first write when anything is pending and there is something to write. They also refuse when `nfs`, `avahi` or `fstab` is pending and there is nothing to write.
+- A change someone else stores in the web UI between that check and the deploy is deployed too.
+- InfraFoundry never reverts pending changes.
+
+After a failed run, the error lists the writes that were stored and are still pending. Apply or revert them in the web UI, then run again. After an apply, the rerun adopts the entries; after a revert, it plans the same changes again. A replaced managed entry that is still there is deleted by the rerun.
 
 ## Install target for certificates
 

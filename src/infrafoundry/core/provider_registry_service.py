@@ -13,6 +13,7 @@ from infrafoundry.core.runners import (
     AnsibleRunner,
     HostRunner,
     MikroTikRestRunner,
+    OmvRpcRunner,
     OntapRestRunner,
     OpenTofuRunner,
     OpenWrtAnsibleRunner,
@@ -81,6 +82,7 @@ class ProviderRegistryService:
         self.runner_registry.register(HostRunner)
         self.runner_registry.register(MikroTikRestRunner)
         self.runner_registry.register(QnapRestRunner)
+        self.runner_registry.register(OmvRpcRunner)
         self.runner_registry.register(OntapRestRunner)
         self.runner_registry.register(AiqumRestRunner)
         self.runner_registry.register(OpenWrtAnsibleRunner)
