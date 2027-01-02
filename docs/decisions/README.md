@@ -203,3 +203,4 @@ The Issue contains the full discussion; the ADR summarizes the outcome.
 | [0062](0062-openwrt-ucode-modules-are-installed-by-apply-from-the-devices-own-feeds-when-a-setting-allows-it.md) | OpenWrt ucode modules are installed by apply from the device's own feeds when a setting allows it | Accepted |
 | [0063](0063-proxmox-storage-moves-unmount-around-terraform-with-a-runner-pair.md) | Proxmox storage moves unmount around Terraform with a runner pair | Accepted |
 | [0064](0064-openmediavault-nfs-access-entries-are-managed-by-a-direct-json-rpc-runner.md) | OpenMediaVault NFS access entries are managed by a direct JSON-RPC runner | Accepted |
+| [0065](0065-proxmox-node-vlan-interfaces-are-managed-by-a-direct-rest-runner-with-one-reload-per-node.md) | Proxmox node VLAN interfaces are managed by a direct REST runner with one reload per node | Accepted |

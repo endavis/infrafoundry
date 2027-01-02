@@ -25,6 +25,7 @@ from infrafoundry.core.runners.ontap_rest_runner import OntapRestRunner
 from infrafoundry.core.runners.openwrt_ansible_runner import OpenWrtAnsibleRunner
 from infrafoundry.core.runners.proxmox_backup_runner import ProxmoxBackupRunner
 from infrafoundry.core.runners.proxmox_corosync_runner import ProxmoxCorosyncRunner
+from infrafoundry.core.runners.proxmox_node_network_runner import ProxmoxNodeNetworkRunner
 from infrafoundry.core.runners.proxmox_ova_power_runner import ProxmoxOvaPowerRunner
 from infrafoundry.core.runners.proxmox_storage_runner import (
     ProxmoxStorageRunner,
@@ -51,6 +52,8 @@ from infrafoundry.providers.proxmox import ProxmoxProvider
 from infrafoundry.providers.proxmox.backup.plan import BackupPlan, ExcludeChange, JobCreate
 from infrafoundry.providers.proxmox.backup.spec import BackupSpec
 from infrafoundry.providers.proxmox.corosync.plan import CorosyncPlan
+from infrafoundry.providers.proxmox.node_network.plan import NodeNetworkPlan
+from infrafoundry.providers.proxmox.node_network.plan import Step as NodeNetworkStep
 from infrafoundry.providers.proxmox.ova_power import OvaPowerAction, OvaPowerPlan
 from infrafoundry.providers.proxmox.storage_move.plan import StorageMove, StorageMovePlan
 from infrafoundry.providers.qnap import QnapProvider
@@ -176,6 +179,21 @@ def _backup(tmp_path: Path, variant: int, key: bytes | None) -> dict[str, Any]:
         return dict(ProxmoxBackupRunner(_console()).plan(provider, **_options(key)))
 
 
+def _node_network(tmp_path: Path, variant: int, key: bytes | None) -> dict[str, Any]:
+    params = {"type": "vlan", "mtu": 1500 + variant}
+    steps = [NodeNetworkStep("update", "r", "pve1", "vmbr0.60", params, "d")]
+    provider = ProxmoxProvider(tmp_path, tmp_path / "generated")
+    provider.set_environment("test")
+    resource = ResourceConfig(name="r", type="node_vlan", provider="proxmox", config={})
+    with (
+        patch.object(ProxmoxNodeNetworkRunner, "_load_resources", return_value=[resource]),
+        patch.object(
+            ProxmoxProvider, "node_network_plan", return_value=NodeNetworkPlan(steps=steps)
+        ),
+    ):
+        return dict(ProxmoxNodeNetworkRunner(_console()).plan(provider, **_options(key)))
+
+
 def _openwrt(tmp_path: Path, variant: int, key: bytes | None) -> dict[str, Any]:
     ansible = tmp_path / "ansible"
     ansible.mkdir(exist_ok=True)
@@ -206,6 +224,7 @@ PLANNERS: dict[str, Planner] = {
     "ova_power": _ova_power,
     "backup": _backup,
     "openwrt": _openwrt,
+    "node_network": _node_network,
 }
 # the live-only differences of the aiqum records must not count
 CHANGES = [name for name in PLANNERS if name != "aiqum"]

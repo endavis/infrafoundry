@@ -110,8 +110,8 @@ class TestProviderRegistryService:
         # OpenTofuRunner, AnsibleRunner, PyInfraRunner, HostRunner, MikroTikRestRunner,
         # OpenWrtAnsibleRunner, QnapRestRunner, OmvRpcRunner, OntapRestRunner, AiqumRestRunner,
         # ProxmoxCorosyncRunner, ProxmoxOvaPowerRunner, ProxmoxBackupRunner,
-        # ProxmoxStorageRunner, ProxmoxStorageVerifyRunner
-        assert mock_registry.register.call_count == 17
+        # ProxmoxStorageRunner, ProxmoxStorageVerifyRunner, ProxmoxNodeNetworkRunner
+        assert mock_registry.register.call_count == 18
 
     def test_register_experimental_runners(self, tmp_path: Path) -> None:
         """Test that experimental runners are registered when enabled."""
@@ -130,8 +130,20 @@ class TestProviderRegistryService:
         # OpenTofuRunner, AnsibleRunner, PyInfraRunner, HostRunner, MikroTikRestRunner,
         # OpenWrtAnsibleRunner, QnapRestRunner, OmvRpcRunner, OntapRestRunner, AiqumRestRunner,
         # ProxmoxCorosyncRunner, ProxmoxOvaPowerRunner, ProxmoxBackupRunner, PulumiRunner,
-        # ProxmoxStorageRunner, ProxmoxStorageVerifyRunner
-        assert mock_registry.register.call_count == 18
+        # ProxmoxStorageRunner, ProxmoxStorageVerifyRunner, ProxmoxNodeNetworkRunner
+        assert mock_registry.register.call_count == 19
+
+    def test_node_network_runner_runs_first_and_is_destroyed_last(self, tmp_path: Path) -> None:
+        """Node addresses come before their users, and go after them (#2186)."""
+        service = ProviderRegistryService(
+            base_output_dir=tmp_path, config_manager=Mock(spec=ConfigManager)
+        )
+        order = service.runner_registry.list_runners()
+        runner = service.runner_registry.get("proxmox_node_network")
+
+        assert order.index("proxmox_node_network") > order.index("proxmox_storage_verify")
+        assert runner is not None
+        assert runner().priority == -20
 
     def test_storage_runners_surround_terraform(self, tmp_path: Path) -> None:
         """Destroy walks registration order, so the storage runners surround Terraform (#2189)."""

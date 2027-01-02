@@ -24,6 +24,7 @@ from infrafoundry.providers.proxmox.api_client import ProxmoxClient
 from infrafoundry.providers.proxmox.validators import (
     NetworkValidator,
     NodeValidator,
+    NodeVlanConfigValidator,
     StorageValidator,
     TemplateValidator,
     VMIDValidator,
@@ -31,6 +32,7 @@ from infrafoundry.providers.proxmox.validators import (
 from infrafoundry.providers.proxmox.validators.context import (
     ClusterVM,
     ProxmoxClusterContext,
+    ProxmoxConfigContext,
     ProxmoxLiveContext,
 )
 from infrafoundry.providers.proxmox.validators.sdn_config_validator import sdn_id
@@ -125,13 +127,29 @@ class ProxmoxValidator:
             )
 
     def validate_offline(self, resources: list[ResourceConfig]) -> None:
-        """Validate tailscale schema and ``terraform_secrets`` references (no network).
+        """Validate tailscale schema, ``terraform_secrets`` and ``node_vlan`` (no network).
 
         Runs on ``infra plan`` as well as in ``validate_references`` (#1433).
 
         Args:
             resources: List of resources to validate
         """
+        NodeVlanConfigValidator(self.report).validate(
+            ProxmoxConfigContext(node_vlans=[r for r in resources if r.type == "node_vlan"])
+        )
+        # Here because the generation-time validation drops warnings.
+        for resource in resources:
+            if resource.type == "network":
+                self.report.add_check(
+                    check_name=f"proxmox_network_{resource.name}_ignored",
+                    passed=False,
+                    message=(
+                        f"network '{resource.name}': the 'network' type has no effect; "
+                        "for a VLAN interface of a node use 'node_vlan'"
+                    ),
+                    level=ValidationLevel.WARNING,
+                )
+
         # Validate tailscale schema (issue #212) and terraform_secrets
         # references against env secrets. Tailscale validation must run first
         # because process_tailscale_config auto-populates terraform_secrets
@@ -273,7 +291,12 @@ class ProxmoxValidator:
             resource_name = resource.name
 
             # Collect target nodes
-            target_node = config.get("target_node", default_node)
+            # A node_vlan names its node in ``node``; it has no default.
+            target_node = (
+                config.get("node")
+                if resource.type == "node_vlan"
+                else config.get("target_node", default_node)
+            )
             if target_node:
                 nodes.add(target_node)
 

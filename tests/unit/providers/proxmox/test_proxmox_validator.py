@@ -246,6 +246,29 @@ class TestCollectResourceReferences:
 
         assert "node2" in refs.nodes
 
+    def test_node_vlan_names_its_own_node(self, validator: ProxmoxValidator) -> None:
+        """A node_vlan is checked against ``node``, not the default node."""
+        resources = [
+            ResourceConfig(name="v", type="node_vlan", provider="proxmox", config={"node": "pve9"}),
+        ]
+
+        refs = validator._collect_resource_references(resources, "node1")
+
+        assert refs.nodes == {"pve9"}
+
+    def test_a_network_resource_warns(self, validator: ProxmoxValidator, report: MagicMock) -> None:
+        """The ``network`` type has no effect, and plan says so."""
+        validator.validate_offline(
+            [ResourceConfig(name="lan", type="network", provider="proxmox", config={})]
+        )
+
+        [call] = [
+            c
+            for c in report.add_check.call_args_list
+            if c.kwargs["check_name"] == "proxmox_network_lan_ignored"
+        ]
+        assert call.kwargs["level"] == ValidationLevel.WARNING
+
     def test_uses_default_node(self, validator: ProxmoxValidator) -> None:
         """Uses default node when target_node not specified."""
         resources = [

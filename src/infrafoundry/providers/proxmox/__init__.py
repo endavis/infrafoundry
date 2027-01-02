@@ -37,6 +37,7 @@ from .validators import (
     BackupConfigValidator,
     ContainerConfigValidator,
     CorosyncConfigValidator,
+    NodeVlanConfigValidator,
     SDNConfigValidator,
     StorageConfigValidator,
     TemplateConfigValidator,
@@ -57,6 +58,8 @@ if TYPE_CHECKING:
     from .corosync.plan import CorosyncPlan
     from .corosync.spec import CorosyncSpec
     from .corosync.ssh import NodeSsh
+    from .node_network.manager import NodeNetworkManager, NodeNetworkResult
+    from .node_network.plan import NodeNetworkPlan
     from .ova_power import OvaPowerApplyResult, OvaPowerPlan
     from .storage_move.manager import StorageMoveManager, StorageMoveResult
     from .storage_move.plan import StorageMove, StorageMovePlan
@@ -403,6 +406,7 @@ class ProxmoxProvider(
             sdn_zones=resources_by_type.get("sdn_zone", []),
             sdn_vnets=resources_by_type.get("sdn_vnet", []),
             corosync=resources_by_type.get("corosync", []),
+            node_vlans=resources_by_type.get("node_vlan", []),
         )
         run_validators(
             (
@@ -413,6 +417,7 @@ class ProxmoxProvider(
                 SDNConfigValidator(report),
                 CorosyncConfigValidator(report),
                 BackupConfigValidator(report),
+                NodeVlanConfigValidator(report),
             ),
             context,
         )
@@ -891,6 +896,7 @@ class ProxmoxProvider(
             "sdn_zone",
             "sdn_vnet",
             "corosync",
+            "node_vlan",
         ]
 
     @override
@@ -996,6 +1002,9 @@ class ProxmoxProvider(
 
     def generate_proxmox_corosync(self, resources: list[ResourceConfig]) -> None:
         """Dispatch hook for ``ProxmoxCorosyncRunner``; the runner works from the API and SSH."""
+
+    def generate_proxmox_node_network(self, resources: list[ResourceConfig]) -> None:
+        """Dispatch hook for ``ProxmoxNodeNetworkRunner``; the runner works from the API."""
 
     def generate_proxmox_ova_power(self, resources: list[ResourceConfig]) -> None:
         """Dispatch hook for ``ProxmoxOvaPowerRunner``; the runner works from the API (#1946)."""
@@ -1220,6 +1229,113 @@ class ProxmoxProvider(
         from .ova_power import OvaPowerApplyResult
 
         return OvaPowerApplyResult()
+
+    def _node_network_manager(self) -> NodeNetworkManager:
+        """Build the node network manager from the environment's API settings.
+
+        Raises:
+            ConfigurationError: Without API credentials.
+        """
+        from .node_network.manager import NodeNetworkManager
+
+        client = self._api_client()
+        if client is None:
+            raise ConfigurationError(
+                "no Proxmox API credentials in the environment config; cannot manage node "
+                "interfaces"
+            )
+        return NodeNetworkManager(client)
+
+    @staticmethod
+    def _has_node_network_work(
+        resources: list[ResourceConfig],
+        managed_resources: Mapping[str, list[ResourceConfig]] | None = None,
+    ) -> bool:
+        """True with a declared or managed ``node_vlan``; else no client is needed."""
+        return any(r.type == "node_vlan" for r in resources) or bool(
+            (managed_resources or {}).get("node_vlan")
+        )
+
+    def node_network_plan(
+        self,
+        env_name: str,
+        resources: list[ResourceConfig],
+        *,
+        target_resources: list[str] | None = None,
+        managed_resources: Mapping[str, list[ResourceConfig]] | None = None,
+        add_only: bool = False,
+    ) -> NodeNetworkPlan:
+        """Plan the node interface changes; called by ``ProxmoxNodeNetworkRunner``.
+
+        Args:
+            env_name: Environment name.
+            resources: This provider's resources.
+            target_resources: Restrict to these resource names.
+            managed_resources: The resources of the last apply, by type.
+            add_only: Suppress the delete of interfaces that left the config.
+        """
+        from .node_network.plan import NodeNetworkPlan
+
+        if not self._has_node_network_work(resources, managed_resources):
+            return NodeNetworkPlan()
+        logger.debug("node network plan in %s", env_name)
+        return self._node_network_manager().plan(
+            resources,
+            target_resources=target_resources,
+            managed_resources=managed_resources,
+            add_only=add_only,
+        )
+
+    def node_network_apply(
+        self,
+        env_name: str,
+        resources: list[ResourceConfig],
+        *,
+        target_resources: list[str] | None = None,
+        managed_resources: Mapping[str, list[ResourceConfig]] | None = None,
+        add_only: bool = False,
+    ) -> NodeNetworkResult:
+        """Change the node interfaces; called by ``ProxmoxNodeNetworkRunner``.
+
+        Args:
+            env_name: Environment name.
+            resources: This provider's resources.
+            target_resources: Restrict to these resource names.
+            managed_resources: The resources of the last apply, by type.
+            add_only: Suppress the delete of interfaces that left the config.
+        """
+        from .node_network.manager import NodeNetworkResult
+
+        if not self._has_node_network_work(resources, managed_resources):
+            return NodeNetworkResult()
+        logger.debug("node network apply in %s", env_name)
+        return self._node_network_manager().apply(
+            resources,
+            target_resources=target_resources,
+            managed_resources=managed_resources,
+            add_only=add_only,
+        )
+
+    def node_network_destroy(
+        self,
+        env_name: str,
+        resources: list[ResourceConfig],
+        *,
+        target_resources: list[str] | None = None,
+    ) -> NodeNetworkResult:
+        """Delete the declared node interfaces; called by ``ProxmoxNodeNetworkRunner``.
+
+        Args:
+            env_name: Environment name.
+            resources: This provider's resources.
+            target_resources: Restrict to these resource names.
+        """
+        from .node_network.manager import NodeNetworkResult
+
+        if not self._has_node_network_work(resources):
+            return NodeNetworkResult()
+        logger.debug("node network destroy in %s", env_name)
+        return self._node_network_manager().destroy(resources, target_resources=target_resources)
 
     @staticmethod
     def _corosync_spec(
@@ -1491,6 +1607,7 @@ class ProxmoxProvider(
             "sdn_zone": [],
             "sdn_vnet": ["sdn_zone"],
             "corosync": [],
+            "node_vlan": [],
         }
 
 
@@ -1540,6 +1657,7 @@ def register() -> ProviderMetadata:
             "storage",
             "trigger",
             "corosync",
+            "node_vlan",
         ],
         cli_registration=register_cli,
     )

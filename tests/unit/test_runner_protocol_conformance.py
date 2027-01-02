@@ -37,6 +37,7 @@ from infrafoundry.core.runners.openwrt_ansible_runner import OpenWrtAnsibleRunne
 from infrafoundry.core.runners.opnsense_direct_runner import OPNsenseDirectRunner
 from infrafoundry.core.runners.proxmox_backup_runner import ProxmoxBackupRunner
 from infrafoundry.core.runners.proxmox_corosync_runner import ProxmoxCorosyncRunner
+from infrafoundry.core.runners.proxmox_node_network_runner import ProxmoxNodeNetworkRunner
 from infrafoundry.core.runners.proxmox_ova_power_runner import ProxmoxOvaPowerRunner
 from infrafoundry.core.runners.proxmox_storage_runner import (
     ProxmoxStorageRunner,
@@ -64,6 +65,7 @@ PlanCapable = (
     | ProxmoxBackupRunner
     | ProxmoxCorosyncRunner
     | ProxmoxOvaPowerRunner
+    | ProxmoxNodeNetworkRunner
 )
 DestroyCapable = (
     TerraformRunner
@@ -79,6 +81,7 @@ DestroyCapable = (
     | ProxmoxBackupRunner
     | ProxmoxCorosyncRunner
     | ProxmoxOvaPowerRunner
+    | ProxmoxNodeNetworkRunner
 )
 
 
@@ -117,7 +120,8 @@ def _as_drift_detectable(
     | OntapRestRunner
     | AiqumRestRunner
     | ProxmoxBackupRunner
-    | ProxmoxCorosyncRunner,
+    | ProxmoxCorosyncRunner
+    | ProxmoxNodeNetworkRunner,
 ) -> DriftDetectable:
     """Return the runner typed as ``DriftDetectable``; mypy rejects this if one drifts."""
     return runner
@@ -140,6 +144,7 @@ ALL_RUNNERS = [
     ProxmoxBackupRunner,
     ProxmoxCorosyncRunner,
     ProxmoxOvaPowerRunner,
+    ProxmoxNodeNetworkRunner,
 ]
 DESTROY_RUNNERS = [
     TerraformRunner,
@@ -155,6 +160,7 @@ DESTROY_RUNNERS = [
     ProxmoxBackupRunner,
     ProxmoxCorosyncRunner,
     ProxmoxOvaPowerRunner,
+    ProxmoxNodeNetworkRunner,
 ]
 
 
@@ -298,6 +304,13 @@ def test_proxmox_ova_power_runner_is_not_drift_detectable() -> None:
 
 def test_proxmox_backup_runner_is_drift_detectable_and_not_managed_set() -> None:
     runner = ProxmoxBackupRunner()
+    assert isinstance(_as_drift_detectable(runner), DriftDetectable)
+    assert isinstance(_as_destroyable(runner), Destroyable)
+    assert not isinstance(runner, DispatchesManagedSet)
+
+
+def test_proxmox_node_network_runner_is_drift_detectable_and_not_managed_set() -> None:
+    runner = ProxmoxNodeNetworkRunner()
     assert isinstance(_as_drift_detectable(runner), DriftDetectable)
     assert isinstance(_as_destroyable(runner), Destroyable)
     assert not isinstance(runner, DispatchesManagedSet)
