@@ -52,6 +52,8 @@ A read-only `bitwarden` backend resolves `secret://bitwarden/<item>/<field>` thr
 
 - `secret://sops/<path>` is now the name for the environment's decrypted SOPS secrets, and `secret://env_secrets/<path>` stays as a deprecated alias of the same backend. Bootstrap credentials, the bridges and package variables accept either; `config doctor` warns about the old prefix (#1884).
 
+- `update_field` and `describe_field` are the writers behind `foundry secrets set`; they change one field of an item, and `update_field` creates a missing item as a Login only when asked with `--create` (#2201).
+
 ## Related Issues
 - Issue #1520: add a bitwarden/vaultwarden secret:// backend
 - Issue #1590: pass the vaultwarden master password to bw by environment variable
@@ -63,6 +65,7 @@ A read-only `bitwarden` backend resolves `secret://bitwarden/<item>/<field>` thr
 - Issue #1852: resolve secret:// URIs in package variables
 - Issue #1867: store generated certificates and acme account keys in a secret backend
 - Issue #1884: add secret://sops/ as the name for env_secrets and deprecate the old prefix
+- Issue #2201: let secrets set create a missing vault item
 
 ## Related Documentation
 - [Bitwarden / Vaultwarden secret backend](../configuration/secrets-vaultwarden.md)

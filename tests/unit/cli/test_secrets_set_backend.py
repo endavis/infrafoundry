@@ -13,7 +13,7 @@ from click.testing import CliRunner
 
 from infrafoundry.cli.main import main
 from infrafoundry.core.config_edit import BackendSecretEditor
-from infrafoundry.secrets.protocol import SecretBackendError
+from infrafoundry.secrets.protocol import SecretBackendError, SecretNotFoundError
 
 pytestmark = pytest.mark.unit
 
@@ -187,3 +187,56 @@ def test_dry_run_mirrors_a_backend_refusal(envs: Path) -> None:
     result = invoke(envs, URI, "--dry-run", backend=FakeWriter(refuse=msg))
     assert result.exit_code == 1
     assert "has no login" in " ".join(result.output.split())
+
+
+class FakeCreator(FakeWriter):
+    supports_create = True
+
+    def update_field(  # type: ignore[override]
+        self, key: str, value: str, *, create: bool = False
+    ) -> bool:
+        if not self.item_exists and not create:
+            raise SecretNotFoundError("Bitwarden item 'app-db' not found")
+        super().update_field(key, value)
+        return not self.item_exists
+
+    def describe_field(self, key: str, *, create: bool = False) -> Any:
+        return super().describe_field(key)
+
+
+def test_create_from_stdin_creates_without_printing_the_value(envs: Path) -> None:
+    fake = FakeCreator(item_exists=False)
+    result = invoke(envs, URI, "--create", backend=fake, stdin=SENTINEL + "\n")
+    assert result.exit_code == 0, result.output
+    flat = " ".join(result.output.split())
+    assert f"Created item 'app-db' and set {URI}" in flat
+    assert SENTINEL not in result.output
+    assert fake.values == {"app-db/password": SENTINEL}
+
+
+def test_dry_run_create_says_the_item_would_be_created(envs: Path) -> None:
+    fake = FakeCreator(item_exists=False)
+    fail = Mock(side_effect=AssertionError("value read"))
+    result = invoke(envs, URI, "--dry-run", "--create", backend=fake, read_value=fail)
+    assert result.exit_code == 0, result.output
+    flat = " ".join(result.output.split())
+    assert f"would create item 'app-db' with {URI}" in flat
+    assert "item exists: no, field exists: no" in flat
+    assert fake.values == {}
+
+
+def test_create_with_a_file_target_is_a_usage_error(envs: Path) -> None:
+    fail = Mock(side_effect=AssertionError("value read"))
+    result = invoke(envs, "secrets.yaml", "variables.x", "--create", read_value=fail)
+    assert result.exit_code == 2
+    assert "--create applies only" in result.output
+    fail.assert_not_called()
+
+
+def test_missing_item_without_create_names_the_flag(envs: Path) -> None:
+    fake = FakeCreator(item_exists=False)
+    result = invoke(envs, URI, backend=fake, stdin=SENTINEL)
+    assert result.exit_code == 1
+    assert "--create" in result.output
+    assert SENTINEL not in result.output
+    assert fake.values == {}

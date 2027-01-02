@@ -9,12 +9,13 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from infrafoundry.core.config.models import SecretStoreConfig
 from infrafoundry.core.config_edit import (
     BackendSecretEditor,
     ConfigEditError,
     uri_referenced,
 )
-from infrafoundry.secrets.protocol import SecretBackendError
+from infrafoundry.secrets.protocol import SecretBackendError, SecretNotFoundError
 
 pytestmark = pytest.mark.unit
 
@@ -171,3 +172,97 @@ def test_close_closes_the_default_resolver(tmp_path: Path) -> None:
     ):
         ed.target(URI)
     resolver.close.assert_called_once()
+
+
+class FakeCreator(FakeWriter):
+    supports_create = True
+
+    def __init__(self, *, item_exists: bool = False, tamper: bool = False) -> None:
+        super().__init__(item_exists=item_exists, tamper=tamper)
+        self.creates: list[bool] = []
+
+    def update_field(  # type: ignore[override]
+        self, key: str, value: str, *, create: bool = False
+    ) -> bool:
+        self.creates.append(create)
+        if not self.item_exists and not create:
+            raise SecretNotFoundError("Bitwarden item 'app-db' not found")
+        super().update_field(key, value)
+        return not self.item_exists
+
+    def describe_field(self, key: str, *, create: bool = False) -> Any:
+        self.creates.append(create)
+        return super().describe_field(key)
+
+
+def store_editor(
+    tmp_path: Path, backend: object, store: SecretStoreConfig | None
+) -> BackendSecretEditor:
+    config = env_config()
+    config.secret_store = store
+    return BackendSecretEditor(tmp_path, "test", config, lambda _name: backend)
+
+
+def test_create_reaches_the_backend_and_is_reported(tmp_path: Path) -> None:
+    fake = FakeCreator()
+    ed, _ = editor(tmp_path, fake)
+    target = ed.target(URI, create=True)
+    dry = ed.inspect(target)
+    assert (dry.item_exists, dry.field_exists, dry.created) == (False, False, False)
+    assert fake.updates == 0
+    result = ed.write(target, SENTINEL)
+    assert result.created is True
+    assert fake.creates == [True, True]
+    assert SENTINEL not in repr(result)
+
+
+def test_missing_item_without_create_names_the_flag(tmp_path: Path) -> None:
+    fake = FakeCreator()
+    ed, _ = editor(tmp_path, fake)
+    target = ed.target(URI)
+    with pytest.raises(ConfigEditError, match=r"'app-db' does not exist.*--create"):
+        ed.inspect(target)
+    with pytest.raises(ConfigEditError, match=r"'app-db' does not exist.*--create") as exc:
+        ed.write(target, SENTINEL)
+    assert SENTINEL not in str(exc.value)
+    assert fake.values == {}
+
+
+def test_a_backend_that_cannot_create_is_refused(tmp_path: Path) -> None:
+    ed, _ = editor(tmp_path, FakeWriter())
+    with pytest.raises(ConfigEditError, match="'bitwarden' cannot create items"):
+        ed.target(URI, create=True)
+
+
+def test_a_reserved_name_is_never_created_but_can_be_edited(tmp_path: Path) -> None:
+    uri = "secret://bitwarden/infrafoundry/test/thing/password"
+    store = SecretStoreConfig(backend="bitwarden")
+    missing = FakeCreator()
+    ed = store_editor(tmp_path, missing, store)
+    target = ed.target(uri, create=True)
+    with pytest.raises(ConfigEditError, match="reserved"):
+        ed.inspect(target)
+    with pytest.raises(ConfigEditError, match="reserved"):
+        ed.write(target, SENTINEL)
+    assert missing.creates == [False, False]
+    assert missing.values == {}
+    existing = FakeCreator(item_exists=True)
+    ed = store_editor(tmp_path, existing, store)
+    assert ed.write(ed.target(uri, create=True), SENTINEL).created is False
+
+
+@pytest.mark.parametrize("store", [None, SecretStoreConfig(backend="sops")])
+def test_names_are_not_reserved_without_a_backend_store(
+    tmp_path: Path, store: SecretStoreConfig | None
+) -> None:
+    ed = store_editor(tmp_path, FakeCreator(), store)
+    uri = "secret://bitwarden/infrafoundry/test/thing/password"
+    assert ed.write(ed.target(uri, create=True), SENTINEL).created is True
+
+
+def test_mismatch_after_a_create_says_the_item_was_created(tmp_path: Path) -> None:
+    ed, _ = editor(tmp_path, FakeCreator(tamper=True))
+    with pytest.raises(ConfigEditError, match=r"the item was created, but .*differs") as exc:
+        ed.write(ed.target(URI, create=True), SENTINEL)
+    assert SENTINEL not in str(exc.value)
+    assert TAMPERED not in str(exc.value)

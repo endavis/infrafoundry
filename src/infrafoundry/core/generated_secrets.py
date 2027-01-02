@@ -489,6 +489,29 @@ def uses_secret_backend(env_config: EnvironmentConfig) -> bool:
     return isinstance(store, SecretStoreConfig) and store.backend != "sops"
 
 
+def reserved_item_prefix(env_config: EnvironmentConfig, env: str, backend: str) -> str | None:
+    """Return the item-name prefix the generated-secret store owns in ``backend``, if any.
+
+    The store overlays what it finds there as certificates and host keys, so nothing else may
+    create an item under it. A prefix ending in ``/`` is reserved as a whole; otherwise only
+    ``<item_prefix><env>/`` is, so an empty or slash-less prefix blocks no unrelated name.
+
+    Args:
+        env_config: The environment (its ``secret_store`` may be unset).
+        env: Environment name.
+        backend: Name of the secret backend an item would be created in.
+    """
+    from infrafoundry.core.config.models import SecretStoreConfig
+
+    store = getattr(env_config, "secret_store", None)
+    if not isinstance(store, SecretStoreConfig) or store.backend != backend:
+        return None
+    if backend == "sops":
+        return None
+    prefix = store.item_prefix
+    return prefix if prefix.endswith("/") else f"{prefix}{env}/"
+
+
 def build_generated_store(
     env_config: EnvironmentConfig,
     env: str,

@@ -67,7 +67,7 @@ The chain is: age key, SOPS file, vault credentials, vault items. The master pas
 | Kind of value | Command | Commit |
 | :--- | :--- | :--- |
 | A secret in a SOPS file | `foundry secrets set --env prod secrets.yaml variables.admin_password` | Commits only that file as `chore(prod): set ...`, never pushes. `--no-commit` leaves the file changed. |
-| One field of a vault item | `printf '%s' "$VALUE" \| foundry secrets set --env prod secret://bitwarden/app-db/password` | Never commits: the config repo is unchanged and the vault's item history is the record. `--no-commit` is accepted and ignored. |
+| One field of a vault item | `printf '%s' "$VALUE" \| foundry secrets set --env prod secret://bitwarden/app-db/password` | Never commits: the config repo is unchanged and the vault's item history is the record. `--no-commit` is accepted and ignored. A missing item is refused unless `--create` is given. |
 | A plain, unencrypted value | `foundry config set --env prod settings.yaml defaults.enabled true` | Commits only that file, never pushes. `--no-commit` leaves the file changed. |
 
 All three validate the environment first. For the two file forms a failed validation restores the file, and a failed commit restores it too. The secret value is read from a hidden prompt or stdin, never from an argument, and is never printed. For the full options see [`config set`](../usage/cli-reference.md#config-set) and [`secrets set`](../usage/cli-reference.md#secrets-set); the design is [ADR-0053](../decisions/0053-config-and-secrets-edits-go-through-one-validated-committed-write-path.md).

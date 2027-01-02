@@ -19,6 +19,7 @@ import yaml
 
 from infrafoundry.core.config.sops import is_sops_encrypted
 from infrafoundry.core.config_edit.errors import ConfigEditError
+from infrafoundry.core.generated_secrets import reserved_item_prefix
 from infrafoundry.secrets.environment import build_secret_resolver, configured_backends
 from infrafoundry.secrets.protocol import SecretBackendError, SecretNotFoundError
 from infrafoundry.secrets.resolver import SecretResolutionError, parse_secret_uri
@@ -36,12 +37,24 @@ class FieldWriter(Protocol):
         """Return the value of ``key``."""
         ...
 
-    def update_field(self, key: str, value: str) -> None:
+    def update_field(self, key: str, value: str) -> object:
         """Set one field of an existing item."""
         ...
 
     def describe_field(self, key: str) -> Any:
         """Return an object with ``item_exists`` and ``field_exists`` flags."""
+        ...
+
+
+class FieldCreator(FieldWriter, Protocol):
+    """A backend with ``supports_create``, which can also create a missing item."""
+
+    def update_field(self, key: str, value: str, *, create: bool = False) -> bool:
+        """Set one field, creating a missing item when ``create``; ``True`` if created."""
+        ...
+
+    def describe_field(self, key: str, *, create: bool = False) -> Any:
+        """Like ``FieldWriter.describe_field``, refusing what a create would refuse."""
         ...
 
 
@@ -53,6 +66,7 @@ class BackendTarget:
     backend: str
     key: str
     referenced: bool
+    create: bool = False
 
 
 @dataclass(frozen=True)
@@ -66,6 +80,7 @@ class BackendSecretResult:
     item_exists: bool | None
     field_exists: bool | None
     referenced: bool
+    created: bool = False
 
 
 def _contains(node: object, uri: str) -> bool:
@@ -135,12 +150,16 @@ class BackendSecretEditor:
             self._resolver = build_secret_resolver(self._env_config)
         return self._resolver.get_backend(name)
 
-    def target(self, uri: str) -> BackendTarget:
+    def target(self, uri: str, *, create: bool = False) -> BackendTarget:
         """Check ``uri`` and return its target. Reads no value.
+
+        Args:
+            uri: The ``secret://<backend>/<key>`` reference.
+            create: Create the item if it is missing.
 
         Raises:
             ConfigEditError: The URI is malformed, the backend is not configured or cannot be
-                written.
+                written, or ``create`` is set and it cannot create items.
         """
         try:
             backend_name, key = parse_secret_uri(uri)
@@ -152,12 +171,15 @@ class BackendSecretEditor:
                 f"backend '{backend_name}' is not configured for environment '{self._env}' "
                 f"(configured: {sorted(configured)})"
             )
-        self._writer(backend_name)
+        writer = self._writer(backend_name)
+        if create and getattr(writer, "supports_create", False) is not True:
+            raise ConfigEditError(f"backend '{backend_name}' cannot create items")
         return BackendTarget(
             uri=uri,
             backend=backend_name,
             key=key,
             referenced=uri_referenced(self._env_dir, uri),
+            create=create,
         )
 
     def _writer(self, backend_name: str) -> FieldWriter:
@@ -172,26 +194,50 @@ class BackendSecretEditor:
         writer: FieldWriter = backend  # type: ignore[assignment]
         return writer
 
+    def _reserved_prefix(self, target: BackendTarget) -> str | None:
+        """Return the generated-secret store's prefix when the target's item is under it."""
+        prefix = reserved_item_prefix(self._env_config, self._env, target.backend)
+        item = target.key.rsplit("/", 1)[0]
+        return prefix if prefix is not None and item.startswith(prefix) else None
+
+    def _missing_item(self, target: BackendTarget, writer: FieldWriter) -> ConfigEditError:
+        item = target.key.rsplit("/", 1)[0]
+        message = (
+            f"item '{item}' does not exist in backend '{target.backend}'; nothing would be set"
+        )
+        prefix = self._reserved_prefix(target)
+        if prefix is not None:
+            message += (
+                f" (names under '{prefix}' are reserved for the generated-secret store "
+                "and are never created here)"
+            )
+        elif getattr(writer, "supports_create", False) is True:
+            message += " (pass --create to create it)"
+        return ConfigEditError(message)
+
     def inspect(self, target: BackendTarget) -> BackendSecretResult:
         """Dry run: report whether the field exists, refusing what a write would refuse.
 
         Reads and writes no value.
 
         Raises:
-            ConfigEditError: The item is missing or the backend would refuse the field.
+            ConfigEditError: The item is missing and would not be created, or the backend would
+                refuse the field or the item.
         """
         writer = self._writer(target.backend)
+        create = target.create and self._reserved_prefix(target) is None
         try:
-            state = writer.describe_field(target.key)
+            if create:
+                creator: FieldCreator = writer  # type: ignore[assignment]
+                state = creator.describe_field(target.key, create=True)
+            else:
+                state = writer.describe_field(target.key)
         except (SecretBackendError, SecretNotFoundError) as exc:
             raise ConfigEditError(str(exc)) from None
         except NotImplementedError:
             raise ConfigEditError(f"backend '{target.backend}' cannot be written") from None
-        if not state.item_exists:
-            item = target.key.rsplit("/", 1)[0]
-            raise ConfigEditError(
-                f"item '{item}' does not exist in backend '{target.backend}'; nothing would be set"
-            )
+        if not state.item_exists and not create:
+            raise self._missing_item(target, writer)
         return BackendSecretResult(
             uri=target.uri,
             backend=target.backend,
@@ -205,22 +251,39 @@ class BackendSecretEditor:
     def write(self, target: BackendTarget, value: str) -> BackendSecretResult:
         """Write ``value``, read it back and compare.
 
+        A missing item is created when ``target.create`` is set. Nothing is deleted if the
+        read-back of a created item fails.
+
         Raises:
-            ConfigEditError: The value is empty, the write failed, or the read-back differs.
+            ConfigEditError: The value is empty, the item is missing and would not be created,
+                the write failed, or the read-back differs.
         """
         if value == "":
             raise ConfigEditError("the secret value is empty")
         writer = self._writer(target.backend)
+        created = False
         try:
-            writer.update_field(target.key, value)
+            if target.create and self._reserved_prefix(target) is None:
+                creator: FieldCreator = writer  # type: ignore[assignment]
+                created = creator.update_field(target.key, value, create=True)
+            else:
+                writer.update_field(target.key, value)
+        except SecretNotFoundError:
+            raise self._missing_item(target, writer) from None
+        except SecretBackendError as exc:
+            raise ConfigEditError(str(exc)) from None
+        except NotImplementedError:
+            raise ConfigEditError(f"backend '{target.backend}' cannot be written") from None
+        note = "the item was created, but " if created else ""
+        try:
             stored = writer.get_secret(target.key)
         except (SecretBackendError, SecretNotFoundError) as exc:
-            raise ConfigEditError(str(exc)) from None
+            raise ConfigEditError(f"{note}{exc}") from None
         except NotImplementedError:
             raise ConfigEditError(f"backend '{target.backend}' cannot be written") from None
         if not hmac.compare_digest(stored.encode("utf-8"), value.encode("utf-8")):
             raise ConfigEditError(
-                f"the value read back from {target.uri} differs from the value written"
+                f"{note}the value read back from {target.uri} differs from the value written"
             )
         logger.info("Set %s in backend '%s'", target.uri, target.backend)
         return BackendSecretResult(
@@ -231,6 +294,7 @@ class BackendSecretEditor:
             item_exists=True,
             field_exists=True,
             referenced=target.referenced,
+            created=created,
         )
 
     def close(self) -> None:

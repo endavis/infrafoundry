@@ -1328,7 +1328,7 @@ logged or put in a commit message. Only encrypted bytes reach the disk.
 - `--dry-run` runs the checks without reading a value.
 
 **Backend reference.** With `secret://<backend>/<key>` instead of `FILE KEY_PATH`, one field of an
-existing item in a writable secret backend is set (today `bitwarden`; see
+item in a writable secret backend is set (today `bitwarden`; see
 [Setting one field from the CLI](../configuration/secrets-vaultwarden.md#setting-one-field-from-the-cli)).
 A `KEY_PATH` next to a `secret://` reference is a usage error, as is a missing `KEY_PATH` for a file.
 The value is read as above. The command refuses an unconfigured or read-only backend (`env`,
@@ -1338,13 +1338,20 @@ record. A URI that no plain YAML file of the environment references prints a war
 written. `--dry-run` reports whether the item and field exist and reads and writes no value.
 `--no-commit` is accepted and ignored.
 
+A missing item is refused unless `--create` is given. It then creates the item as a Login holding
+the one field, in the configured organization and collection (see
+[Creating a missing item](../configuration/secrets-vaultwarden.md#creating-a-missing-item)).
+`--dry-run --create` says the item would be created. `--create` with `FILE KEY_PATH`, or on a
+backend that cannot create items, is an error.
+
 ```bash
 foundry secrets set --env test secrets.yaml variables.admin_password
 printf '%s' "$TOKEN" | foundry secrets set --env test pkg/secrets.yaml variables.api_token
 printf '%s' "$VALUE" | foundry secrets set --env test secret://bitwarden/app-db/password
+printf '%s' "$VALUE" | foundry secrets set --env test secret://bitwarden/app/secret_key --create
 ```
 
-**Options:** `-e/--env TEXT` (required), `--no-commit`, `--dry-run`
+**Options:** `-e/--env TEXT` (required), `--no-commit`, `--dry-run`, `--create`
 
 ---
 
