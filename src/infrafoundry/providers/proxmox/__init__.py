@@ -1540,7 +1540,7 @@ class ProxmoxProvider(
         *,
         target_resources: list[str] | None = None,
     ) -> CorosyncPlan:
-        """Plan the corosync link additions; called by ``ProxmoxCorosyncRunner``.
+        """Plan the corosync link changes; called by ``ProxmoxCorosyncRunner``.
 
         Args:
             env_name: Environment name.
@@ -1562,7 +1562,7 @@ class ProxmoxProvider(
         *,
         target_resources: list[str] | None = None,
     ) -> CorosyncApplyResult:
-        """Apply the corosync link additions; called by ``ProxmoxCorosyncRunner``.
+        """Apply the corosync link changes; called by ``ProxmoxCorosyncRunner``.
 
         Args:
             env_name: Environment name.

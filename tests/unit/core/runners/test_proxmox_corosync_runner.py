@@ -159,3 +159,41 @@ def test_registry_key_matches_the_provider_dispatch_hook(tmp_path: Path) -> None
     registry.register(ProxmoxCorosyncRunner)
     assert registry.get("proxmox_corosync") is ProxmoxCorosyncRunner
     assert callable(getattr(_provider(tmp_path), "generate_proxmox_corosync", None))
+
+
+def _move(address: str = "203.0.113.11") -> CorosyncPlan:
+    return CorosyncPlan(readdress={0: {"pve1": ("192.0.2.11", address)}})
+
+
+def test_readdress_and_removal_counts_and_drift(tmp_path: Path) -> None:
+    runner, _ = _runner()
+    for plan, key in ((_move(), "to_change"), (CorosyncPlan(remove=[2]), "to_destroy")):
+        with (
+            _with([_corosync()]),
+            patch.object(ProxmoxProvider, "corosync_plan", return_value=plan),
+        ):
+            result = runner.plan(_provider(tmp_path))
+        assert result["has_changes"]
+        drift: dict[str, Any] = dict(runner.parse_plan_for_drift(result))
+        assert drift["has_changes"] and drift[key] == 1
+
+
+def test_apply_reports_deleted(tmp_path: Path) -> None:
+    runner, _ = _runner()
+    ok = CorosyncApplyResult(counts={"create": 0, "update": 0, "delete": 1})
+    with _with([_corosync()]), patch.object(ProxmoxProvider, "corosync_apply", return_value=ok):
+        result = runner.apply(_provider(tmp_path))
+    assert result["resources_deleted"] == 1
+
+
+def test_fingerprint_follows_new_addresses_and_removals(tmp_path: Path) -> None:
+    runner, _ = _runner()
+    seen = []
+    for plan in (_move(), _move("203.0.113.99"), CorosyncPlan(remove=[2])):
+        with (
+            _with([_corosync()]),
+            patch.object(ProxmoxProvider, "corosync_plan", return_value=plan),
+        ):
+            result = runner.plan(_provider(tmp_path), plan_key=b"key")
+        seen.append(result["fingerprint"])
+    assert len(set(seen)) == 3

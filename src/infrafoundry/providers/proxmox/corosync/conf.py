@@ -1,7 +1,8 @@
 """Pure functions over the text of ``corosync.conf`` (no I/O).
 
 The file is parsed into an order-preserving tree so that comments, unknown keys and unknown
-sections round-trip unchanged. ``add_links`` is the only editing entry point.
+sections round-trip unchanged. ``add_links`` and ``remove_link`` are the editing entry points;
+a re-address is a removal followed by an addition.
 """
 
 from __future__ import annotations
@@ -144,12 +145,19 @@ def _interface_number(interface: Section) -> int:
     return int(value) if value is not None and value.isdigit() else 0
 
 
+def interface_numbers(root: Section) -> list[int]:
+    """Return the link number of every interface block, in file order."""
+    return [_interface_number(i) for i in _totem(root).sections("interface")]
+
+
 def link_numbers(root: Section) -> set[int]:
-    """Return the configured link numbers; link 0 is implicit without an interface block."""
-    interfaces = _totem(root).sections("interface")
-    if not interfaces:
-        return {0}
-    return {_interface_number(i) for i in interfaces}
+    """Return the configured link numbers.
+
+    A link exists when it has an interface block or a ``ringN_addr``; link 0 is implicit when
+    there is neither.
+    """
+    rings = {link for per_node in node_addresses(root).values() for link in per_node}
+    return rings.union(interface_numbers(root)) or {0}
 
 
 def node_addresses(root: Section) -> dict[str, dict[int, str]]:
@@ -166,6 +174,57 @@ def node_addresses(root: Section) -> dict[str, dict[int, str]]:
                     addresses[int(match.group(1))] = item.value
             result[name] = addresses
     return result
+
+
+def _raise_version(totem: Section, version: int) -> None:
+    for item in totem.items:
+        if isinstance(item, Pair) and item.key == "config_version":
+            item.value = str(version + 1)
+            break
+
+
+def remove_link(text: str, link: int) -> tuple[str, Section | None]:
+    """Remove a link: every ``ringN_addr`` of it and its interface block.
+
+    Args:
+        text: The current corosync.conf.
+        link: The link number.
+
+    Returns:
+        The new text, with ``totem.config_version`` raised by one, and the removed interface
+        block (None when the file had none).
+
+    Raises:
+        CorosyncChangeRefused: If the link does not exist, is the only one, or has a block
+            that cannot safely be put back.
+        CorosyncConfError: If *text* cannot be parsed.
+    """
+    root = parse(text)
+    totem = _totem(root)
+    version = config_version(root)
+    links = link_numbers(root)
+    if link not in links:
+        raise CorosyncChangeRefused(f"link {link} is not in corosync.conf")
+    if links == {link}:
+        raise CorosyncChangeRefused(f"link {link} is the only link of the cluster")
+    blocks = [i for i in totem.sections("interface") if _interface_number(i) == link]
+    if len(blocks) > 1:
+        raise CorosyncChangeRefused(f"link {link} has {len(blocks)} interface blocks")
+    block = blocks[0] if blocks else None
+    if block is not None:
+        for key in ("bindnetaddr", "ringnumber"):
+            if block.get(key) is not None:
+                raise CorosyncChangeRefused(
+                    f"the interface block of link {link} has '{key}', which may tie it to the "
+                    "old network; remove that key first"
+                )
+        totem.items = [item for item in totem.items if item is not block]
+    ring = f"ring{link}_addr"
+    for nodelist in root.sections("nodelist"):
+        for node in nodelist.sections("node"):
+            node.items = [i for i in node.items if not (isinstance(i, Pair) and i.key == ring)]
+    _raise_version(totem, version)
+    return serialize(root), block
 
 
 def _insert_ring(node: Section, link: int, address: str) -> None:
@@ -189,6 +248,7 @@ def add_links(
     text: str,
     links: Mapping[int, int | None],
     addresses: Mapping[str, Mapping[int, str]],
+    blocks: Mapping[int, Section] | None = None,
 ) -> str:
     """Add missing links and node addresses; never change or remove what exists.
 
@@ -196,6 +256,7 @@ def add_links(
         text: The current corosync.conf.
         links: Declared links, ``{link number: knet_link_priority or None}``.
         addresses: Declared addresses, ``{node: {link: address}}``.
+        blocks: Interface blocks to insert for missing links instead of new ones.
 
     Returns:
         The new text, with ``totem.config_version`` raised by one, or *text* unchanged when
@@ -239,10 +300,12 @@ def add_links(
     for link in sorted(links):
         if link in existing_links:
             continue
-        block = Section("interface", [Pair("linknumber", str(link))])
-        priority = links[link]
-        if priority is not None:
-            block.items.append(Pair("knet_link_priority", str(priority)))
+        block = (blocks or {}).get(link)
+        if block is None:
+            block = Section("interface", [Pair("linknumber", str(link))])
+            priority = links[link]
+            if priority is not None:
+                block.items.append(Pair("knet_link_priority", str(priority)))
         interface_positions = [
             i
             for i, item in enumerate(totem.items)
@@ -258,8 +321,5 @@ def add_links(
 
     if not changed:
         return text
-    for item in totem.items:
-        if isinstance(item, Pair) and item.key == "config_version":
-            item.value = str(version + 1)
-            break
+    _raise_version(totem, version)
     return serialize(root)

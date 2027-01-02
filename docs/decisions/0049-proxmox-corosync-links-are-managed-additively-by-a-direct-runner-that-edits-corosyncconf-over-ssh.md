@@ -35,12 +35,33 @@ A direct runner fits a change the Terraform provider cannot express, and keeps t
 ## Consequences
 
 - Proxmox is the first provider with both Terraform and a direct runner; `generate_terraform` ignores the `corosync` type and the runner ignores everything else.
-- Removing or re-addressing a link, and node join and leave, stay manual.
-- The quorum read, interface addresses and `corosync-cfgtool` output formats are covered by fakes, not a live cluster.
+- Node join and leave stay manual. So did removing and re-addressing a link until #2187.
+- The automated tests use fakes of the API and SSH. Re-address, removal and their failures were also tested on a throwaway three-node cluster (#2187).
+
+## Update (#2187)
+
+The default stays additive. Two opt-ins allow more, one link per run: `allow_readdress: true`
+on a link, and `remove_links` (never link 0).
+
+- **Remove and add, not an in-place change.** On a throwaway three-node cluster (corosync
+  3.2.0), corosync ignored an address changed in place. Restarting corosync node by node
+  applied it, but each node left the cluster for a moment. Removing the link and adding it
+  again, in two writes, needed no restart and all nodes stayed members. Copying the backup
+  back is an in-place change too, so it does not repair a wrong address. After an ignored
+  change the nodes also keep the old `config_version`, which is how the guard notices it.
+- **Guard.** Before each write, every node must run the file's `config_version`, have every
+  other link connected and running the file's address, and the cluster must be quorate. The
+  link must be gone everywhere before it is added again. Between the writes the guard is
+  polled; on a timeout the second write does not happen. Output that cannot be read counts as
+  not ready.
+- **Offline nodes** refuse any run with changes, plain additions included: such a node cannot
+  rejoin after a version change.
+- **HA** gives a warning, not a refusal: the guard requires another working link.
 
 ## Related Issues
 
 - Issue #1830: manage proxmox corosync links declaratively
+- Issue #2187: change the addresses of a proxmox corosync link
 - Issue #2189: adopt existing proxmox storages and move them to another server address (reuses the SSH helper)
 
 ## Related Documentation
