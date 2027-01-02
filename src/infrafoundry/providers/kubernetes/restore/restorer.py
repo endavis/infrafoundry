@@ -29,6 +29,7 @@ from .jobs import (
     restore_job,
     snapshots_job,
 )
+from .references import reference_problems
 from .snapshots import Snapshot, parse_snapshots, rooted_path
 from .spec import RestoreError, RestoreSpec
 
@@ -129,6 +130,31 @@ class ResticRestorer:
         text = self._kube.job_logs(spec.namespace, name) if logs else ""
         self._kube.delete_job(spec.namespace, name)
         return text
+
+    def check_references(self, *, restoring: bool) -> None:
+        """Check the live objects of a Helm chart workload; does nothing without one.
+
+        Args:
+            restoring: Also refuse what makes scaling the workload down and up again unsafe.
+
+        Raises:
+            RestoreError: If an object is missing or unsuitable, or cannot be read.
+        """
+        spec = self._spec
+        if spec.helm_release is None:
+            return
+        step = "check-references"
+        self._say(f"checking the objects of Helm release {spec.helm_release} ...")
+        try:
+            problems = reference_problems(self._kube, spec, restoring=restoring)
+        except InfraFoundryError as exc:
+            error = RestoreError(step, str(exc))
+            error.state = "nothing was changed"
+            raise error from exc
+        if problems:
+            error = RestoreError(step, "; ".join(problems))
+            error.state = "nothing was changed"
+            raise error
 
     def list_snapshots(self) -> list[Snapshot]:
         """List the repository's snapshots (host and tag filtered) with a read-only Job.
@@ -246,6 +272,8 @@ class ResticRestorer:
 
         A workload found at 0 replicas with its backup CronJob suspended is what a failed
         restore leaves; then the declared replicas and ``suspend`` are restored instead.
+        A Helm chart workload found at 0 returns to the declared replicas even when the
+        CronJob is not suspended, because an apply can resume it and leave the workload at 0.
 
         Args:
             snapshot: The snapshot to restore.
@@ -256,9 +284,11 @@ class ResticRestorer:
         Raises:
             RestoreError: At the failing step; ``state`` says what the cluster was left in.
         """
+        self.check_references(restoring=True)
         spec = self._spec
         ns = spec.namespace
         kube = self._kube
+        chart = spec.helm_release is not None
         original_suspend = False
         original_replicas = 1
         found_suspend = False
@@ -292,14 +322,27 @@ class ResticRestorer:
             nonlocal original_replicas, original_suspend
             original_suspend = found_suspend
             declared = spec.declared_replicas
-            if not (original_replicas == 0 and found_suspend and declared and declared > 0):
+            if original_replicas != 0:
+                return
+            if chart and declared is None:
+                error = RestoreError(
+                    "read-workload",
+                    f"{spec.workload_name} is at 0 replicas and the restore block sets no replicas",
+                )
+                error.state = "nothing was changed"
+                raise error
+            if not declared or declared <= 0 or not (chart or found_suspend):
                 return
             original_replicas = declared
-            if spec.declared_suspend is not None:
+            if found_suspend and spec.declared_suspend is not None:
                 original_suspend = spec.declared_suspend
+            reason = (
+                f"with CronJob {spec.backup} suspended, as a failed restore leaves them"
+                if found_suspend
+                else "and it is installed by a Helm chart"
+            )
             self._say(
-                f"found {spec.workload_name} at 0 replicas with CronJob {spec.backup} "
-                "suspended, as a failed restore leaves them; using the declared values "
+                f"found {spec.workload_name} at 0 replicas {reason}; using the declared values "
                 f"(replicas={original_replicas}, suspend={str(original_suspend).lower()})"
             )
 
@@ -313,11 +356,18 @@ class ResticRestorer:
             f"nothing was changed: {spec.workload_kind} {spec.workload_name} runs "
             f"{found_replicas} replica(s)"
         )
+        apply_effect = (
+            f"a later `infra apply` resets the CronJob's suspend, which resumes backups of a "
+            f"half-restored volume, but may leave {spec.workload_name}'s replicas as they are; "
+            "rerun the restore first"
+            if chart
+            else "a later `infra apply` reverts both to the declared values"
+        )
         restored = (
             f"{spec.workload_kind} {spec.workload_name} is at 0 replicas "
             f"(it ran {original_replicas}) and CronJob {spec.backup} is suspended "
             f"(it was {'suspended' if original_suspend else 'not suspended'}); "
-            "a later `infra apply` reverts both to the declared values"
+            f"{apply_effect}"
         )
 
         step(
@@ -371,6 +421,10 @@ class ResticRestorer:
             f"the data is restored; {spec.workload_kind} {spec.workload_name} was scaled to "
             f"{original_replicas} but is not ready, and CronJob {spec.backup} is suspended"
         )
+        if chart:
+            state += (
+                "; a later `infra apply` resets the CronJob's suspend but may leave the replicas"
+            )
 
         def ready() -> None:
             def is_ready() -> bool:
@@ -388,4 +442,10 @@ class ResticRestorer:
             f"setting CronJob {spec.backup} suspend={str(original_suspend).lower()} ...",
             lambda: kube.suspend_cronjob(ns, spec.backup, original_suspend),
         )
+        if chart:
+            self._say(
+                f"{spec.workload_name} comes from Helm release {spec.helm_release}: a later "
+                "`infra apply` resets the CronJob's suspend but may leave the replicas at "
+                f"{original_replicas}"
+            )
         return RestoreOutcome(original_replicas, original_suspend)

@@ -26,6 +26,7 @@ Issue #1749 asks for a way to restore a restic backup of a Kubernetes workload f
 - **Sequence:** list snapshots, choose (`latest` or `--snapshot`), confirm, check that no backup runs, suspend the CronJob, scale the workload to 0, wait for the pods to stop, restore, scale back to the original replicas, wait for readiness, restore the original `suspend` value. The run holds the environment lock.
 - **Failure policy:** from the suspend step on, a failure rolls nothing back. The workload stays at 0 replicas (or as it was) and the CronJob stays suspended, because starting an application on a half-restored volume is worse. The command exits non-zero naming the step, the state left and the last 40 log lines. A failed restore Job is kept for inspection. A later `infra apply` reverts replicas and `suspend` to the declared values.
 - **`foundry provider kubernetes backup --env <env> --backup <name>`** (#1986) runs the backup CronJob once, as the counterpart of the restore. It creates a Job from the CronJob's `jobTemplate` (`backoffLimit: 0`), waits for it and reports the new snapshot, found by comparing the listing Job's output before and after. It needs the same `restore:` block, holds the environment lock, never stops the workload and keeps a failed Job for inspection like the restore. `--dry-run` runs only the listing Job.
+- **Helm chart workloads** (#2161): `restore.helm_release` names a `helm_releases` resource of the package. The workload, claim and Secret the chart creates need not be declared; both commands check the live objects read-only instead, before the listing Job, and `restore` again before its first change. `restore.replicas` is the count used when the workload is found at 0. A restore is refused when scaling to 0 would be expected to delete the claim (`whenScaled: Delete` on a claim template). The failure policy's last point differs here: a later `infra apply` is expected to reset the CronJob's `suspend` but not the replicas, since the release resource has no replica field. That is not verified against a live cluster.
 - **Registration** follows ADR-0005: a `kubernetes` entry point with a `cli_registration` hook.
 
 ## Rationale
@@ -34,6 +35,8 @@ Putting the settings on the CronJob avoids a second place for credentials and a 
 Alternatives rejected:
 
 - **A separate `restores` resource type.** It would repeat the image and credentials and add a Terraform-less resource to every provider path.
+- **Recording a chart workload's replicas in an annotation on the cluster object.** Terraform may treat it as drift.
+- **Decoding Helm's release Secret for the replicas.** It means reading every chart value, secrets included.
 - **Running `restic` on the controller.** It needs the repository credentials on the controller and a restic binary.
 - **Using the `kubernetes` Python package or `kubectl`.** A new dependency or host tool for a handful of REST calls.
 - **Restoring over the existing files.** Files written by the new deployment would survive next to the restored ones.
@@ -42,6 +45,7 @@ Alternatives rejected:
 
 - Issue #1749: restore restic backups of Kubernetes workloads
 - Issue #1986: run a Kubernetes workload backup on demand
+- Issue #2161: restore and backup for helm-installed workloads
 
 ## Related Documentation
 

@@ -317,7 +317,8 @@ Terraform. Offline validation reports problems as `kubernetes_restore_<name>`.
 
 The claim, the workload and the secrets the `env` reads must be declared in the same
 package as the cronjob. The workload must mount the claim. A `StatefulSet` is accepted
-only when a `manifests` resource in the package declares it.
+only when a `manifests` resource in the package declares it. A block with `helm_release` is
+different, see [Workloads installed by a Helm chart](#workloads-installed-by-a-helm-chart).
 
 The restore Job runs `restic restore` with `--exclude-xattr security.selinux`, because restic
 cannot reset that attribute on SELinux-enforcing nodes and fails the restore. Files get the
@@ -376,7 +377,9 @@ replicas (or as it was) and the CronJob stays suspended, because starting an app
 on a half-restored volume is worse. The command exits non-zero and names the step, the
 state it left and the last 40 log lines of the failing Job. A failed restore Job is kept
 for inspection. A later `foundry infra apply` reverts replicas and `suspend` to the
-declared values. A rerun after such a failure finds the workload at 0 replicas with the
+declared values (for a Helm chart workload see
+[below](#workloads-installed-by-a-helm-chart): the replicas may stay). A rerun after such a
+failure finds the workload at 0 replicas with the
 CronJob suspended; it takes that for the state a failed restore leaves and scales back to the
 declared replicas and `suspend` (the Deployment's `replicas`, or the StatefulSet manifest's
 `spec.replicas`; 1 when unset) instead of the found ones. If the declared replicas are 0 the
@@ -388,9 +391,63 @@ workload stays at 0 and the command says so.
 2. `foundry provider kubernetes restore --env lab --backup app-backup --dry-run`: check
    the snapshot.
 3. `foundry provider kubernetes restore --env lab --backup app-backup --yes`.
-4. `foundry infra apply --env lab`: confirms the declared replicas and `suspend` values.
+4. `foundry infra apply --env lab`: confirms the declared replicas and `suspend` values. For a
+   Helm chart workload it is only expected to confirm `suspend`.
 
 Kubeconfigs that use `exec` authentication are not supported, as in validation.
+
+#### Workloads installed by a Helm chart
+
+A chart creates the workload, and often the claim and the Secret, so the package does not
+declare them. Two more keys of the `restore:` block cover that:
+
+```yaml
+restore:
+  helm_release: app     # helm_releases resource of the same package, in the CronJob's namespace
+  replicas: 1           # replicas the chart runs; used when the workload is found at 0
+  workload: {kind: StatefulSet, name: app}
+  claim: data-app-0
+  snapshot_path: /tmp/snap
+  target: /data
+```
+
+- `helm_release` names a `helm_releases` resource. With it, an undeclared workload, claim or
+  Secret is not an offline error. What the package does declare is checked as usual.
+- `replicas` is an integer of 0 or more and is read only with `helm_release`. A workload
+  found at 0 replicas is scaled to it, whether or not the CronJob is suspended; `0` leaves it
+  at 0, and without `replicas` (and without a declaration in the package) the restore fails
+  before any change. A workload found above 0 returns to the count found.
+
+**Checks.** `restore` and `backup`, including `--dry-run`, read the live objects before the
+listing Job, and `restore` reads them again before its first change. All problems are
+reported together:
+
+- The workload and the claim exist.
+- The workload mounts the claim, through a pod volume, or for a StatefulSet as
+  `<template>-<workload>-<ordinal>` of one of its `volumeClaimTemplates`.
+- Every Secret and key that the backup `env` reads with `secret_key_ref` exists.
+- `restore` only: the workload is not at 0 replicas without a count to scale to, and its
+  claim template is not under `persistentVolumeClaimRetentionPolicy.whenScaled: Delete`.
+  That setting is refused because scaling to 0 is expected to delete the claim.
+
+**Limits.**
+
+- One claim per block.
+- Only Deployments and StatefulSets. A workload run by an operator is not supported: the
+  operator may scale it back while the restore runs.
+- The kubeconfig needs `get` on PersistentVolumeClaims and Secrets in the namespace. Only the
+  Secret's key names are used; the API response holds the values, which are discarded.
+- The wait for the pods to stop uses the workload's `matchLabels`.
+
+**After a failure.** A later `foundry infra apply` is expected to reset the CronJob's
+`suspend`, which resumes backups of a half-restored volume, but not the replicas, because the
+release resource has no replica setting of its own. Rerun the restore before the next
+scheduled backup.
+
+!!! note "Not verified against a live cluster"
+    This support is covered by tests with a fake cluster only. How Helm, Terraform and
+    Kubernetes behave here (what an apply does to the replicas, and what
+    `whenScaled: Delete` does) has not been measured.
 
 #### Running a backup now
 
@@ -475,7 +532,8 @@ become the newest snapshot, and the restore takes the newest by default.
    `foundry provider kubernetes restore --env lab --backup app-backup --snapshot <id> --yes`,
    with the id from step 1, before the first scheduled backup runs. Do not use `latest`.
    If the restore fails and is rerun, the rerun scales the workload back to its declared
-   replicas and restores the CronJob's declared `suspend`.
+   replicas (`restore.replicas` for a Helm chart workload) and restores the CronJob's declared
+   `suspend`.
 6. **Verify.** The application is healthy, a client can log in, the tailnet names are
    unchanged (no `-1` suffix) and `foundry infra plan --env lab` reports no changes.
 
@@ -510,6 +568,9 @@ confirm that it worked.
    `foundry provider kubernetes restore --env lab --backup app-backup --cluster <target> --snapshot <id> --yes`.
 6. **Finish.** Restore the declared replicas, apply again and verify that the source
    cluster no longer holds the resources.
+
+For a Helm chart workload, steps 1 and 6 go through the chart's replica value in the release.
+Whether the apply then changes the running replicas has not been verified, so check them.
 
 ### Manifests (Custom Resources)
 

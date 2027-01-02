@@ -81,6 +81,12 @@ class KubeOps(Protocol):
     def close(self) -> None:
         """Release credentials."""
 
+    def get_claim(self, namespace: str, name: str) -> dict[str, Any]:
+        """Return the PersistentVolumeClaim object."""
+
+    def get_secret_keys(self, namespace: str, name: str) -> list[str]:
+        """Return the key names of a Secret, never its values."""
+
 
 class KubeApi:
     """:class:`KubeOps` over the Kubernetes REST API with ``requests``."""
@@ -178,6 +184,15 @@ class KubeApi:
     def get_cronjob(self, namespace: str, name: str) -> dict[str, Any]:
         """Return the CronJob object."""
         return self._json("GET", f"/apis/batch/v1/namespaces/{namespace}/cronjobs/{name}")
+
+    def get_claim(self, namespace: str, name: str) -> dict[str, Any]:
+        """Return the PersistentVolumeClaim object."""
+        return self._json("GET", f"/api/v1/namespaces/{namespace}/persistentvolumeclaims/{name}")
+
+    def get_secret_keys(self, namespace: str, name: str) -> list[str]:
+        """Return the key names of a Secret; the values are discarded."""
+        data = self._json("GET", f"/api/v1/namespaces/{namespace}/secrets/{name}")
+        return sorted(str(key) for key in data.get("data") or {})
 
     def suspend_cronjob(self, namespace: str, name: str, suspend: bool) -> None:
         """Set ``spec.suspend``."""

@@ -90,6 +90,19 @@ def backup_resources(**restore: Any) -> list[ResourceConfig]:
     return [cronjob, secret, claim, deployment]
 
 
+def helm_resources(release_namespace: str = "app", **restore: Any) -> list[ResourceConfig]:
+    """Return a backup cronjob naming a Helm release, and nothing the chart creates."""
+    restore.setdefault("helm_release", "app")
+    release = _resource("app", "helm_releases", {"namespace": release_namespace, "chart": "app"})
+    return [backup_resources(**restore)[0], release]
+
+
+def pod_volume_spec(claim: str = "app-data") -> dict[str, Any]:
+    """Return workload spec members mounting the claim through a pod volume."""
+    volume = {"name": "data", "persistentVolumeClaim": {"claimName": claim}}
+    return {"template": {"spec": {"volumes": [volume]}}}
+
+
 def snapshot_json(*ids: str) -> str:
     """Return ``restic snapshots --json`` output for the ids, oldest first."""
     return json.dumps(
@@ -177,6 +190,25 @@ class FakeKube:
         self.events: list[str] = []
         self.jobs: dict[str, dict[str, Any]] = {}
         self.closed = 0
+        self.workload_spec: dict[str, Any] = {}
+        self.claims: set[str] = {"app-data"}
+        self.secrets: dict[str, list[str]] = {"app-backup": ["password"]}
+        self.missing_workload = False
+        self.reads: list[str] = []
+
+    def get_claim(self, namespace: str, name: str) -> dict[str, Any]:
+        self._maybe_fail("get_claim")
+        self.reads.append(f"claim:{name}")
+        if name not in self.claims:
+            raise KubeApiError("claim not found", 404)
+        return {"metadata": {"name": name}}
+
+    def get_secret_keys(self, namespace: str, name: str) -> list[str]:
+        self._maybe_fail("get_secret_keys")
+        self.reads.append(f"secret:{name}")
+        if name not in self.secrets:
+            raise KubeApiError("secret not found", 404)
+        return list(self.secrets[name])
 
     def _maybe_fail(self, op: str) -> None:
         if op in self.fail_on:
@@ -184,8 +216,14 @@ class FakeKube:
 
     def get_workload(self, kind: str, namespace: str, name: str) -> dict[str, Any]:
         self._maybe_fail("get_workload")
+        if self.missing_workload:
+            raise KubeApiError("workload not found", 404)
         return {
-            "spec": {"replicas": self.replicas, "selector": {"matchLabels": {"app": name}}},
+            "spec": {
+                "replicas": self.replicas,
+                "selector": {"matchLabels": {"app": name}},
+                **copy.deepcopy(self.workload_spec),
+            },
             "status": {"readyReplicas": 0 if self.never_ready else self.ready},
         }
 

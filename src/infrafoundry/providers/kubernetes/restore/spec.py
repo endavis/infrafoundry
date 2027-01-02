@@ -1,5 +1,8 @@
 """The ``restore:`` block of a backup ``cronjobs`` resource (#1749).
 
+With ``helm_release`` (#2161) the workload, claim and Secret may be created by the chart,
+so they need not be declared; :mod:`.references` checks the live objects at run time.
+
 Pure functions, no I/O. :func:`restore_spec_errors` reports every problem with the block
 (used by offline validation); :func:`restore_spec` returns the parsed
 :class:`RestoreSpec` or raises :class:`RestoreSpecError`.
@@ -84,8 +87,11 @@ class RestoreSpec:
             ``security.selinux`` (always skipped).
         declared_replicas: Replicas the workload declares (default 1), or ``None`` when the
             declaration is not an integer. A rerun after a failed restore scales back to it.
+            With ``helm_release`` it is the block's ``replicas``, else the package's
+            declaration, else ``None``.
         declared_suspend: ``suspend`` the backup CronJob declares (default ``False``), or
             ``None`` when the declaration is not a boolean.
+        helm_release: ``helm_releases`` resource whose chart creates the workload, or ``None``.
     """
 
     backup: str
@@ -105,6 +111,7 @@ class RestoreSpec:
     exclude_xattrs: tuple[str, ...] = ()
     declared_replicas: int | None = None
     declared_suspend: bool | None = None
+    helm_release: str | None = None
 
 
 def _is_int(value: Any) -> bool:
@@ -152,7 +159,31 @@ def _secret_keys(secret: ResourceConfig) -> set[str]:
     return keys
 
 
-def _env_errors(env: list[Any], siblings: list[ResourceConfig], prefix: str) -> list[str]:
+def _helm_errors(
+    block: dict[str, Any], namespace: str, siblings: list[ResourceConfig], prefix: str
+) -> list[str]:
+    """Check ``helm_release`` and ``replicas``; the block has ``helm_release``."""
+    errors: list[str] = []
+    release = block["helm_release"]
+    if not isinstance(release, str) or not release:
+        errors.append(f"{prefix}helm_release must be the name of a helm_releases resource")
+    else:
+        found = [r for r in siblings if r.type == "helm_releases" and r.name == release]
+        if not found:
+            errors.append(f"{prefix}helm_release '{release}' is not declared in the package")
+        elif _namespace(found[0]) != namespace:
+            errors.append(
+                f"{prefix}helm_release '{release}' is in another namespace than the cronjob"
+            )
+    replicas = block.get("replicas")
+    if replicas is not None and (not _is_int(replicas) or replicas < 0):
+        errors.append(f"{prefix}replicas must be an integer of 0 or more")
+    return errors
+
+
+def _env_errors(
+    env: list[Any], siblings: list[ResourceConfig], prefix: str, *, chart: bool = False
+) -> list[str]:
     errors: list[str] = []
     names = {e.get("name") for e in env if isinstance(e, dict)}
     errors.extend(f"{prefix}container env lacks {n}" for n in REQUIRED_ENV if n not in names)
@@ -166,6 +197,8 @@ def _env_errors(env: list[Any], siblings: list[ResourceConfig], prefix: str) -> 
             continue
         secret = secrets.get(str(ref.get("name")))
         if secret is None:
+            if chart:
+                continue
             errors.append(
                 f"{prefix}env {entry.get('name')} reads unknown secret '{ref.get('name')}' "
                 "(declare it in the same package)"
@@ -179,13 +212,22 @@ def _env_errors(env: list[Any], siblings: list[ResourceConfig], prefix: str) -> 
 
 
 def _workload_errors(
-    kind: str, name: str, claim: str, namespace: str, siblings: list[ResourceConfig], prefix: str
+    kind: str,
+    name: str,
+    claim: str,
+    namespace: str,
+    siblings: list[ResourceConfig],
+    prefix: str,
+    *,
+    chart: bool = False,
 ) -> list[str]:
     if kind == "Deployment":
         found = [
             r for r in siblings if r.type == "deployments" and kubernetes_object_name(r) == name
         ]
         if not found:
+            if chart:
+                return []
             return [f"{prefix}workload Deployment '{name}' is not declared in the package"]
         deployment = found[0]
         if _namespace(deployment) != namespace:
@@ -208,12 +250,19 @@ def _workload_errors(
             if str(meta.get("namespace", "default")) != namespace:
                 return [f"{prefix}StatefulSet '{name}' is in another namespace than the cronjob"]
             return []
+    if chart:
+        return []
     return [f"{prefix}workload StatefulSet '{name}' is not declared in a manifests resource"]
 
 
-def _declared_replicas(kind: str, name: str, siblings: list[ResourceConfig]) -> int | None:
-    """Return the replicas the package declares for the workload (default 1)."""
-    raw: Any = 1
+def _declared_replicas(
+    kind: str, name: str, siblings: list[ResourceConfig], *, chart: bool = False
+) -> int | None:
+    """Return the replicas the package declares for the workload (default 1).
+
+    With ``chart``, a workload the package does not declare gives ``None``.
+    """
+    raw: Any = None if chart else 1
     if kind == "Deployment":
         for r in siblings:
             if r.type == "deployments" and kubernetes_object_name(r) == name:
@@ -243,6 +292,9 @@ def _build(
     errors: list[str] = []
     siblings = _siblings(resource, resources)
     namespace = _namespace(resource)
+    chart = "helm_release" in block
+    if chart:
+        errors.extend(_helm_errors(block, namespace, siblings, prefix))
 
     workload = block.get("workload")
     kind, wname = "Deployment", ""
@@ -309,19 +361,25 @@ def _build(
         env = list(chosen.get("env") or [])
         if not isinstance(chosen.get("image"), str):
             errors.append(f"{prefix}the container needs an image")
-        errors.extend(_env_errors(env, siblings, prefix))
+        errors.extend(_env_errors(env, siblings, prefix, chart=chart))
 
     if claim:
         pvcs = [r for r in siblings if r.type == "persistentvolumeclaims" and r.name == claim]
         if not pvcs:
-            errors.append(f"{prefix}claim '{claim}' is not declared in the package")
+            if not chart:
+                errors.append(f"{prefix}claim '{claim}' is not declared in the package")
         elif _namespace(pvcs[0]) != namespace:
             errors.append(f"{prefix}claim '{claim}' is in another namespace than the cronjob")
         if wname and kind in WORKLOAD_KINDS:
-            errors.extend(_workload_errors(kind, wname, claim, namespace, siblings, prefix))
+            errors.extend(
+                _workload_errors(kind, wname, claim, namespace, siblings, prefix, chart=chart)
+            )
     if errors or chosen is None:
         return None, errors
     suspend = resource.config.get("suspend", False)
+    replicas = block.get("replicas") if chart else None
+    if replicas is None:
+        replicas = _declared_replicas(kind, wname, siblings, chart=chart)
     spec = RestoreSpec(
         backup=resource.name,
         namespace=namespace,
@@ -338,8 +396,9 @@ def _build(
         job_timeout=timeouts["job_timeout"],
         wait_timeout=timeouts["wait_timeout"],
         exclude_xattrs=tuple(xattrs),
-        declared_replicas=_declared_replicas(kind, wname, siblings),
+        declared_replicas=replicas,
         declared_suspend=suspend if isinstance(suspend, bool) else None,
+        helm_release=str(block["helm_release"]) if chart else None,
     )
     return spec, []
 
