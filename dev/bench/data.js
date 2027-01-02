@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798908198226,
+  "lastUpdate": 1798911747075,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -16458,6 +16458,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00000526367269196967",
             "extra": "mean: 88.76331773081895 usec\nrounds: 11793"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a9186d75b84bb1317647f13b78e03e204fde313a",
+          "message": "feat: manage the address a proxmox node uses for itself (merges PR #2202, addresses #2188)\n\n* feat: manage the address a proxmox node uses for itself\n\nAdd the resource type node_address. A direct runner changes the address on\nthe node's own line in /etc/hosts, restarts pve-cluster so the cluster\npublishes it, and reissues the node certificate. It works on one node at a\ntime and verifies each node before the next.\n\nOnly missing steps are planned, so a stopped run is finished by the next\napply. A run that reissued a certificate waits until the other nodes no\nlonger use their cached copy of the old one.\n\nAddresses #2188\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1scd4eRDZprcEwGguAg\n\n* fix: keep the public names of the proxmox node network runner\n\nThe shared base class had dropped the module constant TYPE_NAME and the\ndirect BaseRunner base. Both stay, so the API is unchanged for callers.\n\nAddresses #2188\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1scd4eRDZprcEwGguAg\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-02T17:41:45Z",
+          "tree_id": "118f699bd6880846df6ba157b7ac32ca3e2f7e3b",
+          "url": "https://github.com/endavis/infrafoundry/commit/a9186d75b84bb1317647f13b78e03e204fde313a"
+        },
+        "date": 1798911745677,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 92.03488077031234,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00020228834769714534",
+            "extra": "mean: 10.865445705261017 msec\nrounds: 95"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 11547.5174907497,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00001000195110453719",
+            "extra": "mean: 86.59869974659608 usec\nrounds: 12616"
           }
         ]
       }
