@@ -1,4 +1,4 @@
-"""Shared ``import_id`` check for Proxmox VMs and templates (#1613).
+"""``import_id`` checks for Proxmox VMs, templates (#1613) and storages (#2189).
 
 Terraform imports a ``proxmox_virtual_environment_vm`` by ``<node>/<vmid>``. The id alone picks
 the VM, so a value that disagrees with the config adopts a different VM into the address.
@@ -58,5 +58,29 @@ def import_id_problems(import_id: str, config: dict[str, Any]) -> list[str]:
         problems.append(
             f"import_id '{import_id}' has node '{node}' but target_node is '{target_node}'; "
             "the import would adopt a different VM"
+        )
+    return problems
+
+
+def storage_import_id_problems(import_id: str, config: dict[str, Any]) -> list[str]:
+    """Check the ``import_id`` of a storage.
+
+    Args:
+        import_id: The resource's ``import_id`` value.
+        config: The resource config, read for ``name`` and ``backend``.
+
+    Returns:
+        Problem messages; empty when the value is valid.
+    """
+    problems: list[str] = []
+    if import_id != config.get("name"):
+        problems.append(
+            f"import_id '{import_id}' must be the storage name '{config.get('name')}'; "
+            "the import would adopt a different storage"
+        )
+    if config.get("backend") == "cifs":
+        problems.append(
+            "import_id is not supported for a CIFS storage: the password is not part of the "
+            "imported state, so Terraform would replace the storage"
         )
     return problems

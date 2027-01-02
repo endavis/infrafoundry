@@ -109,8 +109,9 @@ class TestProviderRegistryService:
         # We expect register to be called for OPNsenseDirectRunner, TerraformRunner,
         # OpenTofuRunner, AnsibleRunner, PyInfraRunner, HostRunner, MikroTikRestRunner,
         # OpenWrtAnsibleRunner, QnapRestRunner, OntapRestRunner, AiqumRestRunner,
-        # ProxmoxCorosyncRunner, ProxmoxOvaPowerRunner, ProxmoxBackupRunner
-        assert mock_registry.register.call_count == 14
+        # ProxmoxCorosyncRunner, ProxmoxOvaPowerRunner, ProxmoxBackupRunner,
+        # ProxmoxStorageRunner, ProxmoxStorageVerifyRunner
+        assert mock_registry.register.call_count == 16
 
     def test_register_experimental_runners(self, tmp_path: Path) -> None:
         """Test that experimental runners are registered when enabled."""
@@ -128,8 +129,20 @@ class TestProviderRegistryService:
         # We expect register to be called for OPNsenseDirectRunner, TerraformRunner,
         # OpenTofuRunner, AnsibleRunner, PyInfraRunner, HostRunner, MikroTikRestRunner,
         # OpenWrtAnsibleRunner, QnapRestRunner, OntapRestRunner, AiqumRestRunner,
-        # ProxmoxCorosyncRunner, ProxmoxOvaPowerRunner, ProxmoxBackupRunner, PulumiRunner
-        assert mock_registry.register.call_count == 15
+        # ProxmoxCorosyncRunner, ProxmoxOvaPowerRunner, ProxmoxBackupRunner, PulumiRunner,
+        # ProxmoxStorageRunner, ProxmoxStorageVerifyRunner
+        assert mock_registry.register.call_count == 17
+
+    def test_storage_runners_surround_terraform(self, tmp_path: Path) -> None:
+        """Destroy walks registration order, so the storage runners surround Terraform (#2189)."""
+        service = ProviderRegistryService(
+            base_output_dir=tmp_path, config_manager=Mock(spec=ConfigManager)
+        )
+
+        order = service.runner_registry.list_runners()
+
+        assert order.index("proxmox_storage") < order.index("terraform")
+        assert order.index("proxmox_storage_verify") > order.index("opentofu")
 
     def test_both_iac_runners_registered(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

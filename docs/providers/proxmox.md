@@ -565,6 +565,117 @@ A VM or container attaches by using the vnet as its bridge
   (for plan, apply, destroy and doctor). An empty selection would otherwise mean "no
   filter" and act on the whole environment.
 
+### Storage
+
+A `storage` resource creates an `nfs`, `cifs` or `dir` storage of the cluster:
+
+```yaml
+resources:
+  - provider: proxmox
+    type: storage
+    name: data-share
+    config:
+      name: data-share
+      backend: nfs
+      server: 192.0.2.10
+      export: /export/data
+      content_types: [images, iso]
+      nodes: [pve1, pve2]   # optional; all nodes when unset
+      options: vers=4.2     # optional mount options of NFS and CIFS
+```
+
+#### Adopting an existing NFS storage
+
+Set the top-level `import_id` to the storage name; it must equal the declared name. Declare
+`server`, `export`, `content_types`, `nodes`, `options` and `disable` as they are on the cluster:
+the template writes only what is declared, and an undeclared `options` or a disabled entry shows
+as an in-place change. Check that the plan reads "1 to import" with an acceptable diff, apply,
+then remove the field. A storage with
+`import_id` that does not exist in the cluster is refused, so a field left behind blocks the apply
+that would create the storage again. A storage that differs in `server`, `export` or
+`preallocation` is refused: import it with its current values, apply, then change it.
+
+A CIFS storage cannot be imported: the password is not part of the imported state, so Terraform
+would replace the storage.
+
+#### Moving and removing an NFS or CIFS storage
+
+Proxmox fixes `server` and `export` or `share` when a storage is created, so a change is a delete
+and a create, and deleting the entry does not unmount it (#2189). The same applies to
+`preallocation` (NFS) and `username` and `domain` (CIFS). InfraFoundry acts for storages that an
+earlier apply created or imported:
+
+1. The plan shows the move or removal and the nodes. It refuses a storage that a VM or container
+   uses: a disk, unused disk, ISO, cloud-init snippet or VM state volume, in the current config,
+   a template or a snapshot, and disk images of any guest listed on the storage. A node in scope
+   that is offline, a guest config that cannot be read and a change of backend are refused too.
+2. Apply first mounts a new NFS source read-only on a temporary directory of every node that
+   will use it, and changes nothing if one of them cannot. The new address is only tested during
+   apply, not by the plan. It then disables the old entry and unmounts it on each node over SSH.
+   It never uses a forced or lazy unmount, and does not unmount a different source at the path.
+3. Terraform replaces or removes the entry. Files on the server are not touched.
+4. Apply then waits up to 60 seconds for each node to mount the path exactly once, with the
+   declared source and an address the node resolves the server to.
+
+The new entry has only the declared settings. The plan warns about settings of the live entry
+that it will not have, such as `prune-backups`, `bwlimit` or undeclared `options`; set them again
+after the apply.
+
+A container that bind-mounts a path below the storage gets a warning. It keeps the old mount,
+and can still use it, until it is stopped and started.
+
+With NFSv4, a node that still holds any connection to the same server (also one held only by a
+container) can reuse it for the new address. The apply then fails and names the containers and
+other mounts: stop those containers, end the other mounts, `umount` the path on that node, wait
+for the storage to be mounted again, start the containers and apply again.
+
+Recovery:
+
+- **Busy mount:** the apply enables the storages it disabled again and names the node and the
+  processes. Stop them and apply again.
+- **Storage left disabled** (for example Terraform failed after the unmount): apply again, or
+  run `pvesm set <storage> --disable 0` on a node.
+- **Storage gone** (Terraform deleted the old entry and could not create the new one): remove
+  `import_id` if it is still set, fix the cause and apply again. If it was the provider's only
+  resource, the apply stops with
+  [IF-STATE-006](../reference/errors.md#if-state-006-terraform-state-empty); clear the record as
+  described there.
+
+`infra destroy` refuses when a guest that the destroy keeps uses the storage, or a node is
+offline, and unmounts after Terraform has removed the entry. If a node is busy, run destroy
+again.
+
+Requirements: SSH to every node (the environment's `ssh` settings, with known host keys), also
+for `infra destroy`, and an API token that can see all guests and change storages. A guest the
+token cannot see is not checked.
+
+Limits:
+
+- A move while the old address still answers is the tested path. An unmount from a dead server
+  can hang, and the run then stops at the SSH timeout.
+- A CIFS source is not mounted on trial, because that needs the password: a new server or share
+  that cannot be used shows only after Terraform has deleted the old entry.
+- With NFSv4 and the old mount still active, the kernel may reuse the old connection for the trial
+  mount, which can then miss a missing permission for the new address.
+- A change of only the CIFS password is not checked: Terraform may replace the storage without
+  these steps.
+- Removing a node from `nodes` does not unmount the storage there.
+- To remove a guest and the storage it uses, remove the guest first and apply.
+- With a resource filter (`--package`), only the named storages are moved and removals are
+  ignored.
+- When the last resource of the provider is removed from the config, InfraFoundry skips the
+  provider, so the storage stays. Use `infra destroy` for the last one.
+
+Measured on a 3-node Proxmox VE 9.3.1 cluster: deleting an NFS entry leaves the mounts; adding
+it again with another address stacks a second mount (NFSv3) or keeps the old one (NFSv4);
+`pvestatd` mounts an enabled storage by itself; a container keeps the old mount until restart.
+Verified there with InfraFoundry: import, move with NFSv3 and NFSv4, a container that holds the
+old mount, removal, destroy, and the refusals and recoveries above. Not verified: CIFS storages
+and the smallest set of token permissions.
+
+See [ADR-0063](../decisions/0063-proxmox-storage-moves-unmount-around-terraform-with-a-runner-pair.md)
+for the decision.
+
 ### Corosync links
 
 A `corosync` resource gives the cluster redundant corosync links: a second network the nodes

@@ -16,6 +16,9 @@ resource "proxmox_virtual_environment_storage_nfs" "{{ storage.config.name | rep
   {% if storage.config.preallocation is defined %}
   preallocation = "{{ storage.config.preallocation }}"
   {% endif %}
+  {% if storage.config.options is defined %}
+  options = {{ storage.config.options | tojson }}
+  {% endif %}
 }
 
 {% elif storage.config.backend == 'cifs' %}
@@ -34,6 +37,9 @@ resource "proxmox_virtual_environment_storage_cifs" "{{ storage.config.name | re
   {% endif %}
   {% if storage.config.subdirectory is defined %}
   subdir = "{{ storage.config.subdirectory }}"
+  {% endif %}
+  {% if storage.config.options is defined %}
+  options = {{ storage.config.options | tojson }}
   {% endif %}
   {% if storage.config.content_types is defined %}
   content = {{ storage.config.content_types | tojson }}

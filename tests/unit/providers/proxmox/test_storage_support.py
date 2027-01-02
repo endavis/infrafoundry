@@ -311,3 +311,25 @@ class TestIntegration:
         assert '"nfs_store"' in content
         assert '"cifs_store"' in content
         assert '"dir_store"' in content
+
+
+class TestStorageImportAndOptions:
+    """Adoption of an existing storage (#2189)."""
+
+    @pytest.mark.parametrize("backend", ["nfs", "cifs"])
+    def test_options_is_rendered(self, provider: ProxmoxProvider, backend: str) -> None:
+        storage = _make_storage(
+            backend=backend, server="192.0.2.10", export="/e", share="s", options="vers=4.2"
+        )
+        assert 'options = "vers=4.2"' in _render_storage(provider, [storage])
+
+    def test_import_id_renders_exactly_one_import_block(self, provider: ProxmoxProvider) -> None:
+        storage = _make_storage("data-share", backend="nfs", server="192.0.2.10", export="/e")
+        storage.import_id = "data-share"
+        provider.ensure_directories()
+        provider.render_and_write_terraform(
+            "proxmox/storage.tf.j2", context={"storages": [storage]}, output_name="storage.tf"
+        )
+        rendered = (provider.terraform_dir / "storage.tf").read_text()
+        assert rendered.count("import {") == 1
+        assert "to = proxmox_virtual_environment_storage_nfs.data_share" in rendered

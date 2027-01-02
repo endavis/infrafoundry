@@ -7,6 +7,7 @@ from typing import Any, override
 from infrafoundry.core.protocols import SpecializedValidator
 from infrafoundry.core.validation import ValidationLevel, ValidationReport
 from infrafoundry.providers.proxmox.validators.context import ProxmoxConfigContext
+from infrafoundry.providers.proxmox.validators.import_id import storage_import_id_problems
 
 # Valid storage backends
 VALID_BACKENDS = frozenset({"nfs", "cifs", "dir"})
@@ -56,6 +57,8 @@ class StorageConfigValidator(SpecializedValidator[ProxmoxConfigContext]):
             self._validate_backend(name, config)
             self._validate_backend_fields(name, config)
             self._validate_content_types(name, config)
+            self._validate_options(name, config)
+            self._validate_import_id(name, resource.import_id, config)
 
     def _validate_backend(self, name: str, config: dict[str, Any]) -> None:
         """Error if backend is missing or not a valid value."""
@@ -140,3 +143,26 @@ class StorageConfigValidator(SpecializedValidator[ProxmoxConfigContext]):
                     ),
                     level=ValidationLevel.ERROR,
                 )
+
+    def _validate_options(self, name: str, config: dict[str, Any]) -> None:
+        """Error if options (the mount options) is not a string."""
+        options = config.get("options")
+        if options is not None and not isinstance(options, str):
+            self.report.add_check(
+                check_name=f"proxmox_storage_{name}_options_format",
+                passed=False,
+                message=f"Storage '{name}': 'options' must be a string of mount options.",
+                level=ValidationLevel.ERROR,
+            )
+
+    def _validate_import_id(self, name: str, import_id: str | None, config: dict[str, Any]) -> None:
+        """Error if import_id is not the storage name, or the backend cannot be imported."""
+        if import_id is None:
+            return
+        for problem in storage_import_id_problems(import_id, {"name": name, **config}):
+            self.report.add_check(
+                check_name=f"proxmox_storage_{name}_import_id",
+                passed=False,
+                message=f"Storage '{name}': {problem}",
+                level=ValidationLevel.ERROR,
+            )

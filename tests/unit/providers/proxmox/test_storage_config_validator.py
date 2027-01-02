@@ -287,3 +287,39 @@ class TestNonStorageResources:
         )
         validator.validate(ProxmoxConfigContext(storage=[resource]))
         report.add_check.assert_not_called()
+
+
+class TestImportIdAndOptions:
+    """``import_id`` and ``options`` of a storage (#2189)."""
+
+    @staticmethod
+    def _errors(validator: StorageConfigValidator, resource: ResourceConfig) -> list[str]:
+        validator.validate(ProxmoxConfigContext(storage=[resource]))
+        return [
+            call.kwargs["check_name"]
+            for call in validator.report.add_check.call_args_list  # type: ignore[attr-defined]
+            if call.kwargs["level"] == ValidationLevel.ERROR
+        ]
+
+    def test_matching_import_id_passes(self, validator: StorageConfigValidator) -> None:
+        resource = _storage(backend="nfs", server="192.0.2.10", export="/e")
+        resource.import_id = "test-storage"
+        assert self._errors(validator, resource) == []
+
+    @pytest.mark.parametrize(
+        ("import_id", "config"),
+        [
+            ("other", {"backend": "nfs", "server": "192.0.2.10", "export": "/e"}),
+            ("test-storage", {"backend": "cifs", "server": "192.0.2.10", "share": "s"}),
+        ],
+    )
+    def test_a_bad_import_id_is_rejected(
+        self, validator: StorageConfigValidator, import_id: str, config: dict[str, Any]
+    ) -> None:
+        resource = _storage(**{"username": "u", **config})
+        resource.import_id = import_id
+        assert self._errors(validator, resource) == ["proxmox_storage_test-storage_import_id"]
+
+    def test_options_must_be_a_string(self, validator: StorageConfigValidator) -> None:
+        resource = _storage(backend="nfs", server="192.0.2.10", export="/e", options=["a"])
+        assert self._errors(validator, resource) == ["proxmox_storage_test-storage_options_format"]

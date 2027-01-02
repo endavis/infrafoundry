@@ -37,6 +37,10 @@ from infrafoundry.core.runners.opnsense_direct_runner import OPNsenseDirectRunne
 from infrafoundry.core.runners.proxmox_backup_runner import ProxmoxBackupRunner
 from infrafoundry.core.runners.proxmox_corosync_runner import ProxmoxCorosyncRunner
 from infrafoundry.core.runners.proxmox_ova_power_runner import ProxmoxOvaPowerRunner
+from infrafoundry.core.runners.proxmox_storage_runner import (
+    ProxmoxStorageRunner,
+    ProxmoxStorageVerifyRunner,
+)
 from infrafoundry.core.runners.pulumi_runner import PulumiRunner
 from infrafoundry.core.runners.pyinfra_runner import PyInfraRunner
 from infrafoundry.core.runners.qnap_rest_runner import QnapRestRunner
@@ -284,3 +288,16 @@ def test_proxmox_backup_runner_is_drift_detectable_and_not_managed_set() -> None
     assert isinstance(_as_drift_detectable(runner), DriftDetectable)
     assert isinstance(_as_destroyable(runner), Destroyable)
     assert not isinstance(runner, DispatchesManagedSet)
+
+
+def test_proxmox_storage_runners_satisfy_the_protocols() -> None:
+    """Typed assignments: mypy rejects them if a runner drifts (#2189)."""
+    for runner in (ProxmoxStorageRunner(), ProxmoxStorageVerifyRunner()):
+        plannable: Plannable = runner
+        applyable: Applyable = runner
+        destroyable: Destroyable = runner
+        assert isinstance(plannable, Plannable)
+        assert isinstance(applyable, Applyable)
+        assert isinstance(destroyable, Destroyable)
+        assert not isinstance(runner, DriftDetectable)
+        assert not isinstance(runner, DispatchesManagedSet)

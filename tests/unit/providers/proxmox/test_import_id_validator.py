@@ -65,3 +65,11 @@ class TestMismatch:
         problems = import_id_problems(value, config)
         assert len(problems) == 1
         assert needle in problems[0]
+
+
+def test_storage_import_id_must_be_the_name() -> None:
+    from infrafoundry.providers.proxmox.validators.import_id import storage_import_id_problems
+
+    assert storage_import_id_problems("data-share", {"name": "data-share", "backend": "nfs"}) == []
+    assert storage_import_id_problems("other", {"name": "data-share", "backend": "nfs"})
+    assert storage_import_id_problems("data-share", {"name": "data-share", "backend": "cifs"})

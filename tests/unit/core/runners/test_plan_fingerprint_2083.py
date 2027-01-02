@@ -25,6 +25,10 @@ from infrafoundry.core.runners.openwrt_ansible_runner import OpenWrtAnsibleRunne
 from infrafoundry.core.runners.proxmox_backup_runner import ProxmoxBackupRunner
 from infrafoundry.core.runners.proxmox_corosync_runner import ProxmoxCorosyncRunner
 from infrafoundry.core.runners.proxmox_ova_power_runner import ProxmoxOvaPowerRunner
+from infrafoundry.core.runners.proxmox_storage_runner import (
+    ProxmoxStorageRunner,
+    ProxmoxStorageVerifyRunner,
+)
 from infrafoundry.core.runners.qnap_rest_runner import QnapRestRunner
 from infrafoundry.core.types import ResourceOutcome
 from infrafoundry.providers.aiqum import AiqumProvider
@@ -44,6 +48,7 @@ from infrafoundry.providers.proxmox.backup.plan import BackupPlan, ExcludeChange
 from infrafoundry.providers.proxmox.backup.spec import BackupSpec
 from infrafoundry.providers.proxmox.corosync.plan import CorosyncPlan
 from infrafoundry.providers.proxmox.ova_power import OvaPowerAction, OvaPowerPlan
+from infrafoundry.providers.proxmox.storage_move.plan import StorageMove, StorageMovePlan
 from infrafoundry.providers.qnap import QnapProvider
 from infrafoundry.providers.qnap.components.manager import QnapPlan
 from infrafoundry.providers.qnap.components.ordering import Step as QnapStep
@@ -269,3 +274,31 @@ def test_a_plan_that_cannot_be_fingerprinted_fails_without_the_value(tmp_path: P
         result = MikroTikRestRunner(_console()).plan(provider, plan_key=KEY)
     assert not result["success"]
     assert "TypeError" in result["error"] and "0x" not in result["error"]
+
+
+def _storage_move(tmp_path: Path, server: str, key: bytes | None) -> dict[str, Any]:
+    move = StorageMove("data-share", "nfs", "192.0.2.10:/e", f"{server}:/e", ("pve1",), "/p", False)
+    provider = ProxmoxProvider(tmp_path, tmp_path / "generated")
+    provider.set_environment("test")
+    with (
+        patch.object(ProxmoxStorageRunner, "_load_resources", return_value=[]),
+        patch.object(
+            ProxmoxProvider, "storage_move_plan", return_value=StorageMovePlan(moves=[move])
+        ),
+    ):
+        return dict(ProxmoxStorageRunner(_console()).plan(provider, **_options(key)))
+
+
+def test_a_storage_move_fingerprint_is_stable_and_follows_the_target(tmp_path: Path) -> None:
+    first = _storage_move(tmp_path, "198.51.100.10", KEY)["fingerprint"]
+
+    assert _storage_move(tmp_path, "198.51.100.10", KEY)["fingerprint"] == first
+    assert _storage_move(tmp_path, "198.51.100.11", KEY)["fingerprint"] != first
+    assert "fingerprint" not in _storage_move(tmp_path, "198.51.100.10", None)
+
+
+def test_the_storage_verify_runner_plans_nothing(tmp_path: Path) -> None:
+    provider = ProxmoxProvider(tmp_path, tmp_path / "generated")
+    result = ProxmoxStorageVerifyRunner(_console()).plan(provider, plan_key=KEY)
+    assert not result["has_changes"]
+    assert "fingerprint" not in result

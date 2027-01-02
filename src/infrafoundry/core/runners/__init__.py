@@ -12,6 +12,10 @@ from infrafoundry.core.runners.opnsense_direct_runner import OPNsenseDirectRunne
 from infrafoundry.core.runners.proxmox_backup_runner import ProxmoxBackupRunner
 from infrafoundry.core.runners.proxmox_corosync_runner import ProxmoxCorosyncRunner
 from infrafoundry.core.runners.proxmox_ova_power_runner import ProxmoxOvaPowerRunner
+from infrafoundry.core.runners.proxmox_storage_runner import (
+    ProxmoxStorageRunner,
+    ProxmoxStorageVerifyRunner,
+)
 from infrafoundry.core.runners.pulumi_runner import PulumiRunner
 from infrafoundry.core.runners.pyinfra_runner import PyInfraRunner
 from infrafoundry.core.runners.qnap_rest_runner import QnapRestRunner
@@ -37,6 +41,8 @@ __all__ = [
     "ProxmoxBackupRunner",
     "ProxmoxCorosyncRunner",
     "ProxmoxOvaPowerRunner",
+    "ProxmoxStorageRunner",
+    "ProxmoxStorageVerifyRunner",
     "PulumiRunner",
     "PyInfraRunner",
     "QnapRestRunner",
