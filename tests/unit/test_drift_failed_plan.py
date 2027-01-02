@@ -12,6 +12,7 @@ from infrafoundry.core.runners import (
     ProxmoxCorosyncRunner,
 )
 from infrafoundry.core.runners.mikrotik_rest_runner import MikroTikRestRunner
+from infrafoundry.core.runners.omv_rpc_runner import OmvRpcRunner
 from infrafoundry.core.runners.pulumi_runner import PulumiRunner
 from infrafoundry.core.runners.qnap_rest_runner import QnapRestRunner
 from infrafoundry.core.runners.terraform_runner import SKIPPED_PLAN_SUMMARY, TerraformRunner
@@ -23,6 +24,7 @@ JSON_RUNNERS = [
     ProxmoxCorosyncRunner,
     AiqumRestRunner,
     OpenWrtAnsibleRunner,
+    OmvRpcRunner,
 ]
 
 

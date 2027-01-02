@@ -108,10 +108,10 @@ class TestProviderRegistryService:
         # Verify registration calls
         # We expect register to be called for OPNsenseDirectRunner, TerraformRunner,
         # OpenTofuRunner, AnsibleRunner, PyInfraRunner, HostRunner, MikroTikRestRunner,
-        # OpenWrtAnsibleRunner, QnapRestRunner, OntapRestRunner, AiqumRestRunner,
+        # OpenWrtAnsibleRunner, QnapRestRunner, OmvRpcRunner, OntapRestRunner, AiqumRestRunner,
         # ProxmoxCorosyncRunner, ProxmoxOvaPowerRunner, ProxmoxBackupRunner,
         # ProxmoxStorageRunner, ProxmoxStorageVerifyRunner
-        assert mock_registry.register.call_count == 16
+        assert mock_registry.register.call_count == 17
 
     def test_register_experimental_runners(self, tmp_path: Path) -> None:
         """Test that experimental runners are registered when enabled."""
@@ -128,10 +128,10 @@ class TestProviderRegistryService:
 
         # We expect register to be called for OPNsenseDirectRunner, TerraformRunner,
         # OpenTofuRunner, AnsibleRunner, PyInfraRunner, HostRunner, MikroTikRestRunner,
-        # OpenWrtAnsibleRunner, QnapRestRunner, OntapRestRunner, AiqumRestRunner,
+        # OpenWrtAnsibleRunner, QnapRestRunner, OmvRpcRunner, OntapRestRunner, AiqumRestRunner,
         # ProxmoxCorosyncRunner, ProxmoxOvaPowerRunner, ProxmoxBackupRunner, PulumiRunner,
         # ProxmoxStorageRunner, ProxmoxStorageVerifyRunner
-        assert mock_registry.register.call_count == 17
+        assert mock_registry.register.call_count == 18
 
     def test_storage_runners_surround_terraform(self, tmp_path: Path) -> None:
         """Destroy walks registration order, so the storage runners surround Terraform (#2189)."""

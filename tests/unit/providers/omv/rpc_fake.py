@@ -1,4 +1,4 @@
-"""A scripted OpenMediaVault JSON-RPC endpoint for the install tests (documentation values)."""
+"""A scripted OpenMediaVault JSON-RPC endpoint for the omv tests (documentation values)."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from infrafoundry.providers.omv.components.certificate import NEW_OBJECT_UUID
 
 
 class FakeOmv:
-    """In-memory certificate list and web UI settings with a call log."""
+    """In-memory certificates, web UI settings, NFS entries and dirty modules with a call log."""
 
     def __init__(self, *, sslport: int = 443) -> None:
         self.certs: list[dict[str, Any]] = []
@@ -30,6 +30,36 @@ class FakeOmv:
         self.logins = 0
         self.logouts = 0
         self.login_error: InfraFoundryError | None = None
+        self.shares: list[dict[str, Any]] = []
+        self.folders: list[dict[str, Any]] = [{"uuid": "folder-data", "name": "data"}]
+        self.dirty: set[str] = set()
+        self.nfs_enabled = True
+        self.share_writes = 0
+        self.fail_share_write: int | None = None
+        self.stays_dirty = False
+
+    def add_share(
+        self,
+        client: str,
+        *,
+        folder: str = "data",
+        options: str = "rw",
+        extra: str = "subtree_check",
+        comment: str = "",
+    ) -> dict[str, Any]:
+        """Put a live NFS entry on the NAS."""
+        row = {
+            "uuid": f"share-{len(self.shares) + 1}",
+            "sharedfolderref": f"folder-{folder}",
+            "mntentref": f"mnt-{folder}",
+            "sharedfoldername": folder,
+            "client": client,
+            "options": options,
+            "extraoptions": extra,
+            "comment": comment,
+        }
+        self.shares.append(row)
+        return row
 
     def names(self) -> list[str]:
         return [f"{service}.{method}" for service, method, _, _ in self.calls]
@@ -72,8 +102,58 @@ class FakeOmv:
             self.webgui = copy.deepcopy(params or {})
             return None
         if key == ("Config", "applyChanges"):
+            if not self.stays_dirty:
+                self.dirty.clear()
             return None
+        if key == ("Config", "isDirty"):
+            modules = (params or {})["modules"]
+            return bool(self.dirty & set(modules) if modules else self.dirty)
+        if key == ("NFS", "getShareList"):
+            return {"total": len(self.shares), "data": copy.deepcopy(self.shares)}
+        if key == ("NFS", "setShare"):
+            return self._set_share(params or {})
+        if key == ("NFS", "deleteShare"):
+            self._count_write()
+            self.shares[:] = [r for r in self.shares if r["uuid"] != (params or {})["uuid"]]
+            self.dirty |= {"nfs", "avahi"}
+            return None
+        if key == ("NFS", "getSettings"):
+            return {"enable": self.nfs_enabled, "versions": "4"}
+        if key == ("ShareMgmt", "enumerateSharedFolders"):
+            return copy.deepcopy(self.folders)
         raise AssertionError(f"unexpected call {service}.{method}")
+
+    def _count_write(self) -> None:
+        self.share_writes += 1
+        if self.share_writes == self.fail_share_write:
+            raise OmvRpcError("NFS write failed: scripted")
+
+    def _set_share(self, params: dict[str, Any]) -> dict[str, Any]:
+        required = (
+            "uuid",
+            "sharedfolderref",
+            "mntentref",
+            "client",
+            "options",
+            "extraoptions",
+            "comment",
+        )
+        missing = [k for k in required if not isinstance(params.get(k), str)]
+        if missing:
+            raise OmvRpcError(f"NFS.setShare failed: missing {missing}")
+        if not params["extraoptions"]:
+            raise OmvRpcError("NFS.setShare failed: extraoptions does not match the pattern")
+        self._count_write()
+        self.dirty.add("nfs")
+        if params["uuid"] == NEW_OBJECT_UUID:
+            self.dirty.add("avahi")
+            folder = next(f for f in self.folders if f["uuid"] == params["sharedfolderref"])
+            row = {**params, "uuid": f"new-{self.share_writes}", "sharedfoldername": folder["name"]}
+            self.shares.append(row)
+            return copy.deepcopy(row)
+        row = next(r for r in self.shares if r["uuid"] == params["uuid"])
+        row.update(params)
+        return copy.deepcopy(row)
 
     def _set_certificate(self, params: dict[str, Any]) -> dict[str, Any]:
         uuid = params["uuid"]

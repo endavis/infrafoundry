@@ -92,6 +92,7 @@ KEPT_FIELDS = frozenset(
         "clients",
         "destination",
         "hosts",
+        "shared_folder",
         # Shown by ``infra deployed``.
         "ip",
         "target_node",

@@ -20,6 +20,7 @@ from rich.console import Console
 from infrafoundry.core.provider import ResourceConfig
 from infrafoundry.core.runners.aiqum_rest_runner import AiqumRestRunner
 from infrafoundry.core.runners.mikrotik_rest_runner import MikroTikRestRunner
+from infrafoundry.core.runners.omv_rpc_runner import OmvRpcRunner
 from infrafoundry.core.runners.ontap_rest_runner import OntapRestRunner
 from infrafoundry.core.runners.openwrt_ansible_runner import OpenWrtAnsibleRunner
 from infrafoundry.core.runners.proxmox_backup_runner import ProxmoxBackupRunner
@@ -38,6 +39,9 @@ from infrafoundry.providers.aiqum.schema import DesiredSource
 from infrafoundry.providers.mikrotik import MikroTikProvider
 from infrafoundry.providers.mikrotik.components.manager import MikroTikPlan
 from infrafoundry.providers.mikrotik.components.ordering import Step as MikroTikStep
+from infrafoundry.providers.omv import OmvProvider
+from infrafoundry.providers.omv.components.nfs_share import NfsPlan
+from infrafoundry.providers.omv.components.nfs_share import Step as OmvStep
 from infrafoundry.providers.ontap import OntapProvider
 from infrafoundry.providers.ontap.components.manager import OntapPlan
 from infrafoundry.providers.ontap.components.manager import Step as OntapStep
@@ -91,6 +95,18 @@ def _qnap(tmp_path: Path, variant: int, key: bytes | None) -> dict[str, Any]:
         patch.object(QnapProvider, "rest_plan", return_value=QnapPlan(steps=steps)),
     ):
         return dict(QnapRestRunner(_console()).plan(provider, **_options(key)))
+
+
+def _omv(tmp_path: Path, variant: int, key: bytes | None) -> dict[str, Any]:
+    params = {"uuid": "u", "options": f"rw{variant}"}
+    steps = [OmvStep("update", "r", ("data", "192.0.2.1"), "u", params, "d")]
+    provider = OmvProvider(tmp_path, tmp_path / "generated")
+    provider.set_environment("test")
+    with (
+        patch.object(OmvRpcRunner, "_load_resources", return_value=[]),
+        patch.object(OmvProvider, "rpc_plan", return_value=NfsPlan(steps=steps)),
+    ):
+        return dict(OmvRpcRunner(_console()).plan(provider, **_options(key)))
 
 
 def _ontap(tmp_path: Path, variant: int, key: bytes | None) -> dict[str, Any]:
@@ -183,6 +199,7 @@ def _openwrt(tmp_path: Path, variant: int, key: bytes | None) -> dict[str, Any]:
 PLANNERS: dict[str, Planner] = {
     "mikrotik": _mikrotik,
     "qnap": _qnap,
+    "omv": _omv,
     "ontap": _ontap,
     "aiqum": _aiqum,
     "corosync": _corosync,
