@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798899007512,
+  "lastUpdate": 1798903087026,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -16344,6 +16344,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000022100593938105978",
             "extra": "mean: 169.77230557789022 usec\nrounds: 6221"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "bd774a0c94c7112f1be061068c3a77f6e47fe17f",
+          "message": "fix: use the provider's names for directory and cifs storages (merges PR #2196, addresses #2191)\n\nA storage with backend dir was rendered with a resource type that\nbpg/proxmox does not have, and a CIFS subdirectory with an argument it does\nnot accept, so Terraform rejected the generated file.\n\nAddresses #2191\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1scd4eRDZprcEwGguAg\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-02T15:17:13Z",
+          "tree_id": "c093fd1f697af429aaf3e8ea03e7885f48a748ee",
+          "url": "https://github.com/endavis/infrafoundry/commit/bd774a0c94c7112f1be061068c3a77f6e47fe17f"
+        },
+        "date": 1798903085313,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 44.789702616367315,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0007284488566549232",
+            "extra": "mean: 22.326560382979057 msec\nrounds: 47"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 5438.260431021602,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000289480879212057",
+            "extra": "mean: 183.88233014654386 usec\nrounds: 6067"
           }
         ]
       }
