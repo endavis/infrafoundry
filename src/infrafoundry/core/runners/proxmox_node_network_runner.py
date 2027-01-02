@@ -36,6 +36,8 @@ from infrafoundry.core.types import ResourceOutcome
 
 logger = logging.getLogger(__name__)
 
+TYPE_NAME = "node_vlan"  # core must not import the provider package
+
 
 class _Plan(Protocol):
     """What the runner reads from a provider plan."""
@@ -354,11 +356,12 @@ class ProxmoxNodeRunnerBase(BaseRunner):
         return result
 
 
-class ProxmoxNodeNetworkRunner(ProxmoxNodeRunnerBase):
+# BaseRunner is named again so that the API check still sees it as a direct base.
+class ProxmoxNodeNetworkRunner(ProxmoxNodeRunnerBase, BaseRunner):
     """Plans and applies the VLAN interfaces of Proxmox nodes."""
 
     _tool_name = "proxmox_node_network"
-    _type_name = "node_vlan"
+    _type_name = TYPE_NAME
     _hook = "node_network"
     _label = "node network"
     # First of the Proxmox runners: corosync, storages and guests use these addresses.
