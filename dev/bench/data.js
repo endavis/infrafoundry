@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798896390241,
+  "lastUpdate": 1798899007512,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -16306,6 +16306,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000005508427119157148",
             "extra": "mean: 80.27701667160291 usec\nrounds: 13376"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d8e45eef73addcb8d7e487066b466dfda03a6a34",
+          "message": "feat: manage nfs share access on openmediavault (merges PR #2195, addresses #2190)\n\nThe omv provider only installed certificates, so the networks that may reach\nan NFS share were set by hand in the web interface.\n\nThe new resource type nfs_share is one access entry: a shared folder, a client\nnetwork or address, and the options. A direct runner diffs the entries against\nthe NAS, updates an existing one in place because its uuid is the export's\nfsid, and deletes only entries it manages. It refuses to write while the NAS\nholds pending changes, and deploys once per run.\n\nAddresses #2190\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1scd4eRDZprcEwGguAg\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-02T14:09:21Z",
+          "tree_id": "d7d5d738f5e1ad6503e5ab125c9b816054397b9c",
+          "url": "https://github.com/endavis/infrafoundry/commit/d8e45eef73addcb8d7e487066b466dfda03a6a34"
+        },
+        "date": 1798899005817,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 46.93592420469385,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0015617046509948755",
+            "extra": "mean: 21.305642041666555 msec\nrounds: 48"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 5890.242207620888,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000022100593938105978",
+            "extra": "mean: 169.77230557789022 usec\nrounds: 6221"
           }
         ]
       }
