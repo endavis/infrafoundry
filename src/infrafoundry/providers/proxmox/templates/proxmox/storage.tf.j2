@@ -36,7 +36,7 @@ resource "proxmox_virtual_environment_storage_cifs" "{{ storage.config.name | re
   domain = "{{ storage.config.domain }}"
   {% endif %}
   {% if storage.config.subdirectory is defined %}
-  subdir = "{{ storage.config.subdirectory }}"
+  subdirectory = "{{ storage.config.subdirectory }}"
   {% endif %}
   {% if storage.config.options is defined %}
   options = {{ storage.config.options | tojson }}
@@ -53,7 +53,7 @@ resource "proxmox_virtual_environment_storage_cifs" "{{ storage.config.name | re
 }
 
 {% elif storage.config.backend == 'dir' %}
-resource "proxmox_virtual_environment_storage_dir" "{{ storage.config.name | replace('-', '_') }}" {
+resource "proxmox_virtual_environment_storage_directory" "{{ storage.config.name | replace('-', '_') }}" {
   id     = "{{ storage.config.name }}"
   path   = "{{ storage.config.path }}"
   {% if storage.config.content_types is defined %}
