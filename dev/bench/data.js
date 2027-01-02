@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798844268499,
+  "lastUpdate": 1798848736074,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -16192,6 +16192,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.000009918096128536011",
             "extra": "mean: 99.01770666212303 usec\nrounds: 11693"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c5ba091cd024b29e7c0271e1ac59d800e44e6406",
+          "message": "feat: support helm-installed workloads in kubernetes restore and backup (merges PR #2184, addresses #2161)\n\nThe restore and backup commands resolved the workload, claim and secrets\nonly against resources declared in the package, so they could not be used\nfor a workload that a helm_releases chart installs.\n\nThe restore block gets two optional keys. helm_release names the release\nand lets the chart-created objects stay undeclared; both commands then\ncheck the live workload, claim, mount, secrets and keys read-only before\ndoing anything. replicas is the count used when the workload is found at\n0, because a chart workload has no declaration to return to. Blocks\nwithout helm_release behave as before.\n\nTested with unit tests against a fake cluster only; not verified against\na live chart-installed workload.\n\nAddresses #2161\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1scd4eRDZprcEwGguAg\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-02T00:11:16Z",
+          "tree_id": "2ae880bc2bbdd7a5cae8604f2004df861cf70252",
+          "url": "https://github.com/endavis/infrafoundry/commit/c5ba091cd024b29e7c0271e1ac59d800e44e6406"
+        },
+        "date": 1798848734055,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 78.84751441532326,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0008075049904903098",
+            "extra": "mean: 12.68270797646932 msec\nrounds: 85"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 12476.131270309383,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000050659229916965806",
+            "extra": "mean: 80.15305212279976 usec\nrounds: 13353"
           }
         ]
       }
