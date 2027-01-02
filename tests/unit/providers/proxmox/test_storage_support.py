@@ -189,7 +189,7 @@ class TestCIFSRendering:
         ]
         content = _render_storage(provider, storages)
         assert 'domain = "WORKGROUP"' in content
-        assert 'subdir = "proxmox-backups"' in content
+        assert 'subdirectory = "proxmox-backups"' in content
 
 
 class TestDirRendering:
@@ -205,7 +205,7 @@ class TestDirRendering:
             )
         ]
         content = _render_storage(provider, storages)
-        assert 'resource "proxmox_virtual_environment_storage_dir"' in content
+        assert 'resource "proxmox_virtual_environment_storage_directory"' in content
         assert '"local_snippets"' in content
         assert 'id     = "local-snippets"' in content
         assert 'path   = "/mnt/snippets"' in content
@@ -307,7 +307,7 @@ class TestIntegration:
         content = _render_storage(provider, storages)
         assert 'resource "proxmox_virtual_environment_storage_nfs"' in content
         assert 'resource "proxmox_virtual_environment_storage_cifs"' in content
-        assert 'resource "proxmox_virtual_environment_storage_dir"' in content
+        assert 'resource "proxmox_virtual_environment_storage_directory"' in content
         assert '"nfs_store"' in content
         assert '"cifs_store"' in content
         assert '"dir_store"' in content
@@ -333,3 +333,19 @@ class TestStorageImportAndOptions:
         rendered = (provider.terraform_dir / "storage.tf").read_text()
         assert rendered.count("import {") == 1
         assert "to = proxmox_virtual_environment_storage_nfs.data_share" in rendered
+
+
+class TestDirectoryStorageReferences:
+    """Directory storage is referenced by the provider's resource type (#2191)."""
+
+    def test_output_references_directory_resource(self, provider: ProxmoxProvider) -> None:
+        storage = _make_storage("local-snippets", backend="dir", path="/mnt/snippets")
+        content = provider.render_template(
+            "proxmox/outputs.tf.j2", {"resources_by_type": {"storage": [storage]}}
+        )
+        assert "proxmox_virtual_environment_storage_directory.local_snippets.id" in content
+
+    def test_type_map_lists_directory_resource(self, provider: ProxmoxProvider) -> None:
+        types = provider.get_terraform_resource_types()["storage"]
+        assert "proxmox_virtual_environment_storage_directory" in types
+        assert "proxmox_virtual_environment_storage_dir" not in types
