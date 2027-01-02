@@ -1012,6 +1012,20 @@ class TestParseLiveToConfig:
         cfg = _parse_live_to_config(live)
         assert cfg.ipv6_type == "dhcp"
 
+    def test_old_dhcp_keyword_in_ipaddrv6_raises(self) -> None:
+        # A node written before #2148 must not look converged against 'type: dhcp'.
+        live = _live(ipv6={"ipaddrv6": "dhcp"})
+        with pytest.raises(ValueError, match="unsupported IPv6 mode 'dhcp'"):
+            _needs_update(live, _cfg(ipv4_type=None, ipv6_type="dhcp"))
+
+    def test_old_dhcp_keyword_blocks_the_cutover_check_after_another_change(self) -> None:
+        live = _live(ipv6={"ipaddrv6": "dhcp"})
+        want = _cfg(description="changed", ipv4_type=None, ipv6_type="dhcp")
+        diff = compute_diff([want], [live])
+        assert len(diff.updates) == 1
+        with pytest.raises(ValueError, match="unsupported IPv6 mode 'dhcp'"):
+            management_update(diff, set())
+
     def test_track_interface(self) -> None:
         live = _live(ipv6={"ipaddrv6": "track6", "track6-interface": "wan"})
         cfg = _parse_live_to_config(live)

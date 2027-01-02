@@ -227,3 +227,30 @@ def test_old_firmware_warns_when_a_reset_was_needed(php_source: str) -> None:
     assert "until the firewall reboots" in body
     # The old save then one reconfigure path stays for firmware without the class.
     assert "BACKEND_INTERFACE_RECONFIGURE_ONE" in body
+
+
+# --- stored DHCPv6 keyword (#2148) ----------------------------------------------------
+
+
+def test_dhcpv6_payload_type_is_dhcp_and_stored_value_is_dhcp6(php_source: str) -> None:
+    assert "private const IPV6_TYPE_DHCP = 'dhcp';" in php_source
+    assert "private const CONFIG_VALUE_IPADDRV6_DHCP = 'dhcp6';" in php_source
+    body = _private_body(php_source, "applyAssignmentToNode")
+    assert "{self::CONFIG_KEY_IPADDRV6} = self::CONFIG_VALUE_IPADDRV6_DHCP;" in body
+    assert "{self::CONFIG_KEY_IPADDRV6} = self::IPV6_TYPE_DHCP" not in body
+
+
+def test_unchanged_dhcpv6_is_not_a_mode_change(php_source: str) -> None:
+    body = _private_body(php_source, "stackModeChanged")
+    assert "$newV6 = self::CONFIG_VALUE_IPADDRV6_DHCP;" in body
+    assert "$newV6 = self::IPV6_TYPE_DHCP;" not in body
+
+
+def test_reader_reports_new_and_old_dhcpv6_values_as_dhcp(php_source: str) -> None:
+    body = _private_body(php_source, "nodeToAssignArray")
+    assert "private const CONFIG_VALUE_IPADDRV6_DHCP_LEGACY = 'dhcp';" in php_source
+    assert (
+        "if ($ipaddrv6 === self::CONFIG_VALUE_IPADDRV6_DHCP"
+        " || $ipaddrv6 === self::CONFIG_VALUE_IPADDRV6_DHCP_LEGACY) {" in body
+    )
+    assert "$out['ipv6Type'] = self::IPV6_TYPE_DHCP;" in body

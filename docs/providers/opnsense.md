@@ -139,6 +139,7 @@ For `interfaces.assignments` (#1902, [ADR-0056](../decisions/0056-deployed-manag
 
 - An absent or empty `ipv4`/`ipv6` block, or one with no value, is not managed. The interface keeps its live mode and address on every update, and an add gives it none.
 - `type: none` clears the stack.
+- `ipv6: {type: dhcp}` is stored as `dhcp6` in `ipaddrv6` (#2148). Earlier versions stored `dhcp`, and the plan then fails with `unsupported IPv6 mode 'dhcp'` while the YAML manages that `ipv6` block. A plan or apply cannot repair it: in the web interface, open the interface, set its IPv6 configuration type to DHCPv6, save and apply. An interface whose device does not exist is read through the controller, which accepts both values, so its plan shows no difference. The corrected controller is installed by the next apply that writes an interface change, not by an apply with nothing to change. On a test firewall, applying `type: none` and then `type: dhcp` stored `dhcp6`, the interface got a DHCPv6 address again, and the next plan showed no change. The repair of an old `dhcp` value has not been verified on a live firewall.
 - A `spoof_mac` left out keeps the live value.
 - An update keeps the fields InfraFoundry does not model (gateway, MTU, DHCP client options, the track6 prefix id), because the controller changes the interface's node in place.
 - Live addresses are read from each interface's `config.xml` node, so a declared static address is compared with the real one.

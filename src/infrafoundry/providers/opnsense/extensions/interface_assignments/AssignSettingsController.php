@@ -72,6 +72,11 @@ class AssignSettingsController extends ApiControllerBase
     private const IPV6_TYPE_TRACK = 'track-interface';
     private const IPV6_TYPE_NONE = 'none';
 
+    // The payload type stays 'dhcp'; config.xml names DHCPv6 'dhcp6' in ipaddrv6 (#2148).
+    private const CONFIG_VALUE_IPADDRV6_DHCP = 'dhcp6';
+    // Written by earlier versions of this controller; still read as DHCPv6.
+    private const CONFIG_VALUE_IPADDRV6_DHCP_LEGACY = 'dhcp';
+
     // setItem only: leave the whole address stack (mode, address, children) untouched.
     private const TYPE_KEEP = 'keep';
 
@@ -593,7 +598,7 @@ class AssignSettingsController extends ApiControllerBase
             if ($ipv6['type'] === self::IPV6_TYPE_STATIC) {
                 $newV6 = 'static';
             } elseif ($ipv6['type'] === self::IPV6_TYPE_DHCP) {
-                $newV6 = self::IPV6_TYPE_DHCP;
+                $newV6 = self::CONFIG_VALUE_IPADDRV6_DHCP;
             } elseif ($ipv6['type'] === self::IPV6_TYPE_TRACK) {
                 $newV6 = 'track6';
             } else {
@@ -994,7 +999,7 @@ class AssignSettingsController extends ApiControllerBase
                 }
                 break;
             case self::IPV6_TYPE_DHCP:
-                $node->{self::CONFIG_KEY_IPADDRV6} = self::IPV6_TYPE_DHCP;
+                $node->{self::CONFIG_KEY_IPADDRV6} = self::CONFIG_VALUE_IPADDRV6_DHCP;
                 if (isset($node->{self::CONFIG_KEY_SUBNETV6})) {
                     unset($node->{self::CONFIG_KEY_SUBNETV6});
                 }
@@ -1084,7 +1089,7 @@ class AssignSettingsController extends ApiControllerBase
 
         // Reverse-map IPv6
         $ipaddrv6 = isset($node->{self::CONFIG_KEY_IPADDRV6}) ? (string)$node->{self::CONFIG_KEY_IPADDRV6} : '';
-        if ($ipaddrv6 === self::IPV6_TYPE_DHCP) {
+        if ($ipaddrv6 === self::CONFIG_VALUE_IPADDRV6_DHCP || $ipaddrv6 === self::CONFIG_VALUE_IPADDRV6_DHCP_LEGACY) {
             $out['ipv6Type'] = self::IPV6_TYPE_DHCP;
             $out['ipv6Address'] = null;
             $out['ipv6Subnet'] = null;
