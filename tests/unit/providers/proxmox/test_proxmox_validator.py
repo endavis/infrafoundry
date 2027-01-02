@@ -256,6 +256,31 @@ class TestCollectResourceReferences:
 
         assert refs.nodes == {"pve9"}
 
+    def test_node_address_names_its_own_node(self, validator: ProxmoxValidator) -> None:
+        """A node_address is checked against ``node``, not the default node."""
+        resources = [
+            ResourceConfig(
+                name="a", type="node_address", provider="proxmox", config={"node": "pve9"}
+            ),
+        ]
+
+        refs = validator._collect_resource_references(resources, "node1")
+
+        assert refs.nodes == {"pve9"}
+
+    def test_node_address_is_checked_offline(
+        self, validator: ProxmoxValidator, report: MagicMock
+    ) -> None:
+        """A bad node_address is an error at plan time."""
+        validator.validate_offline(
+            [ResourceConfig(name="a", type="node_address", provider="proxmox", config={})]
+        )
+
+        assert any(
+            c.kwargs["check_name"] == "proxmox_node_address_a"
+            for c in report.add_check.call_args_list
+        )
+
     def test_a_network_resource_warns(self, validator: ProxmoxValidator, report: MagicMock) -> None:
         """The ``network`` type has no effect, and plan says so."""
         validator.validate_offline(

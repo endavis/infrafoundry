@@ -1,17 +1,20 @@
-"""Runner for the VLAN interfaces of Proxmox nodes (#2186).
+"""Runners for per-node Proxmox settings: the shared base and the VLAN interfaces (#2186).
+
+``ProxmoxNodeRunnerBase`` is shared with the node address runner (#2188): a subclass names
+its resource type and the provider hooks behind it.
 
 ``ProxmoxNodeNetworkRunner`` acts only for ``provider.name == "proxmox"`` and only when there
 is a ``node_vlan`` resource or a managed ``node_vlan`` row. It works through the Proxmox API,
 one reload per node, before the corosync and storage runners and Terraform: they need the node
-addresses. Core never imports the provider package: the runner talks to it through the
-structural ``_NodeNetworkProvider`` protocol.
+addresses. Core never imports the provider package: the runner calls the provider's
+``<hook>_plan``, ``<hook>_apply`` and ``<hook>_destroy`` methods.
 """
 
 from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol, cast, override
 
@@ -79,49 +82,18 @@ class _Outcome(Protocol):
         ...
 
 
-class _NodeNetworkProvider(Protocol):
-    """What the runner needs from the Proxmox provider."""
+class ProxmoxNodeRunnerBase(BaseRunner):
+    """Plans and applies one resource type of Proxmox nodes through the provider's hooks."""
 
-    def node_network_plan(
-        self,
-        env_name: str,
-        resources: list[ResourceConfig],
-        *,
-        target_resources: list[str] | None = None,
-        managed_resources: Mapping[str, list[ResourceConfig]] | None = None,
-        add_only: bool = False,
-    ) -> _Plan:
-        """Plan the interface changes."""
-        ...
-
-    def node_network_apply(
-        self,
-        env_name: str,
-        resources: list[ResourceConfig],
-        *,
-        target_resources: list[str] | None = None,
-        managed_resources: Mapping[str, list[ResourceConfig]] | None = None,
-        add_only: bool = False,
-    ) -> _Outcome:
-        """Apply the interface changes."""
-        ...
-
-    def node_network_destroy(
-        self,
-        env_name: str,
-        resources: list[ResourceConfig],
-        *,
-        target_resources: list[str] | None = None,
-    ) -> _Outcome:
-        """Delete the declared interfaces."""
-        ...
-
-
-class ProxmoxNodeNetworkRunner(BaseRunner):
-    """Plans and applies the VLAN interfaces of Proxmox nodes."""
-
-    _tool_name = "proxmox_node_network"
-    """Registry key; ``generate_proxmox_node_network`` is the dispatch hook."""
+    _tool_name: str
+    """Registry key; ``generate_<tool name>`` is the dispatch hook."""
+    _type_name: str
+    """The resource type; core must not import the provider package."""
+    _hook: str
+    """Prefix of the provider's ``_plan``, ``_apply`` and ``_destroy`` methods."""
+    _label: str
+    """What messages call the resources."""
+    _priority: int
 
     def __init__(self, console: Console | None = None) -> None:
         """Initialize the runner.
@@ -135,20 +107,19 @@ class ProxmoxNodeNetworkRunner(BaseRunner):
     @override
     def tool_name(self) -> str:
         """Return the registry key."""
-        return "proxmox_node_network"
+        return self._tool_name
 
     @property
     @override
     def is_iac_runner(self) -> bool:
-        """The runner provisions node interfaces, so it auto-runs on plan/apply."""
+        """The runner provisions nodes, so it auto-runs on plan/apply."""
         return True
 
     @property
     @override
     def priority(self) -> int:
-        """Run first of the Proxmox runners: corosync, storages and guests use these
-        addresses."""
-        return -20
+        """Return the place among the runners; lower runs first."""
+        return self._priority
 
     @override
     def is_available(self) -> bool:
@@ -160,15 +131,14 @@ class ProxmoxNodeNetworkRunner(BaseRunner):
         """No-op initialization."""
         return {"success": True, "output": "no init required"}
 
-    @staticmethod
-    def _supports(provider: ProviderBase) -> bool:
+    def _supports(self, provider: ProviderBase) -> bool:
         """Return True for the proxmox provider only (every IaC runner sees every provider)."""
         return getattr(provider, "name", None) == "proxmox" and callable(
-            getattr(provider, "generate_proxmox_node_network", None)
+            getattr(provider, f"generate_{self._tool_name}", None)
         )
 
-    @staticmethod
-    def _env_name(provider: ProviderBase, kwargs: dict[str, Any]) -> str:
+    @classmethod
+    def _env_name(cls, provider: ProviderBase, kwargs: dict[str, Any]) -> str:
         """Return the active environment name.
 
         Raises:
@@ -177,7 +147,7 @@ class ProxmoxNodeNetworkRunner(BaseRunner):
         env_name = kwargs.get("env_name") or getattr(provider, "_current_environment", None)
         if not env_name:
             raise RuntimeError(
-                "ProxmoxNodeNetworkRunner requires provider.set_environment(env_name) "
+                f"{cls.__name__} requires provider.set_environment(env_name) "
                 "to be called before plan."
             )
         return str(env_name)
@@ -188,7 +158,7 @@ class ProxmoxNodeNetworkRunner(BaseRunner):
 
         Raises:
             RuntimeError: If the environment cannot be loaded: reading it as empty would
-                delete every managed interface.
+                release or delete every managed resource.
         """
         from infrafoundry.core.config import ConfigManager
 
@@ -204,24 +174,29 @@ class ProxmoxNodeNetworkRunner(BaseRunner):
     def _scope(
         self, provider: ProviderBase, kwargs: dict[str, Any]
     ) -> tuple[str, list[ResourceConfig]]:
-        """Return the environment name and every declared ``node_vlan``.
+        """Return the environment name and every declared resource of the type.
 
         Targets are the provider's to apply: a targeted run still compares against all of them.
         """
         if not isinstance(getattr(provider, "config_dir", None), Path):
             return "", []
         env_name = self._env_name(provider, kwargs)
-        resources = [r for r in self._load_resources(provider, env_name) if r.type == TYPE_NAME]
+        resources = [
+            r for r in self._load_resources(provider, env_name) if r.type == self._type_name
+        ]
         return env_name, resources
 
-    @staticmethod
-    def _nothing_to_do(resources: list[ResourceConfig], kwargs: dict[str, Any]) -> bool:
-        """True without a declared or managed ``node_vlan``."""
+    def _nothing_to_do(self, resources: list[ResourceConfig], kwargs: dict[str, Any]) -> bool:
+        """True without a declared or managed resource of the type."""
         managed = kwargs.get("managed_resources") or {}
-        return not resources and not managed.get(TYPE_NAME)
+        return not resources and not managed.get(self._type_name)
+
+    def _call(self, provider: ProviderBase, action: str) -> Callable[..., Any]:
+        """Return the provider's ``<hook>_<action>`` method."""
+        return cast(Callable[..., Any], getattr(provider, f"{self._hook}_{action}"))
 
     def plan(self, provider: ProviderBase, **kwargs: Any) -> PlanResult:
-        """Report the interface changes; writes nothing.
+        """Report the changes; writes nothing.
 
         A refused change fails the plan, so it never reaches approval.
 
@@ -238,27 +213,30 @@ class ProxmoxNodeNetworkRunner(BaseRunner):
             env_name, resources = self._scope(provider, kwargs)
             if self._nothing_to_do(resources, kwargs):
                 return no_change
-            plan = cast(_NodeNetworkProvider, provider).node_network_plan(
-                env_name,
-                resources,
-                target_resources=kwargs.get("target_resources"),
-                managed_resources=kwargs.get("managed_resources"),
-                add_only=bool(kwargs.get("add_only", False)),
+            plan = cast(
+                _Plan,
+                self._call(provider, "plan")(
+                    env_name,
+                    resources,
+                    target_resources=kwargs.get("target_resources"),
+                    managed_resources=kwargs.get("managed_resources"),
+                    add_only=bool(kwargs.get("add_only", False)),
+                ),
             )
         except Exception as exc:
-            logger.exception("proxmox_node_network plan failed")
+            logger.exception("%s plan failed", self._tool_name)
             return PlanResult(success=False, error=str(exc))
 
         for warning in plan.warnings:
-            self.console.print(f"  [yellow]proxmox_node_network: {escape(warning)}[/yellow]")
+            self.console.print(f"  [yellow]{self._tool_name}: {escape(warning)}[/yellow]")
         if plan.refusals:
             return PlanResult(
                 success=False,
-                error="node network plan refused:\n" + "\n".join(f"- {r}" for r in plan.refusals),
+                error=f"{self._label} plan refused:\n" + "\n".join(f"- {r}" for r in plan.refusals),
             )
         lines = plan.summary_lines()
         for line in lines:
-            self.console.print(f"  [dim]proxmox_node_network: {escape(line)}[/dim]")
+            self.console.print(f"  [dim]{self._tool_name}: {escape(line)}[/dim]")
         return with_fingerprint(
             PlanResult(
                 success=True,
@@ -281,7 +259,7 @@ class ProxmoxNodeNetworkRunner(BaseRunner):
     def apply(
         self, provider: ProviderBase, auto_approve: bool = True, **kwargs: Any
     ) -> ApplyResult:
-        """Change the interfaces node by node, computed from the live nodes.
+        """Change the nodes one by one, computed from their live state.
 
         Args:
             provider: The Proxmox provider.
@@ -294,23 +272,26 @@ class ProxmoxNodeNetworkRunner(BaseRunner):
             env_name, resources = self._scope(provider, kwargs)
             if self._nothing_to_do(resources, kwargs):
                 return ApplyResult(success=True, resources_created=0, resources_updated=0)
-            outcome = cast(_NodeNetworkProvider, provider).node_network_apply(
-                env_name,
-                resources,
-                target_resources=kwargs.get("target_resources"),
-                managed_resources=kwargs.get("managed_resources"),
-                add_only=bool(kwargs.get("add_only", False)),
+            outcome = cast(
+                _Outcome,
+                self._call(provider, "apply")(
+                    env_name,
+                    resources,
+                    target_resources=kwargs.get("target_resources"),
+                    managed_resources=kwargs.get("managed_resources"),
+                    add_only=bool(kwargs.get("add_only", False)),
+                ),
             )
         except Exception as exc:
-            logger.exception("proxmox_node_network apply failed")
+            logger.exception("%s apply failed", self._tool_name)
             return ApplyResult(success=False, error=str(exc))
 
         for warning in outcome.warnings:
-            self.console.print(f"  [yellow]proxmox_node_network: {escape(warning)}[/yellow]")
+            self.console.print(f"  [yellow]{self._tool_name}: {escape(warning)}[/yellow]")
         if outcome.refusals:
             return ApplyResult(
                 success=False,
-                error="node network apply refused:\n"
+                error=f"{self._label} apply refused:\n"
                 + "\n".join(f"- {r}" for r in outcome.refusals),
             )
         result = ApplyResult(
@@ -322,11 +303,11 @@ class ProxmoxNodeNetworkRunner(BaseRunner):
         result["resource_outcomes"] = outcome.outcomes
         result["resource_outcomes_summary"] = [o.to_dict() for o in outcome.outcomes]
         if not outcome.success:
-            result["error"] = outcome.error or "node network apply failed"
+            result["error"] = outcome.error or f"{self._label} apply failed"
             return result
         if outcome.completed:
             self.console.print(
-                f"  [dim]proxmox_node_network: changed {len(outcome.completed)} node(s)[/dim]"
+                f"  [dim]{self._tool_name}: changed {len(outcome.completed)} node(s)[/dim]"
             )
         if outcome.released:
             result["released_resources"] = outcome.released
@@ -335,7 +316,7 @@ class ProxmoxNodeNetworkRunner(BaseRunner):
     def destroy(
         self, provider: ProviderBase, auto_approve: bool = True, **kwargs: Any
     ) -> DestroyResult:
-        """Delete the declared interfaces that exist, with the same refusals as apply.
+        """Destroy the declared resources, as the provider defines it.
 
         Args:
             provider: The Proxmox provider.
@@ -349,24 +330,39 @@ class ProxmoxNodeNetworkRunner(BaseRunner):
             env_name, resources = self._scope(provider, kwargs)
             if not resources:
                 return DestroyResult(success=True, resources_destroyed=0)
-            outcome = cast(_NodeNetworkProvider, provider).node_network_destroy(
-                env_name, resources, target_resources=kwargs.get("target_resources")
+            outcome = cast(
+                _Outcome,
+                self._call(provider, "destroy")(
+                    env_name, resources, target_resources=kwargs.get("target_resources")
+                ),
             )
         except Exception as exc:
-            logger.exception("proxmox_node_network destroy failed")
+            logger.exception("%s destroy failed", self._tool_name)
             return DestroyResult(success=False, error=str(exc))
 
         for warning in outcome.warnings:
-            self.console.print(f"  [yellow]proxmox_node_network: {escape(warning)}[/yellow]")
+            self.console.print(f"  [yellow]{self._tool_name}: {escape(warning)}[/yellow]")
         result = DestroyResult(
             success=outcome.success, resources_destroyed=outcome.counts.get("delete", 0)
         )
         result["resource_outcomes"] = outcome.outcomes
         result["resource_outcomes_summary"] = [o.to_dict() for o in outcome.outcomes]
         if outcome.refusals:
-            result["error"] = "node network destroy refused:\n" + "\n".join(
+            result["error"] = f"{self._label} destroy refused:\n" + "\n".join(
                 f"- {r}" for r in outcome.refusals
             )
         elif not outcome.success:
-            result["error"] = outcome.error or "node network destroy failed"
+            result["error"] = outcome.error or f"{self._label} destroy failed"
         return result
+
+
+# BaseRunner is named again so that the API check still sees it as a direct base.
+class ProxmoxNodeNetworkRunner(ProxmoxNodeRunnerBase, BaseRunner):
+    """Plans and applies the VLAN interfaces of Proxmox nodes."""
+
+    _tool_name = "proxmox_node_network"
+    _type_name = TYPE_NAME
+    _hook = "node_network"
+    _label = "node network"
+    # First of the Proxmox runners: corosync, storages and guests use these addresses.
+    _priority = -20

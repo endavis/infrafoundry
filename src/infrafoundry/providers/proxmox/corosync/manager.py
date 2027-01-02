@@ -25,6 +25,7 @@ from infrafoundry.core.types import ResourceOutcome
 from infrafoundry.providers.proxmox.api_client import ProxmoxClient
 from infrafoundry.providers.proxmox.corosync import conf
 from infrafoundry.providers.proxmox.corosync.live import (
+    ha_warnings,
     parse_cfgtool_addresses,
     parse_cfgtool_status,
     parse_running_version,
@@ -43,7 +44,6 @@ TRUNCATED_EXIT = 14
 _UP = {"connected", "localhost"}
 _STATUS = "corosync-cfgtool -s"
 _PROBE = f"corosync-cmapctl -g totem.config_version && {_STATUS}"
-_HA_IDLE = {"disabled", "ignored"}
 
 
 @dataclass
@@ -126,26 +126,8 @@ class CorosyncManager:
         """Diff *spec* against the live cluster; writes nothing."""
         plan = diff(spec, read_live(self._client, spec.nodes))
         if plan.guarded:
-            plan.warnings.extend(self._ha_warnings())
+            plan.warnings.extend(ha_warnings(self._client))
         return plan
-
-    def _ha_warnings(self) -> list[str]:
-        fence = "a node that loses quorum fences itself"
-        try:
-            data = self._client.get_json("cluster/ha/resources").get("data")
-        except APIError as exc:
-            logger.debug("reading HA resources failed: %s", type(exc).__name__)
-            data = None
-        if not isinstance(data, list):
-            return [f"the HA resources could not be read; if any are active, {fence}"]
-        active = [
-            str(r.get("sid"))
-            for r in data
-            if isinstance(r, dict) and str(r.get("state")) not in _HA_IDLE
-        ]
-        if not active:
-            return []
-        return [f"HA resources are active ({', '.join(active)}): {fence}"]
 
     def apply(self, spec: CorosyncSpec) -> CorosyncApplyResult:
         """Make the planned changes; see the module docstring."""

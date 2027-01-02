@@ -42,7 +42,7 @@ from .spec import TYPE_NAME, NodeVlan, managed_keys, vlans_from_resources
 logger = logging.getLogger(__name__)
 
 # A read that cannot be parsed counts like one that failed.
-_READ_ERRORS = (InfraFoundryError, KeyError, TypeError, ValueError, AttributeError)
+READ_ERRORS = (InfraFoundryError, KeyError, TypeError, ValueError, AttributeError)
 
 _CONSOLE = (
     "On the console of {node}, check /etc/network/interfaces, correct it and run 'ifreload -a'. "
@@ -283,7 +283,7 @@ class NodeNetworkManager:
             if str(entries.get(node, {}).get("online")) != "1" or not quorate:
                 return "the node is offline or the cluster is not quorate; nothing was written."
             interfaces, pending = self._node_network(node)
-        except _READ_ERRORS as exc:
+        except READ_ERRORS as exc:
             return f"it could not be read again ({exc}); nothing was written."
         if pending:
             return "someone staged network changes since the plan; nothing was written."
@@ -351,7 +351,7 @@ class NodeNetworkManager:
                     if task_done
                     else "the reload task has not finished"
                 )
-            except _READ_ERRORS as exc:
+            except READ_ERRORS as exc:
                 detail = str(exc)
             if detail is None:
                 return None

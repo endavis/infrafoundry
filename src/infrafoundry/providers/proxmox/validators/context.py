@@ -34,6 +34,7 @@ class ProxmoxConfigContext(ValidationContext):
         sdn_vnets: ``sdn_vnet`` resources.
         corosync: ``corosync`` resources.
         node_vlans: ``node_vlan`` resources.
+        node_addresses: ``node_address`` resources.
     """
 
     storage: list[ResourceConfig] = field(default_factory=list)
@@ -44,6 +45,7 @@ class ProxmoxConfigContext(ValidationContext):
     sdn_vnets: list[ResourceConfig] = field(default_factory=list)
     corosync: list[ResourceConfig] = field(default_factory=list)
     node_vlans: list[ResourceConfig] = field(default_factory=list)
+    node_addresses: list[ResourceConfig] = field(default_factory=list)
 
 
 @dataclass(frozen=True, kw_only=True)

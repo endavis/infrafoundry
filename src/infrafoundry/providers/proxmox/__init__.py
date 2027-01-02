@@ -37,6 +37,7 @@ from .validators import (
     BackupConfigValidator,
     ContainerConfigValidator,
     CorosyncConfigValidator,
+    NodeAddressConfigValidator,
     NodeVlanConfigValidator,
     SDNConfigValidator,
     StorageConfigValidator,
@@ -58,6 +59,8 @@ if TYPE_CHECKING:
     from .corosync.plan import CorosyncPlan
     from .corosync.spec import CorosyncSpec
     from .corosync.ssh import NodeSsh
+    from .node_address.manager import NodeAddressManager
+    from .node_address.plan import NodeAddressPlan
     from .node_network.manager import NodeNetworkManager, NodeNetworkResult
     from .node_network.plan import NodeNetworkPlan
     from .ova_power import OvaPowerApplyResult, OvaPowerPlan
@@ -407,6 +410,7 @@ class ProxmoxProvider(
             sdn_vnets=resources_by_type.get("sdn_vnet", []),
             corosync=resources_by_type.get("corosync", []),
             node_vlans=resources_by_type.get("node_vlan", []),
+            node_addresses=resources_by_type.get("node_address", []),
         )
         run_validators(
             (
@@ -418,6 +422,7 @@ class ProxmoxProvider(
                 CorosyncConfigValidator(report),
                 BackupConfigValidator(report),
                 NodeVlanConfigValidator(report),
+                NodeAddressConfigValidator(report),
             ),
             context,
         )
@@ -897,6 +902,7 @@ class ProxmoxProvider(
             "sdn_vnet",
             "corosync",
             "node_vlan",
+            "node_address",
         ]
 
     @override
@@ -1005,6 +1011,9 @@ class ProxmoxProvider(
 
     def generate_proxmox_node_network(self, resources: list[ResourceConfig]) -> None:
         """Dispatch hook for ``ProxmoxNodeNetworkRunner``; the runner works from the API."""
+
+    def generate_proxmox_node_address(self, resources: list[ResourceConfig]) -> None:
+        """Dispatch hook for ``ProxmoxNodeAddressRunner``; the runner works from the API and SSH."""
 
     def generate_proxmox_ova_power(self, resources: list[ResourceConfig]) -> None:
         """Dispatch hook for ``ProxmoxOvaPowerRunner``; the runner works from the API (#1946)."""
@@ -1337,6 +1346,109 @@ class ProxmoxProvider(
         logger.debug("node network destroy in %s", env_name)
         return self._node_network_manager().destroy(resources, target_resources=target_resources)
 
+    def _node_address_manager(self) -> NodeAddressManager:
+        """Build the node address manager from the environment's API and SSH settings.
+
+        Raises:
+            ConfigurationError: Without API credentials.
+        """
+        from .node_address.manager import NodeAddressManager
+
+        env_config = self._load_environment_config()
+        client = self._api_client()
+        if env_config is None or client is None:
+            raise ConfigurationError(
+                "no Proxmox API credentials in the environment config; cannot manage node addresses"
+            )
+        return NodeAddressManager(client, self._node_ssh(env_config))
+
+    @staticmethod
+    def _has_node_address_work(
+        resources: list[ResourceConfig],
+        managed_resources: Mapping[str, list[ResourceConfig]] | None = None,
+    ) -> bool:
+        """True with a declared or managed ``node_address``; else no client is needed."""
+        return any(r.type == "node_address" for r in resources) or bool(
+            (managed_resources or {}).get("node_address")
+        )
+
+    def node_address_plan(
+        self,
+        env_name: str,
+        resources: list[ResourceConfig],
+        *,
+        target_resources: list[str] | None = None,
+        managed_resources: Mapping[str, list[ResourceConfig]] | None = None,
+        add_only: bool = False,
+    ) -> NodeAddressPlan:
+        """Plan the node address changes; called by ``ProxmoxNodeAddressRunner``.
+
+        Args:
+            env_name: Environment name.
+            resources: This provider's resources.
+            target_resources: Restrict to these resource names.
+            managed_resources: The resources of the last apply, by type.
+            add_only: The run releases no row.
+        """
+        from .node_address.plan import NodeAddressPlan
+
+        if not self._has_node_address_work(resources, managed_resources):
+            return NodeAddressPlan()
+        logger.debug("node address plan in %s", env_name)
+        return self._node_address_manager().plan(
+            resources,
+            target_resources=target_resources,
+            managed_resources=managed_resources,
+            add_only=add_only,
+        )
+
+    def node_address_apply(
+        self,
+        env_name: str,
+        resources: list[ResourceConfig],
+        *,
+        target_resources: list[str] | None = None,
+        managed_resources: Mapping[str, list[ResourceConfig]] | None = None,
+        add_only: bool = False,
+    ) -> NodeNetworkResult:
+        """Change the node addresses; called by ``ProxmoxNodeAddressRunner``.
+
+        Args:
+            env_name: Environment name.
+            resources: This provider's resources.
+            target_resources: Restrict to these resource names.
+            managed_resources: The resources of the last apply, by type.
+            add_only: The run releases no row.
+        """
+        from .node_network.manager import NodeNetworkResult
+
+        if not self._has_node_address_work(resources, managed_resources):
+            return NodeNetworkResult()
+        logger.debug("node address apply in %s", env_name)
+        return self._node_address_manager().apply(
+            resources,
+            target_resources=target_resources,
+            managed_resources=managed_resources,
+            add_only=add_only,
+        )
+
+    def node_address_destroy(
+        self,
+        env_name: str,
+        resources: list[ResourceConfig],
+        *,
+        target_resources: list[str] | None = None,
+    ) -> NodeNetworkResult:
+        """Do nothing: a node's address is never changed by destroy."""
+        from .node_network.manager import NodeNetworkResult
+
+        result = NodeNetworkResult()
+        if self._has_node_address_work(resources):
+            message = "a node's address is never changed by destroy"
+            logger.info("%s (%s)", message, env_name)
+            result.warnings.append(message)
+        return result
+
     @staticmethod
     def _corosync_spec(
         resources: list[ResourceConfig], target_resources: list[str] | None
@@ -1608,6 +1720,7 @@ class ProxmoxProvider(
             "sdn_vnet": ["sdn_zone"],
             "corosync": [],
             "node_vlan": [],
+            "node_address": [],
         }
 
 
@@ -1658,6 +1771,7 @@ def register() -> ProviderMetadata:
             "trigger",
             "corosync",
             "node_vlan",
+            "node_address",
         ],
         cli_registration=register_cli,
     )

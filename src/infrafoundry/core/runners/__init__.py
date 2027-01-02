@@ -12,6 +12,7 @@ from infrafoundry.core.runners.openwrt_ansible_runner import OpenWrtAnsibleRunne
 from infrafoundry.core.runners.opnsense_direct_runner import OPNsenseDirectRunner
 from infrafoundry.core.runners.proxmox_backup_runner import ProxmoxBackupRunner
 from infrafoundry.core.runners.proxmox_corosync_runner import ProxmoxCorosyncRunner
+from infrafoundry.core.runners.proxmox_node_address_runner import ProxmoxNodeAddressRunner
 from infrafoundry.core.runners.proxmox_node_network_runner import ProxmoxNodeNetworkRunner
 from infrafoundry.core.runners.proxmox_ova_power_runner import ProxmoxOvaPowerRunner
 from infrafoundry.core.runners.proxmox_storage_runner import (
@@ -43,6 +44,7 @@ __all__ = [
     "OpenWrtAnsibleRunner",
     "ProxmoxBackupRunner",
     "ProxmoxCorosyncRunner",
+    "ProxmoxNodeAddressRunner",
     "ProxmoxNodeNetworkRunner",
     "ProxmoxOvaPowerRunner",
     "ProxmoxStorageRunner",
