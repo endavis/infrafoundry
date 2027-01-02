@@ -11,7 +11,7 @@ tags:
 
 For which secrets belong in the vault and which in SOPS files, see [Where secrets live](where-secrets-live.md). This page is the vault reference.
 
-The `bitwarden` backend resolves `secret://bitwarden/<item>/<field>` from a Bitwarden or Vaultwarden vault, read-only. It works wherever `secret://sops/...` works: provider settings, OPNsense component configs, collector devices, the `env:` block of script handlers and whole-value package variables (both resolved when the handler runs, see [below](#package-variables)), the Terraform and Ansible secret bridges, and whole-value URIs in a Proxmox VM's `cloud_init_extra` (see [below](#using-vault-values-in-terraform_secrets-and-host-tailscale-auth)). The design is recorded in [ADR-0034](../decisions/0034-a-bitwarden-secret-backend-resolves-through-the-bw-cli-with-private-per-run-cli-state.md).
+The `bitwarden` backend resolves `secret://bitwarden/<item>/<field>` from a Bitwarden or Vaultwarden vault. That resolution is read-only; writing is a separate path ([setting one field](#setting-one-field-from-the-cli) and the generated-secret store). It works wherever `secret://sops/...` works: provider settings, OPNsense component configs, collector devices, the `env:` block of script handlers and whole-value package variables (both resolved when the handler runs, see [below](#package-variables)), the Terraform and Ansible secret bridges, and whole-value URIs in a Proxmox VM's `cloud_init_extra` (see [below](#using-vault-values-in-terraform_secrets-and-host-tailscale-auth)). The design is recorded in [ADR-0034](../decisions/0034-a-bitwarden-secret-backend-resolves-through-the-bw-cli-with-private-per-run-cli-state.md).
 
 ## Prerequisites
 
@@ -90,7 +90,7 @@ The three SSH key names read the item's `sshKey`. On an SSH Key item a custom fi
 
 ## Setting one field from the CLI
 
-`foundry secrets set --env <env> secret://bitwarden/<item>/<field>` writes one field of an existing item. The value comes from a hidden prompt or stdin, never an argument. The item must exist: nothing is created. `secret://` resolution itself stays read-only.
+`foundry secrets set --env <env> secret://bitwarden/<item>/<field>` writes one field of an item. The value comes from a hidden prompt or stdin, never an argument. Without `--create` the item must exist, so a mistyped name creates nothing. `secret://` resolution itself stays read-only.
 
 - `username`, `password` and `uri` need a login on the item. `uri` replaces the first login URI and keeps its match setting, or adds one when the item has none; its other URIs are left alone.
 - `notes` sets the item notes.
@@ -98,6 +98,25 @@ The three SSH key names read the item's `sshKey`. On an SSH Key item a custom fi
 - `totp` and the SSH key fields (`private_key`, `public_key`, `fingerprint`) are refused.
 
 The item is read back and compared after the write. Nothing is committed; use `--dry-run` to see whether the item and field exist.
+
+### Creating a missing item
+
+```bash
+printf '%s' "$VALUE" | foundry secrets set --env prod secret://bitwarden/app/secret_key --create
+```
+
+With `--create`, a missing item is created as a Login holding the one field, so `username`, `password`, `uri`, `notes` and custom fields can all be set on it afterwards, in any order. On an existing item `--create` changes nothing: only the named field is written. `--dry-run --create` reports that the item would be created and writes nothing. If the read-back fails after a create, the error says the item was created; nothing is deleted, and a rerun edits that item.
+
+Where the item is created depends on the configured scope:
+
+| `organization` | `collection` | Result |
+| :--- | :--- | :--- |
+| set | set | Created there. |
+| set | not set | Refused: a collection is required. |
+| not set | set | Refused: a collection belongs to an organization, and the item would not be found in scope afterwards. |
+| not set | not set | Created in the automation account's own vault. |
+
+Nothing is created for an ambiguous name, a refused field, an item named by UUID (a UUID is read as an item ID, so such an item could never be read back), or a name under the generated-secret store's prefix. That prefix applies when [`secret_store.backend`](where-secrets-live.md) is `bitwarden`: it is `item_prefix` when that ends in `/`, otherwise `<item_prefix><env>/`. Existing items under it can still be edited.
 
 ## How the session works
 
@@ -188,7 +207,7 @@ For each entry the order is: write the vault item, read it back and compare it, 
 - The master password is needed to decrypt the vault. Keep it in a masked CI variable or in SOPS, never in `settings.yaml` (see [the bootstrap chain](where-secrets-live.md#the-bootstrap-chain)).
 - Exceptions and logs carry at most the `bw` subcommand, the item or field reference and a reason. `bw` stderr is discarded, because a failed request makes it print a stack trace.
 - Resolved values reach providers in memory. For Terraform they travel as `TF_VAR_*` and are never written to generated `.tf` files; a value still lands in the Terraform state, as with any secret.
-- `secret://bitwarden/...` resolution is read-only. The only writes are the generated-secret store below, which creates and edits items under its own prefix and nowhere else.
+- `secret://bitwarden/...` resolution is read-only. There are two writers. The generated-secret store creates and edits items under its own prefix and nowhere else. `foundry secrets set` edits one field of an item, and creates an item only with `--create`, outside the store's prefix.
 
 ## Migrating from `VaultwardenProvider`
 

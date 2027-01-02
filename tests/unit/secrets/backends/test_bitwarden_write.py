@@ -340,3 +340,120 @@ def test_describe_field_refuses_what_update_field_refuses(stub: StubBw) -> None:
     assert "edit" not in stub.subcommands()
     assert "edit" not in stub.subcommands()
     assert not any(c["argv"][:2] == ["get", "totp"] for c in stub.calls())
+
+
+# -- update_field(create=True) (secrets set --create) --------------------------------------
+
+
+def _items_named(stub: StubBw, name: str) -> int:
+    items = json.loads(stub.fixture.read_text(encoding="utf-8"))["items"]
+    return sum(1 for i in items if i["name"] == name)
+
+
+@pytest.mark.parametrize("field", ["username", "password", "uri", "notes", "secret_key"])
+def test_update_field_creates_a_missing_item_as_a_scoped_login(stub: StubBw, field: str) -> None:
+    backend = make()
+    assert backend.update_field(f"app/{field}", SENTINEL, create=True) is True
+    item = stored(stub, "app")
+    assert item["type"] == 1
+    assert item["organizationId"] == ORG_ID
+    assert item["collectionIds"] == [COL_ID]
+    assert "secureNote" not in item
+    expected = [{"name": field, "value": SENTINEL, "type": 1}] if field == "secret_key" else []
+    assert item["fields"] == expected
+    assert backend.get_secret(f"app/{field}") == SENTINEL
+
+
+def test_login_fields_can_be_set_after_creating_with_a_custom_field(stub: StubBw) -> None:
+    backend = make()
+    assert backend.update_field("app/secret_key", SENTINEL, create=True) is True
+    for field in ("username", "password", "uri"):
+        assert backend.update_field(f"app/{field}", f"v-{field}", create=True) is False
+        assert backend.get_secret(f"app/{field}") == f"v-{field}"
+    assert backend.get_secret("app/secret_key") == SENTINEL
+    assert _items_named(stub, "app") == 1
+
+
+def test_create_on_an_existing_item_only_edits_the_named_field(stub: StubBw) -> None:
+    before = stored(stub, "Router Admin")
+    assert make().update_field("Router Admin/password", SENTINEL, create=True) is False
+    after = stored(stub, "Router Admin")
+    assert after == {**before, "login": {**before["login"], "password": SENTINEL}}
+    assert "create" not in stub.subcommands()
+
+
+@pytest.mark.parametrize(
+    ("key", "match"),
+    [
+        ("app/totp", "cannot be set"),
+        ("app/private_key", "cannot be set"),
+        ("app/public_key", "cannot be set"),
+        ("app/fingerprint", "cannot be set"),
+        ("Twin/password", "ambiguous"),
+        ("12345678-1234-4234-8234-123456789012/password", "named by UUID"),
+    ],
+)
+def test_create_creates_nothing_for_a_refused_key(stub: StubBw, key: str, match: str) -> None:
+    with pytest.raises(SecretBackendError, match=match):
+        make().update_field(key, SENTINEL, create=True)
+    assert "create" not in stub.subcommands()
+    assert "edit" not in stub.subcommands()
+
+
+def test_a_failing_lookup_creates_nothing(stub: StubBw, monkeypatch: pytest.MonkeyPatch) -> None:
+    backend = make()
+    backend.describe_field("Router Admin/password")  # establish the session first
+    monkeypatch.setenv("STUB_BW_FAIL", "list")
+    with pytest.raises(SecretBackendError):
+        backend.update_field("app/password", SENTINEL, create=True)
+    assert "create" not in stub.subcommands()
+
+
+@pytest.mark.parametrize(
+    ("overrides", "match"),
+    [
+        ({"collection": None}, "a 'collection' is required"),
+        ({"organization": None}, "'organization' is required"),
+    ],
+)
+def test_create_needs_a_complete_scope(stub: StubBw, overrides: dict[str, Any], match: str) -> None:
+    backend = make(**overrides)
+    with pytest.raises(SecretBackendError, match=match):
+        backend.update_field("app/password", SENTINEL, create=True)
+    with pytest.raises(SecretBackendError, match=match):
+        backend.describe_field("app/password", create=True)
+    assert "create" not in stub.subcommands()
+    assert backend.update_field("Router Admin/password", SENTINEL, create=True) is False
+
+
+def test_create_without_any_scope_uses_the_own_vault(stub: StubBw) -> None:
+    backend = make(organization=None, collection=None)
+    assert backend.update_field("app/password", SENTINEL, create=True) is True
+    item = stored(stub, "app")
+    assert item["organizationId"] is None
+    assert item["collectionIds"] is None
+
+
+def test_create_never_leaks_the_value(
+    stub: StubBw, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    backend = make()
+    backend.update_field("app/password", SENTINEL, create=True)
+    calls = stub.calls()
+    assert SENTINEL not in json.dumps(calls)
+    assert all(c["stdin_len"] > 0 for c in calls if c["argv"][0] in ("encode", "create"))
+    monkeypatch.setenv("STUB_BW_FAIL", "create")
+    with pytest.raises(SecretBackendError) as exc:
+        backend.update_field("other/password", SENTINEL, create=True)
+    assert str(exc.value) == "bw create failed (exit 1)"
+    assert SENTINEL not in caplog.text
+
+
+def test_describe_field_with_create_writes_nothing(stub: StubBw) -> None:
+    backend = make()
+    assert tuple(backend.describe_field("app/password", create=True)) == (False, False)
+    with pytest.raises(SecretBackendError, match="named by UUID"):
+        backend.describe_field("12345678-1234-4234-8234-123456789012/password", create=True)
+    assert "create" not in stub.subcommands()
+    assert "edit" not in stub.subcommands()

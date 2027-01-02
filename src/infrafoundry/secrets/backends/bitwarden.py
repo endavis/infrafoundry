@@ -539,7 +539,7 @@ class BitwardenSecretBackend:
     ``secret://`` resolution stays read-only (``register()`` reports ``read_only``); the write
     methods (``write_item``, ``set_secret``) serve the generated-secret store (ADR-0051).
     ``update_field`` and ``describe_field`` are the second writer, for ``secrets set``: they
-    change one field of an existing item and never create one.
+    change one field of an item, and create a missing item (a login) only when asked to.
 
     Args:
         config: Keys ``server`` (https URL), optional ``organization`` and ``collection``
@@ -553,6 +553,7 @@ class BitwardenSecretBackend:
     """
 
     supports_write: ClassVar[bool] = True
+    supports_create: ClassVar[bool] = True
 
     def __init__(self, config: dict[str, Any]) -> None:
         """Validate the config and resolve the bootstrap credentials (no ``bw`` call)."""
@@ -904,8 +905,8 @@ class BitwardenSecretBackend:
         }
         self.write_item(name, merged, hidden=tuple(sorted(hidden | {field})))
 
-    def update_field(self, key: str, value: str) -> None:
-        """Set one field of an existing item, ``<item>/<field>``; never create an item.
+    def update_field(self, key: str, value: str, *, create: bool = False) -> bool:
+        """Set one field of an item, ``<item>/<field>``; create the item only when ``create``.
 
         ``username`` and ``password`` need a login; ``notes`` is the item notes; any other name is
         a custom field (kept as text or hidden if it exists, added hidden otherwise). ``uri``
@@ -913,10 +914,16 @@ class BitwardenSecretBackend:
         when there is none. ``totp`` and the SSH-key fields are refused. The value travels only
         on stdin.
 
+        With ``create``, a missing item is created as a login holding just this field, in the
+        configured organization and collection. An existing item is edited as without it.
+
+        Returns:
+            ``True`` when the item was created.
+
         Raises:
-            SecretNotFoundError: The item does not exist.
-            SecretBackendError: A bad key, a refused field, an ambiguous item or field, or ``bw``
-                failed.
+            SecretNotFoundError: The item does not exist and ``create`` is not set.
+            SecretBackendError: A bad key, a refused field, an ambiguous item or field, an item
+                that cannot be created, or ``bw`` failed.
         """
         name, field = _split_key(key)
         _refuse_unsettable(name, field)
@@ -924,7 +931,20 @@ class BitwardenSecretBackend:
         with session.lock:
             session.item_cache.clear()
             try:
-                found = self._fetch_item(session, name)
+                try:
+                    found: dict[str, Any] | None = self._fetch_item(session, name)
+                except SecretNotFoundError:
+                    if not create:
+                        raise
+                    found = None
+                if found is None:
+                    self._refuse_uncreatable(name)
+                    org_id, col_id = session.scope_ids()
+                    payload = self._new_login(name, org_id, col_id)
+                    self._apply_field(payload, name, field, value)
+                    encoded = session.run(["encode"], stdin=json.dumps(payload)).strip()
+                    session.run(["create", "item"], stdin=encoded)
+                    return True
                 item_id = str(found.get("id"))
                 current = session.run_json(["get", "item", item_id])
                 if not isinstance(current, dict):
@@ -932,10 +952,45 @@ class BitwardenSecretBackend:
                 self._apply_field(current, name, field, value)
                 encoded = session.run(["encode"], stdin=json.dumps(current)).strip()
                 session.run(["edit", "item", item_id], stdin=encoded)
+                return False
             except _BwError as exc:
                 raise SecretBackendError(f"bw {exc.subcommand} failed (exit {exc.code})") from None
             finally:
                 session.item_cache.clear()
+
+    def _refuse_uncreatable(self, name: str) -> None:
+        """Refuse a missing item that could not be read back after creating it."""
+        if _UUID_RE.match(name):
+            raise SecretBackendError(
+                f"Bitwarden item '{name}' does not exist and is named by UUID; "
+                "only an item named by its name can be created"
+            )
+        if self._organization and not self._collection:
+            raise SecretBackendError(
+                f"Bitwarden item '{name}' cannot be created: an 'organization' is configured, "
+                "so a 'collection' is required"
+            )
+        if self._collection and not self._organization:
+            raise SecretBackendError(
+                f"Bitwarden item '{name}' cannot be created: a 'collection' belongs to an "
+                "organization, so 'organization' is required"
+            )
+
+    @staticmethod
+    def _new_login(name: str, org_id: str | None, col_id: str | None) -> dict[str, Any]:
+        login: dict[str, Any] = dict.fromkeys(("username", "password", "totp"))
+        login["uris"] = []
+        return {
+            "organizationId": org_id,
+            "collectionIds": [col_id] if col_id else None,
+            "folderId": None,
+            "type": 1,
+            "name": name,
+            "notes": None,
+            "favorite": False,
+            "fields": [],
+            "login": login,
+        }
 
     @staticmethod
     def _apply_field(current: dict[str, Any], name: str, field: str, value: str) -> None:
@@ -977,14 +1032,16 @@ class BitwardenSecretBackend:
             return
         current["fields"] = [*rows, {"name": field, "value": value, "type": 1}]
 
-    def describe_field(self, key: str) -> FieldState:
+    def describe_field(self, key: str, *, create: bool = False) -> FieldState:
         """Report whether the item and the field exist, without reading any value.
 
         A missing item is reported, not raised. Any other case ``update_field`` would refuse (no
-        login, an ambiguous or non-text custom field) raises here too.
+        login, an ambiguous or non-text custom field, or with ``create`` an item that cannot be
+        created) raises here too.
 
         Raises:
-            SecretBackendError: A bad key, a refused field, an ambiguous item, or ``bw`` failed.
+            SecretBackendError: A bad key, a refused field, an ambiguous item, an item that cannot
+                be created, or ``bw`` failed.
         """
         name, field = _split_key(key)
         _refuse_unsettable(name, field)
@@ -994,6 +1051,8 @@ class BitwardenSecretBackend:
             try:
                 item = self._fetch_item(session, name)
             except SecretNotFoundError:
+                if create:
+                    self._refuse_uncreatable(name)
                 return FieldState(item_exists=False, field_exists=False)
             except _BwError as exc:
                 raise SecretBackendError(f"bw {exc.subcommand} failed (exit {exc.code})") from None

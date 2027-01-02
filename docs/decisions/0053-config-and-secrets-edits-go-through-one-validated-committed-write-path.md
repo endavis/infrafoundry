@@ -22,7 +22,7 @@ Issue #1880 adds `foundry config set` and `foundry secrets set`. A planned web s
 - **No new dependency:** a plain YAML edit replaces only the target value's characters (a span edit on PyYAML's composed nodes), so comments, key order and quoting stay. The result is parsed and compared with the expected document, and any difference refuses the edit. Encrypted files change through the shared one-key `sops set` writer in `core/sops_edit.py`, so plaintext never touches disk.
 - **Secrets:** the value is never an argument. It is read from a hidden prompt on a terminal or from stdin, stored as a string and never printed, logged or put in a commit message.
 - **Offline validation:** `Orchestrator.validate_offline_errors(env)` clears the config cache, loads the environment and returns the providers' offline errors; a load failure is one error.
-- **Backend references (#1882):** a `secret://` target is a second write target. It goes through `BackendSecretEditor` in `core/config_edit`, writes one field in the backend, reads it back and compares, makes no commit (the backend's item history is the record) and runs no offline validation, because the config is unchanged.
+- **Backend references (#1882):** a `secret://` target is a second write target. It goes through `BackendSecretEditor` in `core/config_edit`, writes one field in the backend, creating a missing item only with `--create` (#2201), reads it back and compares, makes no commit (the backend's item history is the record) and runs no offline validation, because the config is unchanged.
 
 - **Exception, key rotation (#2027):** `foundry secrets rotate` changes the recipients of many SOPS files and of `.sops.yaml` at once, not one value, so it does not use `ConfigEditor`. It keeps the same guarantees in its own path (`core/secrets/rotation.py`): it plans and refuses before any change, `sops rotate` re-encrypts each file to a staged copy that is checked first, the swap is atomic, any failure restores every file byte for byte, no decrypted value reaches disk, and it commits nothing.
 
@@ -34,6 +34,7 @@ One layer keeps the safety rules in one place, so a browser edit cannot skip val
 - Issue #1882: let secrets set write one field of a secret-backend reference
 - Issue #1759: web service that will reuse the config-edit layer
 - Issue #2027: make secrets rotate work with sops and age
+- Issue #2201: let secrets set create a missing vault item
 
 ## Related Documentation
 - [CLI reference: config set](../usage/cli-reference.md#config-set)

@@ -25,6 +25,7 @@ from infrafoundry.core.generated_secrets import (
     build_generated_store,
     entry_to_fields,
     fields_to_entry,
+    reserved_item_prefix,
     uses_secret_backend,
 )
 from infrafoundry.core.provider import ResourceConfig
@@ -421,3 +422,26 @@ def test_device_host_key_overlay_overrides_and_falls_back() -> None:
 def test_uses_secret_backend() -> None:
     assert uses_secret_backend(bw_env())
     assert not uses_secret_backend(sops_env())
+
+
+@pytest.mark.parametrize(
+    ("store", "backend", "expected"),
+    [
+        (SecretStoreConfig(backend="bitwarden"), "bitwarden", "infrafoundry/"),
+        (
+            SecretStoreConfig(backend="bitwarden", item_prefix="gen-"),
+            "bitwarden",
+            "gen-prod/",
+        ),
+        (SecretStoreConfig(backend="bitwarden", item_prefix=""), "bitwarden", "prod/"),
+        (SecretStoreConfig(backend="sops"), "sops", None),
+        (SecretStoreConfig(backend="sops"), "bitwarden", None),
+        (None, "bitwarden", None),
+        (SecretStoreConfig(backend="bitwarden"), "vault", None),
+    ],
+)
+def test_reserved_item_prefix(
+    store: SecretStoreConfig | None, backend: str, expected: str | None
+) -> None:
+    env_config = bw_env().model_copy(update={"secret_store": store})
+    assert reserved_item_prefix(env_config, "prod", backend) == expected

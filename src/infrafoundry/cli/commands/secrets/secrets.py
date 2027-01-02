@@ -771,6 +771,11 @@ def _read_secret_value() -> str:
 @click.argument("key_path", required=False)
 @click.option("--no-commit", is_flag=True, help="Change the file but do not commit it")
 @click.option("--dry-run", is_flag=True, help="Run the checks without writing or committing")
+@click.option(
+    "--create",
+    is_flag=True,
+    help="Create the backend item if it is missing (secret:// references only)",
+)
 @with_orchestrator("Secrets set failed")
 def secrets_set(
     _ctx: click.Context,
@@ -780,6 +785,7 @@ def secrets_set(
     key_path: str | None,
     no_commit: bool,
     dry_run: bool,
+    create: bool,
 ) -> None:
     """Set one secret value in a SOPS-encrypted file, or one field of a backend item.
 
@@ -794,6 +800,8 @@ def secrets_set(
     With a ``secret://<backend>/<key>`` reference instead of FILE KEY_PATH, one field of an
     existing item in a writable secret backend is set. The value is read back and compared;
     nothing is committed (the backend keeps the item history) and ``--no-commit`` is ignored.
+    A missing item is refused unless ``--create`` is given, which creates it as a login holding
+    the one field.
 
     Examples:
 
@@ -801,13 +809,17 @@ def secrets_set(
 
         printf '%s' "$VALUE" | foundry secrets set --env test secret://bitwarden/app-db/password
 
+        printf '%s' "$VALUE" | foundry secrets set --env test secret://bitwarden/app/key --create
+
         printf '%s' "$VALUE" | foundry secrets set --env test pkg/secrets.yaml variables.token
     """
     if file.startswith("secret://"):
         if key_path is not None:
             raise click.UsageError("a secret:// reference takes no KEY_PATH")
-        _set_backend_secret(orchestrator, env, file, dry_run)
+        _set_backend_secret(orchestrator, env, file, dry_run, create)
         return
+    if create:
+        raise click.UsageError("--create applies only to a secret:// reference")
     if key_path is None:
         raise click.UsageError("Missing argument 'KEY_PATH'.")
     editor = build_editor(orchestrator, env)
@@ -820,11 +832,13 @@ def secrets_set(
     )
 
 
-def _set_backend_secret(orchestrator: Orchestrator, env: str, uri: str, dry_run: bool) -> None:
+def _set_backend_secret(
+    orchestrator: Orchestrator, env: str, uri: str, dry_run: bool, create: bool
+) -> None:
     """Set one field of a secret-backend item, or report what a dry run would do."""
     try:
         with build_backend_editor(orchestrator, env) as editor:
-            target = editor.target(uri)
+            target = editor.target(uri, create=create)
             if not target.referenced:
                 console.print(
                     f"Warning: no config in environment '{env}' references {uri}; "
@@ -833,6 +847,15 @@ def _set_backend_secret(orchestrator: Orchestrator, env: str, uri: str, dry_run:
                 )
             if dry_run:
                 state = editor.inspect(target)
+                if not state.item_exists:
+                    item = target.key.rsplit("/", 1)[0]
+                    console.print(
+                        f"Dry run: would create item '{item}' with {uri} in backend "
+                        f"'{target.backend}' (item exists: no, field exists: no). "
+                        "Nothing was read or written.",
+                        markup=False,
+                    )
+                    return
                 action = "set" if state.field_exists else "add"
                 console.print(
                     f"Dry run: would {action} {uri} in backend '{target.backend}' "
@@ -841,11 +864,14 @@ def _set_backend_secret(orchestrator: Orchestrator, env: str, uri: str, dry_run:
                     markup=False,
                 )
                 return
-            editor.write(target, _read_secret_value())
+            result = editor.write(target, _read_secret_value())
     except ConfigEditError as exc:
         raise click.ClickException(str(exc)) from None
+    done = "Set"
+    if result.created:
+        done = f"Created item '{target.key.rsplit('/', 1)[0]}' and set"
     console.print(
-        f"Set {uri} in backend '{target.backend}'. No commit: the config repository is "
+        f"{done} {uri} in backend '{target.backend}'. No commit: the config repository is "
         "unchanged; the backend's item history is the record.",
         markup=False,
     )
