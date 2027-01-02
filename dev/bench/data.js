@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798911747075,
+  "lastUpdate": 1798913342320,
   "repoUrl": "https://github.com/endavis/infrafoundry",
   "entries": {
     "Benchmark": [
@@ -16496,6 +16496,44 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.00001000195110453719",
             "extra": "mean: 86.59869974659608 usec\nrounds: 12616"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "61642b44e9b62ac5903b0f3ee19638840481327c",
+          "message": "feat: let secrets set create a missing vault item (merges PR #2203, addresses #2201)\n\n* feat: let secrets set create a missing vault item\n\n`secrets set secret://<backend>/<item>/<field>` could only write to an item that\nalready existed, so a new application's secrets needed a manual step in the\nvault first. `--create` creates the missing item as a Login holding the one\nfield, in the configured organization and collection.\n\nWithout the flag a missing item is still refused, and the message names it.\nNothing is created for an ambiguous name, a refused field, an item named by\nUUID, a partly configured scope, or a name under the generated-secret store's\nprefix.\n\nAddresses #2201\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sbrbCqkzKzWb3Qv6Uv\n\n* fix: default the create parameter of secrets set to false\n\nThe API check reads a new required parameter as a breaking change.\n\nAddresses #2201\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1sbrbCqkzKzWb3Qv6Uv\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-02T18:07:53Z",
+          "tree_id": "623558bfd9c28127d875becd006689810e46b206",
+          "url": "https://github.com/endavis/infrafoundry/commit/61642b44e9b62ac5903b0f3ee19638840481327c"
+        },
+        "date": 1798913341333,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_config.py::test_bench_config_load_environment",
+            "value": 46.30903068673215,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0007769359397046576",
+            "extra": "mean: 21.594060276595396 msec\nrounds: 47"
+          },
+          {
+            "name": "tests/benchmarks/test_placeholder.py::test_import_time",
+            "value": 5759.586498411167,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000015431868309193165",
+            "extra": "mean: 173.62357528198575 usec\nrounds: 6117"
           }
         ]
       }
