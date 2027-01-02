@@ -54,6 +54,13 @@ class CorosyncConfigValidator(SpecializedValidator[ProxmoxConfigContext]):
         links: set[int] = set()
         for entry in config.get("links") or []:
             number = entry.get("link") if isinstance(entry, dict) else None
+            if isinstance(entry, dict) and not isinstance(
+                entry.get("allow_readdress", False), bool
+            ):
+                self._error(
+                    f"{prefix}_allow_readdress",
+                    f"corosync '{name}': allow_readdress must be true or false",
+                )
             if (
                 not isinstance(number, int)
                 or isinstance(number, bool)
@@ -70,6 +77,7 @@ class CorosyncConfigValidator(SpecializedValidator[ProxmoxConfigContext]):
                 links.add(number)
         if not links:
             self._error(f"{prefix}_links", f"corosync '{name}': declare at least one link")
+        self._validate_remove_links(name, config.get("remove_links"), links)
 
         nodes = config.get("nodes")
         if not isinstance(nodes, dict) or not nodes:
@@ -118,6 +126,31 @@ class CorosyncConfigValidator(SpecializedValidator[ProxmoxConfigContext]):
                 f"{prefix}_edit_node",
                 f"corosync '{name}': edit_node '{edit_node}' is not in nodes",
             )
+
+    def _validate_remove_links(self, name: str, value: Any, declared: set[int]) -> None:
+        if value is None:
+            return
+        check = f"proxmox_corosync_{name}_remove_links"
+        if not isinstance(value, list):
+            self._error(check, f"corosync '{name}': remove_links must be a list of link numbers")
+            return
+        seen: set[int] = set()
+        for number in value:
+            if type(number) is not int or not 0 <= number <= MAX_LINK:
+                problem = f"{number!r} is not an integer from 0 to {MAX_LINK}"
+            elif number == 0:
+                problem = (
+                    "link 0 cannot be removed, because every node needs a ring0_addr and link "
+                    "numbers start at 0; use allow_readdress to move it"
+                )
+            elif number in declared:
+                problem = f"link {number} is also declared in links"
+            elif number in seen:
+                problem = f"link {number} twice"
+            else:
+                seen.add(number)
+                continue
+            self._error(check, f"corosync '{name}': remove_links: {problem}")
 
     def _error(self, check_name: str, message: str) -> None:
         self.report.add_check(

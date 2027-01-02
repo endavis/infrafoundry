@@ -27,7 +27,7 @@ guest backups are managed over the Proxmox API.
 | `trigger` | Lightweight `terraform_data` marker for script-only packages |
 | `sdn_zone` | Cluster-wide SDN zone (VXLAN) |
 | `sdn_vnet` | SDN vnet in a zone; VMs and containers attach to it as a bridge |
-| `corosync` | Redundant corosync links of the cluster; added over SSH, never removed |
+| `corosync` | Redundant corosync links of the cluster; added over SSH, re-addressed or removed only when opted in |
 
 ## Prerequisites
 
@@ -699,11 +699,15 @@ corosync:
       pve3: { ring0_addr: 192.0.2.13, ring1_addr: 198.51.100.13 }
 ```
 
-- **Additive only.** Links and node addresses are added, never removed or re-addressed. The
-  config is the full truth for links: a live link the config omits, a different address or
-  `knet_link_priority` on an existing link, and a node that is in the cluster but not the
-  config (or the other way round) are all refused. Node join and leave are out of scope.
-  Addresses that are hostnames are compared as written in the file.
+- **Additive unless opted in.** Links and node addresses are added. A link is re-addressed or
+  removed only when the config asks for it (see below). The config is the full truth for
+  links: a live link the config omits, a different address or `knet_link_priority` on an
+  existing link, and a node that is in the cluster but not the config (or the other way round)
+  are all refused. Node join and leave are out of scope. Addresses that are hostnames are
+  compared as written in the file.
+- **Offline nodes.** A run with any change, additions included, is refused while a node is
+  offline, because that node could not rejoin after the change. A plan with no changes is not
+  refused.
 - **Offline checks.** On generate, link numbers must be 0 to 7 without duplicates, every node
   needs a `ringN_addr` for every declared link and none for an undeclared one, addresses are
   IP literals or hostnames and unique per link, and `edit_node` must be a declared node.
@@ -719,14 +723,81 @@ corosync:
   "did not arrive intact"), and swaps the new file in. A plan with no changes makes no SSH call and does not bump the version.
 - **Verification.** For up to 120 seconds the run polls until the cluster is quorate, the API
   shows every new address, and `corosync-cfgtool -s` on every node reports every declared link
-  as `connected` or `localhost` for every peer. On a timeout the run fails and names the
-  backup file. It does not roll back or restart corosync; check `pvecm status` and
-  `corosync-cfgtool -s` first.
+  as `connected` or `localhost` for every peer. An added link that runs another IP address
+  than the file fails too. On a timeout the run fails and names the backup file. It does not
+  roll back or restart corosync; check `pvecm status` and `corosync-cfgtool -s` first. Do not
+  copy the backup back to undo an address: corosync ignores an address changed in place.
+  Correct the address, set `allow_readdress: true` on the link and apply again.
 - **SSH.** The user, key and port come from the environment's `ssh` settings for `proxmox`,
   the user defaulting to `$USER`. A user other than `root` needs passwordless `sudo`. Each node's
   host key must be in your `known_hosts` ([ADR-0033](../decisions/0033-package-ssh-connections-check-host-keys-against-the-operators-known-hosts.md)).
   The target is the node name, or `ssh_host` when set.
 - **Destroy.** `infra destroy` prints that corosync links are never removed and changes nothing.
+
+#### Re-address or remove a link
+
+```yaml
+    links:
+      - { link: 0, allow_readdress: true }   # may get new addresses
+      - { link: 1 }
+    remove_links: [2]                        # may be removed; not in links, never 0
+```
+
+Without these keys both changes are refused. Left in the config after the change, they give an
+empty plan; take them out afterwards. Link 0 cannot be removed, because every node needs a
+`ring0_addr` and link numbers start at 0. Give it new addresses instead.
+
+corosync ignores an address changed in place, so a re-address removes the link and adds it
+again:
+
+1. The first write takes out the link's `ringN_addr` lines and its interface block. The other
+   links carry the cluster.
+2. The second write adds the link with the new addresses and the same interface block. It
+   happens only after every node has taken over the first one.
+
+A removal is the first write only. Each write raises `config_version` by one, corosync is not
+restarted, and the backup holds the file from before the run. A block with `bindnetaddr` or
+`ringnumber` is refused, because it may tie the link to the old network.
+
+**Checks at plan time.** One link per run: a run cannot change two links, or change one and add
+another. Another link must exist. Every new address must be an IP address on one of its node's
+interfaces. A node that is offline, or has no online status, refuses the run. Active HA
+resources, or HA state that cannot be read, give a warning: a node that loses quorum fences
+itself.
+
+**Checks at apply, before each write**, over SSH on every node:
+
+- the cluster is quorate;
+- the running `config_version` equals the file's;
+- every other link is `connected` to all peers and runs the address in the file, so the other
+  links need IP addresses;
+- before the link is added again, no node still runs it.
+
+The changed link itself may be down, so a wrong address can be repaired by another run. A
+failed check before the first write refuses the run. Between the two writes the run waits up
+to 120 seconds, then stops without the second write.
+
+**If the run stops between the writes**, the link is out of the file and the cluster runs on
+the other links. Leave `allow_readdress: true` on the link and apply again; the plan shows
+`add link 0: ...`. First restart corosync on a node that did not take over the removal; the
+apply is refused until every node has. The error
+prints the removed interface block: a rerun only knows the declared `knet_link_priority`, so
+put other keys of the block back by hand.
+
+**An address edited by hand in place** is not visible to `infra plan`, which reads only the
+API: the file and the config can agree while corosync still runs the old address. Compare with
+`corosync-cfgtool -s`. The nodes then also keep running the old `config_version`, so a
+re-address or removal is refused. To repair it, put the old addresses back in
+`/etc/pve/corosync.conf` and raise `config_version`; the nodes take that over. Then apply the
+new addresses with `allow_readdress: true`. Do not restart corosync in that state: the
+restarted node would use the new address while the others keep the old one.
+
+**Moving the cluster to another network** takes three applies: create the new interfaces
+([Node VLAN interfaces](#node-vlan-interfaces)), re-address the link, then remove the old
+interfaces.
+
+This was tested on a throwaway three-node cluster with corosync 3.2.0 (issue #2187),
+including a wrong address, a node that missed the first write, and a link that was down.
 
 See [ADR-0049](../decisions/0049-proxmox-corosync-links-are-managed-additively-by-a-direct-runner-that-edits-corosyncconf-over-ssh.md) for the decision.
 
@@ -795,7 +866,8 @@ plan is refused because the parent seems to be missing.
 **Limits:**
 
 - A new address and a corosync link on it need two applies, because the corosync plan checks
-  the live addresses.
+  the live addresses. Removing the old interface after a re-address is a third, because an
+  interface that holds a ring address is not deleted.
 - Remove an interface in a later apply than the storage that uses it: deletes run before
   storage moves.
 - Moving an address from one node to another needs two applies.

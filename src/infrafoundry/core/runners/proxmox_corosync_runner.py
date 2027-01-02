@@ -1,9 +1,10 @@
-"""Runner for Proxmox corosync links (#1830).
+"""Runner for Proxmox corosync links (#1830, #2187).
 
 ``ProxmoxCorosyncRunner`` acts only for ``provider.name == "proxmox"`` and only when the
 environment declares a ``corosync`` resource. ``plan`` reads the cluster through the API and
 diffs the declared links against it; ``apply`` adds the missing links and addresses by editing
-``corosync.conf`` over SSH, additive only; ``destroy`` never removes a link.
+``corosync.conf`` over SSH. A link is re-addressed or removed only when the config opts it in;
+``destroy`` never removes a link.
 
 Core never imports the provider package: the runner talks to it through the structural
 ``_CorosyncProvider`` protocol.
@@ -42,10 +43,13 @@ class _Plan(Protocol):
     warnings: list[str]
     add_links: dict[int, int | None]
     add_addresses: dict[str, dict[int, str]]
+    readdress: dict[int, dict[str, tuple[str, str]]]
+    remove: list[int]
+    re_add: list[int]
 
     @property
     def has_changes(self) -> bool:
-        """True when a link or address would be added."""
+        """True when a link or address would be added, changed or removed."""
         ...
 
     @property
@@ -84,7 +88,7 @@ class _CorosyncProvider(Protocol):
         *,
         target_resources: list[str] | None = None,
     ) -> _Plan:
-        """Plan the link additions."""
+        """Plan the link changes."""
         ...
 
     def corosync_apply(
@@ -94,7 +98,7 @@ class _CorosyncProvider(Protocol):
         *,
         target_resources: list[str] | None = None,
     ) -> _ApplyOutcome:
-        """Apply the link additions."""
+        """Apply the link changes."""
         ...
 
     def corosync_destroy(
@@ -109,7 +113,7 @@ class _CorosyncProvider(Protocol):
 
 
 class ProxmoxCorosyncRunner(BaseRunner):
-    """Plans and applies Proxmox corosync link additions."""
+    """Plans and applies Proxmox corosync link changes."""
 
     _tool_name = "proxmox_corosync"
     """Registry key (the registry would otherwise derive ``proxmoxcorosync`` from the class name,
@@ -250,7 +254,13 @@ class ProxmoxCorosyncRunner(BaseRunner):
                 output=json.dumps(plan.counts),
             ),
             kwargs.get("plan_key"),
-            lambda: {"links": plan.add_links, "addresses": plan.add_addresses},
+            lambda: {
+                "links": plan.add_links,
+                "addresses": plan.add_addresses,
+                "readdress": plan.readdress,
+                "remove": plan.remove,
+                "re_add": plan.re_add,
+            },
         )
 
     def parse_plan_for_drift(self, plan_result: PlanResult) -> DriftInfo:
@@ -264,7 +274,7 @@ class ProxmoxCorosyncRunner(BaseRunner):
     def apply(
         self, provider: ProviderBase, auto_approve: bool = True, **kwargs: Any
     ) -> ApplyResult:
-        """Add the missing links and addresses, then verify them.
+        """Make the planned link changes, then verify them.
 
         Args:
             provider: The Proxmox provider.
@@ -296,6 +306,7 @@ class ProxmoxCorosyncRunner(BaseRunner):
             success=outcome.success,
             resources_created=outcome.counts.get("create", 0),
             resources_updated=outcome.counts.get("update", 0),
+            resources_deleted=outcome.counts.get("delete", 0),
         )
         result["resource_outcomes"] = outcome.outcomes
         result["resource_outcomes_summary"] = [o.to_dict() for o in outcome.outcomes]
