@@ -53,6 +53,7 @@ from infrafoundry.providers.opnsense.services import (
     virtual_ip,
     vlan,
 )
+from infrafoundry.providers.proxmox.node_network import spec as node_network_spec
 from infrafoundry.providers.qnap import schema as qnap_schema
 
 KeyFn = Callable[[ResourceConfig], Any]
@@ -591,6 +592,17 @@ PROVIDERS: list[Case] = [
             "comment": _LONG,
         },
         _object_keys(omv_schema.desired_from_resources),
+    ),
+    (
+        "proxmox_node_vlan",
+        "node_vlan",
+        {
+            "node": "pve1",
+            "interface": "vmbr0.60",
+            "address": "192.0.2.11/24",
+            "comment": _LONG,
+        },
+        lambda row: node_network_spec.managed_keys([row])[0],
     ),
 ]
 

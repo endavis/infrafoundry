@@ -10,6 +10,7 @@ from infrafoundry.core.runners import (
     OntapRestRunner,
     OpenWrtAnsibleRunner,
     ProxmoxCorosyncRunner,
+    ProxmoxNodeNetworkRunner,
 )
 from infrafoundry.core.runners.mikrotik_rest_runner import MikroTikRestRunner
 from infrafoundry.core.runners.omv_rpc_runner import OmvRpcRunner
@@ -25,6 +26,7 @@ JSON_RUNNERS = [
     AiqumRestRunner,
     OpenWrtAnsibleRunner,
     OmvRpcRunner,
+    ProxmoxNodeNetworkRunner,
 ]
 
 

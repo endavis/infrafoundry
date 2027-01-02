@@ -11,6 +11,9 @@ from infrafoundry.providers.proxmox.validators.corosync_config_validator import 
 )
 from infrafoundry.providers.proxmox.validators.network_validator import NetworkValidator
 from infrafoundry.providers.proxmox.validators.node_validator import NodeValidator
+from infrafoundry.providers.proxmox.validators.node_vlan_config_validator import (
+    NodeVlanConfigValidator,
+)
 from infrafoundry.providers.proxmox.validators.sdn_config_validator import SDNConfigValidator
 from infrafoundry.providers.proxmox.validators.storage_config_validator import (
     StorageConfigValidator,
@@ -29,6 +32,7 @@ __all__ = [
     "CorosyncConfigValidator",
     "NetworkValidator",
     "NodeValidator",
+    "NodeVlanConfigValidator",
     "SDNConfigValidator",
     "StorageConfigValidator",
     "StorageValidator",

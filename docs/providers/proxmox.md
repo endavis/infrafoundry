@@ -1,6 +1,6 @@
 ---
 title: "Proxmox Provider"
-description: "Manage Proxmox VMs, containers, templates, networks and storage with bpg/proxmox"
+description: "Manage Proxmox VMs, containers, templates, storage and node VLAN interfaces"
 audience:
   - users
 tags:
@@ -9,9 +9,10 @@ tags:
 
 # Proxmox Provider
 
-The Proxmox provider manages virtual machines, containers, templates,
-networks, and storage on a Proxmox Virtual Environment (PVE) cluster via
-the `bpg/proxmox` Terraform provider.
+The Proxmox provider manages virtual machines, containers, templates and
+storage on a Proxmox Virtual Environment (PVE) cluster, mostly via the
+`bpg/proxmox` Terraform provider. Node VLAN interfaces, corosync links and
+guest backups are managed over the Proxmox API.
 
 ## Supported Resources
 
@@ -20,7 +21,8 @@ the `bpg/proxmox` Terraform provider.
 | `vm` | QEMU VM (from template clone, cloud-init image download, OVA import, or raw disk image import) |
 | `container` | LXC container with network and mount-point support |
 | `template` | VM template from a remote image or clone source |
-| `network` | Linux bridge or VLAN-aware bridge on a node |
+| `network` | Accepted, has no effect; validation warns |
+| `node_vlan` | [VLAN interface of a node](#node-vlan-interfaces) (`vmbr0.60`) |
 | `storage` | NFS, CIFS, or directory-backed storage pool |
 | `trigger` | Lightweight `terraform_data` marker for script-only packages |
 | `sdn_zone` | Cluster-wide SDN zone (VXLAN) |
@@ -728,6 +730,83 @@ corosync:
 
 See [ADR-0049](../decisions/0049-proxmox-corosync-links-are-managed-additively-by-a-direct-runner-that-edits-corosyncconf-over-ssh.md) for the decision.
 
+### Node VLAN interfaces
+
+A `node_vlan` resource is one VLAN interface of one node. A direct runner
+(`proxmox_node_network`) manages it over the Proxmox API; Terraform is not involved. It runs
+before the corosync and storage runners and Terraform.
+
+```yaml
+node_vlan:
+  - name: pve1-mgmt
+    node: pve1
+    interface: vmbr0.60        # <parent>.<tag>, tag 1-4094, at most 15 characters
+    address: 192.0.2.11/24     # IPv4 host address with prefix
+    gateway: 192.0.2.1         # optional
+    mtu: 1500                  # optional
+    comment: management        # optional
+```
+
+Only dotted VLAN interfaces are managed. Bridges, bonds, NICs and static IPv6 addresses are
+not. A static IPv6 address on a managed interface stays; an interface whose IPv6 is automatic
+(`auto` or `dhcp`) is not changed, because an update over the API would remove that setting.
+
+- **Fields.** An `mtu` or `comment` that is not declared is left as it is. A `gateway` that is
+  not declared is removed. `autostart` is always set.
+- **Adoption.** An interface that already matches gives an empty plan and is managed after the
+  apply. There is no `import_id`.
+- **Gateway move.** Declare both interfaces, the new one with `gateway`, and apply both in one
+  run. The node gets one reload.
+- **Removal.** A managed interface that left the config is deleted by a full apply. A changed
+  `node` or `interface` deletes the old one in every run, unless another resource declares it.
+  Interfaces InfraFoundry never applied are never deleted.
+
+**Refused**, for every node before anything is written:
+
+- a missing parent, an interface of that name that is not a VLAN, the same VLAN under another
+  name (such as `vlan60`), or a change of an interface configured by DHCP;
+- deleting or re-addressing an interface that holds the node's address, a corosync ring
+  address or the address of the API URL, or when these cannot be read or resolved (a change of
+  only gateway, MTU or comment is allowed);
+- deleting an interface that a bridge, bond or VLAN uses;
+- an address that another interface of the cluster has;
+- a node left with two default gateways, or with none where it has one;
+- a node in scope that is offline, or changes while the cluster is not quorate.
+
+An offline node outside the scope only warns that its addresses were not checked.
+
+**Pending changes.** Staged changes on a node in scope make the plan warn and the apply refuse,
+also when the diff is empty. Apply or revert them in the web UI first.
+
+**Apply and verification.** Nodes are handled one at a time in name order: stage every change,
+reload once, then wait up to 60 seconds until the node is online, the cluster quorate, nothing
+is pending, and the declared interfaces are as wanted and active. A staging error or a refused
+reload reverts the staged changes. Any failure stops before the next node. Nothing is rolled
+back after a reload: on the node's console, check `/etc/network/interfaces` and run
+`ifreload -a`. Do that before the next plan: a plan compares with that file, not with the running
+network, so it can show no difference although the reload failed.
+
+**Destroy** deletes the declared interfaces that exist, with the same refusals.
+
+**Token.** A plan needs `Sys.Audit` and `SDN.Audit`, an apply also `Sys.Modify` (verified on
+Proxmox VE 9.3.1 with a role on `/`). Without `SDN.Audit` the API leaves the bridges out, and the
+plan is refused because the parent seems to be missing.
+
+**Limits:**
+
+- A new address and a corosync link on it need two applies, because the corosync plan checks
+  the live addresses.
+- Remove an interface in a later apply than the storage that uses it: deletes run before
+  storage moves.
+- Moving an address from one node to another needs two applies.
+- An API URL that points at a proxy or a virtual IP does not identify a node.
+- A change someone stages between the check and the reload is applied too.
+- Removing the provider's last resource needs `infra destroy`.
+- An interface that holds an address the node is reached by cannot be removed from the config
+  once managed; keep it declared.
+
+See [ADR-0065](../decisions/0065-proxmox-node-vlan-interfaces-are-managed-by-a-direct-rest-runner-with-one-reload-per-node.md) for the decision.
+
 ### Guest backups
 
 A `vm` or `container` can declare what happens to its backups. Terraform is not involved: a
@@ -874,7 +953,8 @@ foundry provider proxmox dump --env prod --output pve-state.json --timeout 60
 
 Extract existing cluster resources (VMs, bridge networks, storage
 backends) into InfraFoundry YAML. Useful when adopting an existing
-cluster.
+cluster. Exported bridges are `network` resources: a record only, since that type has no
+effect.
 
 ```bash
 foundry provider proxmox export --env prod --output ./exported

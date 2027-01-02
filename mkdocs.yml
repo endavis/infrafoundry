@@ -212,6 +212,7 @@ nav:
     - "ADR-0062 OpenWrt ucode modules are installed by apply from the device's own feeds when a setting allows it": decisions/0062-openwrt-ucode-modules-are-installed-by-apply-from-the-devices-own-feeds-when-a-setting-allows-it.md
     - ADR-0063 Proxmox storage moves unmount around Terraform with a runner pair: decisions/0063-proxmox-storage-moves-unmount-around-terraform-with-a-runner-pair.md
     - ADR-0064 OpenMediaVault NFS access entries are managed by a direct JSON-RPC runner: decisions/0064-openmediavault-nfs-access-entries-are-managed-by-a-direct-json-rpc-runner.md
+    - ADR-0065 Proxmox node VLAN interfaces are managed by a direct REST runner with one reload per node: decisions/0065-proxmox-node-vlan-interfaces-are-managed-by-a-direct-rest-runner-with-one-reload-per-node.md
     - ADR-9001 uv: decisions/9001-use-uv-for-package-management.md
     - ADR-9002 doit: decisions/9002-use-doit-for-task-automation.md
     - ADR-9003 ruff: decisions/9003-use-ruff-for-linting-and-formatting.md
